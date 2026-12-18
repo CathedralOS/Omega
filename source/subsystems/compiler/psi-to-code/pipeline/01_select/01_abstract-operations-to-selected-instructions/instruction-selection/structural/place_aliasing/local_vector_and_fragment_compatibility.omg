@@ -201,8 +201,6 @@ public machine build_ascending_straight_line_chain(
     def_block_index: u32,
     chain_out: @mutable [u32]
 ) -> u64
-    requires
-    blocks.length <= 256u64
     requires chain_out.length >= 1u64
     ensures result >= 1u64 && result <= chain_out.length
 {
@@ -269,7 +267,7 @@ public machine check_packed_result_local_vector_only(
     chain_scratch: @mutable [u32]
 ) -> bool
     requires
-    blocks.length <= 256u64
+    blocks.length <= 4294967295u64
     requires chain_scratch.length >= 1u64
 {
     match (def_block_idx as u64) < blocks.length {
@@ -280,22 +278,38 @@ public machine check_packed_result_local_vector_only(
         }
     }
 
-    machine chain_contains(
+    // `build_ascending_straight_line_chain` emits strictly ascending block IDs,
+    // so membership queries run in O(log C) instead of O(C).
+    machine chain_contains_bsearch(
         chain: @[u32],
-        chain_length: u64,
-        block_index: u32,
-        chain_index: u64
+        lo: u64,
+        span: u64,
+        block_index: u32
     ) -> bool
-        requires chain_length <= chain.length && chain_index <= chain_length
-        terminates by chain_length - chain_index
+        requires lo <= chain.length && span <= chain.length - lo
+        terminates by span
     {
-        transition (chain_index < chain_length) {
-            false -> false,
-            true ->
-                match chain[chain_index] == block_index {
-                    true -> true,
-                    false -> chain_contains(chain, chain_length, block_index, chain_index + 1u64)
+        match span == 0u64 {
+            true -> false,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < chain.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let mid_val: u32 = chain[mid];
+                        match mid_val == block_index {
+                            true -> true,
+                            false ->
+                                match mid_val < block_index {
+                                    true -> chain_contains_bsearch(chain, mid + 1u64, span_m1 - half, block_index),
+                                    false -> chain_contains_bsearch(chain, lo, half, block_index)
+                                }
+                        }
+                    }
                 }
+            }
         }
     }
 
@@ -337,7 +351,7 @@ public machine check_packed_result_local_vector_only(
         block_index: u64
     ) -> bool
         requires
-        blocks.length <= 256u64
+        blocks.length <= 4294967295u64
         requires chain_length <= chain.length && block_index <=
         blocks.length
         terminates by
@@ -351,7 +365,7 @@ public machine check_packed_result_local_vector_only(
                 match terminator_mentions {
                     true -> false,
                     false -> {
-                        let in_chain: bool = chain_contains(chain, chain_length, block_index as u32, 0u64);
+                        let in_chain: bool = chain_contains_bsearch(chain, 0u64, chain_length, block_index as u32);
                         let bad_outside: bool = !in_chain && block_has_non_establish_mention(
                             instructions,
                             block.inst_start as u64,
@@ -570,7 +584,7 @@ public machine check_packed_result_local_vector_only(
         hops_left: u64
     ) -> bool
         requires
-        blocks.length <= 256u64
+        blocks.length <= 4294967295u64
         requires chain_len <= chain.length
         terminates by hops_left
     {

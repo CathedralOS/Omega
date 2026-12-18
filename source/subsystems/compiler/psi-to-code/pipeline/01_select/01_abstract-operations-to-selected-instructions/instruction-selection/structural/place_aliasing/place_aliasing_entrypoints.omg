@@ -12,6 +12,49 @@ public machine place_aliasing_direct_fragment_scalar_read_ok(
     |lvf|::direct_fragment_scalar_read_ok(byte_offset, byte_size)
 }
 
+public machine place_aliasing_build_ascending_straight_line_chain(
+    blocks: @[|lvf|::LocalVectorBlock],
+    def_block_index: u32,
+    chain_out: @mutable [u32]
+) -> u64
+    requires chain_out.length >= 1u64
+    ensures result >= 1u64 && result <= chain_out.length
+{
+    |lvf|::build_ascending_straight_line_chain(blocks, def_block_index, chain_out)
+}
+
+public machine place_aliasing_check_packed_result_local_vector_only(
+    blocks: @[|lvf|::LocalVectorBlock],
+    insts: @[|lvf|::LocalVectorInst],
+    def_block_idx: u32,
+    def_inst_offset: u32,
+    result_place: u32,
+    chain_scratch: @mutable [u32]
+) -> bool
+    requires
+    blocks.length <= 4294967295u64
+    requires chain_scratch.length >= 1u64
+{
+    |lvf|::check_packed_result_local_vector_only(blocks, insts, def_block_idx, def_inst_offset, result_place, chain_scratch)
+}
+
+public machine place_aliasing_scan_straight_line_deferred_local(
+    blocks: @[|pa|::StraightLineBlockSummary],
+    instructions: @[|pa|::AliasInstSummary],
+    start_block_index: u32,
+    start_inst_offset: u32,
+    deferred_eligible: bool,
+    visited_stamp: @mutable [u32],
+    walk_stamp: u32
+) -> |pa|::DeferredLocalWalkResult
+    requires
+    blocks.length <= 4294967295u64
+    requires visited_stamp.length ==
+    blocks.length
+{
+    |pa|::scan_straight_line_deferred_local(blocks, instructions, start_block_index, start_inst_offset, deferred_eligible, visited_stamp, walk_stamp)
+}
+
 public machine place_aliasing_trace_return_chain(
     events: @[|pa|::ReturnHopEvent],
     deferred_hops: @[|pa|::DeferredHopEntry],

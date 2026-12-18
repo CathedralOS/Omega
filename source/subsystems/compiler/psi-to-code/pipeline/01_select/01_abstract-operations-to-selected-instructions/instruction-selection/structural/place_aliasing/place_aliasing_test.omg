@@ -1173,3 +1173,190 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     require_true(!|paa|::facts_is_immutable_result(@legacy_ovf, 4039u32));
     require_true(!|paa|::facts_is_fragment_eligible(@legacy_ovf, 4039u32));
 }
+
+data LargeChainAliasingScratch {
+    sl_blocks: [|pa|::StraightLineBlockSummary; 400];
+    sl_stamps: [u32; 400];
+    lv_blocks: [|lvf|::LocalVectorBlock; 401];
+    lv_chain: [u32; 401];
+}
+
+public machine test_lifted_256_block_caps_deferred_and_local_vector()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeChainAliasingScratch;
+
+    // 1. 400-block straight-line deferred-local walk (> old 256 cap).
+    fill_sl_blocks(@mutable scratch.sl_blocks[..], 0u64);
+    let sl_insts: [|pa|::AliasInstSummary; 1] = [|pa|::AliasInstSummary { operation_id: 777u32, is_full_store_to_dest: true, is_streaming_store: false, store_source_place: 88u32, store_alignment_ok: true, store_source_alias_ok: true, mentions_target_place: true, may_mutate_memory: true, is_safe_owned_call_for_target: false }];
+    let sl_ok: |pa|::DeferredLocalWalkResult = |ep|::place_aliasing_scan_straight_line_deferred_local(
+        @scratch.sl_blocks[..],
+        @sl_insts[..],
+        0u32,
+        0u32,
+        true,
+        @mutable scratch.sl_stamps[..],
+        1u32
+    );
+    let sl_is_deferred: bool = match sl_ok.outcome {
+        |pa|::DeferredLocalWalkOutcome::DeferredAlias -> true,
+        _ -> false
+    };
+    require_true(sl_is_deferred && sl_ok.store_operation_id == 777u32 && sl_ok.source_place_id == 88u32);
+
+    // Negative twin: cycle back to block 0 before reaching the store returns None.
+    scratch.sl_blocks[398u64].jump_target_block = 0u32;
+    let sl_cyc: |pa|::DeferredLocalWalkResult = |ep|::place_aliasing_scan_straight_line_deferred_local(
+        @scratch.sl_blocks[..],
+        @sl_insts[..],
+        0u32,
+        0u32,
+        true,
+        @mutable scratch.sl_stamps[..],
+        2u32
+    );
+    let sl_is_none: bool = match sl_cyc.outcome {
+        |pa|::DeferredLocalWalkOutcome::None -> true,
+        _ -> false
+    };
+    require_true(sl_is_none);
+
+    // 2. 400-block ascending chain + 1 outside block (401 blocks > old 256 cap).
+    fill_lv_blocks(@mutable scratch.lv_blocks[..], 0u64);
+    let chain_len: u64 = |ep|::place_aliasing_build_ascending_straight_line_chain(@scratch.lv_blocks[..], 0u32, @mutable scratch.lv_chain[..]);
+    require_true(chain_len == 400u64 && scratch.lv_chain[0u64] == 0u32 && scratch.lv_chain[399u64] == 399u32);
+
+    let lv_insts: [|lvf|::LocalVectorInst; 3] = [
+        |lvf|::LocalVectorInst {
+            operation_id: 1u32,
+            mentions_place_id: 10u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: false,
+            deferred_dest_place: 0u32,
+            consumer_admitted: false
+        },
+        |lvf|::LocalVectorInst {
+            operation_id: 2u32,
+            mentions_place_id: 10u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: false,
+            deferred_dest_place: 0u32,
+            consumer_admitted: true
+        },
+        |lvf|::LocalVectorInst {
+            operation_id: 3u32,
+            mentions_place_id: 10u32,
+            mentions_any: true,
+            is_deferred_establish: false,
+            is_deferred_store: false,
+            deferred_dest_place: 0u32,
+            consumer_admitted: false
+        }
+    ];
+    require_true(|ep|::place_aliasing_check_packed_result_local_vector_only(
+        @scratch.lv_blocks[..],
+        @lv_insts[..],
+        0u32,
+        0u32,
+        10u32,
+        @mutable scratch.lv_chain[..]
+    ));
+
+    // Negative twin: non-establish mention in outside block 400 rejects local-vector-only eligibility.
+    scratch.lv_blocks[400u64].inst_start = 2u32;
+    scratch.lv_blocks[400u64].inst_count = 1u32;
+    require_true(!|ep|::place_aliasing_check_packed_result_local_vector_only(
+        @scratch.lv_blocks[..],
+        @lv_insts[..],
+        0u32,
+        0u32,
+        10u32,
+        @mutable scratch.lv_chain[..]
+    ));
+
+    machine fill_sl_blocks(
+        blocks: @mutable [|pa|::StraightLineBlockSummary],
+        idx: u64
+    )
+        requires
+        blocks.length == 400u64 && idx <= 400u64
+        terminates by 400u64 - idx
+    {
+        transition idx < 400u64 {
+            false -> {},
+            true -> {
+                let is_last: bool = idx == 399u64;
+                let icount: u32 = match is_last {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let preds: u32 = match idx == 0u64 {
+                    true -> 0u32,
+                    false -> 1u32
+                };
+                let target: u32 = match is_last {
+                    true -> |pa|::NONE_BLOCK,
+                    false -> (idx + 1u64) as u32
+                };
+                blocks[idx] = |pa|::StraightLineBlockSummary {
+                    inst_start: 0u32,
+                    inst_count: icount,
+                    pred_count: preds,
+                    is_entry_block: idx == 0u64,
+                    has_structural_params: false,
+                    has_plain_jump: !is_last,
+                    jump_target_block: target
+                };
+                fill_sl_blocks(blocks, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_lv_blocks(
+        blocks: @mutable [|lvf|::LocalVectorBlock],
+        idx: u64
+    )
+        requires
+        blocks.length == 401u64 && idx <= 401u64
+        terminates by 401u64 - idx
+    {
+        transition idx < 401u64 {
+            false -> {},
+            true -> {
+                let is_outside: bool = idx == 400u64;
+                let is_tail: bool = idx == 399u64;
+                let istart: u32 = match is_tail {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let icount: u32 = match idx == 0u64 || is_tail {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let preds: u32 = match idx == 0u64 || is_outside {
+                    true -> 0u32,
+                    false -> 1u32
+                };
+                let target: u32 = match is_tail || is_outside {
+                    true -> |pa|::NONE_BLOCK,
+                    false -> (idx + 1u64) as u32
+                };
+                blocks[idx] = |lvf|::LocalVectorBlock {
+                    inst_start: istart,
+                    inst_count: icount,
+                    pred_count: preds,
+                    is_entry_block: idx == 0u64,
+                    has_structural_params: false,
+                    has_plain_jump: !is_tail && !is_outside,
+                    jump_target_block: target,
+                    terminator_mentions_place_id: 0u32,
+                    terminator_mentions_any: false
+                };
+                fill_lv_blocks(blocks, idx + 1u64)
+            }
+        }
+    }
+}
