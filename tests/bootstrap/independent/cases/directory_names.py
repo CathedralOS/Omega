@@ -219,15 +219,15 @@ def quoted_byte_cases(packet, encode):
     # Exercise the CLI's diagnostic strings and their imported reason type.
     application = ROOT / "source/application"
     messages = (application / "application.omg").read_bytes()
-    arguments = (application / "arguments/arguments.omg").read_bytes()
+    arguments = (application / "arguments/invocation.omg").read_bytes()
     reasons = declaration(arguments, b"public data ComplexityUsageReason ")
     table = declaration(messages, b"machine complexity_usage_message(")
-    driver = (b'use arguments/arguments.omg as args; machine main()->u8{'
+    driver = (b'use arguments/invocation.omg as args; machine main()->u8{'
               b'let duplicate:u8=first(complexity_usage_message(|args|::ComplexityUsageReason::DuplicateFlag));'
               b'let missing:u8=first(complexity_usage_message(|args|::ComplexityUsageReason::MissingValue));'
               b'transition duplicate==100 && missing==109{'
               b'true->first(complexity_usage_message(|args|::ComplexityUsageReason::UnknownFlag)),_->0}}')
-    wire, _ = packet([driver + first + table, reasons], ["application.omg", "arguments/arguments.omg"])
+    wire, _ = packet([driver + first + table, reasons], ["application.omg", "arguments/invocation.omg"])
     yield "returned-image-diagnostic-table", wire, ord("u")
 
     for name, result in [("tail", b"@bytes[..]"), ("match", b'match true{true->"*",_->@bytes[..]}'),
