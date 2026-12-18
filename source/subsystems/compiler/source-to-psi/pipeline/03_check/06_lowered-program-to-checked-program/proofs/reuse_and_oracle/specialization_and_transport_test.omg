@@ -2592,3 +2592,386 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(dag_empty_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
 }
+
+machine fill_bool_slice_step(
+    flags: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    match idx == flags.length {
+        true -> {},
+        false -> {
+            flags[idx] = val;
+            fill_bool_slice_step(flags, val, idx + 1u64)
+        }
+    }
+}
+
+machine init_ref_type_chain_step(
+    rows: @mutable [|reuse|::StructuralTypeRow],
+    u32_type: |reuse|::ScalarTypeDesc,
+    depth: u64,
+    idx: u64
+)
+    requires idx <= depth
+    requires depth < rows.length
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {
+            mutable leaf: |reuse|::StructuralTypeRow;
+            leaf.type_id = idx;
+            leaf.shape_kind = |reuse|::STRUCT_SHAPE_PRIMITIVE_SCALAR;
+            leaf.primitive_scalar = u32_type;
+            rows[idx] = leaf;
+        },
+        false -> {
+            mutable node: |reuse|::StructuralTypeRow;
+            node.type_id = idx;
+            node.shape_kind = |reuse|::STRUCT_SHAPE_REFERENCE;
+            node.referent_type_id = idx + 1u64;
+            rows[idx] = node;
+            init_ref_type_chain_step(rows, u32_type, depth, idx + 1u64)
+        }
+    }
+}
+
+machine init_spec_requires_40_step(
+    spec_requires: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= spec_requires.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            spec_requires[idx] = match idx + 1u64 == count {
+                true -> 1u64,
+                false -> 0u64
+            };
+            init_spec_requires_40_step(spec_requires, count, idx + 1u64)
+        }
+    }
+}
+
+// 9. Unbounded slice structural matching, proposition unification, requires pairing,
+//    fixed-integer lifting, same_relation, and unique proof matching beyond legacy 32 caps.
+public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_proof_match()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+    mutable inst: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 0u64, 0u64);
+    mutable empty_values: [|reuse|::ValueTableRow; 1];
+    mutable empty_storage: [|reuse|::GenericStorageBinding; 1];
+
+    // 1. 36-level nested structural reference chain (> legacy 32 visited cap).
+    mutable type_rows: [|reuse|::StructuralTypeRow; 40];
+    init_ref_type_chain_step(@mutable type_rows[..], u32_type, 36u64, 0u64);
+    mutable visited_48: [|reuse|::StructuralTypePair; 48];
+    mutable work_pairs_8: [|reuse|::StructuralTypePair; 8];
+    let struct_ok: |reuse|::StructuralMatchResult = |reuse|::instantiation_match_structural_type_slice(
+        @mutable inst,
+        1u64,
+        @empty_values[0u64..0u64],
+        @empty_storage[0u64..0u64],
+        @type_rows[0u64..37u64],
+        @type_rows[0u64..37u64],
+        0u64,
+        0u64,
+        @mutable visited_48[..],
+        0u64,
+        @mutable work_pairs_8[..],
+        256u64
+    );
+    assert_true(struct_ok.matched && struct_ok.next_visited_count == 37u64);
+
+    // Fail-closed negative twin: empty work_pairs rejects cleanly.
+    let struct_empty_work: |reuse|::StructuralMatchResult = |reuse|::instantiation_match_structural_type_slice(
+        @mutable inst,
+        1u64,
+        @empty_values[0u64..0u64],
+        @empty_storage[0u64..0u64],
+        @type_rows[0u64..37u64],
+        @type_rows[0u64..37u64],
+        0u64,
+        0u64,
+        @mutable visited_48[..],
+        0u64,
+        @mutable work_pairs_8[0u64..0u64],
+        256u64
+    );
+    assert_true(!struct_empty_work.matched);
+
+    // 2. instantiation_unify_proposition_slice on 40-child conjunction (80 leaves > legacy 32 cap).
+    mutable leaf_terms: [|reuse|::ScalarTermNode; 2];
+    leaf_terms[0u64] = make_unsigned_int_term(u32_type, 1u64);
+    leaf_terms[1u64] = make_unsigned_int_term(u32_type, 2u64);
+    mutable empty_maths: [|reuse|::IntegerMathTermNode; 1];
+    mutable wide_props: [|reuse|::PropositionNode; 44];
+    mutable wide_children: [u64; 40];
+    wide_props[0u64] = |reuse|::PropositionNode {
+        kind: |reuse|::PROP_CONJUNCTION,
+        left_index: 0u64,
+        right_index: 0u64,
+        float_cmp_kind: 0u8,
+        float_format: 0u8,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 0u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 40u64
+    };
+    init_wide_conjunction_leaves_step(@mutable wide_props[..], @mutable wide_children[..], 40u64, 0u64);
+
+    mutable generic_leaves: [u64; 80];
+    mutable spec_leaves: [u64; 80];
+    mutable scratch_terms: [|reuse|::ScalarTermNode; 96];
+    mutable scratch_maths: [|reuse|::IntegerMathTermNode; 64];
+    mutable scratch_props: [|reuse|::PropositionNode; 64];
+    mutable scratch_prop_children: [u64; 96];
+    mutable work_stack: [|reuse|::WorkFrame; 128];
+    mutable local_map: [|reuse|::ExplicitValueMapping; 64];
+    mutable cmp_left: [u64; 64];
+    mutable cmp_right: [u64; 64];
+
+    assert_true(|reuse|::instantiation_unify_proposition_slice(
+        @mutable inst,
+        @empty_values[0u64..0u64],
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @wide_props[..],
+        @wide_children[..],
+        0u64,
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @wide_props[..],
+        @wide_children[..],
+        0u64,
+        @mutable generic_leaves[..],
+        @mutable spec_leaves[..],
+        @mutable scratch_terms[..],
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable scratch_prop_children[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        512u64
+    ));
+    assert_true(!|reuse|::instantiation_unify_proposition(
+        @mutable inst,
+        @empty_values[0u64..0u64],
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @wide_props[..],
+        @wide_children[..],
+        0u64,
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @wide_props[..],
+        @wide_children[..],
+        0u64
+    ));
+
+    // 3. instantiation_pair_requires_clauses_slice with 40 spec requires (> legacy 32 cap) and dirty taken slice.
+    mutable pair_props: [|reuse|::PropositionNode; 2];
+    pair_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_FALSEHOOD, 0u64, 0u64);
+    pair_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_TRUTH, 0u64, 0u64);
+    mutable generic_reqs: [u64; 10];
+    generic_reqs[0u64] = 1u64;
+    mutable spec_reqs_40: [u64; 40];
+    init_spec_requires_40_step(@mutable spec_reqs_40[..], 40u64, 0u64);
+    mutable empty_children: [u64; 1];
+    mutable taken_48: [bool; 48];
+    fill_bool_slice_step(@mutable taken_48[..], true, 0u64);
+
+    let pair_ok: u8 = |reuse|::instantiation_pair_requires_clauses_slice(
+        @mutable inst,
+        @empty_values[0u64..0u64],
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @pair_props[..],
+        @empty_children[0u64..0u64],
+        @generic_reqs[..],
+        0u64,
+        1u64,
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @pair_props[..],
+        @empty_children[0u64..0u64],
+        @spec_reqs_40[..],
+        0u64,
+        40u64,
+        @mutable taken_48[..],
+        1024u64
+    );
+    assert_true(pair_ok == |reuse|::STATUS_OK);
+
+    // Legacy 32-slot wrapper rejects 40 spec requires with STATUS_CAPACITY_EXCEEDED, and > 8 generic requires stays STATUS_UNSUPPORTED.
+    let pair_legacy_cap: u8 = |reuse|::instantiation_pair_requires_clauses(
+        @mutable inst,
+        @empty_values[0u64..0u64],
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @pair_props[..],
+        @empty_children[0u64..0u64],
+        @generic_reqs[..],
+        0u64,
+        1u64,
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @pair_props[..],
+        @empty_children[0u64..0u64],
+        @spec_reqs_40[..],
+        0u64,
+        40u64
+    );
+    assert_true(pair_legacy_cap == |reuse|::STATUS_CAPACITY_EXCEEDED);
+
+    let pair_over_8: u8 = |reuse|::instantiation_pair_requires_clauses_slice(
+        @mutable inst,
+        @empty_values[0u64..0u64],
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @pair_props[..],
+        @empty_children[0u64..0u64],
+        @generic_reqs[..],
+        0u64,
+        9u64,
+        @leaf_terms[..],
+        @empty_maths[0u64..0u64],
+        @pair_props[..],
+        @empty_children[0u64..0u64],
+        @spec_reqs_40[..],
+        0u64,
+        40u64,
+        @mutable taken_48[..],
+        1024u64
+    );
+    assert_true(pair_over_8 == |reuse|::STATUS_UNSUPPORTED);
+
+    // 4. 36-deep left-nested fixed-integer equality (> legacy 32 stack/local_map/scratch_maths caps)
+    //    across lift_fixed_integer_relation_slice, carry_same_relation_slice, and carry_match_unique_proof_slice.
+    mutable deep_terms: [|reuse|::ScalarTermNode; 40];
+    deep_terms[0u64] = make_unsigned_int_term(u32_type, 5u64);
+    init_left_nested_scalar_chain_step(@mutable deep_terms[..], u32_type, 36u64, 0u64);
+
+    mutable deep_maths: [|reuse|::IntegerMathTermNode; 64];
+    deep_maths[0u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_LITERAL,
+        source_type: u32_type,
+        value_id: 0u64,
+        literal_value: |reuse|::integer_literal_unsigned(5u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    init_left_nested_math_chain_step(@mutable deep_maths[..], u32_type, 36u64, 0u64);
+
+    mutable rel_props: [|reuse|::PropositionNode; 8];
+    rel_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 36u64, 0u64); // fixed Equal(chain36, 5)
+    rel_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_INT_MATH_EQUAL, 0u64, 36u64); // canonical math Equal(5, chain36)
+
+    mutable lift_maths: [|reuse|::IntegerMathTermNode; 64];
+    mutable lift_props: [|reuse|::PropositionNode; 8];
+    let lifted_ok: |reuse|::NodeTransportResult = |reuse|::lift_fixed_integer_relation_slice(
+        @deep_terms[..],
+        @rel_props[..],
+        0u64,
+        @mutable lift_maths[..],
+        @mutable lift_props[..],
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        512u64
+    );
+    assert_true(lifted_ok.status == |reuse|::STATUS_OK && lifted_ok.counts.math_term_count == 38u64);
+
+    let lifted_legacy_fail: |reuse|::NodeTransportResult = |reuse|::lift_fixed_integer_relation(
+        @deep_terms[..],
+        @rel_props[..],
+        0u64,
+        @mutable lift_maths[..],
+        @mutable lift_props[..],
+        make_zero_counts()
+    );
+    assert_true(lifted_legacy_fail.status == |reuse|::STATUS_UNMAPPED_NODE);
+
+    assert_true(|reuse|::carry_same_relation_slice(
+        @deep_terms[..],
+        @deep_maths[..],
+        @rel_props[..],
+        @empty_children[0u64..0u64],
+        0u64,
+        1u64,
+        @mutable lift_maths[..],
+        @mutable lift_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        512u64
+    ));
+    assert_true(!|reuse|::carry_same_relation(@deep_terms[..], @deep_maths[..], @rel_props[..], @empty_children[0u64..0u64], 0u64, 1u64));
+
+    mutable proofs: [|reuse|::ProofNodeRecord; 16];
+    proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    mutable cand: [|reuse|::CandidateProofMatchInput; 1];
+    cand[0u64] = |reuse|::CandidateProofMatchInput {
+        discharged: true,
+        transported_status: |reuse|::STATUS_OK,
+        proof_node_index: 0u64
+    };
+    let match_counts: |reuse|::ArenaCounts = |reuse|::ArenaCounts {
+        scalar_term_count: 0u64,
+        math_term_count: 37u64,
+        proposition_count: 2u64,
+        prop_child_count: 0u64,
+        proof_node_count: 1u64,
+        proof_child_count: 0u64,
+        def_axiom_count: 0u64,
+        lit_axiom_count: 0u64,
+        transport_index_entry_count: 0u64
+    };
+    let unique_ok: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof_slice(
+        @cand[..],
+        1u64,
+        2u64,
+        @deep_terms[..],
+        @mutable deep_maths[..],
+        @mutable rel_props[..],
+        @empty_children[0u64..0u64],
+        @mutable proofs[..],
+        match_counts,
+        @mutable lift_maths[..],
+        @mutable lift_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        512u64
+    );
+    assert_true(unique_ok.status == |reuse|::STATUS_OK && unique_ok.restated);
+
+    let unique_legacy_fail: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof(
+        @cand[..],
+        1u64,
+        2u64,
+        @deep_terms[..],
+        @mutable deep_maths[..],
+        @mutable rel_props[..],
+        @empty_children[0u64..0u64],
+        @mutable proofs[..],
+        match_counts
+    );
+    assert_true(unique_legacy_fail.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
+}
