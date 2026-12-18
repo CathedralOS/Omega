@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::selected_input`: binds a completed `AdmittedScalarApplications` closure to a native execution scope after verifying artifact, target, carrier, address-model, provider, and demand compatibility.
+
 use psi_scalar_applications::AdmittedScalarApplications;
 use psi_target_layouts::{AdmittedTargetLayouts, TerminalTargetContext};
 
@@ -39,6 +41,7 @@ impl<'request> NativeScalarApplications<'request> {
                 return Err("native execution reaches an authored body outside the completed scalar application closure".into());
             }
         }
+        // Every primary and supplemental target in the scalar closure must match the compiler's own carrier layout and closed address-model commitment so host-evaluated scalars cannot disagree with target lowering.
         for inputs in std::iter::once(primary).chain(completed.supplemental()) {
             let selected_target = inputs
                 .targets()

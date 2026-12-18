@@ -1,4 +1,5 @@
-//! Bind the reachable boundary requirements of an authorized program or export.
+// Support module for `native_execution` that binds reachable boundary demands,
+// merges direct boundary leaf plans, and resolves compiler-intrinsic provenance.
 use super::PreparedNativeExecution;
 use diagnostics::Diagnostic;
 use provider_correspondence::CompilerIntrinsicPlanProvenance;
@@ -6,6 +7,10 @@ use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 use target_bound_program::{ScopedProviderBindings, builtins::SelectedCompilerBuiltin};
 use target_bound_proposal::TerminalNativeRealizationProposal;
 
+// Maps each plan in `selection` back to the `CompilerIntrinsicExecutionIdentity`
+// slice and semantic schema owned by either the proposal's original selection or
+// its `direct_boundary_leaves`, since scoped binding can promote direct leaves
+// alongside original plans.
 fn selected_intrinsic_provenance<'a>(
     proposal: &'a TerminalNativeRealizationProposal,
     selection: &'a build_providers::selections::SelectedProviderPlanFacts,
@@ -235,6 +240,8 @@ pub(super) fn bind(
         artifact.view(),
         &proposal.providers().direct_boundary_leaves,
     )?;
+    // Canonicalize raw boundary demand names through the selected plan so
+    // aliased requirements collapse onto one deduplicated demand entry.
     let mut demands_changed = false;
     for identity in &mut demands {
         let replacement = {

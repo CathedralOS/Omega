@@ -1,17 +1,6 @@
-//! Check one returned u64 literal and, with the source fixture, an exact difference.
-//! Look up each stage by its own identities and compare to the Psi definition.
-//! Neither the selector nor the encoder supplies the expected value or bytes.
-//!
-//! To exercise a fresh checked source artifact from the repository root,
-//! set OMEGA_LIBRARY_ROOT to source/library and use the following commands.
-//! The checked case needs this separate step to keep source compilation
-//! outside the native compiler's dependencies.
-//!
-//! ```text
-//! export OMEGA_CHECKED_SCALAR_PSI="$PWD/target/scalar.psi"
-//! timeout 60 target/release/omega --emit-psi "$OMEGA_CHECKED_SCALAR_PSI" source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/scalar_return/main.omg < /dev/null
-//! timeout 300 mbx test -p native-compiler --lib physical_publication_tests::scalar -- --nocapture < /dev/null
-//! ```
+// We verify that a returned `u64` literal (and optional checked difference via
+// `OMEGA_CHECKED_SCALAR_PSI`) preserves its value, ABI register binding, and
+// exact machine-code bytes across all six hosted targets.
 
 use super::*;
 use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
@@ -27,7 +16,7 @@ struct Literal {
     operation: OperationId,
     result: ValueDeclaration,
     edge: EdgeId,
-    bits: u16,
+    bits: u16, // Immediate value constrained to 16 bits so AArch64 encodes it in one `MOVZ`.
 }
 
 impl Literal {
@@ -385,6 +374,9 @@ fn scalar_return_preserves_the_materialized_value_and_abi_register() {
     }
 }
 
+// Replays a freshly emitted checked source artifact when `OMEGA_CHECKED_SCALAR_PSI`
+// is set; kept out-of-band so source compilation stays outside `native-compiler`
+// dependencies (emit with `OMEGA_LIBRARY_ROOT=source/library omega --emit-psi ...`).
 fn checked_scalar_return(path: std::ffi::OsString) {
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
     assert!(artifact.publication_metadata().is_some());

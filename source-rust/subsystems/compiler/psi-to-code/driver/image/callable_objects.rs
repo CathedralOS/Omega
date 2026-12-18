@@ -1,4 +1,7 @@
 //! Lower a reachable private callable and retain its original Psi identity and evidence.
+// Support module for `driver::image`: advances a private callable through
+// physical preparation, handler binding, encoding, and object publication while
+// keeping its original Psi code, coverage, and pipeline observation attached.
 
 use super::plan_callables::CallableTargetProduct;
 use crate::driver::register::compile_body::{self, BodyEmissionError};
@@ -6,7 +9,7 @@ use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 
 pub(super) struct CallableObjectProduct {
-    pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
+    pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>, // Present only when audit input retention was requested.
     pub physical_original: native_artifact::PrivatePhysicalOriginal,
     pub projection: native_artifact::FragmentObjectProjection,
 }
@@ -17,9 +20,9 @@ pub(super) struct CallableProduct<Body> {
 }
 
 struct CallableCustody {
-    code: terminal_codec::RetainedTerminalCode,
+    code: terminal_codec::RetainedTerminalCode, // Carried through to prove the published object's Psi origin.
     coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
-    observation: crate::driver::observations::NativePipelineObservation,
+    observation: crate::driver::observations::NativePipelineObservation, // Completed on `publish_object`; flushed on `Drop` if a stage fails.
     architecture: target::Architecture,
 }
 

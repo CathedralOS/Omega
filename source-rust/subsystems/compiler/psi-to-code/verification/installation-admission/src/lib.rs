@@ -1,5 +1,21 @@
-//! Validate installation guards where the retained handler bodies meet an installer's frame.
-//! Layout and publication retain this receipt and the same admitted provider entries.
+// We validate installation guards where retained handler bodies meet an
+// installer's frame. Before register allocation, `admit_planned_guards`
+// (`resources`) checks surviving installation operations and measured stack
+// geometry against the admitted interrupt and callback cohorts to produce
+// `PlannedInstallationResources`. After register allocation and frame layout,
+// `BoundInstallationAuthority::verify` (`authority.rs`) composes arrival stack
+// domains (`arrival.rs`) across architectural exception and NMI/MCE nesting
+// histories and binds the receipt to the exact physical program digest and
+// frame plan. Sibling modules compute register and CPU-state footprints
+// (`cpu.rs`), verify closed RAM sources for installed memory obligations
+// (`ram.rs`), and inspect selected control graphs, symbolic expressions, spill
+// flow, and physical CPU/fault origins (`selected/`).
+//
+// We intentionally verify guard alignment, arrival stack composition, CPU/RAM
+// closure, and selected-instruction provenance against already-admitted
+// provider cohorts and frame plans; this crate does not discover providers,
+// allocate registers, or emit machine code.
+
 #![forbid(unsafe_code)]
 
 pub mod arrival;

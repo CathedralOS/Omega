@@ -1,3 +1,6 @@
+// Unit tests for `native_entry_bridge` covering value-piece partitioning,
+// x86-64 installed-interrupt arrival-frame layout, and six-target ordinary entry bridges.
+
 use super::*;
 use crate::bridge_values::value_pieces;
 use calling_conventions::{CallSignature, CallingPolicy, ValueLocation, evaluate_call_plan};

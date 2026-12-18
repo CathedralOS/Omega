@@ -1,3 +1,5 @@
+// Unit tests verifying incoming structural parameter location classification for opaque borrows and owned indirect copies.
+
 use super::*;
 use calling_conventions::{MachineRegister, ValueShape};
 use semantic_vocabulary::ScalarType;

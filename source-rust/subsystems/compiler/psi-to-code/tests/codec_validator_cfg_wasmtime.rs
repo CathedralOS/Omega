@@ -1,9 +1,6 @@
-//! Comprehensive unit & Wasmtime execution tests for `native_compiler::wasm` M2:
-//! - Binary codec + in-process validator positive & negative twins
-//! - Ambient import rejection & memory64/wasm32 address consistency
-//! - Linear memory arena + 1 MiB shadow stack + 64 KiB heap alignment
-//! - Stackifier (loops, parallel-copy swap cycles) & IrreducibleDispatch fallback
-//! - Real execution verification via `wasmtime`
+// We test the `native_compiler::wasm` M2 codec, in-process validator, memory
+// arena layout, CFG structuring (Stackifier and IrreducibleDispatch), checked
+// scalar/activation lowering, and WASI execution against `wasmtime`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

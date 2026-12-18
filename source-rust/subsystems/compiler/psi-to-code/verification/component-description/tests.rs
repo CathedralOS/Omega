@@ -1,5 +1,5 @@
-//! Build's writer reproduces the checked-provider fixture. The provider-free
-//! component comes from an empty Psi program in the current artifact encoding.
+// Support test module for component-description: exercises round-trip encoding,
+// schema/size bounds, retained-plan authentication, and assumption-row binding.
 use super::*;
 use crate::inventory::derive_component_inventory;
 use crate::records::{

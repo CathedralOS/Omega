@@ -1,3 +1,4 @@
+// Unit tests for hosted entry planning: Windows ARM64 x18/callee-saved preservation, parameter limits, and Windows loader exit imports.
 use super::*;
 
 fn storage_row(runtime_position: u32, contents: &[u8], header: &[u8]) -> ReceiverStorage {

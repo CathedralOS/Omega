@@ -1,5 +1,4 @@
-//! Selection can keep a borrowed slice's length in a register across writes
-//! to individual elements. This does not apply to a writable descriptor slot.
+// Verifies hoisted entry-block descriptor length loads (`byte_offset: 8`) on immutable borrowed slice parameters for fact-transport auditing.
 
 use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
@@ -194,6 +193,8 @@ pub(super) fn verified_descriptor_length_load(
     {
         return None;
     }
+    // Reject any use before the load or any second definition of `base` or `result`
+    // anywhere in the function so the entry load dominates every use of the length word.
     if block.instructions[..at]
         .iter()
         .any(|row| row.vreg_uses().any(|id| id == result))

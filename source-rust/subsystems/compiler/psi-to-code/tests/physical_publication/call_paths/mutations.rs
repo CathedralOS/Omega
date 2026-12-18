@@ -1,4 +1,5 @@
-//! Challenge a validated observation while holding the original Psi fixed.
+// We apply targeted negative mutations to validated call-path traces and object
+// call origins while holding the original Psi fixed.
 use super::*;
 
 impl Expected {

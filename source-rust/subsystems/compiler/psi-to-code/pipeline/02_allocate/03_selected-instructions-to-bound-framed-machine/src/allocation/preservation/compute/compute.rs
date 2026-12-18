@@ -1,3 +1,8 @@
+// We verify that the post-allocation manifest matches the current selected
+// plan, register homes, and target environment, look up the target ABI's
+// callee-saved register set, walk every function via `DirectTraversal`, and
+// enforce the pass work budget before sealing `AllocatedCalleeSavedRequirementPlan`.
+
 pub(crate) mod ordinary;
 use selected_instruction_analyses::register_writes::{self as work, DirectTraversal};
 
@@ -26,6 +31,8 @@ pub(crate) fn derive(
     let environment = source.register_environment();
     let homes = source.homes();
     let manifest = source.post_allocation_manifest().record();
+    // Reject stale or cross-wired inputs before walking functions so we never
+    // attach callee-saved facts from one program to another manifest.
     if !manifest.selected.names(selected.selected_plan())
         || !manifest.homes.names(homes.plan())
         || manifest.register_environment != environment.identity()

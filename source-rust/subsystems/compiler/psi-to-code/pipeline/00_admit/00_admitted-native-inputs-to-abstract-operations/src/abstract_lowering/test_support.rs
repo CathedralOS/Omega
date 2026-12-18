@@ -1,4 +1,7 @@
 //! Direct lowering of controlled fixtures without a published deployment selection.
+
+// Support module for `abstract_lowering`: test-only and `test-support` shortcuts for lowering a fixture's default entry or admitting a native realization without a full published deployment selection.
+
 #[cfg(test)]
 use super::ArtifactLoweringError;
 use super::admit_providers::{admit_prepared_native_realization, artifact_lowering_error};

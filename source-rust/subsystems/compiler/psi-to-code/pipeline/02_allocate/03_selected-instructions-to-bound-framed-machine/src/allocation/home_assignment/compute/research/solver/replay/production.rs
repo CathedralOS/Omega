@@ -1,5 +1,7 @@
-//! Exercise the production exchange and the experimental group search on
-//! recorded assignments. Neither receives the independent solver's winner.
+// Replay tests exercising production two-view exchanges and experimental group
+// coalescing on recorded assignments without passing the independent solver's
+// winner.
+
 use super::super::super::super::{
     domain::AllocationDomain, placement, prepared_affinities::PreparedAffinities,
     prepared_conflicts::PreparedConflicts, preservation_preference::PreservationPreference,

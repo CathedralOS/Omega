@@ -1,23 +1,4 @@
-//! Call-boundary live-range splitting and call-free natural-loop preheader
-//! reload hoisting for `runtime_spill`.
-//!
-//! When a spilled virtual register crosses a call (which clobbers all
-//! caller-saved registers), whole-range spilling forces per-block stack
-//! reloads inside hot call-free loops. Two complementary rewrites avoid that
-//! without changing the `ValidatedRuntimeSpill` receipt or inserting phis:
-//!
-//! 1. **Call-boundary split (Case 1):** Retain the original unpinned register
-//!    across all strictly call-free blocks reachable from its definition
-//!    without passing through a call/heavy-clobber, reloading from the spill
-//!    slot only after a call. The original register no longer crosses any call
-//!    and can be assigned a caller-saved register throughout the call-free
-//!    region.
-//! 2. **Call-free loop-preheader reload hoisting (Case 2):** For any call-free
-//!    natural loop `L` (defined outside `L`) whose header has a unique
-//!    non-loop predecessor `P` dominated by the definition, hoist a single
-//!    `Load*Frame` into the end of `P` and rewrite unpinned uses in `L` to
-//!    that fresh register. The fresh register never crosses any call and lives
-//!    in a caller-saved register across all iterations of `L`.
+// Plans call-boundary live-range retention and call-free natural-loop preheader reload hoisting for `runtime_spill`.
 
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -30,12 +11,12 @@ use super::super::{BlockDominance, StorageDefinition, StoragePosition, slot};
 
 #[derive(Clone)]
 pub(crate) struct HoistedLoopReload {
-    pub preheader_block: usize,
-    pub member_blocks: Vec<usize>,
+    pub preheader_block: usize, // Dominated call-free preheader where one reload is emitted at end-of-block.
+    pub member_blocks: Vec<usize>, // Sorted natural-loop blocks whose unpinned uses read the hoisted reload.
 }
 
 pub(crate) struct CallBoundaryPlan {
-    pub retained_end_of_block: Vec<bool>,
+    pub retained_end_of_block: Vec<bool>, // Empty when unused; otherwise indexed by block for retained unpinned end-of-block uses.
     pub hoisted_loop_reloads: Vec<HoistedLoopReload>,
 }
 

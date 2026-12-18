@@ -1,4 +1,8 @@
 //! Join the actual shared image and its finite stack demand to the receiving provider occurrence.
+// Support module for `driver::image::components`: binds an emitted
+// `NativeComponentProduct` to its receiving provider plan with a domain-separated
+// commitment and admitted same-stack contribution.
+
 use diagnostics::Diagnostic;
 use provider_admission::{
     NativeBoundaryRealization, NativeProviderSettlement, ProviderExecutionEvidence,
@@ -16,8 +20,8 @@ pub(crate) struct ComponentCall<'input> {
     pub exclusion_receipt: Arc<native_behavior_exclusions::BehaviorExclusionReceipt>,
     call: AdmittedNativeComponentCall<'input>,
     plan: &'input build_providers::plans::ProviderPlan,
-    same_stack: provider_stack_contribution::AdmittedSameStackContribution,
-    commitment: [u8; 32],
+    same_stack: provider_stack_contribution::AdmittedSameStackContribution, // Validated against `product` before construction succeeds.
+    commitment: [u8; 32], // Domain-separated digest (`omega.component-native-call.v1`) over locator, authority, plan, receiver, and stack demand.
 }
 
 impl<'input> ComponentCall<'input> {
@@ -141,6 +145,8 @@ impl<'input> ComponentCall<'input> {
     }
 }
 
+// Normalized receipt/report identities must be nonzero, so clamp an all-zero
+// digest prefix to 1.
 fn compact_report(digest: &[u8; 32]) -> u64 {
     u64::from_le_bytes(digest[..8].try_into().expect("fixed digest width")).max(1)
 }

@@ -1,5 +1,22 @@
-//! Canonical root, component and host provisions for a Terminal interpreter.
-//! Native code and mutable compilation products stay with the publisher.
+// We package the canonical root plan, admitted component artifacts, and host
+// provisions handed to a Terminal interpreter. `RuntimeComponent::admit` checks
+// that each component's artifact, entry, target, calling application commitment,
+// export slot, and same-stack demand all agree before publication;
+// `SpilledRuntimeComponent` preserves that verified metadata when the portable
+// Psi artifact is spilled to temporary storage and re-verifies identity on
+// reload; and `validate_component_roster` runs an iterative three-color DFS
+// over the root and transitive component host provisions to prove exact
+// coverage, same-stack agreement, acyclicity, and zero unconsumed or duplicate
+// component images.
+
+// Native machine code and mutable compilation products stay with the publisher
+// and native sponsor; this crate only hands the interpreter admitted portable
+// artifacts, checked entries, and verified host/component records.
+
+// The capability token lives in `issuer/src/lib.rs`, borrowed custody lives in
+// `runtime_input.rs`, and host/plan provision admission lives in
+// `runtime_provisions.rs`.
+
 #![forbid(unsafe_code)]
 
 #[path = "issuer/src/lib.rs"]
@@ -27,16 +44,16 @@ pub type RuntimeHostProvisions = TerminalRuntimeHostProvisions<RuntimeAdapterIde
 /// publisher and the native sponsor.
 #[derive(Debug, Clone)]
 pub struct RuntimeComponent {
-    artifact: Arc<terminal_codec::CanonicalTerminalArtifact>,
-    selection: psi_provider_selections::AdmittedComponentProvider,
-    application: BoundaryCallingApplication,
-    runtime: TerminalCallableRuntimeProvisions<RuntimeAdapterIdentity>,
-    authority: provider_admission::AdmittedNativeCallableAuthority,
-    locator: target::NormalizedComponentLocator,
-    plan: provider_stack_contribution::SameStackProviderPlanCommitment,
-    stack_bytes: u64,
-    stack_alignment: u32,
-    hosted_foreign_frames: Vec<[u8; 32]>,
+    artifact: Arc<terminal_codec::CanonicalTerminalArtifact>, // Admitted portable Psi artifact for this component.
+    selection: psi_provider_selections::AdmittedComponentProvider, // Receiver/boundary/provider/candidate binding.
+    application: BoundaryCallingApplication, // Complete ABI application whose commitment matches `locator`.
+    runtime: TerminalCallableRuntimeProvisions<RuntimeAdapterIdentity>, // Verified host provisions for this component.
+    authority: provider_admission::AdmittedNativeCallableAuthority, // Admitted authority matching `artifact` and `entry`.
+    locator: target::NormalizedComponentLocator, // Normalized export-slot locator for the native image.
+    plan: provider_stack_contribution::SameStackProviderPlanCommitment, // Exact provider plan digest for stack checks.
+    stack_bytes: u64,     // Same-stack byte demand without compiler imports.
+    stack_alignment: u32, // Power-of-two alignment required by `demand`.
+    hosted_foreign_frames: Vec<[u8; 32]>, // Unbounded hosted frames inherited by every caller.
 }
 
 impl RuntimeComponent {
@@ -215,8 +232,8 @@ impl SpilledRuntimeComponent {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeExecutionProvisions {
-    plan: NativeRuntimePlan<RuntimeAdapterIdentity>,
-    components: Result<Vec<Arc<RuntimeComponent>>, &'static str>,
+    plan: NativeRuntimePlan<RuntimeAdapterIdentity>, // Root program's admitted runtime plan and host provisions.
+    components: Result<Vec<Arc<RuntimeComponent>>, &'static str>, // Roster validation result; deferred so callers inspect `plan` first.
 }
 impl RuntimeExecutionProvisions {
     pub fn from_plan(
@@ -367,6 +384,9 @@ pub fn validate_component_roster<'a, A>(
     if products.is_empty() {
         return Ok(());
     }
+    // Iterative three-color DFS: `(index, false)` enters a component and pushes
+    // `(index, true)` before its children so we catch back-edges (`ACTIVE`) as
+    // cycles and verify every supplied component is reachable (`!UNVISITED`).
     let mut pending: Vec<_> = children.iter().map(|&index| (index, false)).collect();
     let mut state = vec![UNVISITED; products.len()];
     while let Some((index, returning)) = pending.pop() {
@@ -413,6 +433,8 @@ fn component_indices_into(
     if host.is_empty() {
         return Ok(());
     }
+    // Generation-stamped `seen_marks` detects duplicate component calls per
+    // receiver in O(1) without clearing the array on every DFS visit.
     let use_marks = !seen_marks.is_empty();
     let mark = if use_marks {
         *seen_gen = seen_gen.wrapping_add(1);

@@ -1,12 +1,5 @@
-// Sealed conversion from `CompilerIntrinsicExecutionIdentity` to the local
-// `CompilerBuiltinExecution` catalog.
-//
-// `SettledCompilerBuiltin` has no public constructor, so provider proposals and
-// private access lifecycles both settle through this exhaustive mapping rather
-// than a policy guard beside an independently built catalog entry. Format-free
-// custody identities use the Psi-published `boundary_format` while format-bearing
-// builtin symbols use their own IEEE format; admission still rejoins the
-// complete boundary signature independently.
+// Support module sealing conversion from `CompilerIntrinsicExecutionIdentity`
+// to `CompilerBuiltinExecution` so no caller can forge a catalog entry.
 
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use target_vocabulary::CompilerBuiltinExecution;

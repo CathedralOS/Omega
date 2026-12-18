@@ -1,5 +1,7 @@
 //! Join selected physical ABI applications to canonical declarations and policy roots.
 
+// Support module for `calling_policy_plans`: resolves custom or default calling applications for component callables, callback inbound entries, and normalized native supplies, caching per-binding plans in `NativeCallingResults`.
+
 use diagnostics::Diagnostic;
 
 fn default_abi_eligible(declaration: &terminal_psi::CallingAbiDeclaration) -> bool {
@@ -105,8 +107,8 @@ pub(crate) fn callback_inbound_calling_application(
 pub(crate) struct NativeCallingResults {
     target: target::TargetProfile,
     artifact: [u8; 32],
-    by_binding: Vec<((semantic_vocabulary::BoundaryMachineId, [u8; 32]), usize)>,
-    by_binding_ordered: bool,
+    by_binding: Vec<((semantic_vocabulary::BoundaryMachineId, [u8; 32]), usize)>, // Sorted `(boundary, receipt_digest) -> applications index` after `finalize_bindings`.
+    by_binding_ordered: bool, // Stays true while insertions are strictly ascending, letting `finalize_bindings` skip sorting.
     pub(crate) applications: Vec<calling_conventions::BoundaryCallingApplication>,
 }
 
@@ -429,6 +431,7 @@ impl NativeCallingResults {
         self.by_binding.push((origin, application_index));
     }
 
+    // Stable sort + last-wins deduplication so a later retained entry for the same `(boundary, receipt_digest)` supersedes an earlier one.
     fn finalize_bindings(&mut self) {
         if self.by_binding_ordered {
             return;

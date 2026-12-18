@@ -1,16 +1,16 @@
-//! Closed-world interprocedural register allocation (IPRA): bottom-up exact
-//! callee clobber sets and caller allocation-legality refinement.
-//!
-//! Direct internal calls (`SelectedCallTarget::Machine(callee)`) to acyclic,
-//! non-hardware-entry internal functions only clobber the physical register
-//! units that the finalized callee actually writes (transitively across its own
-//! callees), minus ABI callee-saved units that the callee's prologue/epilogue
-//! preserves, plus target frame-protocol scratch registers (AArch64 `x16`/`x17`).
-//!
-//! External/FFI calls (`NormalizedForeignCall`), indirect calls
-//! (`SelectedCallTarget::Callable`), calls to hardware entries, and calls into
-//! any recursive cycle conservatively fall back to the full target ABI clobber
-//! set.
+// Closed-world interprocedural register allocation (IPRA): bottom-up exact
+// callee clobber sets and caller allocation-legality refinement.
+//
+// Direct internal calls (`SelectedCallTarget::Machine(callee)`) to acyclic,
+// non-hardware-entry internal functions only clobber the physical register
+// units that the finalized callee actually writes (transitively across its own
+// callees), minus ABI callee-saved units that the callee's prologue/epilogue
+// preserves, plus target frame-protocol scratch registers (AArch64 `x16`/`x17`).
+//
+// External/FFI calls (`NormalizedForeignCall`), indirect calls
+// (`SelectedCallTarget::Callable`), calls to hardware entries, and calls into
+// any recursive cycle conservatively fall back to the full target ABI clobber
+// set.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -678,8 +678,8 @@ fn hash_machine_id(machine: MachineId) -> usize {
 /// Exact finalized clobbered physical register units per acyclic internal callee.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct IpraClobberTable {
-    clobbers: Vec<(MachineId, Vec<RegisterUnitId>)>,
-    buckets: Vec<usize>,
+    clobbers: Vec<(MachineId, Vec<RegisterUnitId>)>, // Dense entry storage; scanned linearly while `buckets` is empty (<= 8 entries).
+    buckets: Vec<usize>, // Power-of-two open-addressed index storing 1-based positions into `clobbers` (0 = empty).
 }
 
 impl IpraClobberTable {

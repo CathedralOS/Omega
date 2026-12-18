@@ -1,3 +1,17 @@
+// Custody containers and receipts for baseline and post-fixed-view-copy
+// register-home staging.
+//
+// Each staged container (`StagedOptimizedRegisterHomes` for direct assignment
+// and `StagedOptimizedRegisterHomesAfterFixedViewCopies` after fixed-view copy
+// materialization) binds the upstream legality or reanalysis stage together
+// with the computed `AssignedRegisterHomes`, the projected
+// `ValidatedPostAllocationOptimizationManifest`, and a compact custody receipt
+// summarizing function and assignment counts.
+//
+// This anchor owns the staged types and error enums; home assignment and
+// manifest projection live in `construction.rs`, receipt assembly lives in
+// `custody.rs`, and spill/rematerialization fallback paths live in sibling
+// `recovery` and `runtime_spill`.
 pub(crate) mod construction;
 pub(crate) mod custody;
 
@@ -28,10 +42,10 @@ pub(crate) use construction::{
 
 #[derive(Debug)]
 pub(crate) struct StagedOptimizedRegisterHomes {
-    legality: StagedOptimizedAllocationLegality,
-    homes: AssignedRegisterHomes,
-    manifest: ValidatedPostAllocationOptimizationManifest,
-    custody: StagedOptimizedRegisterHomeCustodyReceipt,
+    legality: StagedOptimizedAllocationLegality, // Upstream legality, liveness, live ranges, and Omega 04 optimization record.
+    homes: AssignedRegisterHomes, // Validated register-home assignment for `legality`.
+    manifest: ValidatedPostAllocationOptimizationManifest, // Projected manifest recording history + empty recovery list + home stats.
+    custody: StagedOptimizedRegisterHomeCustodyReceipt, // Compact custody summary linking upstream core to assignment counts.
 }
 
 impl StagedOptimizedRegisterHomes {
@@ -59,10 +73,10 @@ impl StagedOptimizedRegisterHomes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StagedOptimizedRegisterHomeCustodyReceipt {
-    core: StagedOptimizedCustodyCore,
-    allocator_availability: AllocatorAvailabilityIdentity,
-    function_count: usize,
-    assignment_count: usize,
+    core: StagedOptimizedCustodyCore, // Upstream optimization unit, selection, and budget identity.
+    allocator_availability: AllocatorAvailabilityIdentity, // Allocatable view-set identity carried from legality.
+    function_count: usize,   // Number of functions in the assigned home plan.
+    assignment_count: usize, // Total virtual-register home assignments across all functions.
 }
 
 impl StagedOptimizedRegisterHomeCustodyReceipt {
@@ -90,10 +104,10 @@ failed_display!(
 
 #[derive(Debug)]
 pub(crate) struct StagedOptimizedRegisterHomesAfterFixedViewCopies {
-    reanalysis: StagedOptimizedSelectedReanalysis,
-    homes: AssignedRegisterHomes,
-    manifest: ValidatedPostAllocationOptimizationManifest,
-    custody: StagedOptimizedPostCopyRegisterHomeCustodyReceipt,
+    reanalysis: StagedOptimizedSelectedReanalysis, // Reanalyzed liveness/ranges/legality after fixed-view copy insertion.
+    homes: AssignedRegisterHomes, // Validated register-home assignment for `reanalysis`.
+    manifest: ValidatedPostAllocationOptimizationManifest, // Projected manifest recording history + `FixedViewCopy` + home stats.
+    custody: StagedOptimizedPostCopyRegisterHomeCustodyReceipt, // Custody receipt wrapping `reanalysis.custody()` and home counts.
 }
 
 impl StagedOptimizedRegisterHomesAfterFixedViewCopies {

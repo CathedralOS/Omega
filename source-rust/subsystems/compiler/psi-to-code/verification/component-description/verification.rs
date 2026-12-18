@@ -1,4 +1,6 @@
-//! Check the complete component profile and every retained row against the published artifact.
+// Support module for component-description: verifies every roster, provider
+// claim, custody constraint, and obligation in a decoded description against
+// the embedded Psi artifact.
 
 use terminal_psi::{TerminalModule, TerminalPsiIdentity};
 
@@ -26,16 +28,14 @@ pub struct ComponentVerificationRequest {
     pub accepted_assumptions: AcceptedComponentAssumptions,
 }
 
-/*
-Which environmental premises the verifier may admit (component_publication.md,
-"Consumer acceptance and Build attenuation"). A standalone verifier names the
-exact accepted digests. Product compilation instead verifies everything else
-about the description and leaves the description's own roster pending: the
-consuming project's lock acceptance owns that decision, and root Product
-admission compares the canonical component-assumption rows against it before
-any artifact is produced. Pending is never acceptance; it only moves the
-comparison to the owner that holds the consumer's reviewed rows.
-*/
+// Which environmental premises the verifier may admit (component_publication.md,
+// "Consumer acceptance and Build attenuation"). A standalone verifier names the
+// exact accepted digests. Product compilation instead verifies everything else
+// about the description and leaves the description's own roster pending: the
+// consuming project's lock acceptance owns that decision, and root Product
+// admission compares the canonical component-assumption rows against it before
+// any artifact is produced. Pending is never acceptance; it only moves the
+// comparison to the owner that holds the consumer's reviewed rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcceptedComponentAssumptions {
     Exact(Vec<[u8; 32]>),
@@ -235,8 +235,8 @@ impl std::error::Error for ComponentVerificationRejection {}
 #[derive(Debug, PartialEq, Eq)]
 pub struct VerifiedComponent {
     description: ComponentDescription,
-    description_identity: [u8; 32],
-    closure: [u8; 32],
+    description_identity: [u8; 32], // Domain-separated digest over the exact canonical description bytes.
+    closure: [u8; 32], // Commits to both `description_identity` and `request.profile_identity`.
     artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
 }
 
@@ -1036,9 +1036,12 @@ impl std::hash::Hasher for FnvHasher {
     }
 }
 
+// Tracks uniqueness without allocating hash buckets when elements arrive in
+// strictly ascending order (the common case for canonical wire rosters);
+// switches to an open-addressed FNV-1a table on the first out-of-order insert.
 struct FlatUniqueSet<T> {
     entries: Vec<T>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Empty in ascending fast-path mode; power-of-two indices into `entries` (with `EMPTY` sentinel) once unordered.
 }
 
 impl<T: Ord + Eq + std::hash::Hash> FlatUniqueSet<T> {
@@ -1409,9 +1412,9 @@ fn check_obligations(
 }
 
 enum AssumptionRoster<'a> {
-    Linear(&'a [[u8; 32]]),
-    SortedBorrowed(&'a [[u8; 32]]),
-    SortedOwned(Vec<[u8; 32]>),
+    Linear(&'a [[u8; 32]]),         // <= 8 digests; avoids sorting/allocation.
+    SortedBorrowed(&'a [[u8; 32]]), // > 8 digests already sorted; binary_search in place.
+    SortedOwned(Vec<[u8; 32]>),     // > 8 unsorted digests; owned sorted copy for binary_search.
 }
 
 impl<'a> AssumptionRoster<'a> {

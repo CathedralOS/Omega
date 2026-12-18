@@ -1,5 +1,4 @@
-//! Optional allocation measurements. One new directory per compiler process.
-//! Never consume measurements in a production decision.
+// Optional CSV allocation measurement writer gated by `OMEGA_ALLOCATION_DIR`; never consulted by production compiler decisions.
 
 use std::io::Write;
 use std::sync::Mutex;
@@ -10,6 +9,7 @@ pub(crate) fn enabled() -> bool {
 }
 
 pub(crate) fn record(file: &str, header: &str, row: &str) {
+    // Serialize header-existence checks and appends across worker threads.
     static LOCK: Mutex<()> = Mutex::new(());
     let Some(directory) = std::env::var_os("OMEGA_ALLOCATION_DIR") else {
         return;

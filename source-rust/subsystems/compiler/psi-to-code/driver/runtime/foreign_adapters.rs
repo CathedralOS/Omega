@@ -1,6 +1,7 @@
+// Support module for `driver::runtime`: plans, binds, encodes, and publishes
+// individual `NativeForeignAdapterRequest`s into `ForeignAdapterObject`s.
 // Runtime adapters are native compilation roots even when the application runs
-// in Psi. Runtime metadata captures requests; this producer owns their physical
-// planning and encoding. A failed optional adapter remains a boundary-local error.
+// in Psi; a failed optional adapter stays a boundary-local `Err(String)`.
 
 pub(crate) use entry_planning::PlannedForeignAdapter;
 pub(crate) type EncodedForeignAdapter = encoded_body::entries::EncodedForeignAdapter;

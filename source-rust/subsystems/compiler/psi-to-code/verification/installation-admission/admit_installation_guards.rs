@@ -1,4 +1,6 @@
-//! Check the physical guard roster against the admitted callback and interrupt entries.
+// Support module for installation-admission: checks surviving handler
+// placements and measured stack geometry against the admitted interrupt and
+// callback cohorts, projecting them into `PlannedInstallationResources`.
 use bound_installations::{BoundInstallations, BoundInstalledEntry};
 use installation_conditions::InstalledInterruptStackRequirement;
 use provider_cohorts::{
@@ -9,9 +11,9 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedInstallationResources {
     program: BoundInstalledEntry,
-    facts: Arc<BoundInstallations>,
-    entry_execution: Option<AdmittedInstalledEntryExecution>,
-    installed: AdmittedInstalledInterruptCohort,
+    facts: Arc<BoundInstallations>, // Plain projection consumed by instruction selection and entry planning.
+    entry_execution: Option<AdmittedInstalledEntryExecution>, // Present only when compiling an installed handler body.
+    installed: AdmittedInstalledInterruptCohort, // Retained by value/Arc so `matches_admission` verifies continuity without re-proving.
     callbacks: AdmittedNativeCallbackCohort,
 }
 

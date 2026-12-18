@@ -1,7 +1,21 @@
-//! Stage 09's second phase binds guarded installations against the complete
-//! retained physical program. The driver measures every retained installed
-//! handler after all bodies are framed, then binds each body here; only this
-//! module holds the issuer that lets stage 11 accept a bound body.
+// Stage 09's second phase binds guarded installations against the complete
+// retained physical program and seals each body for Stage 11 encoding.
+//
+// After every body is framed, the driver measures each retained installed
+// handler and collects them into `RetainedHandlerMeasurements` (sorted and
+// deduplicated by `(installation_machine, operation, placement_index)`). When
+// binding a `PreparedFunctionBody`, we match each installation guard in that
+// body against its exact retained measurement — destructuring every non-arrival
+// field so any future field addition forces an explicit check — verify the
+// resulting `BoundInstallationAuthority`, plan any fixed-activation calls
+// referenced by the body, and issue a `BoundFunctionBody` through
+// `bound_framed_machine::issuer::BINDER`.
+//
+// This module only binds already-prepared bodies against already-measured
+// handlers. Per-handler stack and fault measurement lives in
+// `installed_handlers.rs`; entry-recipe sealing lives in `entries.rs`.
+//
+// Guard-matching and duplicate-rejection unit tests live in `tests.rs`.
 
 use installation_admission::{BoundInstallationAuthority, PlannedInstallationResources};
 use installation_conditions::{InstalledInterruptStackRequirement, InstalledPhysicalStackRoot};
@@ -28,7 +42,7 @@ fn handler_key(row: &InstalledInterruptStackRequirement) -> HandlerKey {
 /// One canonical measurement per actually demanded handler in the final body roster.
 #[derive(Debug, Default)]
 pub struct RetainedHandlerMeasurements {
-    rows: Vec<InstalledInterruptStackRequirement>,
+    rows: Vec<InstalledInterruptStackRequirement>, // Sorted and deduplicated by `handler_key`; every row has `arrival == None`, finite `own_bytes`, and power-of-two `alignment`.
 }
 impl RetainedHandlerMeasurements {
     pub fn new(

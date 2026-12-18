@@ -1,19 +1,4 @@
-//! True cold-call live-range splitting: push caller-save spills/reloads strictly
-//! into conditional cold call blocks inside loops so hot loop fast paths execute
-//! zero stack loads/stores.
-//!
-//! When a hot loop contains a rare conditional call block (e.g., `if nb < 16 { refill() }`)
-//! that does not dominate any natural-loop back-edge latch, a loop-carried virtual
-//! register `v` live across that cold call is normally restricted to callee-saved
-//! registers. Under register pressure, whole-function spilling would insert stack
-//! stores and reloads inside the hot loop body.
-//!
-//! Instead, this pass inserts a dedicated spill store immediately before the cold
-//! call and a reload directly back into `v` immediately after the cold call,
-//! strictly inside the cold block. Because `v` dies at the cold store and is
-//! redefined at the cold reload, `v` is no longer live across the call, unlocking
-//! all caller-saved registers for `v` while keeping the hot loop path 100%
-//! spill-free.
+// Splits loop-carried registers strictly around calls inside conditional cold call blocks so hot loop paths stay spill-free.
 
 use std::sync::Arc;
 
@@ -37,8 +22,8 @@ use crate::allocation::rewrites::settlement_gaps;
 
 #[derive(Debug, Clone, Default)]
 struct UnitBitSet {
-    inline: [u64; 2],
-    overflow: Vec<u64>,
+    inline: [u64; 2], // Covers unit IDs 0..128 (all x86-64/AArch64 units) with zero heap allocation.
+    overflow: Vec<u64>, // Spill words for unit IDs >= 128.
 }
 
 impl UnitBitSet {
@@ -225,8 +210,8 @@ struct CallSiteInfo<'a> {
     block_idx: usize,
     block_id: SelectedBlockId,
     inst_idx: usize,
-    after_point: LiveRangePoint,
-    is_cold: bool,
+    after_point: LiveRangePoint, // Point immediately after the call (`block_start + 2*inst_idx + 1`).
+    is_cold: bool, // True when `block_idx` is a conditional cold call block in a natural loop.
     clobbers: &'a [RegisterUnitId],
     inst: &'a SelectedInstruction,
 }

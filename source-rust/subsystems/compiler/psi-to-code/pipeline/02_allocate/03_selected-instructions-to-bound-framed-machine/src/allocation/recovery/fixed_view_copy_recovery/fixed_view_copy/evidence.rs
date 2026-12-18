@@ -1,3 +1,5 @@
+// Defines the authenticated fixed-view boundary records derived from precolored split requirements and segment homes.
+
 pub(crate) mod compute;
 pub(crate) use compute::derive as derive_positionally;
 use optimization_core::OptimizationWorkUsage;
@@ -23,7 +25,7 @@ pub(crate) struct AuthenticatedFixedViewBoundary {
     pub(crate) site: VirtualFixedConstraintSite,
     pub(crate) block: SelectedBlockId,
     pub(crate) to_view: RegisterViewId,
-    pub(crate) incoming: Option<LiveRangeEdgeConnector>,
+    pub(crate) incoming: Option<LiveRangeEdgeConnector>, // `Some` for cross-block transitions; `None` for intra-block boundaries.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

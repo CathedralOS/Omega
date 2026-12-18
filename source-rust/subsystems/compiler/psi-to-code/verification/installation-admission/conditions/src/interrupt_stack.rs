@@ -1,4 +1,5 @@
-//! Physical stack requirements and conditional arrival demands for installed handlers.
+// Support module for installation-conditions: defines measured per-handler
+// physical stack requirements, arrival stack demands, and fault-premise records.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledInterruptStackRequirement {
@@ -11,10 +12,10 @@ pub struct InstalledInterruptStackRequirement {
     pub placement_index: usize,
     pub entry: semantic_vocabulary::MachineId,
     pub entry_plan: runtime_abi::static_interrupts::InstalledInterruptEntryPlan,
-    pub body_bytes: u64,
+    pub body_bytes: u64, // Checked-summed with `bridge_bytes` and `call_stack_bias`; overflow fails `own_bytes()`.
     pub bridge_bytes: u32,
     pub call_stack_bias: u32,
-    pub alignment: u32,
+    pub alignment: u32, // Required non-zero power of two; validated by installation admission.
 }
 
 impl InstalledInterruptStackRequirement {

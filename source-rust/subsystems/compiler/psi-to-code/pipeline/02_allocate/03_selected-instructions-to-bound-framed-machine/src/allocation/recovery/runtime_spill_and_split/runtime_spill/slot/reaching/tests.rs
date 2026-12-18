@@ -1,3 +1,5 @@
+// Unit tests for multi-word reaching-definition propagation across cyclic CFG joins.
+
 use super::*;
 #[test]
 fn cyclic_joins_preserve_definition_bits_across_word_boundaries() {

@@ -1,7 +1,22 @@
-// Canonical calling signatures, validated ABI plans and actual Terminal policy
-// execution/storage readers. The old source request/review preparation and its
-// checked-owner correspondence have been removed; these data contracts do not
-// supply a replacement source-plan producer.
+// Mechanism:
+// This module owns canonical calling signatures, validated ABI plans, and compiler-run Terminal
+// calling-policy execution. `CanonicalCallingSignature::materialize` (`terminal_signature`)
+// projects a Terminal declaration, target storage geometry, inline callback layouts
+// (`callback_layouts`), and opaque occurrences (`opaque_representations`, `boundary_signatures`)
+// into a `CallingPolicySignature`. `policy_signature` encodes that signature into fixed-capacity
+// `BuildTimeValue` arrays and validates returned plans. `CallingProgram` (`calling_program`) and
+// `execution` evaluate authored Terminal policies in `terminal_interpreter` under a 100,000-unit
+// work budget, closing scalar dependencies via `scalar_completion::complete_calling_scalar_inputs`
+// and decoding results with `build_time_decoding`. Declarations with no custom policy fall through
+// `plan_computation` to the target's default ABI. `selected_policies` and `selected_application`
+// cache per-signature evaluations and join settled plans to native bindings and component/callback
+// boundaries.
+//
+// Scope boundary:
+// We operate only on canonical Terminal declarations and admitted policies. The old source
+// request/review preparation and its checked-owner correspondence have been removed; these data
+// contracts do not supply a replacement source-plan producer, and a missing or failed selected
+// custom policy never silently falls back to a default ABI.
 
 mod boundary_signatures;
 mod build_time_decoding;

@@ -1,3 +1,7 @@
+// Support module for `execution_scope`: unit tests covering target reachability,
+// `direct_only` classification, assembly returns, x86-64 hardware entries,
+// callback registrar gating, and WebAssembly rejections.
+
 use super::*;
 use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId,

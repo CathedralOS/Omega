@@ -1,3 +1,5 @@
+// Projects post-fixed-view-copy register-home assignment into `AllocationOutput` over the transformed selected plan.
+
 use super::{AllocationEvidence, AllocationOutput, ProjectAllocation};
 use crate::allocation::StagedOptimizedRegisterHomesAfterFixedViewCopies;
 use selected_instruction_analyses::SelectedProgramRef;

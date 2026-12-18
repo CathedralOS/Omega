@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::operations::storage`: lowers `StructuralScalarFieldStore` and `ScalarStructuralField` reads while enforcing write authority, conserved content, opened callable contracts, and atomic access rules.
+
 use abstract_operations::{AbstractOperation, AbstractResult, StructuralScalarStoreDestination};
 use semantic_vocabulary::{
     PlaceId, ScalarType, StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
@@ -64,6 +66,7 @@ pub(crate) fn store_destination(
                 .then(|| StructuralScalarStoreDestination::Parameter(parameter.clone()))
         }
         StructuralPlaceKind::BlockParameter { block, position } => {
+            // Entry-block storage is represented as machine `structural_parameters`, not block parameters.
             if block == machine.entry {
                 return None;
             }
@@ -140,6 +143,7 @@ fn lower_store(
         .get(&value)
         .copied()
         .ok_or_else(|| invalid("stored value has no scalar declaration"))?;
+    // Split at the last referent crossing so write-authority and field-offset resolution anchor on the innermost dereferenced carrier.
     let (storage_type, storage_path) = if let Some(crossing) = path
         .iter()
         .rposition(|segment| *segment == StructuralPathSegment::Referent)
@@ -204,6 +208,7 @@ fn lower_store(
     ) {
         return Err(invalid("field write changes conserved entry content"));
     }
+    // @Cleanup: `operation.result != OperationResult::Unit` is already checked at the top of `lower_store`.
     if operation.result != OperationResult::Unit
         || destination.parameter().is_some_and(|parameter| {
             !matches!(
@@ -339,6 +344,7 @@ fn lower_scalar_read(
         field,
     )
     .ok_or_else(invalid)?;
+    // Atomic fields cannot be read through a plain shared borrow as an ordinary scalar; require mutating backing access.
     if matches!(
         declaration.field_type,
         StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)

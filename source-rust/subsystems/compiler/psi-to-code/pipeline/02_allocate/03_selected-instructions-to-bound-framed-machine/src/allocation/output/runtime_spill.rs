@@ -1,3 +1,5 @@
+// Projects runtime-spill recovery (`RuntimeSpillAllocation`) into `AllocationOutput`, pairing the final rewrite's refreshed analyses with the original source environment and history.
+
 use super::{AllocationEvidence, AllocationOutput};
 use crate::allocation::assignment::runtime_spill::RuntimeSpillAllocation;
 

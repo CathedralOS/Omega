@@ -1,4 +1,4 @@
-//! Independent preservation replay over explicitly retained allocation inputs.
+// Replays and validates allocated callee-saved register requirements from retained allocation originals.
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::{
@@ -15,11 +15,11 @@ pub use validation::validate_allocated_callee_saved_requirements;
 /// substitute raw assignments for the allocator-issued original.
 #[derive(Debug)]
 pub(crate) struct AllocationOriginals {
-    pub selected: OwnedSelectedProgram,
-    pub homes: Arc<RegisterHomePlan>,
-    pub environment: ValidatedTargetRegisterEnvironment,
-    pub preservation: AllocatedCalleeSavedRequirements,
-    pub publication: Arc<AllocationPublicationFacts>,
+    pub selected: OwnedSelectedProgram, // Retained Stage 06/07 selected program.
+    pub homes: Arc<RegisterHomePlan>,   // Allocator-issued register home assignments.
+    pub environment: ValidatedTargetRegisterEnvironment, // Target register classes and ABI conventions.
+    pub preservation: AllocatedCalleeSavedRequirements, // Allocator-issued preservation claim to verify.
+    pub publication: Arc<AllocationPublicationFacts>, // Manifest binding selected, homes, env, and target.
 }
 
 impl AllocationOriginals {
@@ -89,10 +89,10 @@ pub(crate) mod replay {
     use state::{ReplayTraversal, keyed_homes};
 
     pub(crate) struct ReplayResult {
-        pub(crate) abi: FrameAbiPreservationConvention,
-        pub(crate) callee_saved_units: Vec<register_model::RegisterUnitId>,
-        pub(crate) functions: Vec<FunctionAllocatedCalleeSavedRequirements>,
-        pub(crate) usage: OptimizationWorkUsage,
+        pub(crate) abi: FrameAbiPreservationConvention, // Target ABI preservation convention resolved from env.
+        pub(crate) callee_saved_units: Vec<register_model::RegisterUnitId>, // Full callee-saved unit set for `abi`.
+        pub(crate) functions: Vec<FunctionAllocatedCalleeSavedRequirements>, // Reconstructed per-function writes.
+        pub(crate) usage: OptimizationWorkUsage, // Measured traversal work checked against `budget`.
     }
 
     pub(crate) fn reconstruct(
@@ -117,6 +117,9 @@ pub(crate) mod replay {
             environment.physical(),
             &preservation.convention.callee_saved,
         );
+        // Fast-path O(1) indexing when `home_functions` matches `selected.functions`
+        // order; fall back to binary search when strictly sorted, or build a sorted
+        // duplicate-checked table otherwise so unsorted inputs never misalign.
         let homes_strictly_increasing = home_functions
             .windows(2)
             .all(|pair| pair[0].machine < pair[1].machine);

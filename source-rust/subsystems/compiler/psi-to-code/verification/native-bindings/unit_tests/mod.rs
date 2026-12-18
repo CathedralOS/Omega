@@ -1,3 +1,6 @@
+// Unit tests for native binding receipt validation, declared-type signatures,
+// calling-plan geometry, opaque representation custody, and entry table provenance.
+
 mod provenance;
 
 use super::*;

@@ -1,6 +1,4 @@
-//! Selection can bind an IntegerWiden result directly to the normalized
-//! source register. A proved exact cast can also supply its input during
-//! optimization. A raw external entry may contain unknown upper bits.
+// Verifies value-preserving integer widenings and sealed exact casts so selected exact operands can alias their normalized source registers.
 
 use super::{build_vreg_source_value_table, extract_selected_exact_instruction};
 use legalized_operations::{
@@ -47,6 +45,8 @@ pub(super) fn collect(
     evidence: &[VerifiedSite],
 ) -> Vec<(MachineId, ValueId, ValueId)> {
     let machine = function.machine;
+    // Raw external entries may arrive with unnormalized upper bits, so we cannot
+    // treat narrow source registers as equivalent to widened values there.
     if plan.contracts.requires_entry_integer_normalization(machine)
         || !function.instructions().any(|row| {
             matches!(
@@ -252,6 +252,7 @@ fn verified_aliases<'a>(
     for &(result, initial_operand, initial_source) in &widen_edges {
         let mut current_operand = initial_operand;
         let mut current_source = initial_source;
+        // Cap transitive widening chains at 8 hops to guard against cyclic synthetic IR.
         for _ in 0..8 {
             // A policy removal can pass a captured value through a single
             // successor parameter. Follow at most that one parallel binding.

@@ -1,7 +1,6 @@
-// Integration test verifying that emitted foreign-adapter shared libraries load
-// through the host platform loader, call the C provider across the fixed
-// two-pointer ABI, and trap with the expected architecture signal/exit code on
-// a repeated completion violation.
+// We verify that emitted foreign-adapter shared libraries load through the host
+// loader, call the C fixture provider across the fixed two-pointer ABI, and
+// trap with the expected architecture signal or exit code on repeated completion.
 
 use calling_conventions::{
     CallSignature, CallingPolicy, NativeForeignBridgeRequest, ValueShape,
@@ -262,6 +261,8 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
+        // Hardware trap signals for `__builtin_trap()`: SIGTRAP (5) on AArch64,
+        // SIGILL (4) on x86-64.
         let signal = match target.architecture {
             target::Architecture::Aarch64 => 5,
             target::Architecture::X86_64 => 4,

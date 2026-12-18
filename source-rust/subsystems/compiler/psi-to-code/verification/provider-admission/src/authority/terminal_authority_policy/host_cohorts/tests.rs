@@ -1,3 +1,6 @@
+// Unit tests verifying that host cohort permissions stay scoped to their
+// reviewed package and requirement and never classify unreviewed imports.
+
 use super::super::{
     darwin_clock_mechanism_row, reviewed_host_operation, terminal_authority_policy_with_rows,
 };

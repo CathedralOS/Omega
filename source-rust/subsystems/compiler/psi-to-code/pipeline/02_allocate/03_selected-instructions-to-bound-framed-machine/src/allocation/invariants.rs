@@ -1,13 +1,9 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
-/*
-  Always-on O(N) post-allocation, spill-slot, and frame-layout invariant verifier.
-
-  Runs unconditionally in `psi-to-code` so miscompiles (overlapping physical
-  registers, overlapping or clobbered spill slots, unmapped frame storage slots,
-  dangling virtual-register origins, or overlapping frame-layout byte ranges)
-  fail immediately as compiler errors instead of emitting silent corruption.
-*/
+// Always-on O(N) post-allocation, spill-slot, and frame-layout invariant
+// verifier ensuring overlapping physical registers, clobbered spill reloads,
+// unmapped frame slots, or overlapping frame-layout byte ranges fail
+// immediately as compiler errors instead of emitting silent corruption.
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::{FunctionRegisterHomes, RegisterHomePlan};
@@ -86,7 +82,7 @@ const INLINE_VIEW_LIMIT: usize = 128;
 /// slice scans. Falls back to `PhysicalRegisterModel::view` when a target
 /// exposes more than 128 views or unit IDs >= 128.
 struct ViewUnitFootprints {
-    active: bool,
+    active: bool, // False when view count > 128, view IDs are non-dense, or any unit ID >= 128; falls back to `PhysicalRegisterModel::view`.
     view_count: usize,
     masks: [u128; INLINE_VIEW_LIMIT],
 }

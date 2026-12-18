@@ -1,21 +1,5 @@
-//! Classifies reviewed Windows operations by behavior, not authored names.
-//!
-//! Error-state access, local handle representation and text conversion need
-//! no closed terminal class. File-information queries remain metadata
-//! queries; querying an I/O mode does not justify an empty row for every
-//! information class. Generic reads can consume console input and echo it;
-//! generic writes can produce console output. Their rows list those classes
-//! beside content access. Every emitted key includes the admitted calling plan;
-//! storage custody stays separate.
-//!
-//! The portable open cohort conservatively permits all six filesystem facets.
-//! Neither an attribute-only spelling nor its declared reach narrows CreateFileW
-//! here. DuplicateHandle may close its source and CloseHandle accepts objects
-//! beyond files: both stay unclassified until checked argument/lifecycle
-//! evidence shows a distinct constrained use. Generic CRT reads and writes also
-//! stay unclassified: their descriptors can name consoles, and invalid arguments
-//! can call an application-selected parameter handler. Neither a
-//! filesystem-only row nor a guessed handler union is justified.
+// Support module classifying reviewed Windows PE imports by physical API
+// behavior rather than authored source names.
 
 use std::sync::OnceLock;
 
@@ -38,13 +22,18 @@ const FILESYSTEM_ALL: &[Class] = &[
 ];
 
 struct ReviewedImport {
-    locator: target::ForeignLocatorIdentityDigest,
-    classes: &'static [Class],
+    locator: target::ForeignLocatorIdentityDigest, // Target-specific, case-sensitive PE library + export digest; sorted for binary search.
+    classes: &'static [Class], // Conservative physical authority classes for unconstrained calls to this export.
 }
 
-/// Fixed native API meanings, not grants derived from source effects. The
-/// import's complete normalized locator includes target and case-sensitive
-/// export bytes. An unrecognized DLL/export never supplies a row.
+// Fixed native API meanings, not grants derived from source effects.
+// Generic `ReadFile` can consume and echo console input, and `WriteFile` can
+// write to a console, so both carry process I/O classes alongside filesystem
+// content access. `CreateFileW` and `NtOpenFile` conservatively take all six
+// filesystem facets. `DuplicateHandle`, `CloseHandle`, and CRT `_read`/`_write`
+// stay unclassified here because they operate on arbitrary handles/descriptors
+// (and CRT invalid-parameter handlers can run application callbacks) without
+// checked lifecycle or argument evidence.
 fn reviewed_imports() -> &'static [ReviewedImport] {
     static IMPORTS: OnceLock<Vec<ReviewedImport>> = OnceLock::new();
     IMPORTS.get_or_init(|| {

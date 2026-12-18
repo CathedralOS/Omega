@@ -1,4 +1,6 @@
-//! Compute register and machine-state footprints from physical or independently decoded effects.
+// Support module for installation-admission: aggregates register-unit and
+// machine-state footprints from decoded instructions and checks preemption
+// and floating-state restrictions on installed handlers.
 use calling_conventions::{
     MachineRegister, MachineState, MachineStateSet, Preemption, RegisterSet, StateEffectsEvidence,
 };
@@ -37,10 +39,10 @@ impl std::error::Error for Error {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyCpuEffects {
-    effects: StateEffectsEvidence,
-    generated_effects: StateEffectsEvidence,
-    floating_control: bool,
-    opaque_control: bool,
+    effects: StateEffectsEvidence, // Combined direct + generated register/state footprint.
+    generated_effects: StateEffectsEvidence, // Transitive frame and callee footprint added via `with_generated_effects`.
+    floating_control: bool, // True if any instruction or frame touches floating-point control state.
+    opaque_control: bool,   // True if an opaque callee ceiling cannot exclude floating control.
 }
 
 impl BodyCpuEffects {
@@ -103,8 +105,8 @@ const INLINE_UNIT_CAPACITY: usize = INLINE_UNIT_WORDS * 64;
 
 #[derive(Default)]
 struct UnitSet {
-    words: [u64; INLINE_UNIT_WORDS],
-    overflow: Vec<RegisterUnitId>,
+    words: [u64; INLINE_UNIT_WORDS], // 256-bit inline bitset for register unit IDs < INLINE_UNIT_CAPACITY.
+    overflow: Vec<RegisterUnitId>, // Unsorted overflow for unit IDs >= 256; sorted/deduped once in `finish`.
 }
 
 impl UnitSet {
@@ -293,6 +295,8 @@ impl Footprint {
                 Ok(())
             };
 
+        // Walk inline unit bitsets word-by-word via `trailing_zeros` so common
+        // targets (< 256 register units) finish without sorting or allocation.
         for word_index in 0..INLINE_UNIT_WORDS {
             let write_word = self.units.words[word_index];
             let read_word = self.reads.words[word_index];

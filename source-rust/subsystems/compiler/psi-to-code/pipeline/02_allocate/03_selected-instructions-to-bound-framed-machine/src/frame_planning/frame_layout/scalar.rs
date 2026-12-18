@@ -1,4 +1,5 @@
-//! Shared storage layout for word-sized scalar register machines.
+// Shared word-sized scalar and RISC-V LP64D stack-frame planners built on `storage::place_storage`.
+
 use super::storage::{FrameArea, place_storage};
 use super::{FramePreservationPlacement, MAX_FRAME_BYTES, TargetFrameLayoutError, align_up_frame};
 use calling_conventions::{
@@ -31,10 +32,10 @@ const fn build_saved_register_mask(saved: &[u8], allowed_mask: u32) -> Result<u3
 /// and the new stack pointer minus `size_bytes` on upward-growing Alpha.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScalarFrame {
-    pub size_bytes: u64,
-    pub local_offsets: Vec<u64>,
-    pub spill_offsets: Vec<u64>,
-    pub saved_registers: Vec<(u8, u64)>,
+    pub size_bytes: u64, // Aligned total frame size; bounded by `MAX_FRAME_BYTES`.
+    pub local_offsets: Vec<u64>, // Byte offsets from frame bottom for each word-sized local.
+    pub spill_offsets: Vec<u64>, // Byte offsets from frame bottom for each distinct spill slot.
+    pub saved_registers: Vec<(u8, u64)>, // `(register_number, frame_offset_bytes)` pairs; ends with `(fp, ra)` on RISC-V.
 }
 
 /// `spills` counts distinct slots after allocation. Several live ranges can
@@ -63,11 +64,11 @@ pub fn plan_scalar_frame(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Riscv64Frame {
-    pub size_bytes: u64,
-    pub local_offsets: Vec<u64>,
-    pub spill_offsets: Vec<u64>,
-    pub saved_int_registers: Vec<(u8, u64)>,
-    pub saved_float_registers: Vec<(u8, u64)>,
+    pub size_bytes: u64, // 16-byte-aligned total frame size; bounded by `MAX_FRAME_BYTES`.
+    pub local_offsets: Vec<u64>, // Byte offsets from new `sp` for each variable-sized aligned local.
+    pub spill_offsets: Vec<u64>, // Byte offsets from new `sp` for each 8-byte spill slot.
+    pub saved_int_registers: Vec<(u8, u64)>, // Saved `s1..s11` plus the trailing `(x8/fp, x1/ra)` frame record.
+    pub saved_float_registers: Vec<(u8, u64)>, // Saved `fs0..fs11` immediately above integer saves.
 }
 
 /// Plan an LP64D frame with variable-sized aligned locals, word-sized spill
@@ -79,6 +80,8 @@ pub fn plan_riscv64_frame_extended(
     saved_int: &[u8],
     saved_float: &[u8],
 ) -> Result<Riscv64Frame, String> {
+    // Strip `x8` (`s0`/`fp`) from the general save set because we always place
+    // it in the fixed two-word `(fp, ra)` frame record at the top of the frame.
     let int_mask = build_saved_register_mask(saved_int, RISCV_CALLEE_SAVED_MASK)
         .map_err(|register| format!("x{register} is not an LP64D callee-saved register"))?
         & !(1u32 << 8);
@@ -179,6 +182,7 @@ pub fn plan_riscv64_frame(
     spills: usize,
     saved: &[u8],
 ) -> Result<ScalarFrame, String> {
+    // Strip `x8` (`s0`/`fp`) so it is saved once in the `(fp, ra)` frame record.
     let saved_mask = build_saved_register_mask(saved, RISCV_CALLEE_SAVED_MASK)
         .map_err(|register| format!("x{register} is not an LP64D callee-saved register"))?
         & !(1u32 << 8);

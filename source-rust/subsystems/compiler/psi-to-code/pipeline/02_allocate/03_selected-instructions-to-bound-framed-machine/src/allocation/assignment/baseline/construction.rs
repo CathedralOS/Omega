@@ -1,3 +1,5 @@
+// Support submodule for `baseline`: runs register-home assignment and projects
+// the post-allocation optimization manifest for direct and post-fixed-view-copy staging.
 use crate::allocation::assign_register_homes;
 use crate::allocation::assignment::post_allocation_manifest::project_post_allocation_optimization_manifest;
 use register_homes::PostAllocationSelectedTransformation;

@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::operations::storage`: lowers structural establishment operations (arrays, sum cases, records, byte-sequence literals, and trivial/zeroed locals) into `AbstractOperation`.
+
 use abstract_operations::AbstractOperation;
 use terminal_psi::{
     Block, Operation, OperationKind, StructuralTypeDeclaration, StructuralTypeShape,
@@ -62,6 +64,7 @@ pub(crate) fn lower(
                 elements: elements.clone(),
             }
         }
+        // Scalar-only and structural sum cases converge onto the same `EstablishCase` abstract op so downstream lowering handles one initializer shape.
         OperationKind::EstablishScalarCase {
             result_case,
             fields,
@@ -134,6 +137,7 @@ pub(crate) fn lower(
                 .ok_or_else(|| unsupported_return(machine, block))?;
             let declaration = find_structural_type(structural_types, structural_type)
                 .ok_or_else(|| unsupported_return(machine, block))?;
+            // Trivial affine locals must lower in exact ordinal order and target an empty record so slot assignment stays deterministic.
             if usize::try_from(ordinal) != Ok(lowered_unit_affine_locals.len())
                 || !matches!(declaration.shape, StructuralTypeShape::Record { ref fields, .. } if fields.is_empty())
             {

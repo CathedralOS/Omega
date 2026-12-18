@@ -1,3 +1,5 @@
+// Unit tests for root-grant correspondence across direct-scan and indexed plan lookups.
+
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
 
 fn review_grants<'a>(

@@ -1,5 +1,12 @@
-//! Match selected plans, applications and candidate bodies to their exact declarations.
-//! Admission and native planning both use these checks over accepted Terminal records.
+// We verify that Build-selected provider plans, boundary applications,
+// candidate bodies, installation reach, and authored root grants all match
+// their exact accepted Terminal declarations. Both admission and native
+// planning run these checks over already-accepted Terminal records so neither
+// stage can silently substitute a different declaration, application, or
+// package owner.
+
+// This crate only checks correspondence over accepted Terminal records; it
+// does not select providers, construct plans, or lower native code.
 
 #[path = "bodies/bodies.rs"]
 mod bodies;

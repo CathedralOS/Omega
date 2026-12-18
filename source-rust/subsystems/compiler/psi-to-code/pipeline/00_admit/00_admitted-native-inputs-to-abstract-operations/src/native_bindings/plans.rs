@@ -1,5 +1,5 @@
-// Normalize a completed Build supply into its locator receipt. This does not
-// select a provider or admit a service schema; those require canonical authority.
+// Support module implementing Build locator validation and receipt sealing for
+// `native_bindings::normalize_native_binding`.
 use build_model::receipts::NativeBindingMaterialization;
 use build_providers::plans::{
     BuildNativeBindingOrigin, EvaluatedBindingEvaluationDigest,
@@ -55,6 +55,8 @@ fn evaluate(
             (Some(locator), digest)
         }
         NativeBindingLocator::Syscall { number } => {
+            // Raw syscall numbers are only a valid binding mechanism on Linux
+            // targets; other OSes require foreign imports or function fields.
             if !matches!(
                 target,
                 target::TargetProfile::LinuxArm64
@@ -71,6 +73,9 @@ fn evaluate(
             )
         }
     };
+    // Bind `source_occurrence_digest` into both the producer-closure and
+    // evaluation digests so a retained receipt cannot be replayed across
+    // different Build evaluation sites.
     let mut closure = ::wire::digest_encoder::DomainDigestEncoder::new(
         b"omega.native-build-producer-closure.v1\0",
     );

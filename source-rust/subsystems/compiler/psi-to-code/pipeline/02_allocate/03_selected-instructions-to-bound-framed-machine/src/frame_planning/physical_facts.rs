@@ -1,5 +1,4 @@
-//! Resource commitments derived from the selected physical alternatives before
-//! encoding. Explicit audits compare them with independently decoded effects.
+// Assembles pre-encoding `PhysicalEmissionFacts` (call origins, boundary settlements, stack bounds, port writes, and foreign/internal call plans) and re-derives them during explicit audit.
 
 pub fn for_emission(
     frame: &crate::PhysicalFrameProgram,

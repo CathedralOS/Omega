@@ -1,4 +1,6 @@
-//! Correlate every chosen physical instruction with its selected fault source.
+// Support module for installation-admission::selected: correlates every
+// physical instruction 1:1 with its selected instruction and classifies its
+// architectural fault category (call, memory/stack, privileged, or other).
 use super::correlate_native_instruction_sources;
 use selected_instructions::SelectedInstructionKind as Kind;
 
@@ -19,6 +21,8 @@ pub fn capture(
     if selected.functions.len() != physical.functions.len() {
         return Err("installed fault analysis changed its exact function roster".into());
     }
+    // Fast path: avoid allocating and sorting two machine-ID vectors when both
+    // function rosters are already aligned and strictly ascending.
     let mut aligned_strictly_ascending = true;
     let mut previous_machine = None;
     for (selected_function, physical_function) in

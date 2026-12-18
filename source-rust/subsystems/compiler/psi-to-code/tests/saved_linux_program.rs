@@ -1,5 +1,5 @@
-//! The saved specimen came from the fixture's ordinary Linux source and Build publication.
-//! Its source publication and identity are recorded alongside its canonical bytes.
+// We test saved Linux x86-64 Psi publication, stage-validator dispatch, evidence
+// seal rejection, and contained-interpretation refusal against native emission.
 
 use native_artifact::{FinishedNativeImage, RequestedNativeArtifact};
 use native_compiler::{SavedProgramTarget, TargetProviderInstallation};

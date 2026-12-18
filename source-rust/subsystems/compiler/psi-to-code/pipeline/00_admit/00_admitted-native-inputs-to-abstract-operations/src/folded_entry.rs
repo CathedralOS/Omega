@@ -1,4 +1,5 @@
-//! A target-specific canonical artifact commits the exact providers used by scalar evaluation.
+// Support module that captures scalar-evaluation boundary reach and seals a
+// target-specific canonical artifact with its folded-constant provider closure.
 use std::sync::Arc;
 use target_provider_admission::{SelectedCheckedInvocationRow, selected_checked_invocation_rows};
 use terminal_codec::{CanonicalTerminalArtifact, EvidenceSeals};
@@ -6,8 +7,8 @@ use terminal_semantics::ModuleAnalyses;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoldedTargetProgram {
-    original: terminal_psi::TerminalPsiIdentity,
-    artifact: Arc<CanonicalTerminalArtifact>,
+    original: terminal_psi::TerminalPsiIdentity, // Identity of the unbound portable artifact before folding.
+    artifact: Arc<CanonicalTerminalArtifact>, // Re-sealed artifact carrying the target's folded_constants closure.
 }
 impl FoldedTargetProgram {
     pub(crate) fn close(
@@ -36,6 +37,8 @@ impl FoldedTargetProgram {
             .map_err(|error| error.to_string())?;
         let closed =
             terminal_codec::ClosedTerminalModule::new(module).map_err(|error| error.to_string())?;
+        // Published artifacts already carry sealed evidence, so folding cannot
+        // silently swap in a different evidence bundle.
         let accepted_evidence = if original.publication_metadata().is_some() {
             let published = original.published_evidence().map(Arc::as_ref);
             if accepted_evidence.is_some() && accepted_evidence != published {
@@ -87,14 +90,14 @@ impl FoldedTargetProgram {
 /// Binding joins these exact bodies to the selected target plans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FoldedEntryReach {
-    program: terminal_psi::TerminalPsiIdentity,
-    target: String,
-    has_applications: bool,
+    program: terminal_psi::TerminalPsiIdentity, // Portable artifact identity this reach was captured against.
+    target: String, // Canonical deployment target name; must match at bind time.
+    has_applications: bool, // True when the caller already has bound scalar applications.
     selected: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         semantic_vocabulary::MachineId,
-    )>,
-    reached: Vec<semantic_vocabulary::BoundaryMachineId>,
+    )>, // Sorted, deduplicated (boundary, machine) pairs from published logical bindings.
+    reached: Vec<semantic_vocabulary::BoundaryMachineId>, // Sorted boundary IDs reachable from scalar evaluation roots.
 }
 
 impl FoldedEntryReach {
@@ -217,6 +220,8 @@ impl FoldedEntryReach {
         }
         local.extend(independent);
         let closure = folded_dependencies_for_rows(module, target, local, &self.reached)?;
+        // An artifact that already carries bound scalar applications cannot layer
+        // new target-specific provider dependencies on top of them.
         if self.has_applications && !closure.dependencies.is_empty() {
             return Err("folded constant custody requires an unbound portable product".into());
         }

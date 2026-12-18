@@ -1,3 +1,6 @@
+// Unit tests verifying that primitive access carrier names preserve exact
+// closed integer bit widths and address kinds.
+
 use super::*;
 use semantic_vocabulary::ClosedIntegerType;
 

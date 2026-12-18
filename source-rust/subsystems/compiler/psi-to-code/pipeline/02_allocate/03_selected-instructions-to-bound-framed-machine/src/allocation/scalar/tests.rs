@@ -1,3 +1,6 @@
+// Unit tests for scalar register and spill-slot assignment across Alpha and
+// RISC-V calling conventions, loops, and call-crossing live ranges.
+
 use super::{ScalarHome, assign_scalar_homes};
 use crate::{ScalarBlock, ScalarInstruction};
 use register_environment::validated_alpha_physical_register_model;

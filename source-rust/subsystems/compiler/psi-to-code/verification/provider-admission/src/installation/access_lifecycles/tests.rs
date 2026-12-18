@@ -1,3 +1,6 @@
+// Unit tests for `access_lifecycles::selected_profile_call` verifying exact
+// caller, operation invocation site, and boundary matching.
+
 use super::*;
 use semantic_vocabulary::{BoundaryMachineId, EdgeId};
 use terminal_psi::{

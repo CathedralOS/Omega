@@ -1,3 +1,5 @@
+// Unit tests for `publication_validation`, covering recovery-rule selection matching, runtime-spill history prefix preservation, and phase-output agreement.
+
 use super::*;
 use optimization_core::{
     OptimizationExecutionPhase, OptimizationSelectionIdentity, OptimizationUnitIdentity,

@@ -1,4 +1,5 @@
-//! Select and allocate the operations of a native foreign-call adapter.
+// Support module for `bridges` that plans the physical adapter frame and
+// register/stack transfers for outbound native foreign calls and inline worker jobs.
 use calling_conventions::{
     CallSignature, CallingPolicy, EntryControl, MachineRegister, ValueLocation, ValueShape,
     evaluate_call_plan,
@@ -84,14 +85,14 @@ pub fn plan_native_foreign_bridge(
 }
 
 pub(crate) struct CallBody {
-    pub instructions: AdapterInstructions,
-    pub frame_bytes: u32,
+    pub instructions: AdapterInstructions, // Physical adapter operations emitted around the foreign `Call`.
+    pub frame_bytes: u32, // Total stack frame size in bytes, aligned for the target ABI.
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InlineJob {
-    pub argument: u32,
-    pub result: u32,
+    pub argument: u32, // Byte offset of the single inline argument inside the retained worker frame.
+    pub result: u32,   // Byte offset of the inline result slot inside the retained worker frame.
 }
 
 /// Both adapters make an ordinary call. A foreign frame holds addresses; a
@@ -389,6 +390,9 @@ pub(crate) fn plan_call(
             encoding.address_register(&mut bytes, register, snapshot)?;
         }
     }
+    // Narrow signed integers (`i8`/`i16`) were loaded as raw 1- or 2-byte
+    // pieces from the snapshot; sign-extend their argument registers before
+    // the foreign call.
     if has_signed_narrow {
         for (argument, scalar) in arguments.iter().zip(&request.scalar_parameters) {
             if let Some(Ok(ClosedScalarType::Integer(integer))) =

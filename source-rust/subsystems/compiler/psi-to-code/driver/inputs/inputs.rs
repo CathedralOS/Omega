@@ -2,6 +2,31 @@
 //! the root execution. Entry memory, requested installation assumptions
 //! and completed scalar values are checked against the retained publication and target.
 
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// We own Stage 01 input preparation before `driver::produce_inner` lowers to
+// abstract operations:
+//   1. `published_application` receives source-built, side-table, or saved Psi
+//      publications into a `NativeProgram`, verifying independent component
+//      suppliers via `components::verify`.
+//   2. `prepare` validates any caller-supplied `InstallationEnvironmentAssumption`
+//      against the artifact identity, target profile, advertised entry/callback
+//      machines, and retained interrupt registrations — rejecting duplicate
+//      bootstrap or interrupt-delivery assumptions per `(entry, installation)`
+//      pair (`SeenInstallationPairs`).
+//   3. `check_target_inputs` binds the root execution scope and completes all
+//      target-dependent scalar applications and conditions (`scalars::complete`).
+//   4. Finally, `prepare` resolves each `PrivateEntryRamInitialization` against
+//      the entry machine's declared access-view inputs (`AccessViewInputIndex`)
+//      and admits its checked recipe.
+
+// Scope Boundary
+//
+// We validate and prepare per-invocation inputs against the retained Psi
+// artifact and target proposal. We never lower Psi operations, emit component
+// images, or perform provider/authority admission — those happen downstream in
+// `driver::produce_inner`.
+
 pub(crate) mod components;
 pub(crate) mod published_application;
 pub(crate) mod scalars;
@@ -16,8 +41,8 @@ pub(crate) struct PreparedNativeCompilation<'input> {
     pub(crate) retained: &'input RetainedTerminalArtifact,
     pub(crate) request: NativeCompileRequest<'input>,
     pub(crate) execution: PreparedNativeExecution,
-    pub(crate) private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>,
-    pub(crate) scalars: Option<psi_scalar_applications::AdmittedScalarApplications>,
+    pub(crate) private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>, // Admitted against `execution`'s layouts and entry access-view inputs.
+    pub(crate) scalars: Option<psi_scalar_applications::AdmittedScalarApplications>, // `None` only when both reach demand and module scalar conditions are empty.
 }
 
 pub(crate) struct CheckedTargetInputs {
@@ -160,13 +185,16 @@ fn mix_installation_pair(entry_raw: u64, operation_raw: u64) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+// Small-buffer open-addressing set for `(entry, installation)` duplicate checks:
+// stays stack-allocated up to 16 pairs and spills to a power-of-two table at
+// 75% load factor so common small assumption lists never allocate.
 enum SeenInstallationPairs {
     Inline {
         entries: [(u64, u64); SEEN_INSTALLATION_INLINE_LIMIT],
-        len: usize,
+        len: usize, // Number of initialized prefix slots in `entries`.
     },
     Table {
-        slots: Vec<Option<(u64, u64)>>,
+        slots: Vec<Option<(u64, u64)>>, // Length is always a power of two >= 64.
         len: usize,
     },
 }

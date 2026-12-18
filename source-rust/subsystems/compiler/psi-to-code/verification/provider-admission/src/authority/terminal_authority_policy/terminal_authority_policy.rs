@@ -1,19 +1,30 @@
-/*
-Receiving-realization terminal-authority policy construction and classification.
+// Receiving-realization terminal-authority policy construction and
+// classification.
+//
+// `TerminalAuthorityPolicy` maps a physical `TerminalMechanismIdentity` to the
+// `TerminalAuthorityDisposition` classes it can exercise. Classification splits
+// into two halves:
+// - Compiler intrinsics are classified by the closed inventory in
+//   `classification` plus three parameterized families in
+//   `classify_parameterized_intrinsic` (placed caller-RAM scalar accesses and
+//   width-indexed integer comparisons and float conversions).
+// - External mechanisms (normalized foreign imports, function tables, Linux
+//   syscalls, and checked physical operations such as `PortWrite`) are looked up
+//   in `explicit_rows`, which is kept sorted by canonical mechanism identity
+//   bytes and hashed into `identity` alongside the closed wire bytes.
+//
+// When a program adds reviewed host operations through
+// `with_reviewed_operations`, the receiver's own `explicit_rows` always take
+// precedence over reviewed defaults, and first-seen order wins among newly
+// added rows.
 
-`TerminalAuthorityPolicy` classifies role-tagged terminal mechanisms across the
-closed compiler intrinsic inventory, committed width-indexed numeric families, and the caller-RAM
-scalar access family (`Read`/`Write` with nonzero contract and placement
-commitments), and explicit normalized-foreign, table, syscall, or
-checked-physical rows.
-
-Compiler-intrinsic rows are reserved and cannot be overridden in `explicit_rows`,
-duplicate physical identities reject, and empty implementation or checked
-argument contracts are never valid policy keys.
-*/
-
-// A checked service names the operations its package may request. Native
-// mechanism rows describe what the target will do for a particular binding.
+// Scope boundary: this module classifies what a physical mechanism can do on
+// the target. It does not decide whether a package or service method is
+// permitted to exercise those classes — permission adjudication belongs to
+// `terminal_authority_permission_policy` and `terminal_authority_review`.
+// Compiler-intrinsic rows are reserved and cannot be overridden in
+// `explicit_rows`, duplicate physical identities reject, and zero
+// implementation or checked-argument contracts are never valid policy keys.
 
 mod classification;
 mod external_mechanisms;
@@ -45,6 +56,9 @@ pub(crate) use external_mechanisms::{
 pub(crate) use host_cohorts::darwin_clock_mechanism_row;
 pub use host_cohorts::{filesystem_host_permission_rows, time_host_permission_rows};
 
+// @Volatile: bump TERMINAL_AUTHORITY_POLICY_VERSION whenever the closed
+// intrinsic inventory, parameterized family encodings, or wire layout change so
+// cached review receipts cannot conflate two different policy meanings.
 pub(crate) const TERMINAL_AUTHORITY_POLICY_VERSION: u32 = 16;
 const POLICY_COMMITMENT_DOMAIN: &[u8] = b"omega.terminal-authority.policy.v3\0";
 const PARAMETERIZED_POLICY_FAMILY_COUNT: u32 = 3;
@@ -55,8 +69,8 @@ const FLOAT_CONVERSION_POLICY_V1: &[u8] =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalAuthorityPolicyRow {
-    pub(crate) mechanism: TerminalMechanismIdentity,
-    pub(crate) disposition: TerminalAuthorityDisposition,
+    pub(crate) mechanism: TerminalMechanismIdentity, // Must be non-intrinsic with non-zero contracts; validated on policy build.
+    pub(crate) disposition: TerminalAuthorityDisposition, // Canonical set of authority classes exercised by `mechanism`.
 }
 
 impl TerminalAuthorityPolicyRow {
@@ -81,8 +95,8 @@ impl TerminalAuthorityPolicyRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalAuthorityPolicy {
-    identity: TerminalAuthorityPolicyIdentity,
-    explicit_rows: Vec<TerminalAuthorityPolicyRow>,
+    identity: TerminalAuthorityPolicyIdentity, // Version + domain-separated digest over closed rows, parameterized families, and `explicit_rows`.
+    explicit_rows: Vec<TerminalAuthorityPolicyRow>, // Strictly sorted by `terminal_mechanism_identity_bytes(mechanism)` with no duplicates.
 }
 
 impl TerminalAuthorityPolicy {
@@ -112,6 +126,9 @@ impl TerminalAuthorityPolicy {
         if incoming.is_empty() {
             return Ok(None);
         }
+        // For small combined rosters (<= 8 rows) we scan linearly and avoid
+        // materializing canonical mechanism byte keys for every base row;
+        // past that threshold we merge the sorted base and added key streams.
         if self.explicit_rows.len() + incoming.len() <= 8 {
             let mut effective: Option<Vec<TerminalAuthorityPolicyRow>> = None;
             for row in incoming {

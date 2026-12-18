@@ -43,12 +43,27 @@
 //! ```
 #![forbid(unsafe_code)]
 
+// Mechanism:
+// This crate is the admission and target-binding entry stage of `psi-to-code`. Every binding
+// operation enters through `bind()` with one of the sealed `BindingRequest` payloads below:
+// `PublishedProviderSelection` resolves target providers from issued demand and verified
+// components; `PublishedApplicationBinding` and `PublishedCohortApplicationBinding` bind an
+// accepted program (plus optional free-Unit test cohort roots) into a retained artifact and
+// permission policy; `ComponentExportBinding` binds a separately compiled supplier export to its
+// target ABI; and `ProgramExecutionPreparation` / `CallableExecutionPreparation` compute the
+// target-reachable execution scope and bind individual callables. `scalar_applications` and
+// `abstract_lowering` sit beside `bind()` to close build-time scalar applications and lower
+// admitted native inputs to `AbstractOperationPlan`.
+//
+// Scope boundary:
+// We normalize Terminal/native plans and Build receipts here, never inspect source text, and
+// never fall back to source or fabricate a proof when provider permission is missing. Source
+// inspection belongs to the source coordinator. Internal stage modules (`calling_policy_plans`,
+// `native_bindings`, `program_entry`, `published_application`, `target_supply`, `native_execution`)
+// and foreign helper types remain private, enforced by the `compile_fail` doc-tests above.
+
 #[path = "../scalar-applications/src/scalar_applications.rs"]
 pub mod scalar_applications;
-
-// Normalizes Terminal/native plans and Build receipts. Source inspection belongs
-// to the source coordinator; missing provider permission never falls back to
-// source or fabricates a proof.
 
 #[path = "abstract_lowering/lower_program.rs"]
 pub mod abstract_lowering;

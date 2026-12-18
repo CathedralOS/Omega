@@ -1,5 +1,5 @@
-//! Pure cohort-level helper checks shared by provider admission and
-//! installation admission without depending on `TerminalModule` or earlier forms.
+// Pure CSR-indexed helper cohort lookups (`Rows`, `Associations`,
+// `PreparedHelperCohort`) shared by provider admission and installation admission.
 
 use language_core::static_interrupts::StaticInterruptOperation;
 use semantic_vocabulary::{MachineId, OperationId};
@@ -16,7 +16,7 @@ pub type HelperAnswer = (StaticInterruptOperation, Result<(), &'static str>);
 /// Stored as a flat two-vector CSR (`groups` indexes contiguous spans in
 /// `values`), eliminating per-operation heap `Vec` allocations.
 pub struct Rows<T> {
-    groups: Vec<(OperationSite, usize, usize)>,
+    groups: Vec<(OperationSite, usize, usize)>, // Sorted by `OperationSite`; each tuple is `(site, start, end)` into `values`.
     values: Vec<T>,
 }
 
@@ -98,7 +98,7 @@ pub struct PreparedHelperCohort<'a> {
     helpers: Rows<&'a AdmittedInstalledInterruptHelper>,
     scopes: Rows<&'a AdmittedInstalledInterruptScope>,
     entries: Associations<&'a AdmittedInstalledInterruptEntry>,
-    requirements: Vec<(OperationSite, HelperAnswer)>,
+    requirements: Vec<(OperationSite, HelperAnswer)>, // Sorted by `OperationSite` (same order as `helpers.groups`); binary-searched by `require_answer`.
 }
 
 const ROOT_LINEAR_DEDUP_LIMIT: usize = 16;
@@ -111,6 +111,9 @@ fn helper_root_key(helper: &AdmittedInstalledInterruptHelper) -> (OperationSite,
     )
 }
 
+// Single pass verifies every helper shares `kind` and detects already-sorted
+// unique roots without allocating; falls back to pairwise scan up to 16
+// helpers and sort-and-scan above that.
 fn check_group_kinds_and_unique_roots(
     helpers: &[&AdmittedInstalledInterruptHelper],
     kind: StaticInterruptOperation,

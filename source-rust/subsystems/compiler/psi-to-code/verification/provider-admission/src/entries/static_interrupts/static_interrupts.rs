@@ -1,20 +1,27 @@
-/*
-Static interrupt handler entry admission, arrival helper association checking,
-and installed interrupt boundary settlement.
+// Static interrupt handler entry admission, arrival helper association
+// checking, and installed interrupt boundary settlement.
+//
+// Admission runs in two stages inside `admit`. First,
+// `require_helper_associations` builds the selected synchronous call graph and
+// checks that every reached non-`Install` static-interrupt helper has an exact
+// registered arrival association before the physical installation gate runs.
+// Second, `admit` binds each proposed handler entry to its checked installation
+// occurrence, private placement, callback contract, and registrar table
+// materialization, rejects duplicate applications/placements or missing
+// handlers on reached installations, and delegates to `scopes::prepare` to
+// produce an `AdmittedInstalledInterruptCohort`.
+//
+// Afterwards, `settle` maps every reached `Install` and arrival-helper
+// boundary call in the lowered plan against that admitted cohort, verifies that
+// `TerminalAuthorityPolicy` classifies each operation, and emits the resulting
+// `AdmittedBoundarySettlement` and `AdmittedTerminalMechanism` rows.
 
-`require_helper_associations` checks semantic token associations before the
-separate physical installation gate, and `admit` binds each proposed handler
-entry to its checked installation occurrence, private placement, and registrar
-table materialization before preparing the installation's `scopes`.
-*/
-
-/*
-`settle` settles only operations whose exact installation (`Scope`) or arrival
-helper was admitted into `AdmittedInstalledInterruptCohort`. A recognized
-declaration alone never supplies a native implementation, and these rows grant
-neither root memory nor permission to publish IDTR until the native
-implementation executes its guarded installation.
-*/
+// Scope boundary: `settle` settles only operations whose exact installation
+// (`Scope`) or arrival helper was admitted into
+// `AdmittedInstalledInterruptCohort`. A recognized declaration alone never
+// supplies a native implementation, WebAssembly targets are rejected up front,
+// and these rows grant neither root memory nor permission to publish IDTR until
+// the native implementation executes its guarded installation.
 
 use diagnostics::Diagnostic;
 use language_core::static_interrupts::StaticInterruptOperation;
@@ -44,9 +51,9 @@ fn hash_ordinal(value: u64) -> u64 {
 
 #[derive(Default)]
 struct DenseOrdinalSet {
-    inline_words: [u64; 4],
-    overflow_entries: Vec<u64>,
-    overflow_slots: Option<Box<[u32]>>,
+    inline_words: [u64; 4], // Bitset covering ordinals 0..256 without heap allocation.
+    overflow_entries: Vec<u64>, // Ordinals >= 256 in insertion order.
+    overflow_slots: Option<Box<[u32]>>, // Open-addressed index into `overflow_entries`; allocated once length exceeds `ORDINAL_OVERFLOW_INLINE_LIMIT`, using `ORDINAL_EMPTY_SLOT` as empty sentinel.
 }
 
 impl DenseOrdinalSet {
@@ -161,6 +168,7 @@ fn collect_helper_boundary_ids(
     ids
 }
 
+// Linear scan up to 8 entries avoids binary-search branch mispredictions on small tables.
 #[inline]
 fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachineId) -> bool {
     if ids.len() <= 8 {
@@ -535,6 +543,8 @@ pub(crate) fn admit(
     ))
 }
 
+// Borrows the slice directly when already strictly sorted to avoid allocating
+// a temporary index vector, while still rejecting duplicate keys on either path.
 enum SortedUniqueIndex<'a, K, T> {
     Direct(&'a [T]),
     Owned(Vec<(K, &'a T)>),
@@ -678,6 +688,7 @@ fn collect_static_interrupt_boundaries<T>(
     Ok(interrupt_boundaries)
 }
 
+// Linear scan up to 8 entries avoids binary-search branch mispredictions on small tables.
 #[inline]
 fn lookup_static_interrupt_boundary(
     interrupt_boundaries: &[(BoundaryMachineId, StaticInterruptOperation)],

@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::selected_input`: defines `ArtifactLoweringError` for target-context checks, access-view establishment validation, and operation lowering failures.
+
 use crate::abstract_lowering::operations::LoweringError;
 
 #[derive(Debug)]
@@ -19,7 +21,7 @@ pub enum ArtifactLoweringError {
     AccessViewEstablishmentRangeUnresolved,
     AccessViewEstablishmentQualificationUndeclared(semantic_vocabulary::StructuralDomainId),
     AccessViewEstablishmentQualificationCarrier(semantic_vocabulary::StructuralDomainId),
-    AccessViewEstablishmentAliasing(u64),
+    AccessViewEstablishmentAliasing(u64), // Colliding referent `opaque_identity`.
     Lowering(LoweringError),
 }
 

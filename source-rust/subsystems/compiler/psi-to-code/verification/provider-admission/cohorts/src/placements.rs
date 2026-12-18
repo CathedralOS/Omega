@@ -1,5 +1,5 @@
-//! Pure callback placement records carried from provider correspondence into
-//! provider admission and post-selection installation records.
+// Defines pure callback placement and private-materialization records carried
+// from provider correspondence into provider admission and installation records.
 
 use calling_conventions::{
     BoundaryEntryPlan, CallbackMaterializationContext, CallbackRequirementId,
@@ -14,7 +14,7 @@ pub struct NativeCallbackPlacement {
     pub contract_commitment: [u8; 32],
     pub boundary_entry_plan: BoundaryEntryPlan,
     pub entry_parameters: Vec<NativeCallbackEntryParameter>, // Ordered nominal native rows of the callback's inbound requirement.
-    pub private_materialization: Option<BoundCallbackPrivateMaterialization>,
+    pub private_materialization: Option<BoundCallbackPrivateMaterialization>, // `Some` when a registrar materializes a private callback binding at this call site.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

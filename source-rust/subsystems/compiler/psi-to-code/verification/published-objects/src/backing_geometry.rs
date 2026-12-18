@@ -1,7 +1,4 @@
-//! Check that every access reference native program planning established lands on
-//! backing the selected program actually allocates. The check joins stage 02's
-//! abstract program and stage 04's target operations, so it runs only when an
-//! explicit target-operation audit retained them.
+// Verifies that every access reference formed during Stage 04 target lowering lands on physical backing allocated by the selected program.
 
 mod incoming_calls {
     mod source_sites {
@@ -1101,18 +1098,18 @@ use terminal_semantics::descriptor_results::{
 };
 
 pub(crate) struct BackingGeometry<'a> {
-    abstracted: &'a AbstractOperationPlan,
-    selected: &'a post_allocation_machine::PostAllocationMachineProgram,
-    graph: &'a [DescriptorMachine],
-    places_sorted: bool,
-    resident_views: Option<Vec<&'a terminal_psi::TerminalAccessViewPlan>>,
-    producer_machine: Option<MachineId>,
+    abstracted: &'a AbstractOperationPlan, // Stage 02 abstract program supplying source places and types.
+    selected: &'a post_allocation_machine::PostAllocationMachineProgram, // Allocated local storage slots to check against.
+    graph: &'a [DescriptorMachine], // Completed reference-origin graph (including resolved boundary calls).
+    places_sorted: bool, // True when every `DescriptorMachine::places` is sorted by `PlaceId`.
+    resident_views: Option<Vec<&'a terminal_psi::TerminalAccessViewPlan>>, // Lazy carrier-sorted index when >4 views.
+    producer_machine: Option<MachineId>, // Machine currently cached in `producer_entries`.
     producer_entries: Vec<(
         PlaceId,
         terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-    )>,
+    )>, // Lazy place-sorted payload-producer index when >4 producers.
     analysis: DescriptorAnalysis<'a>,
-    incoming: incoming_calls::IncomingCalls,
+    incoming: incoming_calls::IncomingCalls, // Caller->callee call sites sorted by `(callee, caller, site)`.
 }
 
 struct SourceOperationEntry<'a> {
@@ -1326,6 +1323,8 @@ pub(crate) fn record_selected_formation_calls(
                     source
                 }
             };
+            // Avoid allocating a `SourceOperationIndex` for functions with a single
+            // boundary call; build it lazily only if a second lookup is needed.
             let (position, source_op) = if let Some(index) = &source_ops {
                 index.get(*psi_operation).ok()?
             } else if source_lookup_count == 0 {
@@ -1605,6 +1604,8 @@ impl<'a> BackingGeometry<'a> {
         pending: &mut Vec<(MachineId, DescriptorSourceOrigin)>,
         verified: &mut Vec<(MachineId, DescriptorSourceOrigin)>,
     ) -> Result<(), &'static str> {
+        // Track active recursion in `pending` to reject cyclic caller equations,
+        // and memoize proven `(machine, origin)` pairs in sorted `verified`.
         if pending.iter().any(|(pending_machine, pending_origin)| {
             *pending_machine == machine && pending_origin == origin
         }) {
@@ -1707,6 +1708,9 @@ impl<'a> BackingGeometry<'a> {
         let (Some(allocation), None) = (allocations.next(), allocations.next()) else {
             return Err("backing origin has no unique actual allocation");
         };
+        // Base congruence holds across arbitrary stack frame placements only when
+        // the slot's alignment is a multiple of `modulus` and the field offset hits
+        // the required residue modulo `modulus`.
         let modulus = required.required_base.modulus();
         if tip.id == required.schema
             && region.byte_length == required.source_byte_length

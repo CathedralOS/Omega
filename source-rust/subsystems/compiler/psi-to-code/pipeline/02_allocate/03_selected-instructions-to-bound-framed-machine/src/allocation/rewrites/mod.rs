@@ -1,10 +1,13 @@
-/*
-We coordinate allocation-recovery rewrites over the selected CFG: staging
-active-resident rematerialization (`rematerialization`), materializing
-operation-local fixed occurrences (`fixed_occurrences`), staging precolored
-segment homes and fixed-view copies (`fixed_view`), and shifting settlement
-indices across inserted instructions (`settlement_gaps`).
-*/
+// We coordinate allocation-recovery rewrites over the selected CFG and
+// re-export the underlying rewrite primitives:
+// - `rematerialization`: stages active-resident pressure rematerialization.
+// - `fixed_occurrences`: materializes temporary registers around fixed-view
+//   and tied operand groups.
+// - `fixed_view`: stages precolored segment homes and fixed-view copies.
+// - `settlement_gaps`: remaps boundary settlement indices across inserted
+//   instructions.
+// - `runtime_rematerialization`, `runtime_spill`, `runtime_split`: re-exported
+//   from `allocation::recovery::runtime_spill_and_split`.
 
 #[path = "rematerialization/rematerialization.rs"]
 pub(crate) mod rematerialization;

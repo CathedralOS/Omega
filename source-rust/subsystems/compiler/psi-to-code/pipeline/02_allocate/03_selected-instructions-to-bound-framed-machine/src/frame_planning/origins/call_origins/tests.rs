@@ -1,3 +1,5 @@
+// Unit tests verifying call-origin capture for completion terminators and refusal of absent or ambiguous instruction IDs.
+
 use super::*;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedCallTarget, SelectedInstruction,

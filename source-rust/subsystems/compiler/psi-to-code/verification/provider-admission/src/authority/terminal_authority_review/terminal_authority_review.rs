@@ -1,21 +1,21 @@
-/*
-Installed selected-provider closure review for compiler-intrinsic,
-normalized-foreign, direct-syscall, and bounded checked-physical roles.
+// Installed selected-provider closure review for compiler-intrinsic,
+// normalized-foreign, direct-syscall, and bounded checked-physical roles.
+//
+// `review_terminal_authority_closure` builds a `ReviewContext` over the target
+// profile, admitted mechanisms, settlements, and installed adapters, then runs
+// `Reviewer` across every direct checked operation and reachable boundary from
+// `root_edges`. Each leaf is classified against `physical_policy` and, when
+// `permission_policy` is `Some`, adjudicated against one exact supplied row
+// whose policy identity is bound into the returned
+// `TerminalAuthorityClosureReviewReceipt`. When `permission_policy` is `None`,
+// we still retain exact mechanisms and any available classifications without
+// making a receiver-admission claim.
 
-`review_terminal_authority_closure` walks the reachable authority edges from the
-program entry and expands every reachable boundary against `ReviewContext` and
-`Reviewer`. When `permission_policy` is `Some`, every leaf is adjudicated
-against one exact supplied row and the policy identity is bound into the
-receipt; when `None`, exact mechanisms and available classifications are
-retained without claiming receiver admission.
-*/
-
-/*
-`physical_authority_use` exhaustively classifies `AbstractOperation` variants so
-adding a new abstract operation forces an explicit physical-authority decision
-rather than silently treating a new call or physical role as pure. Synchronous
-call closure is owned by Terminal installation rather than this matcher.
-*/
+// Scope boundary: `physical_authority_use` exhaustively matches
+// `AbstractOperation` so adding a new abstract operation forces an explicit
+// physical-authority decision instead of silently treating a new call or
+// hardware role as pure. Synchronous call-graph construction itself belongs to
+// `terminal_semantics` and Terminal installation, not this matcher.
 
 mod context;
 pub(crate) mod reachability;

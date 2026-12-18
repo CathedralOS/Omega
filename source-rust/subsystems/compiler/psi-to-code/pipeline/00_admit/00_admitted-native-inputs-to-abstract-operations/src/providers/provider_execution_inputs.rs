@@ -1,6 +1,6 @@
-//! Resolve Build bindings and run only the calling policies selected by actual
-//! boundary demand. Every declaration, package grant and receipt is a frozen
-//! input associated with the canonical program; the evaluator cannot load source.
+// Support module for `providers` that normalizes Build native bindings, evaluates
+// selected calling policies for reached boundaries, and assembles frozen
+// `TargetSupplyExecutionInputs` plus optional package-review state.
 use crate::calling_policy_plans::CallingProgram;
 use crate::target_supply::TargetSupplyExecutionInputs;
 use declaration_scope::DeclarationSelectionAuthority;
@@ -118,6 +118,9 @@ pub(crate) fn plan_inputs_and_review(
                 );
             }
         }
+        // Non-intrinsic external providers cannot bypass Build binding
+        // normalization; refuse any reached requirement still backed only by an
+        // unassociated external provider row.
         if !foreign_requirements.is_empty()
             && foreign_requirements.binary_search(&requirement).is_ok()
         {
@@ -357,6 +360,8 @@ pub(crate) fn plan_inputs_and_review(
             .identities
             .text(boundary.identity)
             .ok_or_else(|| refuse("native binding lost its exact requirement identity".into()))?;
+        // Strip a trailing `#<digits>` specialization suffix so we can match
+        // back to the unique declared method in the service surface.
         let declared_requirement = abi
             .requirement_identity
             .rsplit_once('#')

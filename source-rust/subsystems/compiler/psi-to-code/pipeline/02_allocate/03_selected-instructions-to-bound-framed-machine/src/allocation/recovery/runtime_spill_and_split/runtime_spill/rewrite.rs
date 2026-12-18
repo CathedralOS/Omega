@@ -1,3 +1,5 @@
+// Applies single or batched `RuntimeSpillDerivation`s to a `SelectedInstructionPlan`, remapping settlements and verifying reused spill slots.
+
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -474,12 +476,14 @@ pub(crate) fn apply_runtime_spills_batch(
     Ok(transformed)
 }
 
+// Stay on a linear scan up to 16 entries before promoting to an open-addressed
+// table, avoiding hash-bucket allocation for the common small-block case.
 const INLINE_SLOT_ENTRY_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
 struct SlotEntryTable<T> {
     entries: Vec<(LocalStorageSlotId, Vec<T>)>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Empty while `entries.len() <= INLINE_SLOT_ENTRY_LIMIT`; power-of-two linear-probing index thereafter.
 }
 
 impl<T> SlotEntryTable<T> {
@@ -594,7 +598,7 @@ struct UseReloadLookup {
         selected_instructions::SelectedInstructionId,
         VirtualRegisterId,
     )>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Empty while `entries.len() <= INLINE_SLOT_ENTRY_LIMIT`; power-of-two linear-probing index thereafter.
 }
 
 impl UseReloadLookup {
@@ -689,9 +693,9 @@ impl UseReloadLookup {
 }
 
 struct BlockStructuralUseIndex {
-    offsets: Vec<u32>,
-    indices: Vec<u32>,
-    needs_use_reloads: Vec<bool>,
+    offsets: Vec<u32>, // CSR offsets into `indices`, length `block_count + 1` (empty when there are no structural uses).
+    indices: Vec<u32>, // Indices into `admitted.structural_uses` grouped by block.
+    needs_use_reloads: Vec<bool>, // True for blocks where a non-dedicated structural use reads from `use_reloads`.
 }
 
 impl BlockStructuralUseIndex {
@@ -1553,6 +1557,8 @@ pub(crate) fn apply_runtime_spill(
                 Ok(())
             },
         )?;
+    // Every reload from a shared (non-private) spill slot must be verified not
+    // to cross a clobbering write to that slot before we return the plan.
     for (slot, reloads) in &reused_reloads.entries {
         let boundaries = reused_boundaries.get(*slot);
         crate::allocation::verify_spill_reload_not_clobbered(

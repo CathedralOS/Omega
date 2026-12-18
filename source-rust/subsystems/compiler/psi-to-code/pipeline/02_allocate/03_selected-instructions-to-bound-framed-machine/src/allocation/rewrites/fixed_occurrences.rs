@@ -1,3 +1,25 @@
+// We materialize short-lived temporary registers around fixed-view operands
+// (and any operands transitively tied to them) so long-lived virtual registers
+// do not stay pinned to fixed physical views across surrounding code.
+// For each function we:
+// 1. Close fixed-view operands across `tied_to` chains per instruction using a
+//    union-find (`append_fixed_component`) so tied groups move together.
+// 2. Build an `OccurrencePlan` roster of constrained registers, marking a
+//    register `instruction_local` when it never escapes via entry views or
+//    successor bindings, has at most 3 references all in one block, and has no
+//    non-transport instruction between its first and last reference.
+// 3. Rewrite only non-local occurrences (`materialize`), inserting width-matched
+//    before/after copies (`CopyI64`, `CopyFloat64`, `PackedCopy{128,256,512}Reg`)
+//    and remapping `boundary_settlements` through per-block `BlockSettlements`.
+
+// We intentionally leave `InstructionScratch` registers untouched and refuse
+// to copy `ActivationOwner` (a suspension crossing must read the worker pointer
+// directly in its incoming register). Registers already `instruction_local` are
+// skipped without cloning their block.
+
+// Unit tests for tied-component closure live in `component_tests` below, and
+// carrier-width and sparse-settlement tests live in `fixed_occurrences/width_tests.rs`.
+
 use std::sync::Arc;
 
 use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget};
@@ -46,11 +68,11 @@ failed_display!(
 
 #[derive(Clone, Copy)]
 struct CopyRows<'a> {
-    i64_row: &'a RegisterInstructionConstraint,
-    float64: Option<&'a RegisterInstructionConstraint>,
-    packed128: Option<&'a RegisterInstructionConstraint>,
-    packed256: Option<&'a RegisterInstructionConstraint>,
-    packed512: Option<&'a RegisterInstructionConstraint>,
+    i64_row: &'a RegisterInstructionConstraint, // Mandatory GPR copy constraint.
+    float64: Option<&'a RegisterInstructionConstraint>, // Optional scalar float copy.
+    packed128: Option<&'a RegisterInstructionConstraint>, // Optional 128-bit vector copy.
+    packed256: Option<&'a RegisterInstructionConstraint>, // Optional 256-bit vector copy.
+    packed512: Option<&'a RegisterInstructionConstraint>, // Optional 512-bit vector copy.
 }
 
 pub fn materialize_selected_fixed_occurrences(
@@ -223,9 +245,11 @@ fn block_index_by_id(
     blocks.iter().position(|block| block.id == block_id)
 }
 
+// CSR index mapping each block index to its slice of `boundary_settlements`
+// indices so untouched blocks can validate bounds without rescanning all settlements.
 struct BlockSettlements {
-    offsets: Vec<u32>,
-    indices: Vec<u32>,
+    offsets: Vec<u32>, // Length `block_count + 1` (or empty when there are no settlements).
+    indices: Vec<u32>, // Settlement indices into `function.boundary_settlements`.
 }
 
 impl BlockSettlements {
@@ -570,6 +594,9 @@ fn materialize(
     Ok((before, after))
 }
 
+// Resolves non-identity `tied_to` operand slot IDs: uses a dense flat table
+// when slot IDs are compact (<= 4096 and <= 4 * len + 32), falling back to a
+// sorted table with binary search for sparse slot numbers.
 enum OperandSlotLookup {
     Dense(Vec<u32>),
     Sorted(Vec<(u16, usize)>),
@@ -736,6 +763,8 @@ fn append_fixed_component(
     }
     let local_selected = &mut operand_selected[start..];
     let operand_count = operands.len();
+    // Common instructions have <= 32 operands, so keep the union-find scratch
+    // on the stack and only heap-allocate for unusually wide instructions.
     if operand_count <= 32 {
         let mut parent_links = [0usize; 32];
         let mut component_fixed = [false; 32];
@@ -771,9 +800,9 @@ fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
 const NO_ROSTER_INDEX: u32 = u32::MAX;
 
 struct OccurrencePlan {
-    registers: Vec<PreparedOccurrenceRegister>,
-    instructions: Vec<PreparedInstruction>,
-    prepared_operands: Vec<u32>,
+    registers: Vec<PreparedOccurrenceRegister>, // Sorted by `VirtualRegisterId`, indexed by roster slot.
+    instructions: Vec<PreparedInstruction>, // One entry per body instruction + block terminator in CFG order.
+    prepared_operands: Vec<u32>, // Flat operand-to-roster-slot table (`NO_ROSTER_INDEX` when unconstrained).
 }
 
 impl OccurrencePlan {
@@ -804,6 +833,9 @@ type OccurrenceReference<'a> = (
     usize,
 );
 
+// Fixed-capacity buffer of at most 4 references: we only consider a register
+// `instruction_local` when it has <= 3 references, so recording a 4th entry is
+// enough to disqualify it without heap allocation.
 struct OccurrenceReferences<'a> {
     len: u8,
     entries: [Option<OccurrenceReference<'a>>; 4],
@@ -962,6 +994,9 @@ fn local_occurrence_registers(
                 }
             }
         }
+        // Prefix sum of non-transport instructions in this block so we can test
+        // in O(1) whether any real instruction sits between a register's first
+        // and last reference.
         let mut destructive_prefix = 0usize;
         for (position, instruction) in block
             .instructions

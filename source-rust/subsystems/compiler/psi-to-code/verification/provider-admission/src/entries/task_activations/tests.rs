@@ -1,3 +1,7 @@
+// Unit tests for `task_activations` covering provider plan coverage, frame-graph
+// cycle and missing-callee refusals, duplicate crossing claims, caller-funded
+// preparation matching, and `Fixed` vs `Split` demand reporting.
+
 use super::{ActivationDemandReport, TaskStorage, check_plan};
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod};
 use build_providers::selections::SelectedProviderPlanFacts;

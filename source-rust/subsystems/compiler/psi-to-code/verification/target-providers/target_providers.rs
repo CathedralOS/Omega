@@ -1,9 +1,20 @@
-/*
-We bind Build-selected target provider plans to canonical Terminal candidate
-rosters, closing checked specialization projections, synchronous invocation
-cycles, and folded-constant dependencies so publication and receiving
-admission enforce the same complete source-to-instance association.
-*/
+// We bind Build-selected target provider plans to canonical Terminal candidate
+// rosters so publication and receiving admission enforce the same complete
+// source-to-instance association. Admission checks selected service schemas,
+// builds the canonical checked candidate roster (rejecting missing or duplicate
+// realizations), verifies unordered roster equality against supplied candidates,
+// matches folded-constant dependencies, admits the catalog installation, and
+// validates whole-plan synchronous composition (acyclicity and `invokes` entry
+// ceilings).
+
+// Every retained provider plan belongs to a deployment target already selected
+// by its caller; an empty `plan.target` is rejected rather than defaulting to
+// the compiler's host.
+
+// Checked candidate/header projection lives in `selections.rs`, realization
+// inventories and folded-constant matching live in `composition.rs`, whole-plan
+// synchronous cycle and ceiling checks live in `synchronous_invocations.rs`,
+// and integration tests live in `tests.rs`.
 
 mod composition;
 mod selections;
@@ -30,18 +41,18 @@ pub use synchronous_invocations::SynchronousEntryIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalTargetProviderProposal {
-    pub target: String,
-    pub terminal_psi: terminal_psi::TerminalPsiIdentity,
+    pub target: String, // Canonical deployment target name selected by caller.
+    pub terminal_psi: terminal_psi::TerminalPsiIdentity, // Semantic identity of the Terminal artifact.
     pub optimization_selection: optimization_selections::OptimizationSelectionIdentity,
-    pub application_roots: Option<Vec<terminal_psi::ProofDeclarationId>>,
+    pub application_roots: Option<Vec<terminal_psi::ProofDeclarationId>>, // Root proof declarations when application-scoped.
     pub application_required: bool,
-    pub selection: Result<TerminalTargetProviderSelection, Vec<String>>,
+    pub selection: Result<TerminalTargetProviderSelection, Vec<String>>, // Validated selection or accumulated refusal reasons.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalTargetProviderSelection {
-    pub plans: Vec<ProviderPlan>,
-    pub checked_candidates: Vec<psi_provider_selections::ProviderInstallationSelection>,
+    pub plans: Vec<ProviderPlan>, // Selected provider plans for `target`.
+    pub checked_candidates: Vec<psi_provider_selections::ProviderInstallationSelection>, // Canonical checked roster; order-insensitive at admit.
 }
 
 // A retained provider plan belongs to a deployment already selected by its
@@ -109,6 +120,9 @@ fn rosters_match_unordered(
     if supplied.len() <= 1 || supplied.is_sorted() {
         return false;
     }
+    // For <= 64 items, a single `u64` bitmask over binary-searched positions
+    // verifies unordered equality with zero heap allocation; larger rosters
+    // fall back to sorting a borrowed pointer vector.
     if expected_sorted_unique.len() <= 64 {
         let mut seen_mask = 0u64;
         for item in supplied {

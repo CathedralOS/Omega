@@ -1,4 +1,32 @@
 //! Compile each selected supplier root under its package's providers, then publish its callable image.
+
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// Independent component dependencies are compiled before the receiving program
+// enters abstract lowering so their finite stack demands and verified behavior
+// exclusions can be settled into the receiver's provider admission:
+//   1. `bind` matches each `ComponentImport` against the receiver's selected
+//      provider plans (`PlanDigestIndex`) and verified suppliers, projects the
+//      receiver's behavior exclusions onto the supplier module, and binds only
+//      the calls whose receiving boundary is reachable in `execution`.
+//   2. `emit` compiles each bound export recursively (handling transitive
+//      component dependencies). On a diamond dependency reaching the same
+//      selection/application/artifact, we reuse the already-emitted product only
+//      when its recorded `BehaviorExclusionReceipt` already covers the current
+//      proposal's canonical exclusion set; otherwise we re-verify under the
+//      stricter policy.
+//   3. `Emission::record` tracks emitted products by their 32-byte slot
+//      commitment (`slot_index`, sorted for binary search) and rejects any
+//      shared export whose locator or description diverges.
+//   4. `settlement::ComponentCall::join` ties each emitted shared image and its
+//      same-stack contribution back to the receiving provider occurrence.
+
+// Scope Boundary
+//
+// We compile and deduplicate reached independent component exports for one
+// native invocation. Upfront verification of supplier packages lives in
+// `driver::inputs::components`, and component exports with private callbacks
+// are currently refused here because they need separately compiled thunk bodies.
 mod settlement;
 pub(crate) use settlement::ComponentCall;
 
@@ -148,13 +176,13 @@ pub(crate) struct Emission<'request> {
     pub scalar_receipts:
         &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
     pub retain_stage_inputs: bool,
-    pub products: Vec<Arc<native_artifact::NativeComponentProduct>>,
-    pub exclusion_receipts: Vec<Arc<native_behavior_exclusions::BehaviorExclusionReceipt>>,
+    pub products: Vec<Arc<native_artifact::NativeComponentProduct>>, // Parallel with `exclusion_receipts`.
+    pub exclusion_receipts: Vec<Arc<native_behavior_exclusions::BehaviorExclusionReceipt>>, // Parallel with `products`; checked for diamond reuse.
     pub originals: Vec<(
         [u8; 32],
         Box<published_object_verification::RetainedPhysicalInputs>,
-    )>,
-    pub(crate) slot_index: Vec<([u8; 32], usize)>,
+    )>, // Keyed by slot commitment; populated only when `retain_stage_inputs` is true.
+    pub(crate) slot_index: Vec<([u8; 32], usize)>, // Sorted `(slot_commitment, first_product_idx)` for collision checks.
 }
 
 fn slot_index_lookup(slot_index: &[([u8; 32], usize)], slot: &[u8; 32]) -> Result<usize, usize> {

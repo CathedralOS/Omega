@@ -1,13 +1,30 @@
-//! Independent stage-boundary fact-transport verifier across
-//! `Stage 00 (TerminalModule) -> Stage 02 (AbstractOperationPlan) -> Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan)`.
-//!
-//! This module never invokes a compiler producer to obtain its expected facts.
-//! It independently re-extracts entry value bounds and parameter orderings
-//! directly from `TerminalModule` contracts, verifies `SealedIndexOrder`
-//! provenance across Stage 00 evidence seals and downstream plans with 1-to-1
-//! matching, and reconciles exact integer arithmetic proof tokens across
-//! Stage 04 and Stage 06 using flat sorted tables with zero dense-ID hash or
-//! tree maps.
+// We independently audit semantic fact transport across Stage 00
+// (`TerminalModule` + optional `PSIOEVD\0` evidence seals) -> Stage 02
+// (`AbstractOperationPlan`) -> Stage 04 (`LegalizedOperationPlan`) -> Stage 06
+// (`SelectedInstructionPlan`). Rather than trusting any compiler producer for
+// expected facts, we re-extract entry parameter/return bounds and parameter
+// orderings directly from `TerminalModule` contracts, check 1-to-1
+// `SealedIndexOrder` provenance across every boundary, reconcile exact integer
+// arithmetic proof tokens (including commuted operands, equivalent SSA
+// definitions, backed non-exact facts, and verified inlined/hoisted/widened/
+// register-field operands), and verify `SelectedInstructionProvenance.obligations`
+// against known module obligations using flat sorted tables and honest-denominator
+// accounting (`supported + unsupported + unresolved + inapplicable == facts_in`).
+
+// Standalone snapshot entry points (`audit_fact_transport_snapshot*`) never
+// accept an unverified side table for `origins`; only the bound object verifier
+// in `verify_published_objects.rs` supplies independently checked
+// `NativeFactTransportTable` origins. Invalidation and discharge counters carry
+// no barrier or discharge witnesses in this summary, so they remain counted in
+// `unresolved_count()` and fail strict mode.
+
+// Submodules own the specialized operand-identity verifiers: `entry_lengths.rs`
+// (hoisted descriptor length loads), `lengths.rs` (eliminated loop-parameter
+// slice lengths), `register_fields.rs` (immutable register-backed by-value
+// parameter fields), `widening.rs` (value-preserving widenings and sealed exact
+// casts), and `inlined_operands.rs` (cross-inlining caller->callee bindings).
+// Mutation-taxonomy unit tests (`MUT-1`, `MUT-2`, `MUT-4`) live at the bottom
+// of this file.
 
 mod entry_lengths;
 mod inlined_operands;
@@ -49,6 +66,8 @@ pub(super) fn sort_by_key_if_needed<T, K: Ord>(items: &mut [T], mut key: impl Fn
     }
 }
 
+// Probe dense 1-based machine slot first, then binary search sorted plans, then
+// fall back to linear scan for unsorted synthetic test plans.
 pub(super) fn lookup_legalized_function(
     legalized_plan: &LegalizedOperationPlan,
     machine: MachineId,
@@ -838,11 +857,11 @@ struct ExactDefinition {
 
 #[derive(Default)]
 struct OperandDefinitions {
-    arithmetic: Vec<ExactDefinition>,
-    hoisted: Vec<(MachineId, selected_instructions::VirtualRegisterId, ValueId)>,
+    arithmetic: Vec<ExactDefinition>, // Sorted by `(machine, value)` for O(log N) lookup.
+    hoisted: Vec<(MachineId, selected_instructions::VirtualRegisterId, ValueId)>, // Verified entry-block scratch/fragment registers.
     /// Typed SSA identities from a single edge, an initial field snapshot,
     /// a borrowed extent or an exact integer conversion.
-    forwarded: Vec<(MachineId, ValueId, ValueId)>,
+    forwarded: Vec<(MachineId, ValueId, ValueId)>, // Sorted `(machine, derived, canonical)` triples.
 }
 
 /// In a run of primitive reads, the same direct field retains its value.
@@ -2383,13 +2402,13 @@ struct BackedNonExactFact {
     machine: MachineId,
     obligation: ObligationId,
     accepted_fact: [u8; 32],
-    kind: BackedNonExactKind,
+    kind: BackedNonExactKind, // Bounds which selected exact opcodes may reuse this non-exact proof.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SelectedExactTokenRecord {
     record: ExactOperationTokenRecord,
-    literals: [Option<i128>; 2],
+    literals: [Option<i128>; 2], // Immediate or locally materialized constant values for `[left, right]`.
 }
 
 fn integer_value_to_i128(value: IntegerValue) -> Option<i128> {

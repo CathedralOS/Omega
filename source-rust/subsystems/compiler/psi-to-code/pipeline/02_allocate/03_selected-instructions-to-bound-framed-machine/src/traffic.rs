@@ -1,5 +1,18 @@
-//! Observe only the admitted allocation. Retries never enter these counters.
-//! See wiki/drafts/designs/allocation_traffic.md for the projection and limits.
+// We measure spill, frame, and copy traffic on the final admitted allocation
+// and write CSV rows (`recovery.csv`, `traffic.csv`, `transfers.csv`, `gaps.csv`)
+// through the stage's telemetry sink. Retries never enter these counters: we
+// snapshot pre-allocation copies once via `initial_copies`, then walk each
+// admitted function to count coalesced/inserted copies, spill slots, direct and
+// indirect spill transfers, and per-window gaps against the offline one-register
+// write-back lower bound in `traffic/schedule.rs`.
+//
+// Only direct 64-bit integer spill loads and stores at zero offset feed the
+// carry-register window solver; calls, indirect spill addresses, and other
+// widths flush the current window because calls and block boundaries require
+// every spill slot to be up to date in memory.
+
+// See `wiki/drafts/designs/allocation_traffic.md` for the projection schema
+// and limits.
 
 #[path = "traffic/schedule.rs"]
 mod schedule;
@@ -25,9 +38,11 @@ fn is_copy(kind: Kind) -> bool {
     )
 }
 
+// Flat CSR of pre-allocation copy instruction IDs, sorted per function for
+// binary search so we can distinguish newly inserted copies from originals.
 pub(crate) struct InitialCopies {
-    offsets: Vec<u32>,
-    ids: Vec<SelectedInstructionId>,
+    offsets: Vec<u32>, // Start index in `ids` per function (len = functions + 1).
+    ids: Vec<SelectedInstructionId>, // Sorted per-function copy instruction IDs.
 }
 
 impl InitialCopies {
@@ -148,14 +163,14 @@ pub(crate) fn capture(retained: &crate::RetainedAllocation, initial: &InitialCop
 
 #[derive(Default)]
 struct Totals {
-    spills: Traffic,
-    spill_bytes: usize,
-    frame_bytes: usize,
-    unresolved: usize,
-    windows: usize,
-    unsupported: usize,
-    model: Traffic,
-    optimum: Traffic,
+    spills: Traffic,    // Direct + indirect spill store/reload counts.
+    spill_bytes: usize, // Total bytes transferred for spill slots only.
+    frame_bytes: usize, // Total bytes transferred across all frame slots (spills + locals).
+    unresolved: usize,  // Spill `FrameAddress` ops not immediately followed by a matched access.
+    windows: usize,     // Non-empty straight-line direct-spill windows flushed.
+    unsupported: usize, // Windows exceeding the offline solver's length cap.
+    model: Traffic,     // Observed direct-spill traffic inside solved windows.
+    optimum: Traffic,   // Offline one-register write-back lower bound across solved windows.
 }
 
 impl Totals {

@@ -1,8 +1,4 @@
-// We decode build-time values (`BuildTimeValue`) produced by calling-policy
-// evaluation into normalized `calling_conventions` structures (`BoundaryPlanResult`,
-// `BoundaryEntryPlan`, `CallPlan`, `StatePlan`, and `NativePlace`), enforcing
-// the capacity ceilings each decoded counted array observes and reinterpreting
-// `BuildTimeValue::Int` carriers as exact `u64` bits where required.
+// Support module for `calling_policy_plans`: decodes `BuildTimeValue` results from calling-policy evaluation into normalized `calling_conventions` plans while enforcing fixed counted-array capacities.
 
 use build_model::values::BuildTimeValue;
 use calling_conventions::{
@@ -111,6 +107,7 @@ fn decode_call_plan(
         decode_callback_materialization,
     )?;
     let entry_control = decode_entry_control(field(fields, "entry_control", "CallPlan")?)?;
+    // Build-time `CallPlan` carries no foreign ABI tag; infer the calling policy from `entry_control` and target (only `immediate == 0` selects the target's native syscall convention).
     let policy = match entry_control {
         EntryControl::SupervisorCall { immediate: 0, .. } => {
             CallingPolicy::native_syscall_for_target(target)
@@ -520,6 +517,7 @@ fn decode_counted_array<T>(
             values.len()
         ));
     }
+    // Decode only the active `..count` prefix; trailing cells in fixed-capacity build-time arrays are unused padding.
     values[..count].iter().map(decode).collect()
 }
 
@@ -555,6 +553,7 @@ pub(crate) fn field<'a>(
         .ok_or_else(|| format!("{context} carries no `{name}` field"))
 }
 
+// Reinterprets `BuildTimeValue::Int` as exact `u64` bits (IDs and masks may use the high bit).
 pub(crate) fn uint(value: &BuildTimeValue, context: &str) -> Result<u64, String> {
     match value {
         BuildTimeValue::Int(value) => Ok(*value as u64),

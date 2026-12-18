@@ -1,9 +1,20 @@
-/*
-We compute, encode, and validate active-resident immediate `u64`
-rematerialization (`ValidatedPressureRematerialization`) before single or
-multiple future flexible uses to relieve register pressure without spilling to
-the stack frame.
-*/
+// Active-resident immediate `u64` rematerialization before future flexible uses.
+//
+// When register pressure forces a victim out of a physical register and the
+// victim is an active-resident `MaterializeI64` value with one or more later
+// unpinned uses in the same block, we avoid allocating a stack spill slot by
+// emitting a fresh `MaterializeI64` immediately before the first rewritten use
+// and retargeting the eligible future uses to the new virtual register.
+// `rematerialize_selected_active_resident` delegates candidate derivation,
+// rewrite application, and budget accounting to `compute`, then seals the
+// resulting `PressureRematerializationPlan` and transformed
+// `SelectedInstructionPlan` with a `PressureRematerializationReceipt`.
+
+// Scope boundary: this module handles only active-resident `MaterializeI64`
+// victims whose future flexible uses stay within the defining block and match
+// the active `PressureRematerializationPolicy` arity. Cross-block
+// rematerialization (frame addresses, float/packed constants, read-only loads)
+// and stack spilling belong to `runtime_spill_and_split`.
 
 use crate::allocation::{
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedRecoveryClassifications,
@@ -70,9 +81,9 @@ pub struct PressureRematerializationReceipt {
     pub(crate) work_schedule: WorkScheduleIdentity,
     pub(crate) policy: PressureRematerializationPolicy,
     pub(crate) usage: OptimizationWorkUsage,
-    pub(crate) function_count: usize,
-    pub(crate) applied_count: usize,
-    pub(crate) rewritten_use_count: usize,
+    pub(crate) function_count: usize, // Must equal `transformed.functions.len()`.
+    pub(crate) applied_count: usize,  // Always >= 1; zero actions fail with `NoAction`.
+    pub(crate) rewritten_use_count: usize, // Sum of `action.rewrites.len()` across all applied functions.
 }
 
 impl PressureRematerializationReceipt {
@@ -89,7 +100,7 @@ impl PressureRematerializationReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedPressureRematerialization {
     pub(crate) plan: PressureRematerializationPlan,
-    pub(crate) transformed: std::sync::Arc<SelectedInstructionPlan>,
+    pub(crate) transformed: std::sync::Arc<SelectedInstructionPlan>, // Shared with `plan.transformed_selected`.
     pub(crate) receipt: PressureRematerializationReceipt,
 }
 

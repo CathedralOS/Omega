@@ -1,3 +1,5 @@
+// Unit tests for `ProductScalarCompletion::extend`, covering demand-roster distinction and artifact/target identity checks.
+
 use super::*;
 use psi_target_layouts::{LayoutTargetFacts, terminal_target_context};
 use std::sync::Arc;

@@ -1,5 +1,5 @@
-//! Verify stack-slot coloring across AArch64 and host x86-64 builds, including
-//! 4 KiB+ aggregate temporaries across sequential scopes, disjoint arms, and calls.
+// We verify stack-slot coloring across AArch64 and host x86-64 builds, checking
+// that disjoint 4 KiB+ aggregates reuse frame space while live borrows stay separate.
 #![cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "x86_64")

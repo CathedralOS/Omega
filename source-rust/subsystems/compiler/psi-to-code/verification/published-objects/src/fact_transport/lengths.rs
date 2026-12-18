@@ -1,6 +1,4 @@
-//! Verify the original source of each whole-view length before accepting
-//! register reuse. Legalization can remove a loop parameter, so matching
-//! rewritten places alone cannot establish operand identity.
+// Verifies that whole-view byte-sequence length reuse across blocks (including eliminated loop parameters) preserves the original descriptor identity.
 use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarTerminator as Exit,
 };
@@ -142,9 +140,9 @@ fn eliminated(
 }
 
 struct Descriptor<'a> {
-    root: PlaceId,
-    header: BlockId,
-    parameter: &'a StructuralParameterDeclaration,
+    root: PlaceId,   // Entry-block borrowed-view parameter place.
+    header: BlockId, // Loop header whose structural parameter was eliminated.
+    parameter: &'a StructuralParameterDeclaration, // Original loop-header parameter declaration.
 }
 
 impl Descriptor<'_> {
@@ -204,6 +202,8 @@ impl Descriptor<'_> {
                         touches |= self.tracks(root);
                     },
                 );
+                // Only whole-view length/read/write operations preserve descriptor
+                // identity; any projection, re-establishment, or escape could alter it.
                 if touches
                     && !matches!(&operation.kind,
                         OperationKind::ByteSequenceLength {source} | OperationKind::ByteSequenceRead {source,..} | OperationKind::ByteSequenceWrite {destination:source,..} if source.path.is_empty()

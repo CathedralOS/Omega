@@ -1,4 +1,5 @@
-//! Measure the closed selected instruction and frame footprint before encoding.
+// Support module for `entry-planning` that walks a framed body's closed call
+// graph to measure its architectural register and machine-state footprint.
 use calling_conventions::{
     MachineState, MachineStateSet, Preemption, RegisterSet, StateEffectsEvidence,
 };
@@ -12,11 +13,11 @@ use semantic_vocabulary::MachineId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedBodyCpuState {
-    effects: BodyCpuEffects,
-    physical: [u8; 32],
-    frame: std::sync::Arc<machine_code::TargetFrameLayoutPlan>,
-    entry: MachineId,
-    preemption: Preemption,
+    effects: BodyCpuEffects, // Aggregated register, machine-state, and frame-protocol effects.
+    physical: [u8; 32],      // Post-allocation program identity verified in `require_body`.
+    frame: std::sync::Arc<machine_code::TargetFrameLayoutPlan>, // Exact frame layout plan this measurement was derived from.
+    entry: MachineId,       // Entry machine whose call closure was walked.
+    preemption: Preemption, // Preemption regime (e.g. Masked) checked against register-access ops and callees.
 }
 impl PlannedBodyCpuState {
     pub fn observations(&self) -> &BodyCpuEffects {
@@ -50,6 +51,9 @@ impl std::ops::Deref for PlannedBodyCpuState {
     }
 }
 
+// Architectural side effects of a direct `call`/`bl` instruction itself:
+// x86-64 pushes the return address on `rsp` and updates `rip`; AArch64 writes
+// `x30` (LR) and `pc`.
 fn planned_call_effects(architecture: target::Architecture) -> StateEffectsEvidence {
     use calling_conventions::MachineRegister as R;
     use calling_conventions::MachineState as S;

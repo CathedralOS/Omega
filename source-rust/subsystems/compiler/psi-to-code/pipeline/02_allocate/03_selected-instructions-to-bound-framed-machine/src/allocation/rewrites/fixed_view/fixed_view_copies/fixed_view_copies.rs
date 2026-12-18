@@ -1,3 +1,9 @@
+// We stage fixed-view copy materialization (`compute::compute_fixed_view_copies`)
+// on top of `StagedOptimizedFixedPrecoloredSegmentHomes` and pair the
+// materialized plan with a `StagedOptimizedFixedViewCopyCustodyReceipt`
+// (`custody::fixed_view_copy_custody_receipt`) that preserves upstream legality
+// identity alongside copy policy, work usage, and copy count.
+
 pub(crate) mod compute;
 pub(crate) mod custody;
 use crate::allocation::FixedViewCopyPolicy;
@@ -37,9 +43,9 @@ pub fn stage_optimized_fixed_view_copies(
 
 #[derive(Debug)]
 pub struct StagedOptimizedFixedViewCopies {
-    source: StagedOptimizedFixedPrecoloredSegmentHomes,
-    copies: MaterializedFixedViewCopies,
-    custody: StagedOptimizedFixedViewCopyCustodyReceipt,
+    source: StagedOptimizedFixedPrecoloredSegmentHomes, // Upstream segment-home stage forwarded for downstream consumers.
+    copies: MaterializedFixedViewCopies, // Transformed selected plan with fixed-view copies inserted.
+    custody: StagedOptimizedFixedViewCopyCustodyReceipt, // Sealed custody combining legality identity and copy metrics.
 }
 
 impl StagedOptimizedFixedViewCopies {

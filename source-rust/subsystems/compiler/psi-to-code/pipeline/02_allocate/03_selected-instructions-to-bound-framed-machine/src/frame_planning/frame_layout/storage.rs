@@ -1,13 +1,13 @@
-//! Stack storage shared by register targets. Offsets grow from the low
-//! address of the frame regardless of the direction the stack grows.
+// Low-to-high frame area packing shared by target and scalar frame planners regardless of stack growth direction.
+
 use super::{FramePreservationPlacement, TargetFrameLayoutError, align_up_frame};
 
 /// An area under construction. Save offsets remain relative to their area
 /// until we know which side of the locals the target requires.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FrameArea {
-    pub bytes: u64,
-    pub alignment: u64,
+    pub bytes: u64,     // Current high-water byte extent from the area base.
+    pub alignment: u64, // Running maximum alignment (always a power of two).
 }
 
 impl FrameArea {
@@ -32,9 +32,9 @@ impl FrameArea {
 }
 
 pub(super) struct FrameStorage {
-    pub used_bytes: u64,
-    pub preservation_offset: u64,
-    pub link_offset: Option<u64>,
+    pub used_bytes: u64, // Unaligned total extent before target residue/stack alignment.
+    pub preservation_offset: u64, // Base offset added to every relative callee-save slot offset.
+    pub link_offset: Option<u64>, // Offset of the saved link register or `(fp, ra)` record, when present.
 }
 
 /// Order the outgoing area, local and spill homes, callee saves, and optional

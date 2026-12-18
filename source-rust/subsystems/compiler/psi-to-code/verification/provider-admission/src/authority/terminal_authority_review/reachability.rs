@@ -1,10 +1,5 @@
-/*
-Physical authority observations over the shared canonical synchronous closure.
-
-`AuthorityGraph` pairs `terminal_semantics::synchronous_calls::SynchronousCallGraph` with
-native-owned physical mechanism observations (`PortWrite`, register/descriptor
-operations, and admitted static-interrupt `Scope` installations).
-*/
+// Support module walking the synchronous call graph to collect reachable
+// boundaries and checked physical/register/interrupt authority uses.
 
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use arena::IdSet;
@@ -118,12 +113,12 @@ impl<'a> InstalledScopeIndex<'a> {
 
 pub(crate) struct AuthorityGraph<'a> {
     input: &'a crate::AdmissionSource<'a>,
-    functions: FunctionIndex<'a>,
+    functions: FunctionIndex<'a>, // Indexed by `MachineId`; zero-alloc when plan functions are already strictly sorted.
     calls: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
     target_profile: target::TargetProfile,
-    installed_scopes: InstalledScopeIndex<'a>,
-    has_install_boundary: bool,
-    callback_targets: Vec<((MachineId, OperationId), MachineId)>,
+    installed_scopes: InstalledScopeIndex<'a>, // Indexed by `(MachineId, OperationId)` for O(log N) install-site lookup.
+    has_install_boundary: bool, // Fast-path guard so we skip boundary-declaration lookups when no `Install` boundary exists.
+    callback_targets: Vec<((MachineId, OperationId), MachineId)>, // Sorted unique `((registrar_machine, registrar_op), callback_body)` edges.
 }
 
 impl<'a> AuthorityGraph<'a> {
@@ -460,6 +455,10 @@ impl<'a> AuthorityGraph<'a> {
                             let Some(service) = service else {
                                 continue;
                             };
+                            // When a register `PortWrite` targets a compile-time
+                            // constant port, upgrade it to `CheckedPhysical` so
+                            // policies can classify specific ports (e.g. a NIC
+                            // TX port vs serial) instead of generic `PortIo`.
                             if let Some(port_value) = port_value
                                 && matches!(
                                     register_operation,

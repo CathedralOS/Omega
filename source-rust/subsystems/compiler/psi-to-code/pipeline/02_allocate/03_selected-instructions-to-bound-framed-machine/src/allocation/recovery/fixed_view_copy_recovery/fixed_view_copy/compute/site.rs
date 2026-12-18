@@ -1,3 +1,5 @@
+// Validates copy sources and materializes one `FixedViewCopy` per fixed-use boundary site for `LeafLocalBeforeFixedUseV1` and `ImmediateBeforeFixedUseV1`.
+
 use super::apply::{apply_copy, is_i64};
 use super::preflight::{find_leaf_block, find_site_block};
 use super::{
@@ -36,6 +38,9 @@ pub(crate) fn admitted_source<'a>(
             function: function_index,
             register: boundary.virtual_register.0,
         })?;
+    // Leaf-local copies only accept entry parameters pinned to `from_view`;
+    // general site copies also admit instruction results, block parameters, and
+    // scalar ABI addresses, all restricted to 64-bit integers (`CopyI64`).
     let source_value = match (leaf_local, source_register.origin) {
         (_, VirtualRegisterOrigin::EntryParameter { source_value, .. })
         | (

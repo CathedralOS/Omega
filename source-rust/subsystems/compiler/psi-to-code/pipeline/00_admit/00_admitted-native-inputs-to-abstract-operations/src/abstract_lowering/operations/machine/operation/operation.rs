@@ -1,3 +1,12 @@
+// Mechanism:
+// We lower one `terminal_psi::Operation` at a time and append the resulting
+// `AbstractOperation` to the current block's operation list. This file is the
+// `operation` module entry point: it re-exports the `scalars` and `storage`
+// lowering helpers, provides `unsigned_scalar` for width-checked unsigned
+// results, and dispatches every operation through `routing::lower` (which in
+// turn delegates calls to `calls::lower`, system/write-only effects to
+// `effects::lower`, and scalar/storage families to their respective submodules).
+
 pub(super) use crate::abstract_lowering::operations::scalars::{
     arithmetic, boolean, ieee_float, integer_bitwise, integer_constants_and_relations,
     integer_conversion, scalar_applications, shifts, trapping_integer,

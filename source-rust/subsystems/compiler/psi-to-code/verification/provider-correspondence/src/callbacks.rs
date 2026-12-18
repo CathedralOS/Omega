@@ -1,6 +1,5 @@
-//! Match a native callback placement to its registrar and body in the published
-//! Psi artifact. A matching placement identifies the private function and its
-//! inbound ABI for later admission and lowering.
+// Matches native callback placements to their owning registrar operation and
+// retained body in the published Psi artifact for later admission and lowering.
 
 pub use provider_cohorts::placements::{
     BoundCallbackPrivateMaterialization, NativeCallbackEntryParameter, NativeCallbackPlacement,
@@ -62,7 +61,7 @@ impl TerminalCallbackThunkArtifact {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalCallbackOccurrenceProposal {
-    placement_index: usize,
+    placement_index: usize, // Private callback thunk placement index within the caller's Terminal program.
     application_index: u32,
     terminal_operation: semantic_vocabulary::OperationId,
     callback_thunk_identity: function_identity::MachineFunctionIdentity,

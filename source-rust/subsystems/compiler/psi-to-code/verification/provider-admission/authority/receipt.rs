@@ -1,6 +1,28 @@
-//! Check and identify the terminal authority leaves reviewed against a physical
-//! classification and an optional receiving permission policy. The native
-//! reviewer supplies the reachable leaves from its admitted execution.
+// Authenticates the exact set of reachable terminal-authority leaves reviewed
+// against a physical classification policy and an optional receiving permission
+// policy, committing them into a deterministic `TerminalAuthorityClosureReviewReceipt`.
+//
+// Each `TerminalAuthorityClosureLeaf` binds a custody record (selected
+// requirement, Build native binding, or checked program root), a role-tagged
+// `TerminalMechanismIdentity` (defined in `mechanisms.rs`), its call-site
+// origin, and the optional exercised/permitted authority dispositions.
+// `TerminalAuthorityClosureLeaf::validate` enforces strict mechanism-to-origin
+// pairing (for example, `CheckedBoundary` requires a non-zero context and a
+// `NormalizedForeign` mechanism with a checked argument contract;
+// `CheckedPhysical` pairs 1:1 with `CheckedPhysical` origin; `ProgramRoot`
+// requires a checked root origin and forbids a permission axis) and verifies
+// that every exercised class is permitted when a permission policy is active.
+// `TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves` canonically
+// sorts the leaves, rejects duplicate keys or mixed permission-axis presence,
+// and hashes the closure under `omega.terminal-authority.closure-review.v6\0`.
+//
+// Scope boundary: this crate owns only the receipt vocabulary, structural
+// invariants, and canonical digest. Call-graph reachability and operation
+// classification live in `provider-admission`.
+//
+// Inline `physical_leaf_tests` pin the published v6 BLAKE3 digest, independent
+// classification vs. permission axes, and duplicate-site rejection.
+
 #![forbid(unsafe_code)]
 
 use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
@@ -137,9 +159,9 @@ pub enum TerminalAuthorityClosureCustody {
 pub struct TerminalAuthorityClosureLeaf {
     custody: TerminalAuthorityClosureCustody,
     mechanism: TerminalMechanismIdentity,
-    origin: TerminalAuthorityClosureLeafOrigin,
-    exercised: Option<TerminalAuthorityDisposition>,
-    permitted: Option<TerminalAuthorityDisposition>,
+    origin: TerminalAuthorityClosureLeafOrigin, // Must pair with `mechanism` and `custody`; enforced by `validate`.
+    exercised: Option<TerminalAuthorityDisposition>, // `Some` once classified; required whenever `permitted` is `Some`.
+    permitted: Option<TerminalAuthorityDisposition>, // `Some` iff the enclosing receipt carries a `permission_policy`.
 }
 
 impl TerminalAuthorityClosureLeaf {
@@ -351,9 +373,9 @@ pub struct TerminalAuthorityClosureReviewReceipt {
     selected_provider_closure: build_providers::selections::SelectedProviderClosureDigest,
     physical_policy: TerminalAuthorityPolicyIdentity,
     permission_policy: Option<TerminalAuthorityPermissionPolicyIdentity>,
-    leaves: Vec<TerminalAuthorityClosureLeaf>,
-    identities: terminal_psi::TerminalIdentityTable,
-    identity: [u8; 32],
+    leaves: Vec<TerminalAuthorityClosureLeaf>, // Canonically sorted and deduplicated by `same_closure_leaf_key`.
+    identities: terminal_psi::TerminalIdentityTable, // Interning table backing all `TerminalIdentityIndex` fields in `leaves`.
+    identity: [u8; 32], // Domain-separated `omega.terminal-authority.closure-review.v6\0` BLAKE3 digest.
 }
 
 impl TerminalAuthorityClosureReviewReceipt {

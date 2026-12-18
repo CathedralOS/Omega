@@ -1,3 +1,7 @@
+// CSR table of loop-depth-weighted two-address coalescing and destructive-alias
+// avoidance hints for x86-64 two-address ops and AArch64 NEON destructive
+// accumulator instructions.
+
 use register_model::RegisterViewId;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind, VirtualRegisterId};
 
@@ -19,9 +23,9 @@ type RawTwoAddressEdge = (VirtualRegisterId, u32, VirtualRegisterId, u32, i16);
 
 #[derive(Default)]
 pub(crate) struct PreparedTwoAddressPreferences {
-    offsets: Vec<u32>,
-    entries: Vec<TwoAddressHint>,
-    raw_edges: Vec<RawTwoAddressEdge>,
+    offsets: Vec<u32>, // CSR prefix sums indexed by domain (`len == domain_count + 1` when non-empty).
+    entries: Vec<TwoAddressHint>, // Signed per-domain hints: positive prefers same view, negative penalizes destructive aliasing.
+    raw_edges: Vec<RawTwoAddressEdge>, // Reused scratch buffer cleared and refilled on each `reset_weighted` call.
 }
 
 impl PreparedTwoAddressPreferences {

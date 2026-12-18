@@ -1,5 +1,20 @@
-// Select the entry named by Build and retain its actual checked declaration.
-// Arrival and provider plans are supplied separately from the same program.
+// Selects the program entry nominated by Build, retains its checked terminal
+// signature and visible arrival parameters (`visible_parameters`), attaches
+// evaluated semantic and physical calling plans (`calling_plans`), and binds
+// the unique checked physical entry adapter for hosted and storage targets.
+//
+// An entry moves through three stages: `from_terminal` validates the entry
+// machine's return shape and visible parameters against its target slot;
+// `with_calling_plans` verifies target identity, requirement names, and
+// recomputed commitments on the evaluated calling applications; and
+// `bind_physical_adapter` resolves the single checked adapter machine that
+// bridges physical arrival to the semantic entry (skipped for UEFI physical
+// images, which arrive directly at the entry machine).
+//
+// Scope boundary: this module validates and binds the entry's checked contract,
+// calling plans, and adapter identity. It does not synthesize entry bridge
+// instructions or allocate registers; those belong to `entry-planning` in the
+// allocation stage.
 
 use diagnostics::Diagnostic;
 mod calling_plans;
@@ -11,16 +26,16 @@ pub(crate) use published::plan_published_entry_calling_conventions_with_analyses
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProgramEntryCallingPlans {
-    pub semantic_calling_application: calling_conventions::BoundaryCallingApplication,
-    pub physical_calling_application: calling_conventions::BoundaryCallingApplication,
-    pub storage_entry: program_entry_contracts::SelectedProgramStorageEntryPlan,
+    pub semantic_calling_application: calling_conventions::BoundaryCallingApplication, // Calling plan for the logical entry continuation.
+    pub physical_calling_application: calling_conventions::BoundaryCallingApplication, // Calling plan for the raw OS/firmware arrival handoff.
+    pub storage_entry: program_entry_contracts::SelectedProgramStorageEntryPlan, // Target storage contract joined to both applications.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedCompilerProgramEntry {
-    signature: program_entry_contracts::SelectedProgramEntrySignature,
-    calling_plans: Option<SelectedProgramEntryCallingPlans>,
-    physical_adapter: Option<terminal_psi::PreparedNominalRoot>,
+    signature: program_entry_contracts::SelectedProgramEntrySignature, // Checked machine identity, slot, result, and visible parameters.
+    calling_plans: Option<SelectedProgramEntryCallingPlans>, // Populated by `with_calling_plans` once providers are settled.
+    physical_adapter: Option<terminal_psi::PreparedNominalRoot>, // Checked adapter bridging physical arrival; `None` for direct UEFI entries.
 }
 
 impl SelectedCompilerProgramEntry {
@@ -42,6 +57,9 @@ impl SelectedCompilerProgramEntry {
             .declaration
             .as_ref()
             .ok_or_else(|| refuse("the selected entry has no checked declaration".into()))?;
+        // UEFI physical images return an 8-byte status word directly to
+        // firmware; hosted and storage entries return Unit because termination
+        // goes through the host runtime or exit boundary.
         let result = if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
             let terminal_psi::TerminalMachineResult::Structural(output) = &body.result else {
                 return Err(refuse(
@@ -210,6 +228,8 @@ impl SelectedCompilerProgramEntry {
         module: &terminal_psi::TerminalModule,
         declarations: &[build_providers::plans::ProviderPlan],
     ) -> Result<(), Vec<Diagnostic>> {
+        // UEFI physical images arrive directly at the entry machine with no
+        // intermediate physical-to-semantic adapter.
         if self.signature.target_slot().schema == target::ProgramEntrySchema::UefiPhysicalImage {
             return Ok(());
         }

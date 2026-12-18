@@ -1,3 +1,5 @@
+// Seals `StagedOptimizedSelectedReanalysisCustodyReceipt` by pairing the upstream fixed-view copy receipt with the re-analyzed allocator availability identity.
+
 use crate::allocation::ValidatedAllocationLegality;
 
 use crate::allocation::StagedOptimizedFixedViewCopyCustodyReceipt;

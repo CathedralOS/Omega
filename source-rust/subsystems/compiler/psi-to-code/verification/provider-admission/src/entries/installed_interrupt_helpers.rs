@@ -1,8 +1,5 @@
-//! Answers prepared once from an admitted installed-interrupt cohort.
-//!
-//! Preparation (stage 04) checks the target program against these answers.
-//! Instruction selection (stage 05) reads the projected cohort checks from
-//! `provider-cohorts` and `bound-installations` without depending on admission.
+// Support module pre-computing verified installed-interrupt helper answers once
+// per cohort for stage 04 preparation without coupling stage 05 to admission.
 
 use crate::AdmittedInstalledInterruptCohort;
 use language_core::static_interrupts::StaticInterruptOperation;
@@ -13,9 +10,9 @@ pub use provider_cohorts::helpers::{Rows, checked_helpers};
 use terminal_psi::{OperationKind, TerminalModule, TerminalPsiIdentity};
 
 pub struct PreparedInstalledInterruptHelpers {
-    psi: TerminalPsiIdentity,
-    cohort_psi: TerminalPsiIdentity,
-    answers: Vec<(OperationSite, HelperAnswer)>,
+    psi: TerminalPsiIdentity, // Identity of the module being verified; must match `cohort_psi`.
+    cohort_psi: TerminalPsiIdentity, // Identity recorded on the admitted cohort; mismatches reject in `verify`.
+    answers: Vec<(OperationSite, HelperAnswer)>, // Pre-adjudicated `(kind, Result)` per helper site, ordered by `PreparedHelperCohort`.
 }
 
 impl PreparedInstalledInterruptHelpers {

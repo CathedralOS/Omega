@@ -1,3 +1,6 @@
+// Unit tests verifying exact declaration ABI matching, `BoundaryIdentityIndex`,
+// and `InstalledCallingIndex` uniqueness across direct and sorted modes.
+
 use super::*;
 use build_providers::plans::{ProviderBinding, ServiceMethod};
 

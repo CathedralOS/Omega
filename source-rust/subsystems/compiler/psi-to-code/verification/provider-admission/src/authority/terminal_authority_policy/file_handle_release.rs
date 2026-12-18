@@ -1,25 +1,7 @@
-/*
-Bounded occurrence-specific file-handle release proof across all five hosted targets.
-
-Ordinary file-handle release (`close` syscall on Linux x86-64/ARM64, `_close` on
-macOS ARM64, and `CloseHandle` on Windows x86-64/ARM64) stays unclassified when
-applied to arbitrary descriptors or handles. This module derives an explicit empty
-authority row on a distinct checked-contract mechanism key only when every selected
-occurrence of the release boundary is independently proved to close a handle that:
-
-1. Was successfully acquired by a reviewed file-open operation on the same target
-   with attached deferred deletion excluded (`FILE_FLAG_DELETE_ON_CLOSE` bit clear
-   on Windows `CreateFileW`; POSIX `openat`/`_open` have no delete-on-close flag).
-2. Preserves exact handle identity through aliases and control flow, rejecting
-   escape to storage or return, duplication, substitution, or foreign intervention.
-3. Passes only through explicitly reviewed handle-preserving calls between
-   acquisition and release (an empty or query-only authority disposition is not a
-   preservation contract).
-4. Releases once on every returning path where acquisition succeeded, never uses
-   the handle or any alias after release, and binds the exact artifact, entry,
-   boundary, acquisition, preserving, and release occurrences into the checked
-   contract digest.
-*/
+// Proves bounded occurrence-specific file-handle release across all five hosted
+// targets (`close`, `_close`, `CloseHandle`) and emits an empty-authority row
+// bound to a checked-contract digest when acquisition, preservation, and single
+// release are verified on every path.
 
 use std::collections::VecDeque;
 
@@ -303,8 +285,8 @@ struct AcquireBoundaryInfo {
 }
 
 struct TargetMechanisms {
-    acquisitions: Vec<(BoundaryMachineId, AcquireBoundaryInfo)>,
-    preservings: Vec<(BoundaryMachineId, Vec<u8>)>,
+    acquisitions: Vec<(BoundaryMachineId, AcquireBoundaryInfo)>, // Sorted and deduplicated by `BoundaryMachineId` (first-entry wins).
+    preservings: Vec<(BoundaryMachineId, Vec<u8>)>, // Sorted and deduplicated by `BoundaryMachineId` (first-entry wins).
 }
 
 impl TargetMechanisms {
@@ -359,7 +341,7 @@ impl TargetMechanisms {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct ValueSet(Vec<ValueId>);
+struct ValueSet(Vec<ValueId>); // Kept strictly sorted and deduplicated for O(log n) lookup and linear merge join/union.
 
 impl ValueSet {
     fn singleton(value: ValueId) -> Self {
@@ -745,6 +727,9 @@ impl HandleState {
         matches!(self, Self::Released { .. } | Self::Done { .. })
     }
 
+    // Live/PendingCheck aliases intersect at control-flow joins so only
+    // values guaranteed to hold the handle on all incoming paths stay live;
+    // Released/Failed/Done aliases union so use-after-release on any branch is caught.
     fn join(&self, other: &Self) -> Self {
         if self == other {
             return self.clone();
@@ -877,9 +862,9 @@ fn sorted_map_remove<K: Ord, V>(map: &mut Vec<(K, V)>, key: &K) -> Option<V> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct BlockState {
-    handles: Vec<(AcqSite, HandleState)>,
-    bits_clear: Vec<(ValueId, u64)>,
-    known_bools: Vec<(ValueId, bool)>,
+    handles: Vec<(AcqSite, HandleState)>, // Sorted by `AcqSite`.
+    bits_clear: Vec<(ValueId, u64)>, // Sorted by `ValueId`; bitmask of bits proved 0 (e.g. `FILE_FLAG_DELETE_ON_CLOSE`).
+    known_bools: Vec<(ValueId, bool)>, // Sorted by `ValueId`; path-sensitive boolean facts for short-circuit joins.
 }
 
 impl BlockState {
@@ -952,6 +937,9 @@ impl BlockState {
         }
     }
 
+    // Live/PendingCheck aliases intersect at control-flow joins so only
+    // values guaranteed to hold the handle on all incoming paths stay live;
+    // Released/Failed/Done aliases union so use-after-release on any branch is caught.
     fn join(&self, other: &Self) -> Self {
         let mut handles = Vec::with_capacity(self.handles.len().max(other.handles.len()));
         let (mut li, mut ri) = (0usize, 0usize);

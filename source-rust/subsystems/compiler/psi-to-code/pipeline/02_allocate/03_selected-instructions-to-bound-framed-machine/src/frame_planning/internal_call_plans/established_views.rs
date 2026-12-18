@@ -1,3 +1,5 @@
+// Resolves and verifies stack-slot locations for established byte/element views and structural block parameters passed to internal calls.
+
 use super::PlanningSource;
 use super::{Error, source};
 use calling_conventions::ValueShape;
@@ -151,6 +153,8 @@ fn local_location(
     let declaration =
         terminal_psi::find_structural_type(declarations, argument.root_structural_type)
             .ok_or_else(invalid)?;
+    // Fat views (`BorrowedView`, `ElementView`) carry a 16-byte pointer+length
+    // descriptor; `BoundedView` carries an 8-byte pointer whose bound is static.
     let byte_size = match declaration.shape {
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
         | StructuralTypeShape::ElementView { .. } => 16,
@@ -208,6 +212,8 @@ fn local_location(
         .iter()
         .filter(|candidate| candidate.id == slot);
     let local = slots.next().ok_or_else(invalid)?;
+    // Structural views must live in committed frame slots, never in a System V
+    // red-zone-only spill frame.
     if frame.red_zone_resident_bytes != 0
         || slots.next().is_some()
         || local.size_bytes != byte_size

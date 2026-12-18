@@ -1,5 +1,6 @@
-//! Settle only reached, source-authenticated activation boundaries. Case and
-//! field positions come from the same target layout that realizes the caller.
+// Support module settling reached caller-funded fixed-activation boundaries
+// against the target's native structural layout and calling convention.
+
 use crate::{
     AdmissionSource, AdmittedBoundaryExecution, AdmittedBoundarySettlement,
     AdmittedTerminalMechanism, SettledCompilerBuiltin, TerminalAuthorityPolicy,
@@ -41,7 +42,7 @@ struct OwnedActivationIndex<'a> {
         semantic_vocabulary::BoundaryMachineId,
         &'a BoundaryMachineDeclaration,
         ActivationOperation,
-    )>,
+    )>, // Sorted and deduplicated by `BoundaryMachineId` once length exceeds `LINEAR_THRESHOLD`.
 }
 
 impl<'a> OwnedActivationIndex<'a> {
@@ -328,6 +329,8 @@ fn action(
             .find(|f| f.id == id && !f.relevance.is_erased())
             .ok_or("activation role has no checked anchor field")?;
         let mut location = field_at(geometry, root, field, 0)?;
+        // When the anchor field is a scalar reference carrier (address + tag/meta),
+        // point directly at the embedded address word rather than the whole carrier.
         if location.bytes == scalar_ref_layout.byte_size {
             location.offset = location
                 .offset

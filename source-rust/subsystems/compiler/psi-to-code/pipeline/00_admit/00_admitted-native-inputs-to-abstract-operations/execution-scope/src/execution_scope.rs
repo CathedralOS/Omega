@@ -1,6 +1,35 @@
 //! Follow the machines, callbacks and provider boundaries reachable for a selected target entry.
 #![forbid(unsafe_code)]
 
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// `derive_native_scope` walks the checked `TerminalModule` from the selected
+// `entry` plus any `extra_roots` (for cohorts or shared-library exports) to
+// produce the closed `NativeExecutionScope`:
+//   1. We pre-sort flat index tables (`function_positions`, `boundaries`,
+//      `selected_by_req`, `candidates_by_boundary`, `callback_entries`) so every
+//      edge lookup during traversal is a binary search over contiguous slices.
+//   2. A stack worklist (`pending: Vec<(MachineId, bool)>`) visits every
+//      reachable machine along direct calls, `SelectMachine` descriptors,
+//      `MachineAddress` / `EstablishNativeCodeLayout` / MSR entry writes,
+//      affine cleanup actions, installed interrupt helpers, reached callback
+//      registrars, prepared workers, and selected local provider candidates.
+//   3. A packed byte array (`machine_flags`) tracks `FLAG_VISITED` and
+//      `FLAG_DIRECT_ONLY`. Every incoming edge is classified — even to an
+//      already-visited machine — so any non-direct use (entry root, export,
+//      callback, address-taken, contract-bearing call) clears `FLAG_DIRECT_ONLY`.
+//      Machines with `assembly_exit` are also excluded from `direct_only`.
+//   4. For each visited machine we verify `assembly_target_requirement`, reject
+//      inline-assembly/hardware-privilege operations and static interrupt
+//      handlers on WebAssembly targets, and bind scalar assembly returns and
+//      x86-64 hardware entries via `assembly_returns`.
+
+// Scope Boundary
+//
+// We compute target-specific reachability, `direct_only` calling eligibility,
+// and assembly-exit plans over an already-checked `TerminalModule`. We never
+// lower operations, evaluate scalar constants, or perform provider admission.
+
 #[path = "assembly_returns/assembly_returns.rs"]
 mod assembly_returns;
 
@@ -61,12 +90,12 @@ struct ScopeInputs<'a> {
 }
 
 struct TargetReach {
-    direct_only: Vec<MachineId>,
+    direct_only: Vec<MachineId>, // Visited machines reached solely by direct contract-free calls with no `assembly_exit`.
     prepared_workers: Vec<target_bound_program::PreparedWorker>,
     assembly_returns: Vec<target_bound_program::AssemblyCallingPlan>,
     assembly_hardware_entries: Vec<target_bound_program::AssemblyHardwareEntryPlan>,
     emitted: ExecutionReach,
-    selected_candidate_positions: Vec<usize>,
+    selected_candidate_positions: Vec<usize>, // Indices into `module.interfaces.provider_candidates`.
 }
 
 #[derive(Debug)]
@@ -118,15 +147,15 @@ impl std::error::Error for NativeExecutionScopeError {}
 struct ScopeBoundaryIndex<'a> {
     artifact: terminal_codec::TerminalArtifactView<'a>,
     prepared_workers: Vec<target_bound_program::PreparedWorker>,
-    reached: Vec<bool>,
+    reached: Vec<bool>, // Parallel with `boundaries`; prevents re-retaining a boundary.
     selected_candidate_positions: Vec<usize>,
-    boundaries: Vec<(BoundaryMachineId, bool)>,
+    boundaries: Vec<(BoundaryMachineId, bool)>, // Sorted by ID; flag is `PreparedWorker::is_preparation`.
     candidates_by_boundary: Vec<(
         BoundaryMachineId,
         usize,
         &'a terminal_psi::ProviderCandidateConformance,
-    )>,
-    selected_by_req: Vec<(&'a str, &'a SelectedProviderAdapter)>,
+    )>, // Sorted by `BoundaryMachineId` for range partitioning.
+    selected_by_req: Vec<(&'a str, &'a SelectedProviderAdapter)>, // Sorted by `requirement_identity`.
 }
 
 impl TargetReach {

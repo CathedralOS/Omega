@@ -1,21 +1,5 @@
-/*
-Receiving permission policy and package-permission custody for service/terminal
-containment.
-
-`TerminalAuthorityPermissionPolicy` holds the exact sorted `(service_schema,
-requirement_identity)` permission rows accepted for one native realization. Both
-authority-bearing and authority-free terminal leaves require explicit
-schema/requirement permission rows under this deny-by-absence policy.
-
-`validate_retained_package_terminal_authority_permissions` rejoins the rows
-retained before checked-state destruction to the exact package-acceptance policy
-supplied independently at retained re-entry: unlike the receiving policy, it
-admits no unrelated extra rows and requires every retained rule and every
-accepted rule to match one-for-one.
-`validate_package_terminal_authority_permission_custody` rejects repeated
-`(service_schema, requirement)` coordinates across the checked compilation's
-resolved bindings even when no receiving policy was supplied.
-*/
+// Enforces the deny-by-absence receiving `TerminalAuthorityPermissionPolicy`
+// and package-permission custody for `(service_schema, requirement_identity)` rows.
 
 pub use build_providers::acceptance::ServiceTerminalAuthorityPermission as TerminalAuthorityPermissionPolicyRow;
 use build_providers::acceptance::ServiceTerminalAuthorityPermission;
@@ -30,7 +14,7 @@ pub(crate) const TERMINAL_AUTHORITY_PERMISSION_POLICY_VERSION: u32 = 1;
 pub struct TerminalAuthorityPermissionPolicy {
     identity: TerminalAuthorityPermissionPolicyIdentity,
     identities: terminal_psi::TerminalIdentityTable, // Table every row's `requirement_identity` index resolves against.
-    rows: Vec<TerminalAuthorityPermissionPolicyRow>,
+    rows: Vec<TerminalAuthorityPermissionPolicyRow>, // Strictly sorted and unique by `(service_schema, requirement_identity_text)`.
 }
 
 impl TerminalAuthorityPermissionPolicy {
@@ -192,9 +176,12 @@ fn permission_policy_identity(
 
 type PermissionCoordinate<'a> = (ServiceSchemaDigest, &'a str);
 
+// Keeps a strictly sorted `entries` vector with zero hash overhead while
+// coordinates arrive in ascending order, promoting to an open-addressed FNV-1a
+// table (`buckets`) only on the first out-of-order insert.
 struct FlatCoordinateSet<'a> {
     entries: Vec<PermissionCoordinate<'a>>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Empty while `entries` is strictly sorted; otherwise power-of-two table indexing `entries` (`EMPTY` = unused).
 }
 
 impl<'a> FlatCoordinateSet<'a> {

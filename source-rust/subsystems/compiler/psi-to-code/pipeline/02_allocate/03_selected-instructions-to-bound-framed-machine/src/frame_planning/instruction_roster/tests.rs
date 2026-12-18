@@ -1,3 +1,5 @@
+// Unit tests for `SelectedInstructionRoster` covering dense O(1), sparse binary-search, and duplicate-ID block-order lookups.
+
 use super::SelectedInstructionRoster;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedCallTarget, SelectedInstruction,

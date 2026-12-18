@@ -1,3 +1,6 @@
+// Support test module for installation-conditions: verifies raw `OMGINST2`
+// wire round-tripping, rejection of malformed/legacy rows, and stack-bound math.
+
 use super::*;
 
 // Review files use raw fixed-size digests, two-byte target tags and

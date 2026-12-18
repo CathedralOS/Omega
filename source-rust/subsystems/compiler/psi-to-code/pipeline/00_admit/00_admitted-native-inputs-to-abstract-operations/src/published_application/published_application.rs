@@ -1,4 +1,24 @@
-//! Prepare native execution from the host-admitted publication and its selected providers.
+// Prepares a `RetainedTerminalArtifact` and `TerminalAuthorityPermissionPolicy`
+// from a host-admitted publication and its selected target providers.
+//
+// `bind_published_application` is the main entry point: it verifies that the
+// issued provider demand matches host authorization, runs provider selection
+// with a lazily shared `CallAnalysesAccess`, binds any folded scalar entry into
+// a target-specific artifact, and delegates to `prepare_published_application`.
+// From there, foreign shared libraries resolve each declared export to a lowered
+// machine or data object (falling back to a single anchor machine for data-only
+// libraries), while executables settle entry calling plans, collect active
+// inbound callback and installed-interrupt roots from the synchronous call
+// graph, and attach `TerminalApplicationCustody`. `bind_component_export` takes
+// a single supplier export through the same `project_root` path, which merges
+// component and inbound-callback calling applications, checks package terminal-
+// authority permissions, preserves containment on folded copies, and projects
+// the `TerminalNativeProposalRequest`.
+//
+// Scope boundary: this module settles publication roots, entry/export plans,
+// calling applications, and permissions into a `RetainedTerminalArtifact`. It
+// does not derive per-callable native execution scopes (`native_execution`) or
+// lower machine bodies.
 use provider_admission::terminal_authority_permissions::admit_package_terminal_authority_permissions;
 use target_bound_proposal::settlement::boundary_application_settlement::BoundaryApplicationSettlement;
 use target_bound_proposal::{
@@ -15,15 +35,15 @@ use provider_correspondence::CompilerIntrinsicPlanProvenance;
 use std::sync::Arc;
 
 struct PublishedApplicationInputs<'a, Publisher> {
-    execution: &'a PublishedSelection<Publisher, SelectedExecution>,
-    package_permissions: Option<&'a declaration_scope::ProductDeclarationScope>,
-    application: target::NativeApplicationMetadata,
-    optimizations: &'a optimization_core::OptimizationSelections,
-    behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
-    x86_features: target::X86FeatureSet,
-    x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
-    shared_analyses: Option<&'a CallAnalysesAccess<'a, 'a>>,
-    cohort_extra_roots: &'a [semantic_vocabulary::MachineId],
+    execution: &'a PublishedSelection<Publisher, SelectedExecution>, // Selected providers, target profile, and optional folded artifact.
+    package_permissions: Option<&'a declaration_scope::ProductDeclarationScope>, // Optional package-level declaration permissions for calling policies.
+    application: target::NativeApplicationMetadata, // Target output metadata (executable vs. foreign shared library).
+    optimizations: &'a optimization_core::OptimizationSelections, // Post-terminal optimization selections projected onto the proposal.
+    behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion], // Published behavior exclusions forwarded to native admission.
+    x86_features: target::X86FeatureSet, // Admitted x86 CPU feature set for code generation.
+    x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>, // Optional x86 scalar FMA provider for constant/native alignment.
+    shared_analyses: Option<&'a CallAnalysesAccess<'a, 'a>>, // Lazily computed call analyses shared across selection and entry planning.
+    cohort_extra_roots: &'a [semantic_vocabulary::MachineId], // Additional test-cohort entry machines retained alongside the main root.
 }
 
 fn prepare_published_application<Publisher>(
@@ -125,6 +145,9 @@ fn prepare_published_application<Publisher>(
                 }
             }
         }
+        // `NativeRootNomination::SharedLibrary` requires at least one root
+        // machine to anchor the artifact; for data-only libraries we pick the
+        // explicit anchor, or fall back to a zero-param Unit machine / first machine.
         if export_machines.is_empty() && !shared.exports.is_empty() {
             let mut explicit_anchor = None;
             let mut unit_zero_param = None;
@@ -671,10 +694,10 @@ fn project_root<Publisher>(
 /// Target application settings used when binding an issued provider demand.
 #[derive(Clone)]
 pub struct NativeApplicationSettings<'a> {
-    pub application: target::NativeApplicationMetadata,
-    pub optimizations: &'a optimization_core::OptimizationSelections,
-    pub x86_features: target::X86FeatureSet,
-    pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
+    pub application: target::NativeApplicationMetadata, // Output kind and export metadata for the target binary.
+    pub optimizations: &'a optimization_core::OptimizationSelections, // Optimization selections whose identity joins the provider proposal.
+    pub x86_features: target::X86FeatureSet, // Admitted x86 ISA features for this build.
+    pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>, // Admitted x86 scalar FMA provider, if any.
 }
 
 /// Settle one admitted program's entry, permissions and provider plans for its target.

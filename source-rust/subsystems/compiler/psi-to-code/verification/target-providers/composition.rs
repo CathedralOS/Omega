@@ -1,4 +1,4 @@
-//! Provider realization inventories, composition validation, folded constants, and service schemas.
+// Derives provider realization inventories, validates fused and independent composition, matches folded-constant dependencies, and checks canonical service schemas.
 
 use build_providers::plans::ProviderPlan;
 
@@ -22,10 +22,10 @@ pub struct ProviderRealizationInventory {
 
 /// An independently compiled provider module supplying one selected plan.
 pub struct IndependentProviderModule<'a> {
-    pub plan_digest: build_providers::plans::ProviderPlanDigest,
-    pub module: &'a terminal_psi::TerminalModule,
-    pub candidates: Vec<(String, semantic_vocabulary::MachineId)>,
-    pub outgoing_requirements: Vec<String>,
+    pub plan_digest: build_providers::plans::ProviderPlanDigest, // Matches `SelectedProviderPlanFacts::plan_digest_for`.
+    pub module: &'a terminal_psi::TerminalModule, // Independent component's own Terminal module.
+    pub candidates: Vec<(String, semantic_vocabulary::MachineId)>, // `(requirement_text, implementing_machine)` rows.
+    pub outgoing_requirements: Vec<String>, // Declared outgoing provider slots; any undeclared inventory edge fails closed.
 }
 
 fn derive_provider_realization_inventory_with_index(
@@ -150,6 +150,9 @@ impl<'a> ServiceEntryIndex<'a> {
                 ));
             }
         }
+        // Sort by `(app, schema_index, is_schema_fallback, recv_index)` before
+        // deduplicating on `app` so we preserve the linear scan's exact first-match
+        // precedence: earlier schemas win, and receiver applications beat fallbacks.
         if raw.len() > 1
             && !raw.is_sorted_by(|left, right| {
                 (left.0, left.1, left.2, left.3) <= (right.0, right.1, right.2, right.3)

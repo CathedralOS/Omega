@@ -1,3 +1,4 @@
+// Unit tests verifying that `RetainedHandlerMeasurements` rejects duplicates, mismatched byte splits, wrong machines, and missing placements.
 use super::*;
 use runtime_abi::static_interrupts::{InstalledInterruptEntryPlan, InstalledInterruptFrame};
 

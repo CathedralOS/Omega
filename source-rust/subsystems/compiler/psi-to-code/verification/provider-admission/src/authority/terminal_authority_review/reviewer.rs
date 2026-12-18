@@ -1,13 +1,5 @@
-/*
-Recursive selected-provider closure expansion and leaf admission.
-
-`Reviewer` expands each reachable boundary once, verifies private access
-lifecycles and static-interrupt helpers against their expected compiler
-intrinsics, re-classifies and permission-checks component callable authority
-leaves, traverses installed `CheckedAdapter` provider instances, and records
-each leaf in a review-local `TerminalIdentityTableBuilder` because provider-side
-requirement text can be absent from the program plan's identity table.
-*/
+// Support module recursively expanding reachable boundaries into classified,
+// permission-adjudicated terminal-authority closure leaves.
 
 use build_providers::plans::{ProviderBinding, ProviderPlanDigest, ServiceSchemaDigest};
 use semantic_vocabulary::BoundaryMachineId;
@@ -127,10 +119,10 @@ impl LeafKey {
 
 pub(super) struct Reviewer<'a> {
     context: ReviewContext<'a>,
-    expanded: arena::IdSet<BoundaryMachineId>,
-    leaves: Vec<(LeafKey, TerminalAuthorityClosureLeaf)>,
-    leaf_buckets: Vec<usize>,
-    identities: terminal_psi::TerminalIdentityTableBuilder,
+    expanded: arena::IdSet<BoundaryMachineId>, // Prevents re-expanding shared or mutually recursive boundaries.
+    leaves: Vec<(LeafKey, TerminalAuthorityClosureLeaf)>, // Stored in insertion order; stays sorted while `leaf_buckets` is empty.
+    leaf_buckets: Vec<usize>, // Open-addressed FNV-1a table built lazily only when keys arrive out of order.
+    identities: terminal_psi::TerminalIdentityTableBuilder, // Review-local table because provider-side requirement text can be absent from the plan's table.
 }
 
 impl<'a> Reviewer<'a> {
@@ -160,6 +152,10 @@ impl<'a> Reviewer<'a> {
         }
     }
 
+    // Fast path: while leaves arrive in strictly ascending `LeafKey` order, we
+    // append directly and avoid allocating `leaf_buckets`. On the first
+    // out-of-order key we materialize the open-addressed hash table for O(1)
+    // duplicate/conflict detection, then sort `leaves` once in `into_leaves`.
     fn insert_leaf(&mut self, key: LeafKey, leaf: TerminalAuthorityClosureLeaf) -> bool {
         if self.leaf_buckets.is_empty() {
             match self.leaves.last() {

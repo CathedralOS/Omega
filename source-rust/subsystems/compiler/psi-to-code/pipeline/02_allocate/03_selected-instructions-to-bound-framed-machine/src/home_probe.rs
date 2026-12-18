@@ -1,6 +1,5 @@
-//! Private probes can reuse exact register placement attempts, including
-//! the ordered pressure report consumed by spill recovery. No allocation
-//! receipt or recovery decision crosses the boundary between passes.
+// Experimental probe that captures and replays exact register-home placement attempts (including ordered spill-pressure reports) without crossing pass boundaries.
+
 use crate::allocation::RegisterHomeError;
 use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use register_model::ValidatedPhysicalRegisterModel;
@@ -10,6 +9,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+// Cap retained attempts so experiment captures stay bounded in memory.
 const LIMIT: usize = 4096;
 type Outcome = Result<FunctionRegisterHomes, RegisterHomeError>;
 
@@ -29,10 +29,10 @@ struct Attempt {
 pub struct HomeCapture(Mutex<Vec<Attempt>>);
 
 pub struct HomeProbe {
-    rows: Vec<Attempt>,
-    assigned: AtomicUsize,
-    pressure: AtomicUsize,
-    computed: AtomicUsize,
+    rows: Vec<Attempt>, // Sorted by `legality.machine` so `place` can binary-search a function's attempts.
+    assigned: AtomicUsize, // Cache hits that returned an `Ok` assignment.
+    pressure: AtomicUsize, // Cache hits that replayed a pressure `Err` report.
+    computed: AtomicUsize, // Cache misses that ran `compute` directly.
 }
 
 impl HomeCapture {

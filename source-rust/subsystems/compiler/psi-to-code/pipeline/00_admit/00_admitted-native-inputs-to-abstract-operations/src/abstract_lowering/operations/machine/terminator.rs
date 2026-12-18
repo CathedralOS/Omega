@@ -1,3 +1,5 @@
+// Support module in `machine` that lowers Terminal Psi block terminators into `AbstractOperation` terminators while verifying target block existence, binding arity, and return-shape agreement.
+
 use super::LoweringError;
 use crate::abstract_lowering::operations::BlockTable;
 use abstract_operations::{AbstractOperation, AbstractSuccessor, ValueBinding};

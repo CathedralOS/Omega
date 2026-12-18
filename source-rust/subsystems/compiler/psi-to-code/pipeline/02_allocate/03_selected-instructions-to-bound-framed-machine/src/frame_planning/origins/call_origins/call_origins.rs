@@ -1,5 +1,14 @@
-//! Project call provenance while physical planning still owns the instruction
-//! columns. Encoding and object publication carry these immutable rows forward.
+// We project per-call provenance (`PhysicalCallOrigins`) while physical planning
+// still owns the selected instruction columns so encoding and object publication
+// can carry immutable call records forward without retaining instruction blocks.
+//
+// For each function with call records, `capture` builds a `SelectedInstructionRoster`
+// once and resolves each call record via `roster.unique`, binding it to its unique
+// owning block, target, machine callee, and operation/edge provenance. Absent or
+// duplicate instruction IDs produce `occurrence: None` rather than guessing.
+
+// Provenance: unit tests covering completion-call capture and absent/ambiguous
+// instruction refusal live in `tests.rs`.
 
 use crate::instruction_roster::SelectedInstructionRoster;
 use machine_code::call_origins::{

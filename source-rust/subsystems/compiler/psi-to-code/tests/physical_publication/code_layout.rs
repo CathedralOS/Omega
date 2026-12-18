@@ -1,5 +1,5 @@
-// A canonical query tests native publication independently of source syntax.
-// The queried machine is reached only by the query and never executes.
+// We test that `EstablishNativeCodeLayout` retains and publishes the linked
+// entry address and code regions for an otherwise uncalled machine.
 use super::*;
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralPlaceKind};
 use terminal_psi::{

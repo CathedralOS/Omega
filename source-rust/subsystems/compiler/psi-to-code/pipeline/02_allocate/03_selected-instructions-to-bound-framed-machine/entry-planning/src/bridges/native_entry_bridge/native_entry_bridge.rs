@@ -1,4 +1,33 @@
-//! Plan the physical adapter from the external arrival ABI to the body ABI.
+// Plans physical entry-adapter `AdapterInstructions` bridging an external
+// arrival ABI (`request.inbound`) to a body's internal calling convention
+// (`request.internal`) across x86-64 and AArch64.
+//
+// Three entry protocols are planned here:
+// 1. Ordinary call/return and standalone interrupt entries
+//    (`plan_native_entry_bridge`): selects scratch registers disjoint from
+//    occupied argument/result registers, allocates parallel-move snapshot homes
+//    (and 16-byte `(ptr, codec)` descriptors for borrowed scalar references),
+//    saves only registers the body's checked footprint can overwrite or the
+//    inbound protocol requires preserving, distributes arguments, calls the
+//    body, transports any direct/indirect result, and returns.
+// 2. Installed x86-64 IST interrupt entries (`plan_installed_interrupt_entry_bridge`):
+//    pushes all 15 non-`rsp` GPRs, verifies `root::STATE == ACTIVE` and
+//    `root::DEBT == 0`, increments invocation/debt, materializes the 21-word
+//    architectural arrival frame without leaking or overwriting `[IST_TOP - 56]`,
+//    calls the handler with its acknowledgement token, re-checks `root::DEBT == 0`,
+//    and exits with `InterruptReturn`.
+// 3. Installed x86-64 fatal-context entries (`plan_installed_fatal_entry_bridge`):
+//    pushes GPRs, aligns the stack, walks `idtr`/`gdtr`/`tr` to recover the
+//    active IST root and `root::CONTEXT`, calls the handler, and stops (`X86Stop`).
+//
+// Scope boundary: this module plans abstract `AdapterInstructions` and checks
+// `checked_complete_effects` against the inbound state contract. Final machine-
+// byte encoding happens downstream, and unsupported architectures (Alpha,
+// RISC-V, Wasm) are refused during protocol selection.
+//
+// Provenance: unit tests for value-piece partitioning, installed-interrupt
+// arrival-frame layout, and six-target ordinary bridges live in `value_tests.rs`,
+// alongside `table_tests` at the bottom of this file.
 #![deny(clippy::wildcard_enum_match_arm)]
 use calling_conventions::{
     EntryControl, EntryStack, MachineRegister, MachineState, MachineStateSet, Preemption,
@@ -62,39 +91,43 @@ impl From<NativeBridgeEncodingError> for NativeEntryBridgeError {
 }
 
 struct ValueTransport {
-    source: ValueStorage,
-    destination: ValueStorage,
-    byte_size: u32,
-    alignment: u16,
-    scalar_codec: u64,
+    source: ValueStorage, // Inbound register, stack, or indirect storage for this value.
+    destination: ValueStorage, // Internal ABI storage for this value.
+    byte_size: u32,       // Logical byte width transferred (8 for borrowed references).
+    alignment: u16,       // Required power-of-two alignment (8 for borrowed references).
+    scalar_codec: u64, // Non-zero `ScalarStorageCodec` word for `BorrowedScalarReference`, else 0.
 }
 
 struct ValueSnapshot {
-    value_offset: u32,
-    source_pointer_offset: Option<u32>,
-    descriptor_offset: Option<u32>,
+    value_offset: u32, // Adapter-frame offset of the captured value snapshot.
+    source_pointer_offset: Option<u32>, // Saved inbound indirect pointer slot when `source` is indirect.
+    descriptor_offset: Option<u32>, // 16-byte `(value_ptr, scalar_codec)` descriptor slot for borrowed scalars.
 }
 
 struct PreservedRegister {
-    register: MachineRegister,
-    offset: u32,
-    byte_size: u8,
+    register: MachineRegister, // Register saved across the body call and restored before returning.
+    offset: u32,               // Adapter-frame byte offset of this register's save slot.
+    byte_size: u8,             // 8 for GPRs, 16 for vector registers.
 }
 
 struct EntryProtocol {
-    incoming_argument_bias: u32,
-    frame_alignment_padding: u32,
-    body_clobbers: RegisterSet,
-    preserved_registers: RegisterSet,
-    before_body: Option<Op>,
-    return_operation: Op,
+    incoming_argument_bias: u32, // Bytes between entry `sp` and the caller's stack-argument area.
+    frame_alignment_padding: u32, // Extra frame bytes (e.g., 8 on x86-64) to maintain 16-byte stack alignment.
+    body_clobbers: RegisterSet, // Registers the body may overwrite, narrowed by checked body footprint.
+    preserved_registers: RegisterSet, // Registers unconditionally preserved by the entry protocol (e.g., interrupt GPRs).
+    before_body: Option<Op>, // Optional architectural setup op emitted before calling the body (e.g., `cld`).
+    return_operation: Op, // `Return` for ordinary calls or `InterruptReturn` for interrupt handlers.
 }
 
+// All 15 x86-64 GPR hardware encodings except `rsp` (4), pushed in order.
 const SAVED_GPRS: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 // Hardware x86-64 GPR encodings in the arrival-frame `[u64; 21]` order:
 // `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11, r12, r13, r14, r15]`.
 const ARRIVAL_FRAME_GPRS: [u8; 15] = [0, 3, 1, 2, 6, 7, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
+// Maps each arrival-frame GPR slot to its byte offset from the top of the
+// 15-register push area (since `push` grows downward, the last pushed register
+// sits at offset 0).
 const fn arrival_frame_saved_byte_offsets() -> [u32; 15] {
     let mut offsets = [0u32; 15];
     let mut frame_index = 0;

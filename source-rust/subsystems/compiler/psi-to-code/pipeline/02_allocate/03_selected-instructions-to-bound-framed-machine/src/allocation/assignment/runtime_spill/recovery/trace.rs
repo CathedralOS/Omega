@@ -1,5 +1,6 @@
-//! Opt-in diagnostics for one compilation. Priorities only reorder candidates
-//! already visited by the spill selector. All rewrite checks still apply.
+// Opt-in `OMEGA_RECOVERY_TRACE` and `OMEGA_RECOVERY_PRIORITY` diagnostics for
+// observing and reordering recovery candidates within one compilation without
+// bypassing any rewrite legality check.
 use super::VirtualRegisterId;
 
 pub(super) fn enabled() -> bool {
@@ -25,6 +26,8 @@ pub(super) fn priorities() -> Vec<VirtualRegisterId> {
 #[cfg(test)]
 use super::selection::consider;
 
+// Cap priority overrides at 8 registers and reject the entire list on any
+// malformed entry so partial parses never silently skew an experiment.
 fn parse_priorities(list: &str) -> Option<Vec<VirtualRegisterId>> {
     let mut priorities = Vec::new();
     for item in list.split(',') {

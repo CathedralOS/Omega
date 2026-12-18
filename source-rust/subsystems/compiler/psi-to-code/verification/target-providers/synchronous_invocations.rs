@@ -1,13 +1,4 @@
-/*
-Receiving executable admission validates the whole-plan synchronous composition
-graph across concrete provider selections:
-1. Complete-graph acyclicity across every selected provider's realization
-   inventory (`ProgramToProvider` calls) and synchronous `invokes` edges.
-2. Reachable entry-ceiling coverage: every synchronous entry reachable through
-   the selected providers' possible edges fits the calling requirement's
-   published `invokes` ceiling.
-Both checks rerun whenever a provider is replaced.
-*/
+// Validates whole-plan synchronous composition across concrete provider selections for complete-graph acyclicity and reachable `invokes` entry ceilings.
 
 use build_providers::plans::{ProviderBinding, ProviderPlan};
 use service_surface::ServiceSynchronousInvocation;
@@ -160,17 +151,17 @@ impl SynchronousBoundaryTarget {
 }
 
 struct RowComposition<'plan> {
-    plan_index: usize,
-    requirement: &'plan str,
-    allowed_entries: &'plan [ServiceSynchronousInvocation],
-    direct_entries: Vec<SynchronousEntryIdentity>,
-    edges: Vec<(usize, Option<usize>)>,
+    plan_index: usize,       // Index into `selected` plans.
+    requirement: &'plan str, // Canonical requirement identity for diagnostics.
+    allowed_entries: &'plan [ServiceSynchronousInvocation], // Published `invokes` ceiling for this method.
+    direct_entries: Vec<SynchronousEntryIdentity>, // Synchronous entries reached directly by this row.
+    edges: Vec<(usize, Option<usize>)>, // `(target_plan_index, optional_specific_row)` calls.
 }
 
 struct PlanApplicationIndex<'plan> {
-    by_receiver_app: Vec<(&'plan str, usize)>,
-    by_unparam_trait: Vec<(&'plan str, usize)>,
-    by_any_trait: Vec<(&'plan str, usize)>,
+    by_receiver_app: Vec<(&'plan str, usize)>, // Sorted unique `(receiver_application, plan_index)`.
+    by_unparam_trait: Vec<(&'plan str, usize)>, // Sorted unique unparameterized `(trait_name, plan_index)`.
+    by_any_trait: Vec<(&'plan str, usize)>, // Sorted unique `(trait_name, plan_index)` across root and receivers.
 }
 
 impl<'plan> PlanApplicationIndex<'plan> {
@@ -286,6 +277,8 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     let mut app_candidate_scratch: Vec<usize> = Vec::new();
     let mut plan_edge_offsets = Vec::with_capacity(selected.len() + 1);
     let mut plan_edge_targets: Vec<usize> = Vec::new();
+    // Deduplicate outgoing plan edges with a single `u64` bitmask for <= 64 plans,
+    // switching to a generation-stamped array above 64 to avoid per-plan allocations.
     let mut plan_edge_seen_gen: Vec<u32> = if selected.len() > 64 {
         vec![0u32; selected.len()]
     } else {
@@ -841,8 +834,8 @@ const SCHEMA_SLOT_EMPTY: u32 = u32::MAX;
 
 /// Inline-first open-addressed set detecting duplicate selected schema slots.
 struct SeenSchemaSlots<'a> {
-    entries: Vec<(u64, SchemaSlotKey<'a>)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, SchemaSlotKey<'a>)>, // `(fnv1a_hash, key)` pairs; scanned linearly until > `INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index table promoted past 16 entries; `u32::MAX` = empty.
 }
 
 impl<'a> SeenSchemaSlots<'a> {
@@ -871,6 +864,7 @@ impl<'a> SeenSchemaSlots<'a> {
             }
             return true;
         }
+        // Keep load factor <= 0.7 using integer arithmetic (`* 10 > * 7`) to avoid floating-point math.
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
@@ -914,6 +908,8 @@ impl<'a> SeenSchemaSlots<'a> {
     }
 }
 
+// Three-color DFS (`0` = unvisited, `1` = active on current path, `2` = finished);
+// returns the exact cycle slice starting at the first repeated node.
 fn synchronous_cycle_from(
     node: usize,
     edge_offsets: &[usize],

@@ -1,6 +1,6 @@
-//! Settle the numeric operations and native binding descriptions needed by
-//! package review. Only the selected execution's own rosters grant runtime
-//! supply; a library may expose additional authored declarations for review.
+// Support module for `providers` that settles numeric primitives, native
+// bindings, and checked provider candidates for package review without widening
+// the execution's own runtime supply.
 use crate::calling_policy_plans::CallingProgram;
 use crate::target_supply::{NormalizedNativeSupply, SelectedProviderRealization};
 use build_model::receipts::NativeBindingMaterialization;
@@ -10,9 +10,9 @@ use semantic_vocabulary::BoundaryMachineId;
 use terminal_psi::TerminalModule;
 
 pub(crate) struct PreparedReview {
-    admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
-    numeric: Result<Vec<BoundaryMachineId>, Vec<Diagnostic>>,
-    bindings: Result<ReviewedNativeBindings, Vec<Diagnostic>>,
+    admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>, // Unsafe-call paths admitted for review reporting.
+    numeric: Result<Vec<BoundaryMachineId>, Vec<Diagnostic>>, // Requested numeric boundary IDs, resolved in `finish`.
+    bindings: Result<ReviewedNativeBindings, Vec<Diagnostic>>, // Normalized Build bindings and their calling applications.
 }
 
 pub(super) fn prepare(
@@ -133,6 +133,9 @@ impl PreparedReview {
     }
 }
 
+// Reuses already-selected target realizations from `execution` when present,
+// and only synthesizes `direct_compiler_primitive_leaves` for extra numeric
+// declarations that a library exposes for review outside the selected reach.
 fn numeric(
     module: &TerminalModule,
     target: target::TargetProfile,
@@ -226,8 +229,8 @@ pub struct ReviewedProviderRow {
 /// A numeric target leaf checked against the exact canonical declaration it implements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedNumericBinding {
-    boundary: BoundaryMachineId,
-    leaf: direct_boundary_bindings::DirectBoundaryLeaf,
+    boundary: BoundaryMachineId, // Checked `NumericPrimitive` boundary machine ID.
+    leaf: direct_boundary_bindings::DirectBoundaryLeaf, // Target-specific leaf realization verified against `boundary`.
 }
 
 impl ReviewedNumericBinding {

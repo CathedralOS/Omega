@@ -1,9 +1,14 @@
-/*
-We derive each function's callee-saved requirements by intersecting its assigned
-physical register write units, implicit definitions, and clobbers with the
-target ABI's callee-saved registers. Later forms share the resulting plan and
-compare it.
-*/
+// We derive each function's callee-saved register requirements by intersecting
+// its assigned physical register write units, implicit definitions, and
+// clobbers with the target ABI's callee-saved set. We wrap the resulting plan
+// in `ValidatedAllocatedCalleeSavedRequirements` (`Arc`-shared) so frame
+// planning and post-allocation machine lowering share one canonical set of
+// preserved registers without re-scanning the allocated program.
+
+// Scope boundary: this module computes which callee-saved units each function
+// actually modifies under its final register homes. It does not emit prologue
+// saves or epilogue restores; frame planning consumes the retained plan to
+// reserve spill slots and emit save/restore sequences.
 
 #[path = "compute/compute.rs"]
 pub(crate) mod compute;

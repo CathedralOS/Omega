@@ -1,3 +1,5 @@
+// Support module in `operations` implementing fail-closed intra-function and cross-machine counted-loop fusion with same-index SSA forwarding.
+
 //! Proof-driven automatic loop fusion over `AbstractFunction`.
 //!
 //! When two consecutive single-body counted loops iterate over the exact same
@@ -251,16 +253,16 @@ pub(crate) fn fuse_adjacent_counted_loops(function: &mut AbstractFunction) -> us
 
 #[derive(Debug, Clone)]
 struct CountedLoop {
-    preheader: BlockId,
-    header: BlockId,
-    body: BlockId,
-    exit: BlockId,
-    iv_header: ValueId,
-    iv_body: ValueId,
-    iv_next: ValueId,
-    iv_type: IntegerType,
-    bound: ValueId,
-    cond: ValueId,
+    preheader: BlockId,   // Unique non-backedge predecessor jumping into `header`.
+    header: BlockId,      // Loop header holding the `iv_header < bound` conditional.
+    body: BlockId,        // Single-block loop body jumping back to `header`.
+    exit: BlockId,        // `header`'s `when_false` successor block.
+    iv_header: ValueId,   // Induction variable parameter on `header`, initialized to 0.
+    iv_body: ValueId, // Induction variable value inside `body` (either a body param or `iv_header`).
+    iv_next: ValueId, // Result of `iv_body + 1` passed on the backedge to `iv_header`.
+    iv_type: IntegerType, // Integer width/signedness of the induction variable; must match across fused loops.
+    bound: ValueId,       // Loop-invariant upper bound compared via strict `<`.
+    cond: ValueId, // Boolean result of `iv_header < bound` consumed by `header`'s `Conditional`.
     /// Map from header scalar parameter -> incoming value on `preheader -> header`.
     entry_scalar_bindings: FlatMap<ValueId, ValueId>,
     /// Map from body scalar parameter -> incoming value on `header -> body`.
@@ -292,6 +294,10 @@ struct MemoryAccess {
     kind: AccessKind,
 }
 
+// Per-place 3-bit summary of loop 1's memory accesses. Encoding writes,
+// non-IV reads, and non-IV writes into one byte lets us check RAW/WAR/WAW
+// dependence conflicts for every loop 2 access in O(log |places|) instead of
+// scanning loop 1's accesses pairwise.
 const LOOP_ACCESS_FLAG_WRITE: u8 = 1 << 0;
 const LOOP_ACCESS_FLAG_NON_IV_READ: u8 = 1 << 1;
 const LOOP_ACCESS_FLAG_NON_IV_WRITE: u8 = 1 << 2;
@@ -2178,11 +2184,11 @@ struct SingleLoopMachine {
 }
 
 struct TailChainFusionPlan {
-    f1_index: usize,
-    f1_body: BlockId,
-    f1_exit_block: BlockId,
-    f1_call_index: usize,
-    cloned_b2_ops: Vec<AbstractOperation>,
+    f1_index: usize,  // Index of the producer machine `L1` in the `functions` slice.
+    f1_body: BlockId, // Producer loop body block receiving the cloned `L2` operations.
+    f1_exit_block: BlockId, // Producer exit block containing the tail call to `L2` to remove.
+    f1_call_index: usize, // Index of that tail call inside `f1_exit_block.operations`.
+    cloned_b2_ops: Vec<AbstractOperation>, // Remapped `L2` body ops with fresh `OperationId`s and `ValueId`s.
 }
 
 fn is_only_retire_home(actions: &[TerminalAffineCleanupAction]) -> bool {

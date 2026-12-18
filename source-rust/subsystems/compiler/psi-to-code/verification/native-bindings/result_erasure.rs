@@ -1,4 +1,5 @@
-//! Structural result erasure checks against external completion or empty domains.
+// Verifies that an erased structural boundary result is justified by external
+// completion or a proved-empty structural type domain.
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{BoundaryMachineDeclaration, TerminalModule};

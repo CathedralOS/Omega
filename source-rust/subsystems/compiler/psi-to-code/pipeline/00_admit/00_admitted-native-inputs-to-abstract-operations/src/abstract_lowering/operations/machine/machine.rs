@@ -1,3 +1,20 @@
+// Mechanism:
+// We lower a single `TerminalMachine` into an `AbstractFunction`. Before
+// walking blocks, we precompute the per-machine lookup tables that individual
+// operation lowerers need: a `BlockTable` for terminator targets, a dense
+// `ValueTypeTable` covering machine parameters, scalar results, block
+// parameters, and operation results, side lists of `ByteSequenceLiteral` and
+// `TrivialAffineLocal` places, and `AtomicStorageTypes` derived from the
+// module's structural type declarations. Each block is then lowered in order
+// through `operation::lower_operation` followed by `terminator::lower_terminator`,
+// and finally `assembly_adjacency::physical_blocks` folds any required-adjacent
+// assembly block chain into a single physical block.
+//
+// Scope boundary:
+// We lower one machine at a time without cross-machine inlining or post-lowering
+// CFG transforms; loop hoisting and loop fusion run later at the `operations`
+// module level on the completed `AbstractFunction`.
+
 use super::{BlockTable, LoweredAffineLocal, StructuralLiteral, ValueTypeTable};
 use crate::abstract_lowering::operations::LoweringError;
 #[path = "operation/operation.rs"]

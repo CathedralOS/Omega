@@ -1,4 +1,6 @@
-//! Check the nominated direct provider rows against the exact sources of an execution scope.
+// Verifies nominated direct-boundary leaf indices against the unbound reached
+// boundaries of an `ExecutionReach` before extending `SelectedProviderPlanFacts`.
+
 use crate::DirectBoundaryLeaf;
 use build_providers::selections::SelectedProviderPlanFacts;
 use diagnostics::Diagnostic;
@@ -6,6 +8,8 @@ use native_execution_reach::ExecutionReach;
 use std::sync::Arc;
 
 pub struct VerifiedDirectProviderSelection<'a> {
+    // Pointer/Arc identities are re-checked in `into_selection` so a receipt
+    // cannot be attached to a different module, proposal, or reach.
     module: &'a terminal_psi::TerminalModule,
     source: &'a SelectedProviderPlanFacts,
     leaves: &'a [DirectBoundaryLeaf],

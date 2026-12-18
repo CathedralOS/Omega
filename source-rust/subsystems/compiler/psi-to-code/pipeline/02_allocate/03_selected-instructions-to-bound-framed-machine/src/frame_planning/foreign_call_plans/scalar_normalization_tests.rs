@@ -1,3 +1,6 @@
+// Unit tests verifying `scalar_result_normalization_kind` width mapping and
+// rejection of parameterized integer widths.
+
 use super::scalar_result_normalization_kind;
 use selected_instructions::SelectedInstructionKind as Kind;
 use semantic_vocabulary::{

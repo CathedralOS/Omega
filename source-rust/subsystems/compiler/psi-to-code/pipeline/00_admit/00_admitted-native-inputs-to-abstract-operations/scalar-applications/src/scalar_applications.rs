@@ -1,3 +1,25 @@
+// Mechanism:
+// We evaluate build-time scalar applications for a canonical Terminal artifact
+// against its target provider proposals and retain the live evaluation context
+// in `ProductScalarCompletion` until the native driver knows the executable's
+// final application roots and scalar demand. `prepare` scans the proposals to
+// see whether any deployment carries `application_roots`, collects the target
+// names marked `application_required`, and feeds a per-scope callback into
+// `build_time_evaluation::scalars::prepare_scalar_applications`. For each
+// target scope we verify that the proposal's `terminal_psi` identity matches
+// the artifact, admit its provider selection, close the target's scalar address
+// model, attach its immutable layout and carrier-layout facts, and wrap its
+// selected provider plans in `TargetRealizedIntrinsics` so constant evaluation
+// can bind sealed numeric imports. `complete` is the one-shot shortcut that
+// immediately unwraps `ProductScalarCompletion` into `AdmittedScalarApplications`.
+//
+// Scope boundary:
+// We only close scalar evaluation and sealed numeric catalog imports here.
+// Host- or device-reviewed runtime intrinsics are never admitted during
+// constant evaluation (`TargetRealizedIntrinsics::admit` passes `None` for
+// every row's reviewed execution), so any non-numeric intrinsic demanded by an
+// initializer is refused by `numeric_intrinsic_admission`.
+
 //! Complete scalar values for an artifact, a deployment and its selected provider inputs.
 //! The native driver determines which applications its entry demands. Product completion
 //! retains its actual execution inputs and can extend them with newly selected roots.
@@ -117,10 +139,10 @@ pub fn prepare<'scope>(
 /// must have a realization on the selected target. Feature-dependent operations
 /// also require the product's admitted deployment features.
 struct TargetRealizedIntrinsics {
-    profile: target::TargetProfile,
-    x86_fma: Option<target::AdmittedX86ScalarFmaProvider>,
-    artifact: Arc<terminal_codec::CanonicalTerminalArtifact>,
-    selected: build_providers::selections::SelectedProviderPlanFacts,
+    profile: target::TargetProfile, // Target profile governing numeric realization and feature support.
+    x86_fma: Option<target::AdmittedX86ScalarFmaProvider>, // Admitted FMA provider when the deployment enables x86 scalar FMA.
+    artifact: Arc<terminal_codec::CanonicalTerminalArtifact>, // Canonical artifact whose boundary-machine identities we resolve.
+    selected: build_providers::selections::SelectedProviderPlanFacts, // Selected provider plans for this target scope.
 }
 
 impl TargetRealizedIntrinsics {

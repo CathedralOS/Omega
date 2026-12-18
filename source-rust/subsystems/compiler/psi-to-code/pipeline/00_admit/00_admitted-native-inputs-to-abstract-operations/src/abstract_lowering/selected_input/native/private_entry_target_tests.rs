@@ -1,3 +1,5 @@
+// Qualification test for `selected_input::native`: verifies that a checked private entry RAM recipe rejects mutated access-view rows and cannot be rebound to another target profile or layout geometry.
+
 use super::*;
 
 #[test]

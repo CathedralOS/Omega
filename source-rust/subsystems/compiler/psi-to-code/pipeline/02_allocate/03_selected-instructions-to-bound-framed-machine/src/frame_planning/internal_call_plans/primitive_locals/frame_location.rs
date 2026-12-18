@@ -1,3 +1,5 @@
+// Maps an established primitive scalar local to its committed stack-frame byte offset after validating argument access, shape, and reference-view compatibility.
+
 use super::super::PlanningSource;
 use super::super::{Error, source};
 use super::establishment::establishment;
@@ -114,6 +116,8 @@ pub(super) fn argument_matches_source(
     if argument.root_structural_type != source_type || scalar(source_type) != Some(source_scalar) {
         return false;
     }
+    // A non-empty path is only admitted when it ends in `Referent`, allowing
+    // `scalar_reference_view_admits` to check any view conversion on the referent.
     if !argument.path.is_empty() && argument.path.last() != Some(&StructuralPathSegment::Referent) {
         return false;
     }

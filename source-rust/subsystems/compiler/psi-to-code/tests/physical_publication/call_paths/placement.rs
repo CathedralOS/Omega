@@ -1,4 +1,5 @@
-//! Replay this straight-line entry over selected IDs and physical register units.
+// We replay the straight-line call-path entry over selected instruction IDs and
+// physical register units to verify operand bindings and call inputs.
 use super::*;
 
 impl Expected {

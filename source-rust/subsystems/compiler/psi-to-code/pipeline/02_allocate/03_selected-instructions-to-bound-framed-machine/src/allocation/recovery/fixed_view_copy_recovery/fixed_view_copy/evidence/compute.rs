@@ -1,3 +1,5 @@
+// Cross-checks precolored split requirements against segment home assignments in lockstep to produce the canonical sorted `FixedViewBoundaryEvidence` list.
+
 use optimization_core::OptimizationWorkUsage;
 
 use crate::allocation::{
@@ -57,6 +59,9 @@ fn validate_roots(
     Ok(())
 }
 
+// Linear scan stays faster and allocation-free for small functions; once a
+// virtual register spans more than 16 blocks we promote to a power-of-two
+// open-addressed index table keyed by a SplitMix64 block-ID hash.
 const CLOSING_HOME_INLINE_LIMIT: usize = 16;
 
 #[inline]
@@ -75,7 +80,7 @@ struct BlockClosingHomeTable {
         selected_instructions::SelectedBlockId,
         FixedPrecoloredSourceSegmentHome,
     )>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<Box<[u32]>>, // Open-addressed indices into `entries` (sentinel `CLOSING_HOME_EMPTY_SLOT`); `None` while `entries.len() <= 16`.
 }
 
 impl BlockClosingHomeTable {
@@ -172,6 +177,10 @@ impl BlockClosingHomeTable {
     }
 }
 
+// Walk `requirements` and `homes` in lockstep per function, recording each
+// block's closing segment home in `closing` so incoming-edge openings and
+// incompatible fixed-use boundaries can be authenticated against their
+// predecessor's closing domain and view.
 fn derive_roster(
     requirements: &[FunctionFixedPrecoloredSplitRequirements],
     homes: &[FunctionFixedPrecoloredSegmentHomes],

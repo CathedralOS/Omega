@@ -1,4 +1,16 @@
-//! Compile an authorized Psi program for one receiving target.
+// We compile an authorized Terminal Psi program for one receiving target,
+// driving it from target-provider preparation (`prepare_saved_program`,
+// `prepare_source_program_with_timings`, and cohort/contained variants) to
+// either an emitted native/Wasm image (`NativeProgram::emit*`) or an admitted
+// runtime program (`NativeProgram::admit_runtime`). `NativeProgram` carries the
+// retained terminal artifact, verified suppliers, terminal-authority policies,
+// and installation assumptions together into `driver::compile`,
+// `driver::compile_cohort`, or `driver::admit_runtime` so every entry point
+// checks the same reviewed assumptions.
+
+// We sit strictly downstream of the Psi firewall: callers must supply an
+// already-authorized Psi artifact and reviewed provider plans. Source checking,
+// package resolution, and Psi interpretation live outside this crate.
 #![forbid(unsafe_code)]
 
 #[path = "driver/driver.rs"]
@@ -58,15 +70,15 @@ pub struct NativeEmission {
 /// A native invocation whose target provider demand was matched to its authorized
 /// program. Its reviewed assumptions travel to the same entry and installation checks.
 pub struct NativeProgram {
-    policy_source: driver::inputs::published_application::ProductPolicySource,
-    terminal: RetainedTerminalArtifact,
-    suppliers: driver::inputs::components::VerifiedSuppliers,
-    permissions: provider_admission::TerminalAuthorityPermissionPolicy,
-    terminal_authority_policy: Option<provider_admission::TerminalAuthorityPolicy>,
+    policy_source: driver::inputs::published_application::ProductPolicySource, // Governs how product policies are resolved.
+    terminal: RetainedTerminalArtifact, // Authorized Psi artifact and its target proposal.
+    suppliers: driver::inputs::components::VerifiedSuppliers, // Verified component suppliers matched to provider demand.
+    permissions: provider_admission::TerminalAuthorityPermissionPolicy, // Accepted package-level authority permissions.
+    terminal_authority_policy: Option<provider_admission::TerminalAuthorityPolicy>, // Overrides default mechanism classification when set.
     terminal_authority_permission_policy:
-        Option<provider_admission::TerminalAuthorityPermissionPolicy>,
-    isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
-    installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>,
+        Option<provider_admission::TerminalAuthorityPermissionPolicy>, // Optional explicit permission override.
+    isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>, // Present only when isolated execution was granted.
+    installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>, // Reviewed target environment assumptions.
 }
 
 impl NativeProgram {

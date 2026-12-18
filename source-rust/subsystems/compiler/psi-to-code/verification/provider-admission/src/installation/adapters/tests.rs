@@ -1,3 +1,7 @@
+// Unit tests for `adapters` verifying that `AdmittedProgramProviderContext` and
+// `retain_selected_provider_adapters` distinguish different selecting
+// declarations even when they resolve to the same realizing machine.
+
 use super::*;
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod};
 

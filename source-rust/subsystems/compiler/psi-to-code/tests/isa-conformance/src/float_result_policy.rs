@@ -1,12 +1,5 @@
-/*
-We compute the reference IEEE 754 binary32 and binary64 result payloads and
-trap decisions (`expected`, `forms`, and `cases`) for `FloatResultSaturating`
-and `FloatResultTrapping` selected forms across finite, signed-zero, subnormal,
-infinite, quiet-NaN, and signaling-NaN inputs. Both `isa-aarch64` and
-`isa-x86_64` replay their emitted float-result-policy instruction sequences
-against this oracle so neither target can diverge on NaN rejection, subnormal
-preservation, or signed-zero normalization.
-*/
+// We provide the IEEE 754 binary32/binary64 payload oracle, test vectors, and
+// stream-corruption checks for `FloatResultSaturating` and `FloatResultTrapping`.
 
 use selected_instructions::FloatResultPolicyForm;
 
@@ -36,6 +29,8 @@ pub fn inputs(form: FloatResultPolicyForm, [left, right, raw]: [u64; 3]) -> Vec<
         u64::from(number(wide, left).is_finite() && number(wide, right).is_finite()),
         raw,
     ];
+    // Poison the upper bits of the boolean flag (and upper 32 bits for binary32)
+    // so emitted sequences fail if they read unmasked high register bits.
     inputs[0] |= 0xa5a5_5a5a_dead_be00;
     if !wide {
         for input in &mut inputs {

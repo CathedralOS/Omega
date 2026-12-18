@@ -1,4 +1,7 @@
 //! Complete the scalar applications read by the target execution selected in stage 01.
+// Support module for `driver::inputs`: delegates target-dependent scalar
+// evaluation and condition checking to `provider_realization::scalar_applications`.
+
 use diagnostics::Diagnostic;
 use provider_realization::scalar_applications::EvaluationReceipt;
 use psi_scalar_applications::AdmittedScalarApplications;

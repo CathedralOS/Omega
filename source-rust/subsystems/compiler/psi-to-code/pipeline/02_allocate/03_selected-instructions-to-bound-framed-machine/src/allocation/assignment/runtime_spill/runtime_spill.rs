@@ -1,3 +1,27 @@
+// Runtime spill recovery: types, source normalization, and entry points for
+// resolving register-home allocation pressure and pre-legality
+// `NoCandidateViews` failures.
+//
+// When direct home assignment fails because too many live values compete for
+// physical registers (or a register has no legal candidate views before
+// legality seals), recovery iteratively rewrites the selected instruction plan
+// — via fixed-occurrence copies, live-range splits, rematerializations, or
+// stack spills — and reanalyzes liveness, live ranges, and allocation legality
+// until every function receives a valid `AssignedRegisterHomes`.
+//
+// Allocation can enter recovery from five upstream states (`RuntimeSpillSource`):
+// an ordinary legality stage, a declined fixed-view probe, a post-fixed-view-copy
+// reanalysis, an active-resident rematerialization pass, or pre-legality live
+// ranges. `RuntimeSpillSource::resolve` normalizes all five into one
+// `ResolvedSpillSource` carrying the starting custody core, Omega 04
+// optimization history, and any transformation prefix already applied so the
+// resulting `ValidatedPostAllocationOptimizationManifest` stays continuous.
+
+// Scope boundary: this module owns the recovery data model, source resolution,
+// and orchestration entry points (delegated to `recovery/`). It does not
+// implement the underlying IR rewrites (see `allocation/rewrites/`) or the
+// home-assignment solver itself (see `allocation/home_assignment/`).
+
 #[path = "recovery/recovery.rs"]
 pub(crate) mod recovery;
 
@@ -29,8 +53,8 @@ use selected_instructions::{SelectedInstructionPlan, StagedOptimizedCustodyCore}
 #[derive(Debug)]
 pub(crate) struct RuntimeSpillAllocation {
     pub(crate) source: RuntimeSpillSource,
-    pub(crate) last: RuntimeSpillStep,
-    pub(crate) facts: RuntimeSpillFacts,
+    pub(crate) last: RuntimeSpillStep, // Final rewritten selected program that achieved valid homes.
+    pub(crate) facts: RuntimeSpillFacts, // Reanalyzed liveness, live ranges, and legality matching `last`.
     pub(crate) homes: AssignedRegisterHomes,
     pub(crate) manifest: ValidatedPostAllocationOptimizationManifest,
 }
@@ -45,7 +69,7 @@ pub(crate) enum RuntimeSpillSource {
     ),
     PreLegalityLiveRanges {
         ranges: StagedOptimizedLiveRanges,
-        availability: ValidatedAllocatorAvailability,
+        availability: ValidatedAllocatorAvailability, // Legality has not sealed yet; `resolve()` yields `legality: None`.
     },
 }
 
@@ -206,7 +230,7 @@ pub(crate) enum RuntimeSpillStepRewrite {
     Split(ValidatedRuntimeSplit),
     Spill(ValidatedRuntimeSpill),
     Rematerialization(ValidatedRuntimeRematerialization),
-    Merged(selected_instructions::SelectedProgram),
+    Merged(selected_instructions::SelectedProgram), // Multi-step or batched rewrite; per-step transformations are recorded separately, so `transformation()` must never be called on this variant.
 }
 
 impl RuntimeSpillStepRewrite {

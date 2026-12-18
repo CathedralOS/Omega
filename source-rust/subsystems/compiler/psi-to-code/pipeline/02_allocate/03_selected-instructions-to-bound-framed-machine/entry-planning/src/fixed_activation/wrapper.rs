@@ -1,5 +1,5 @@
-//! Translate the authenticated, ordinary caller ABI to the private transfer
-//! protocol. Neither case numbers nor payload positions are inferred here.
+// Support submodule for `fixed_activation`: lowers the ordinary caller ABI into
+// the private fixed-activation helper protocol without inferring case numbers or payload positions.
 use super::plan_transfer_for_storage;
 use crate::bridge_values::{Encoding, ValueStorage, WordLocation, value_storage};
 use calling_conventions::{CallingPolicy, MachineRegister as R, ValueClass};
@@ -16,10 +16,10 @@ type Home = (u32, u32);
 const TRANSPORT: &str = "fixed activation value has no complete target ABI transport";
 
 struct HelperAbi {
-    args: [R; 5],
-    ret: R,
-    prepare_owner_ret: R,
-    indirect_ret: Option<R>,
+    args: [R; 5],            // Registers carrying up to five private helper arguments.
+    ret: R,                  // Primary return register checked for zero/nonzero helper status.
+    prepare_owner_ret: R, // Secondary register returning the newly prepared activation owner pointer.
+    indirect_ret: Option<R>, // Register that must mirror the indirect-return pointer on x86-64; None on AArch64.
 }
 
 impl HelperAbi {
@@ -418,6 +418,8 @@ pub fn plan_call(
             if owner.1 != 8 {
                 return Err(TRANSPORT);
             }
+            // Pack the lease mode into the upper 32 bits and payload type ID into the lower 32 bits
+            // so both travel through a single 64-bit helper argument register.
             let lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0);
             wrap.load(&mut before, helper_abi.args[0], owner.0)?;
             wrap.load(&mut before, helper_abi.args[1], sub(*permit, anchor, 8)?)?;
@@ -455,6 +457,8 @@ pub fn plan_call(
             if lease.1 != 8 || reply.1 != reply_bytes || frame.result.1 != 8 {
                 return Err(TRANSPORT);
             }
+            // Pack the lease mode into the upper 32 bits and payload type ID into the lower 32 bits
+            // so both travel through a single 64-bit helper argument register.
             let lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0);
             wrap.load(&mut before, helper_abi.args[0], lease.0)?;
             wrap.address(&mut before, helper_abi.args[1], reply.0)?;
@@ -663,6 +667,8 @@ fn tag_words(value: u64, width: u32) -> Result<impl Iterator<Item = (u32, u8, u6
     }))
 }
 
+// Decompose a byte span into the largest power-of-two access widths (8, 4, 2, 1)
+// so copies and tag writes never touch bytes past the declared field extent.
 fn words(len: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;
     std::iter::from_fn(move || {

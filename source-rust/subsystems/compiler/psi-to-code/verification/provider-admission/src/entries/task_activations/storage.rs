@@ -1,3 +1,6 @@
+// Resolves target-specific value geometry, control-header sizing, and per-frame
+// worst-case local stack extents for task activation validation.
+
 use super::stack::{
     TaskStackFrameSummary, UnresolvedCallSite, ValidatedTaskStackFrameSummary,
     task_stack_frame_validation_identity, validate_task_stack_frame_summary,
@@ -9,7 +12,7 @@ use terminal_psi::*;
 
 pub(super) struct TaskStorage<'a> {
     layouts: StructuralLayoutResolver<'a>,
-    pointer: (u64, u64),
+    pointer: (u64, u64), // Target `(pointer_size, pointer_alignment)` in bytes; sets the control-header floor.
 }
 
 impl<'a> TaskStorage<'a> {
@@ -69,6 +72,9 @@ impl<'a> TaskStorage<'a> {
         self.pointer
     }
 
+    // Each state starts with a pointer-sized control header, packs resident
+    // values, and takes the peak across all crossing argument bundles so
+    // `local_bytes` covers the largest live state plus marshalled arguments.
     pub(super) fn frame(
         &self,
         frame: &TerminalTaskFrame,

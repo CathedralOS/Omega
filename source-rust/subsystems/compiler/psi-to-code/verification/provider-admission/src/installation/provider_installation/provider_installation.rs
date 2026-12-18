@@ -1,19 +1,20 @@
-/*
-Provider installation custody joining canonical candidates and boundary call
-occurrences inside the invocation's selected abstract scope.
+// Provider installation custody joining canonical candidates and boundary call
+// occurrences inside the invocation's selected abstract scope.
+//
+// `admit_provider_installation_with_projection` matches each boundary chunk in
+// `AbstractOperationPlan::provider_candidates` against a unique
+// `SelectedProviderAdapter`, admits the resulting selections against the
+// canonical `TerminalArtifactView` via `psi_provider_selections`, and then
+// validates every installed boundary call and external completion in
+// `call_validation::validate_installed_provider_calls`.
 
-Canonical Terminal keeps the complete candidate catalog; scope selection
-precedes installation so no later consumer has to discard orphaned call
-receipts. Optimizations never select providers or redirect family heads.
-*/
-
-/*
-We bind Omega's provider policy only to exact rows preserved from the verified
-terminal catalog. Installation checks selections against the retained artifact
-view before returning the private-field `AdmittedProviderInstallation` carrier
-used by execution, preventing target lowering from reconstructing authority from
-a candidate machine ID alone.
-*/
+// Scope boundary: canonical Terminal keeps the complete candidate catalog, and
+// scope selection precedes installation so no later consumer has to discard
+// orphaned call receipts. We bind Omega's provider policy only to exact rows
+// preserved from the verified terminal catalog; target lowering receives the
+// private-field `AdmittedProviderInstallation` carrier and cannot reconstruct
+// authority from a candidate machine ID alone. Optimizations never select
+// providers or redirect family heads.
 
 mod call_validation;
 
@@ -61,7 +62,7 @@ pub use target_bound_program::SelectedProviderAdapter;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedProviderInstallation {
-    pub(crate) terminal_selection: psi_provider_selections::AdmittedProviderSelections,
+    pub(crate) terminal_selection: psi_provider_selections::AdmittedProviderSelections, // Sealed Psi-level admission bound to the canonical artifact identity.
     pub(crate) installed_candidates: Vec<ProviderCandidateConformance>,
     pub(crate) installed_calls: Vec<InstalledProviderCallEvidence>,
 }
@@ -121,6 +122,8 @@ impl CandidateRef for &terminal_psi::ProviderCandidateConformance {
     }
 }
 
+// Borrows `selected` directly when already sorted by `requirement_identity` to
+// avoid allocating a temporary pointer table on canonical inputs.
 enum SelectedLookup<'a> {
     Direct(&'a [SelectedProviderAdapter]),
     Sorted(Vec<&'a SelectedProviderAdapter>),

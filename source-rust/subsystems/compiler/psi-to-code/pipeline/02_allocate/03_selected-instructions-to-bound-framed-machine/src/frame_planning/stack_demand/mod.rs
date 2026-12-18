@@ -1,4 +1,9 @@
-//! Select physical stack extents and call edges from current instructions.
+// We project static physical stack extents and call-graph edges (`PhysicalStackProgram`)
+// from allocated instructions, frame geometry, and closed call contracts before
+// any body or frame bytes are encoded.
+//
+// `physical.rs` implements both whole-program (`plan_physical_stack_program`) and
+// entry-specific (`plan_physical_stack_program_for_entry`) stack-demand planning.
 
 mod physical;
 pub use physical::{plan_physical_stack_program, plan_physical_stack_program_for_entry};

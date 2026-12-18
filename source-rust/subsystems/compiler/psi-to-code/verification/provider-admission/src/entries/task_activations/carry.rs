@@ -1,3 +1,6 @@
+// Validates task suspension crossing identities, canonical ordering, and
+// uniqueness of live places and claims across suspension points.
+
 use super::TaskPlanDiagnostic;
 use semantic_vocabulary::{ClaimId, SuspensionCrossingId};
 use terminal_psi::{TerminalTaskActivationDemand, TerminalTaskSuspensionCrossing};
@@ -36,6 +39,8 @@ pub(super) fn validate_crossing_identities(
 
 const LINEAR_UNIQUE_THRESHOLD: usize = 16;
 
+// Fast-path check for strictly increasing order avoids allocating in the
+// canonical case; small unsorted slices scan quadratically to stay off the heap.
 fn has_duplicate_places(live_carry: &[terminal_psi::TerminalTaskLiveCarry]) -> bool {
     if live_carry.len() <= 1 {
         return false;

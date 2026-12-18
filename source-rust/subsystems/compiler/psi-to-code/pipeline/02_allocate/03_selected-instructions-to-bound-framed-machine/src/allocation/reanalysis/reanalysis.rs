@@ -1,8 +1,14 @@
-/*
-We re-derive validated liveness, live-range, and allocation-legality facts over
-a selected program transformed by `MaterializedFixedViewCopies` so post-copy home
-assignment and residual runtime-spill recovery operate on current checked facts.
-*/
+// We re-derive validated liveness, live-range, and allocation-legality facts
+// over a selected program transformed by `MaterializedFixedViewCopies`.
+// Because fixed-view copy insertion changes the CFG and introduces new copy
+// definitions, pre-rewrite analyses are stale; post-copy home assignment and
+// residual runtime-spill recovery must run on freshly checked facts with zero
+// remaining fixed-view entry transitions.
+
+// Scope boundary: this module only re-analyzes and seals custody for the
+// post-fixed-view-copy graph. It does not insert copies (see
+// `../recovery/fixed_view_copy_recovery/`) or assign physical register homes
+// (see `../home_assignment/`).
 
 pub(crate) mod compute;
 pub(crate) mod custody;
@@ -21,6 +27,7 @@ pub fn stage_optimized_selected_reanalysis(
     transformation: StagedOptimizedFixedViewCopies,
 ) -> Result<StagedOptimizedSelectedReanalysis, OptimizedSelectedReanalysisError> {
     let (liveness, ranges, legality) = compute::compute_selected_reanalysis(&transformation)?;
+    // @Cleanup: `compute_selected_reanalysis` already checks `require_no_transitions(&legality)?`.
     invariants::require_no_transitions(&legality)?;
     let custody = custody::selected_reanalysis_custody_receipt(transformation.custody(), &legality);
     Ok(StagedOptimizedSelectedReanalysis {

@@ -1,18 +1,19 @@
-/*
-Selected execution bodies: Psi's checked bodies, external numeric execution
-meaning, and pre-optimization callback roots.
+// Selected execution bodies: Psi's checked bodies, external numeric/sealed
+// execution meaning, and pre-optimization installed callback helper roots.
+//
+// `select_terminal_checked_body` joins a selected `ProviderPlanRow` to a unique
+// `BoundaryApplicationCandidate` in the accepted module, optionally using
+// `CheckedBodyIndex` (sorted by `(selection_identity, selection_package)`) to
+// narrow repeated lookups without scanning the whole table.
+// `selected_external_execution` joins the selected external leaf to Psi's exact
+// satisfaction edge and reconciles retained sealed or numeric execution meaning.
 
-select_terminal_checked_body joins selected rows to Psi's
-checked declaration and application inventory without reconstructing source
-conformance or specialization. A generic declaration is eligible policy, never
-a substitute for the distinct closed-body roster a concrete application must
-supply.
-
-selected_external_execution joins the selected external leaf to Psi's exact
-satisfaction edge and reconciles retained numeric execution meaning so a
-same-signature provider or a declaration from another package cannot replace
-the selected realization.
-*/
+// Scope boundary: `select_terminal_checked_body` joins selected rows to Psi's
+// checked declaration and application inventory without reconstructing source
+// conformance or specialization. A generic declaration is eligible policy,
+// never a substitute for the distinct closed-body roster a concrete application
+// must supply, and a same-signature provider or a declaration from another
+// package cannot replace the selected realization.
 
 mod callback_roots;
 

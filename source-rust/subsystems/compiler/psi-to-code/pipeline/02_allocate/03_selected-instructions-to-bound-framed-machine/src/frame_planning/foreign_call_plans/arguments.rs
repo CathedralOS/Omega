@@ -1,3 +1,6 @@
+// Verifies scalar argument placements, fixed ABI registers, outgoing stack
+// stores, and instruction-span sequences for each normalized foreign call.
+
 use super::*;
 use selected_instructions::calls::normalized_foreign::return_transport::{
     SpillRows, reloads_argument,
@@ -158,6 +161,9 @@ where
                 ) && candidate.provenance.values.as_slice() == [source_value]
             })?;
             let address = &block.instructions[address_index];
+            // Between `FrameAddress` and `Store`, recovery may have inserted a
+            // single immediate rematerialization or spill-slot reload for the
+            // argument value; accept it if the store consumes that register.
             let mut store_index = address_index.checked_add(1)?;
             let next = block.instructions.get(store_index)?;
             let materialized = next.operands.first().and_then(|operand| {

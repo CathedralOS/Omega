@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::operations::storage`: lowers structural leaf copies, checking copyability, read access, package/quotient/descriptor adaptations, and raw byte-carrier reinterpretation.
+
 use abstract_operations::{AbstractOperation, StructuralCopyPath};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId,
@@ -31,6 +33,7 @@ pub(crate) fn lower(
         .ok_or_else(|| invalid("copy has no structural result"))?;
     let signature = source_signature(machine, source)
         .ok_or_else(|| invalid("copy source has no retained signature"))?;
+    // Affine results are normally uncopyable, except copyable shared-descriptor carriers that duplicate without violating affinity.
     let shared_descriptor_copy = result.multiplicity == StructuralMultiplicity::Affine
         && terminal_semantics::is_copyable_carrier(structural_types.iter(), result.structural_type);
     if (result.multiplicity != StructuralMultiplicity::Unrestricted && !shared_descriptor_copy)
@@ -130,6 +133,7 @@ pub(crate) fn lower(
     })
 }
 
+// Allows reading a scalar-layout record directly from a literal-length `u8` fixed array at a fixed index, provided the layout fits within the array bounds.
 fn byte_carrier_leaf_copy(
     structural_types: &[StructuralTypeDeclaration],
     root: StructuralTypeId,

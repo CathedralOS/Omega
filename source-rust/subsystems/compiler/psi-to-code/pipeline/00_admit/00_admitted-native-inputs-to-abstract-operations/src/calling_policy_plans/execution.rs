@@ -1,6 +1,8 @@
 //! Execute an already admitted policy over its exact native signature.
 //! No source producer or Build callback participates in this invocation.
 
+// Support module for `calling_policy_plans`: prepares interpreter runtime supplies and scalar inputs once per policy, then executes the policy on an encoded `CallingPolicySignature`, charges result custody, and decodes/validates the returned plan.
+
 use super::values::{plan_value, signature_contents};
 use super::{
     CallingScalarScope, TerminalCallingPolicyInvocation, complete_calling_scalar_inputs,
@@ -132,6 +134,7 @@ pub(super) fn prepare_terminal_calling_policy<'input>(
         providers,
         meter,
     )?;
+    // Reuse the initial runtime supply installation unless scalar completion resolved a different layout set.
     let installation = if scalars.primary().layouts() == Some(&layouts) {
         installation
     } else {

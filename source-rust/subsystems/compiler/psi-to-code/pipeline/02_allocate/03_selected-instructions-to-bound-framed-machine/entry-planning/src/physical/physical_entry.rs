@@ -1,4 +1,18 @@
-//! Settle the UEFI arrival contract, selected bridge, retained stack and installed CPU scopes.
+// Settle the physical UEFI arrival contract, inbound ABI bridge, stack-switch
+// plan, retained stack bound, and installed CPU scopes for a physical image.
+//
+// `plan_physical_entry` verifies that the target, profile, selection, and
+// `StackDemand` all refer to the same UEFI x86-64 entry, computes the body's
+// CPU state and native entry bridge, and delegates stack-argument copying to
+// `physical_stack_switch::plan`. It then scans arrival-bound installation
+// requirements on the root (refusing any stray arrival requirements on private
+// entries) to take the maximum `root_reserve_bytes`, adds bridge/switch/arrival
+// reserves to the finite stack ceiling, and proves that every installed
+// interrupt scope has a matching canonical `InterruptReturn` transition in
+// `private_entries`.
+//
+// Explicit physical arrival currently supports only x86-64 COFF/PE under
+// `TargetProfile::UefiX64`. Hosted OS executables use `hosted_program` instead.
 use calling_conventions::BoundaryEntryPlan;
 use diagnostics::Diagnostic;
 use physical_recipes::physical_entry::{
@@ -22,20 +36,20 @@ type PlannedRequirements = physical_recipes::physical_entry::PlannedRequirements
 >;
 
 pub struct PrivatePhysicalEntry<'a> {
-    pub psi: terminal_psi::TerminalPsiIdentity,
-    pub target: target::NativeTarget,
-    pub installations: installation_admission::EntryInstallationResources<'a>,
-    pub entry: &'a crate::callable_entry::PlannedPrivateEntry,
+    pub psi: terminal_psi::TerminalPsiIdentity, // Must match the root program's Psi identity.
+    pub target: target::NativeTarget,           // Must match the root program's target.
+    pub installations: installation_admission::EntryInstallationResources<'a>, // Handler installation binding for this private entry.
+    pub entry: &'a crate::callable_entry::PlannedPrivateEntry, // Planned private bridge checked for canonical `InterruptReturn` geometry.
 }
 
 pub struct PhysicalEntryPlanningRequest<'a> {
-    pub frame: &'a frame_planning::PhysicalFrameProgram,
-    pub selection: AdmittedPhysicalEntry,
-    pub installations: installation_admission::EntryInstallationResources<'a>,
-    pub private_entries: &'a [PrivatePhysicalEntry<'a>],
-    pub physical: &'a BoundaryEntryPlan,
-    pub contract: &'a program_entry_contracts::ProgramEntryPhysicalContractPlan,
-    pub demand: machine_code::physical_stack::StackDemand,
+    pub frame: &'a frame_planning::PhysicalFrameProgram, // Framed physical root program being entered.
+    pub selection: AdmittedPhysicalEntry, // Admitted semantic-entry and adapter selection receipt.
+    pub installations: installation_admission::EntryInstallationResources<'a>, // Root installation resources supplying arrival stack reserves and scopes.
+    pub private_entries: &'a [PrivatePhysicalEntry<'a>], // All private entries in the image, checked to cover every installed scope.
+    pub physical: &'a BoundaryEntryPlan, // Inbound physical calling convention; must match `contract`.
+    pub contract: &'a program_entry_contracts::ProgramEntryPhysicalContractPlan, // UEFI arrival-stack guarantee and target slot contract.
+    pub demand: machine_code::physical_stack::StackDemand, // Finite call-graph stack ceiling for `frame.instructions.entry`.
 }
 
 fn plan_requirements(
@@ -78,6 +92,8 @@ fn plan_requirements(
     }
     scopes.dedup();
     if !scopes.is_empty() {
+        // Track which installed scopes have a verified transition using a single
+        // 64-bit bitmask in the common case, spilling to a heap bitset only above 64 scopes.
         let mut observed_inline = 0u64;
         let mut observed_words = if scopes.len() > u64::BITS as usize {
             vec![0u64; scopes.len().div_ceil(u64::BITS as usize)]

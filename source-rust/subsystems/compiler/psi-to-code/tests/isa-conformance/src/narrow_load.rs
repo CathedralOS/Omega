@@ -1,12 +1,5 @@
-/*
-We verify 8-bit and 16-bit zero-extending pointer loads (`Load8` and `Load16`)
-across `isa-aarch64` and `isa-x86_64`. Given an architecture's admitted
-register pairs, displacement schedule, encoder, validator, and opcode matcher,
-we check that every valid encoding binds a read-only general-memory footprint
-with untouched flags and no trap or stack effects, and that out-of-range
-offsets, mismatched widths, wrong opcodes, and single-bit stream mutations are
-rejected.
-*/
+// We verify 8-bit and 16-bit zero-extending pointer loads (`Load8` and `Load16`)
+// across `isa-aarch64` and `isa-x86_64`, checking footprints and mutation refusals.
 
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
@@ -32,11 +25,11 @@ pub struct Roster<'a> {
 }
 
 pub struct Exact<'a> {
-    pub operands: [&'a str; 2],
-    pub expected: [(u16, &'a [u8]); 2],
-    pub signed_opcode: (usize, [u8; 2]),
-    pub invalid_views: &'a [&'a str],
-    pub invalid_offsets: &'a [(u16, u32)],
+    pub operands: [&'a str; 2], // `[base, destination]` canonical register view names.
+    pub expected: [(u16, &'a [u8]); 2], // Pinned zero-offset byte streams for `(1-byte, 2-byte)` loads.
+    pub signed_opcode: (usize, [u8; 2]), // `(byte_index, [load8_signed, load16_signed])` opcode mutation check.
+    pub invalid_views: &'a [&'a str], // Register views that must be rejected as base or destination.
+    pub invalid_offsets: &'a [(u16, u32)], // `(width, byte_offset)` pairs outside the ISA's encoding range.
 }
 
 pub fn conformance<E: std::fmt::Debug>(

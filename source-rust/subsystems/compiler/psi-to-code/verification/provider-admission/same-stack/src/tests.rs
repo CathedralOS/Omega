@@ -1,3 +1,6 @@
+// Unit tests for `admit_same_stack_contribution` validation, digest stability,
+// and hosted foreign-frame commitment updates.
+
 use super::*;
 use terminal_psi::TerminalIdentityIndex;
 

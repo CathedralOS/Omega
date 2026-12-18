@@ -1,8 +1,8 @@
-// Invocation-local counts of actual native coordinator operations across native
-// selection through layout, fragment emission, and image emission. These observations
-// never supply semantic inputs, reuse decisions, or admission evidence; failed
-// invocations retain their entered stages on Drop, and independent callable
-// bodies remain visible as separate `NativePipelineUnit::Callable` scopes.
+// Support module for `driver`: records invocation-local stage timings and
+// test-support operation counters across native lowering through image emission
+// without feeding back into semantic inputs, reuse decisions, or admission.
+// Failed invocations still flush their entered stages on `Drop`, and private
+// callable bodies remain visible as separate `NativePipelineUnit::Callable` scopes.
 
 use std::sync::atomic::AtomicU64;
 #[cfg(feature = "test-support")]
@@ -16,9 +16,9 @@ use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};
 
 #[derive(Clone, Default)]
 pub(crate) struct NativeTimings {
-    rows: Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>,
+    rows: Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>, // `None` disables timing with zero lock or clock overhead.
     #[cfg(feature = "graph-probes")]
-    pub(super) occupied: Option<std::sync::Arc<AtomicU64>>,
+    pub(super) occupied: Option<std::sync::Arc<AtomicU64>>, // Shared across worker threads for one frontier probe pass.
 }
 
 impl NativeTimings {
@@ -127,7 +127,7 @@ pub struct NativePipelineObservation {
     #[cfg(feature = "test-support")]
     unit: NativePipelineUnit,
     pub(crate) timings: NativeTimings,
-    counts: [AtomicU64; 9],
+    counts: [AtomicU64; 9], // Indexed by `NativePipelineStage as usize`.
     #[cfg(feature = "test-support")]
     completed: AtomicBool,
 }

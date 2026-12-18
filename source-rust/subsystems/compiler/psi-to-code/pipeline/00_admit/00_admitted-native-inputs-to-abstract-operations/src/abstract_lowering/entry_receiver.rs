@@ -1,11 +1,4 @@
-/*
-We admit the executable entry boundary (`admit_executable_entry`) before
-physical object construction begins. We verify that the source-selected entry
-deployment owns the target, that lowered attachment and structural parameter
-declarations match the canonical Terminal entry, and that any bound
-access-view establishments or private entry RAM recipes are accompanied by a
-hosted receiver or physical entry settlement.
-*/
+// Support module in `abstract_lowering` that admits the executable `ProgramEntry` boundary and verifies receiver, access-view, and private entry RAM custody before object construction.
 
 use crate::abstract_lowering::{
     TerminalAccessViewEstablishment, VerifiedNativeArtifactInput,
@@ -81,6 +74,9 @@ pub fn admit_executable_entry(
             "lowered entry does not preserve the source-selected receiver identity",
         ));
     }
+    // Schemas without a semantic bridge or private entry RAM need no receiver
+    // settlement, but they still cannot carry bound access-view establishments
+    // because no hosted entry boundary exists to lend their referents.
     let requires_semantic_bridge = matches!(
         program_entry.source().target_slot().schema,
         target::ProgramEntrySchema::ProgramStorageApplication

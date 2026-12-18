@@ -1,6 +1,5 @@
-//! The registrar takes a native-only callback pointer. Its callback executes a
-//! checked boundary body, so both namespaces have a nonempty physical child.
-//! This is native admission input, not a claim about source/Build checking.
+// We test physical publication and composition of a Windows x64 registrar import
+// that materializes a native callback pointer to a checked boundary body.
 
 use std::sync::Arc;
 
@@ -35,12 +34,12 @@ const ENTRY: &str = "PhysicalFixture::callback_entry";
 const OWNER: &str = "PhysicalCalling";
 
 struct Fixture {
-    artifact: Arc<CanonicalTerminalArtifact>,
-    selected: build_providers::selections::SelectedProviderPlanFacts,
-    external: Vec<ExternalBindingRow>,
-    calling: Vec<BoundaryCallingApplication>,
-    callbacks: Vec<provider_admission::NativeCallbackArgumentProposal>,
-    occurrences: Vec<provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal>,
+    artifact: Arc<CanonicalTerminalArtifact>, // Canonical Psi module with registrar, callback body, and value boundary.
+    selected: build_providers::selections::SelectedProviderPlanFacts, // Selected import + checked-adapter provider plan.
+    external: Vec<ExternalBindingRow>, // Windows PE import binding for `register_callback`.
+    calling: Vec<BoundaryCallingApplication>, // Calling plans for the registrar and inbound callback entry.
+    callbacks: Vec<provider_admission::NativeCallbackArgumentProposal>, // Callback pointer argument passed to the registrar.
+    occurrences: Vec<provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal>, // Admitted callback thunk occurrence.
 }
 
 fn calling_application(requirement_identity: &str, callback: bool) -> BoundaryCallingApplication {

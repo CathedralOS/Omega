@@ -1,19 +1,5 @@
-// Source-evaluated import and syscall binding execution preparation for native
-// admission.
-//
-// Direct and retained compilation share `prepare_source_evaluated_bindings`:
-// join Terminal demand to exact selected import and syscall plans, then derive
-// execution records or rejoin a complete supplied roster. Compact report
-// coordinates remain diagnostics rather than authority; the independent
-// settlement checker joins the strong plan commitment, retained locator,
-// calling contract, target, and same-stack contribution before any native
-// realization consumes them.
-//
-// Imported user-space callees run on the program's private receiver stack (a
-// `.bss` region with no guard page whose size is the admitted peak), so
-// unmeasured foreign entries receive the 256 KiB `SAME_STACK_BYTES` reserve
-// unless a bodyless `via` leaf authored `stack N bytes`. Direct kernel entries
-// have no user-space callee and mint no same-stack reserve.
+// Support module preparing source-evaluated import and syscall execution
+// evidence and same-stack reserves for direct and retained native admission.
 
 use crate::ProviderExecutionEvidence;
 use crate::{NativeBoundaryRealization, NativeProviderSettlement};
@@ -195,6 +181,11 @@ impl PreparedSourceEvaluatedBindings<'_> {
     }
 }
 
+// Imported user-space callees run on the program's private receiver stack — a
+// `.bss` region with no guard page whose size is the admitted peak — so
+// unmeasured foreign entries default to this 256 KiB reserve unless a bodyless
+// `via` leaf authored `stack N bytes`. Direct syscalls have no user-space
+// callee and mint no same-stack reserve.
 const SAME_STACK_BYTES: u64 = 256 * 1024;
 const SAME_STACK_ALIGNMENT: u64 = 16;
 
@@ -506,6 +497,8 @@ fn nonzero(value: u64) -> u64 {
     if value == 0 { 1 } else { value }
 }
 
+// Bitset tracking which demanded imports have been matched by `supplied`
+// settlements without heap allocation for rosters up to 64 entries.
 enum SeenSettlements {
     Inline(u64),
     Heap(Vec<bool>),

@@ -1,5 +1,5 @@
-//! Capture source coordinates and carrier types before encoding drops physical
-//! instruction columns. These are provenance records, not executable code.
+// Captures source coordinates and result carrier types for indexed `ImageAddress` instructions before encoding drops physical instruction columns.
+
 use machine_code::image_origins::{ImageAddressOrigin, ImageAddressOrigins};
 use post_allocation_machine::PhysicalFunction;
 use register_model::RegisterOperandAccess;
@@ -47,6 +47,8 @@ pub fn capture<'input>(
             }
         }
     }
+    // Sort by `(machine, block, instruction)` key and reject duplicates so every
+    // indexed image address has a unique instruction owner.
     if rows.len() > 1 {
         if !rows.is_sorted_by_key(|row| row.key()) {
             rows.sort_unstable_by_key(|row| row.key());

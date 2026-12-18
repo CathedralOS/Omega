@@ -1,3 +1,6 @@
+// Unit tests verifying that `boundary_contract_matches_selected_schema` rejoins
+// exact selected rows, completion kinds, and domain promises without wildcards.
+
 use super::*;
 use build_providers::plans::{ProviderBinding, ProviderPlanRow, ServiceMethod};
 use semantic_vocabulary::BoundaryMachineId;

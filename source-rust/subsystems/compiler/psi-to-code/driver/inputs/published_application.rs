@@ -1,4 +1,8 @@
 //! Receive source and saved Psi publications for the ordinary native driver.
+// Support module for `driver::inputs`: entry points that turn source-built,
+// side-table, or saved Psi publications into a `NativeProgram` and enforce
+// saved-Psi policy boundaries for unsafe native borrows.
+
 use artifacts::compile_timings::{CompileTimings, StageMeta};
 use diagnostics::Diagnostic;
 use provider_realization::NativeApplicationSettings;
@@ -646,6 +650,9 @@ fn resolve_saved_shared_library_roots(
         }
     }
     let mut roots = roots.into_vec();
+    // A data-only shared library has no exported function roots, so we fall
+    // back to the synthetic data anchor (or a Unit/first machine) to keep the
+    // module's execution scope nonempty.
     if roots.is_empty() && !shared.exports.is_empty() {
         let anchor = module
             .machines
@@ -679,9 +686,12 @@ fn mix_machine_id(raw: u64) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+// Preserves first-seen order while avoiding heap hash-table allocation for
+// <=16 unique machine IDs; spills to a power-of-two linear-probing table past
+// `ORDERED_UNIQUE_INLINE_LIMIT`.
 struct OrderedUniqueMachines {
     ordered: Vec<semantic_vocabulary::MachineId>,
-    table: Vec<Option<u64>>,
+    table: Vec<Option<u64>>, // Empty while inline; power-of-two length >= 64 once spilled.
 }
 
 impl OrderedUniqueMachines {

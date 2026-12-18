@@ -1,13 +1,5 @@
-/*
-Lookup context for terminal-authority closure review.
-
-`ReviewContext` indexes boundary declarations, admitted terminal mechanisms,
-selected provider plan rows, specialization rows, and component callable
-authority for a single `TargetProfile`. When a reachable requirement is missing
-from the selected provider rows on the target, `missing_requirement` formats a
-bounded refusal diagnostic listing up to 12 selected rows with matching arity
-without ever admitting equal arity as a replacement.
-*/
+// Support module indexing boundaries, admitted mechanisms, selected provider
+// rows, and component callable authority for one target's closure review.
 
 use std::borrow::Cow;
 
@@ -22,14 +14,16 @@ use crate::{
 };
 
 struct AdmittedMechanismRow<'a> {
-    mechanism: TerminalMechanismIdentity,
-    foreign: Option<&'a target_vocabulary::NormalizedForeignCallBinding>,
+    mechanism: TerminalMechanismIdentity, // Admitted physical mechanism for this boundary.
+    foreign: Option<&'a target_vocabulary::NormalizedForeignCallBinding>, // Set when settled via non-component normalized foreign call.
     native_binding: Option<(
         target_vocabulary::NativeBindingExecution,
         build_providers::plans::ServiceSchemaDigest,
-    )>,
+    )>, // Set when settled via a direct Build-owned native binding.
 }
 
+// Avoid allocating an index vector when the plan's boundary slice is already
+// strictly sorted by `BoundaryMachineId` (the common case).
 enum BoundaryIndex<'a, T = terminal_psi::BoundaryMachineDeclaration> {
     Direct(&'a [T]),
     Sorted(Vec<(BoundaryMachineId, &'a T)>),
@@ -122,19 +116,19 @@ pub(super) struct ReviewContext<'a> {
     /// allow-all: leaves then record classification and exercised authority
     /// with no adjudicated permission.
     pub(super) permission_policy: Option<&'a TerminalAuthorityPermissionPolicy>,
-    mechanisms: Vec<(BoundaryMachineId, AdmittedMechanismRow<'a>)>,
+    mechanisms: Vec<(BoundaryMachineId, AdmittedMechanismRow<'a>)>, // Sorted by `BoundaryMachineId` with unique keys for binary search.
     pub(super) installed_candidates: &'a [terminal_psi::ProviderCandidateConformance],
-    candidates_by_requirement: Option<Vec<(&'a str, usize)>>,
+    candidates_by_requirement: Option<Vec<(&'a str, usize)>>, // Built only when `installed_candidates.len() > 8` to skip sorting tiny rosters.
     pub(super) target_profile: target::TargetProfile,
     pub(super) engine: crate::ExecutionEngine,
     components_by_boundary: Vec<(
         BoundaryMachineId,
         &'a crate::AdmittedNativeCallableAuthority,
-    )>,
+    )>, // Sorted by receiving `BoundaryMachineId`; duplicates reject on lookup.
     primitive_lifecycles: Vec<(
         BoundaryMachineId,
         terminal_psi::TerminalAccessLifecycleOperation,
-    )>,
+    )>, // Sorted by `BoundaryMachineId` for `partition_point` lookup.
     pub(super) installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,
 }
 
@@ -472,6 +466,9 @@ impl<'a> ReviewContext<'a> {
         Ok((plan, row, specialization))
     }
 
+    // Cap refusal output at 12 rows / 16 KiB so large provider catalogs stay
+    // readable; matching arity is diagnostic context only and never substitutes
+    // for the missing exact requirement.
     fn missing_requirement(&self, requirement: &str) -> String {
         let target = self.target_profile.target_name();
         let plan = self.input.plan();

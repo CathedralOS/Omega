@@ -1,10 +1,14 @@
-//! Produce physical settlements for the Build bindings reached by this execution.
+// Support module settling Build-owned direct imports, function-table fields,
+// and syscalls reached by the current execution scope.
 
 use build_providers::plans::EvaluatedNativeBinding;
 use native_binding_admission::CheckedNativeBinding;
 
 const LINEAR_LOOKUP_THRESHOLD: usize = 8;
 
+// Avoid sorting or allocating an index when there is only one binding row or at
+// most `LINEAR_LOOKUP_THRESHOLD` calling applications; `find_unique` always
+// fails closed (`None`) if two rows share the same key.
 enum UniqueKeyLookup<'a, T, K> {
     Linear(&'a [T], fn(&T) -> &K),
     SortedSlice(&'a [T], fn(&T) -> &K),

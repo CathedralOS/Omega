@@ -1,6 +1,9 @@
 //! Evaluate source-selected Calling policies for reached execution and independent package review.
 //! A binding receipt may reuse a settled default. Each selected declaration and signature
 //! executes at most once for this artifact, deployment and authorization scope.
+
+// Support module for `calling_policy_plans`: caches evaluated source-selected calling policies per `(request_index, CallingSignatureId)` and joins them with default native plans without letting failed selections fall back silently.
+
 use super::{CallingProgram, NativeCallingResults};
 use crate::target_supply::NormalizedNativeSupply;
 use calling_conventions::BoundaryCallingApplication;
@@ -197,8 +200,8 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     shared_analyses: Option<&'program crate::execution::CallAnalysesAccess<'analyses, 'program>>,
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
     provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
-    empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>,
-    evaluated: Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>,
+    empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>, // Cached empty provider installation reused by policies that need no providers.
+    evaluated: Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>, // Sorted by `(request_index, signature)` for binary-search memoization.
 }
 
 impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'analyses> {

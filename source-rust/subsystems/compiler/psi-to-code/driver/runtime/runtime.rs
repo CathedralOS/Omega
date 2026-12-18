@@ -1,5 +1,27 @@
 //! Capture the admitted host and callable provisions for the Terminal interpreter.
 //! Foreign ABI adapters use the target calling contract recorded with each admission.
+
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// Both the Psi interpreter (`driver::admit_runtime`) and native image emission
+// need host/runtime provisions for admitted foreign calls:
+//   1. `plan_host_provisions` and `plan_root_provisions` admit the host and
+//      entry runtime metadata from `published_runtime_input`, then map each
+//      `AdmittedRuntimeForeignCall` into a `NativeForeignAdapterRequest`
+//      carrying the target calling contract, normalized locator, and
+//      application commitment.
+//   2. `foreign_adapters` later compiles each request through entry planning,
+//      binding, encoding, and publication into a `ForeignAdapterObject`.
+//
+// Splitting request capture from adapter compilation lets contained Psi
+// programs and non-adapter targets (Alpha, RISC-V 64) map adapter slots to
+// boundary-local errors without running native codegen.
+
+// Scope Boundary
+//
+// We capture and compile auxiliary runtime provisions and foreign ABI adapters
+// for admitted calls. We never authorize foreign bindings or execute adapters.
+
 pub(crate) mod foreign_adapters;
 
 use published_runtime_input::AdmittedRuntimeInput;
@@ -14,9 +36,9 @@ use target_bound_proposal::NativeProgramEntrySettlement;
 /// request; the native compiler plans and encodes it before publishing provisions.
 #[derive(Debug, Clone)]
 pub struct NativeForeignAdapterRequest {
-    bridge: calling_conventions::NativeForeignBridgeRequest,
+    bridge: calling_conventions::NativeForeignBridgeRequest, // Target ABI and scalar parameter layout for the bridge thunk.
     locator: target::NormalizedForeignLocator,
-    application: [u8; 32],
+    application: [u8; 32], // 32-byte commitment tying the adapter to its admitted call application.
 }
 
 impl NativeForeignAdapterRequest {

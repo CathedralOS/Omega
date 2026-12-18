@@ -1,4 +1,23 @@
-//! Select hosted helper operations, storage and register effects.
+// Plan the low-level hosted entry instruction sequence, required OS imports,
+// call stack overhead, and conservative register/state effects for a hosted binary.
+//
+// Each `HostedEntryMode` maps to a target-specific sequence of `Operation`s:
+// `LoaderStack` invokes the body directly on the OS loader stack (and exits via
+// `ExitProcess` on Windows so lingering worker threads cannot keep the process
+// alive); `LinuxArguments` prepends Linux initial-stack argv/envp extraction;
+// `OwnedStack` switches to a private BSS stack and restores the loader stack on
+// return; and `Receiver` initializes per-parameter private RAM buffers, permutes
+// their addresses into ABI argument registers according to `runtime_position`,
+// invokes the body, and streams each buffer plus its observation header to stdout
+// (via raw syscalls on Linux/Darwin or imported Win32 file APIs on Windows).
+//
+// Only targets with a catalogued hosted application entry (`supports_unit_entry`)
+// are accepted. Receiver parameter counts are capped by the target's register
+// window (`MAX_RUNTIME_SLOTS`: 8 on AArch64, 6 on Linux x86-64, 5 on Windows x86-64
+// where the fifth pointer spills through `FifthPointer`).
+//
+// Unit tests for Windows ARM64 register preservation, loader exit sequences, and
+// `runtime_order` permutations live in `tests.rs` and `runtime_order_tests` below.
 use calling_conventions::{
     MachineRegister as R, MachineState as S, MachineStateSet, RegisterSet, StateEffectsEvidence,
 };
@@ -7,9 +26,9 @@ use target::{Architecture, NativeTarget, ObjectFormat};
 use machine_code::hosted_entry::{EntrySymbol, HostedEntryMode};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverStorage {
-    pub contents: Vec<u8>,
-    pub observation_header: Vec<u8>,
-    pub runtime_position: u32,
+    pub contents: Vec<u8>, // Initial private RAM bytes copied before calling the body and observed after return.
+    pub observation_header: Vec<u8>, // Framing header emitted immediately before `contents` in the observation stream.
+    pub runtime_position: u32, // Zero-based ABI parameter ordinal (must form a permutation of `0..storage.len()`).
 }
 
 use physical_recipes::hosted_entry as recipes;
@@ -115,8 +134,8 @@ pub fn plan_hosted_entry(
 const MAX_RUNTIME_SLOTS: usize = 8;
 
 struct RuntimeOrder {
-    slots: [usize; MAX_RUNTIME_SLOTS],
-    len: usize,
+    slots: [usize; MAX_RUNTIME_SLOTS], // Maps ABI parameter ordinal -> index in `storage`; unused entries hold `usize::MAX`.
+    len: usize,                        // Active prefix length in `slots` (equals `storage.len()`).
 }
 
 impl RuntimeOrder {
@@ -725,6 +744,7 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
     )
 }
 
+// @Volatile: Must stay in sync with the x86-64 instruction templates lowered from `X86Template` in `physical_recipes::hosted_entry`.
 fn x86_template_effects(
     template: X86Template,
     reads: &mut Vec<R>,
@@ -824,6 +844,7 @@ fn x86_template_effects(
         ObserverFailure => writes.push(R::X86Rax),
     }
 }
+// @Volatile: Must stay in sync with the AArch64 instruction templates lowered from `A64Template` in `physical_recipes::hosted_entry`.
 fn a64_template_effects(
     template: A64Template,
     reads: &mut Vec<R>,

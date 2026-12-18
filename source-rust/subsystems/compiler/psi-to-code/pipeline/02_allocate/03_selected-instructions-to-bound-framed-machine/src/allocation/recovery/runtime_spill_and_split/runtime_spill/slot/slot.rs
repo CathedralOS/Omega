@@ -1,3 +1,27 @@
+// Spill-slot assignment, non-interference checking, and same-slot copy/store elision.
+//
+// `assign` partitions a spilled victim's definitions and uses into independent
+// reaching-definition windows using `reaching::DefinitionEntries` and union-find,
+// then assigns each window either a reusable 8-byte `LocalStorageSlotId::Spill`
+// or the victim's private slot:
+// 1. Existing 8-byte spill slots are scanned once into `RawCandidateSlots` from
+//    per-block slot summaries (`BlockSlotEvent`), invalidating any slot whose
+//    address escapes into a non-load instruction or multiple owners.
+// 2. For each window, we first try candidate slots connected by a 0..=2 copy
+//    chain (`find_backward_spill_load_chain` / `find_forward_spill_store_chain`),
+//    prioritizing loop-hot back-edge definitions over cold entry definitions, so
+//    connected values coalesce into the same stack slot.
+// 3. `shareable` proves non-interference between a window (`NEW`) and an existing
+//    slot (`EXISTING`) with a 2-bit forward dataflow (fast-pathing entry-insensitive
+//    blocks with zero graph walk).
+// 4. `plan_same_slot_elisions` finds redundant `victim -> Copy* -> Store64(slot)`
+//    and `Load64Frame(slot) -> Copy* -> def` chains on the assigned slot so
+//    `rewrite.rs` can delete the dead copies/stores and rebind dead parameters.
+
+// Scope boundary: only 8-byte naturally aligned scalar spill slots participate
+// in slot sharing (`reuse_slots == true`). Packed vector spills and slots listed
+// in `excluded_slots` always use a private slot.
+
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::{
@@ -236,10 +260,10 @@ fn push_unique_indexed<T: Eq + Hash>(
 
 #[derive(Debug, Default)]
 pub(crate) struct BlockUsePositions {
-    pub unpinned: Vec<usize>,
-    pub pinned: Vec<usize>,
-    pub dedicated: Vec<usize>,
-    pub end_of_block: bool,
+    pub unpinned: Vec<usize>, // Ascending instruction indices with unpinned uses.
+    pub pinned: Vec<usize>,   // Ascending instruction indices with fixed-view uses.
+    pub dedicated: Vec<usize>, // Ascending instruction indices with early-clobber tied uses.
+    pub end_of_block: bool,   // True when a terminator or outgoing edge binding reloads the victim.
 }
 
 impl BlockUsePositions {
@@ -294,10 +318,10 @@ pub(crate) fn instruction_block(
 
 #[derive(Debug)]
 pub(crate) struct Assignment {
-    pub stores: Vec<LocalStorageSlotId>,
-    pub loads: Vec<BlockLoads>,
-    pub declares_private: bool,
-    pub private: LocalStorageSlotId,
+    pub stores: Vec<LocalStorageSlotId>, // Indexed by `definitions[i]`.
+    pub loads: Vec<BlockLoads>,          // Indexed by block (empty when every load uses `private`).
+    pub declares_private: bool, // True iff `private` must be pushed into `local_storage_slots`.
+    pub private: LocalStorageSlotId, // Fallback `LocalStorageSlotId::Spill { register: victim }`.
     /// Per-block instruction IDs belonging to redundant same-slot spill copy
     /// chains that `apply_runtime_spill` elides directly.
     pub elided_instructions: Vec<(usize, SelectedInstructionId)>,
@@ -565,6 +589,9 @@ impl WindowSummary {
     }
 }
 
+// Packed per-block byte layout for `ShareableScratch::state`:
+// bits 0..2 = entry state (`EXISTING` | `NEW`), bits 2..4 = exit state,
+// bit 4 = has explicit exit store, bit 5 = queued in `pending`, bit 6 = recorded in `touched`.
 const SCRATCH_ENTRY_MASK: u8 = 0x03;
 const SCRATCH_EXIT_SHIFT: u8 = 2;
 const SCRATCH_EXIT_MASK: u8 = 0x0C;

@@ -1,3 +1,5 @@
+// Support module in `machine::operation` that exhaustively dispatches every `terminal_psi::OperationKind` to its inline lowering arm or specialized scalar, storage, call, or effect submodule.
+
 use crate::abstract_lowering::operations::ValueTypeTable;
 
 use abstract_operations::AbstractOperation;
@@ -135,6 +137,8 @@ pub(super) fn lower(
             else {
                 return Err(LoweringError::UnsupportedReferenceCustody(operation.id));
             };
+            // Exactly one access-view plan must match the referent carrier; an
+            // absent or ambiguous plan refuses custody lowering.
             let mut selected = access_view_plans
                 .iter()
                 .filter(|plan| plan.carrier == *referent);
@@ -725,6 +729,9 @@ pub(super) fn lower(
                         operation: operation.id,
                         reason: "owned transfer has no structural result",
                     })?;
+            // When a checked package projection exposes a different structural
+            // type than the underlying declared field, retain the storage type
+            // so downstream layout lowering copies the exact storage footprint.
             let package_storage_type = if let Some(field) =
                 packages.projected_field(machine.id, operation.id)
             {

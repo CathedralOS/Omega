@@ -1,3 +1,6 @@
+// Builds the `RegisterHomeReceipt` summarizing a `RegisterHomePlan`'s register
+// environment, allocator availability, and function/assignment counts.
+
 use crate::allocation::{RegisterHomePlan, RegisterHomeReceipt};
 
 pub(crate) fn build(plan: &RegisterHomePlan) -> RegisterHomeReceipt {

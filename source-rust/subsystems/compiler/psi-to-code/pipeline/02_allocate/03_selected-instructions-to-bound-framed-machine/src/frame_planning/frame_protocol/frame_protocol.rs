@@ -1,4 +1,22 @@
-//! Choose every frame register and save/restore recipe before encoding.
+// We choose every prologue/epilogue save-restore instruction recipe and record
+// its physical state effects from a validated target frame layout before encoding.
+//
+// `plan_target_frame_protocols` validates policy and root identities, selects the
+// target codec (`X86_64` or `Aarch64`), and plans each function (in parallel when
+// the worker budget allows). For each function we check return-address custody,
+// reverse `unwind.restores` to build the prologue save slot list, delegate recipe
+// construction to `target_x86_64` or `target_aarch64`, and compose the combined
+// frame-allocation + save/restore `StateEffectsEvidence`. Bare leaf functions
+// with zero committed bytes and no saves share one cached `PlannedFrameFunction`
+// via `OnceLock` keyed on stack-probe interval so we do not replan identical
+// empty prologues across a crate.
+
+// Scope boundary: we turn an already-validated frame layout into target recipes
+// and effect evidence. We do not compute stack geometry (`frame_layout`) or emit
+// machine bytes (`native-encoding`).
+
+// Provenance: unit tests for frame protocol effect planning live in `tests.rs`.
+
 use frame_admission::frame_layout::{
     ValidatedTargetFrameLayout, committed_extent, frame_unwind_policy,
 };
@@ -60,6 +78,8 @@ pub(crate) fn plan_target_frame_protocols(
         }
         let recipe = match codec {
             FrameProtocolCodec::X86_64 => {
+                // `unwind.restores` is ordered for epilogue restoration; prologue
+                // saves visit the same slots in reverse order.
                 let slots = function
                     .unwind
                     .restores
@@ -85,6 +105,8 @@ pub(crate) fn plan_target_frame_protocols(
                 )
             }
             FrameProtocolCodec::Aarch64 => {
+                // `unwind.restores` is ordered for epilogue restoration; prologue
+                // saves visit the same slots in reverse order.
                 let slots = function
                     .unwind
                     .restores
@@ -190,6 +212,8 @@ fn plan_frame_protocol_effects(
         let size = u8::try_from(restore.size_bytes).map_err(|_| "frame effect size exceeds u8")?;
         let offset = u32::try_from(restore.frame_offset_bytes)
             .map_err(|_| "frame effect offset exceeds u32")?;
+        // Compose both the prologue store (`load = false`) and epilogue load
+        // (`load = true`) so the evidence records every register read and write.
         for load in [false, true] {
             effects = effects.compose(
                 &Op::FrameMemory {

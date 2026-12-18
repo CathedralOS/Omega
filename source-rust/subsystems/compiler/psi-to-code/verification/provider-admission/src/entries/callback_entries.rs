@@ -1,12 +1,5 @@
-// Callback argument projection and inbound handler entry ABI admission.
-//
-// `project_native_callback_arguments` projects callback arguments in occurrence
-// order from retained placements without validating the thunk body or replacing
-// the target lowerer's independent application replay. `PreparedEntries` and
-// `admit_entries` retain the selected handler ABI independently of emitted
-// entry metadata so both foreign registrations and installed arrivals use the
-// same exact body, Calling selection, and nominal-formal join before receiving
-// an `AdmittedCallbackEntry`.
+// Support module projecting native callback arguments and admitting inbound
+// handler entry ABIs for foreign registrations and installed interrupt arrivals.
 
 use crate::{
     AdmissionSource, AdmittedCallbackEntry, AdmittedNativeCallbackArgument,
@@ -114,12 +107,12 @@ pub(crate) fn admit_entries(
 pub(crate) struct PreparedEntries<'a> {
     input: &'a AdmissionSource<'a>,
     request: &'a ProviderAdmissionRequest<'a, 'a>,
-    pub(crate) bodies: IdTable<MachineId, Option<&'a TerminalMachine>>,
-    occurrences: Vec<(usize, &'a TerminalCallbackOccurrenceProposal)>,
+    pub(crate) bodies: IdTable<MachineId, Option<&'a TerminalMachine>>, // Populated only when callbacks or interrupt registrations exist.
+    occurrences: Vec<(usize, &'a TerminalCallbackOccurrenceProposal)>, // Sorted by unique `placement_index` for binary search.
     calling: Vec<(
         (&'a semantic_vocabulary::CallingAbiIdentity, Option<&'a str>),
         &'a BoundaryCallingApplication,
-    )>,
+    )>, // Sorted by unique `(abi, calling_owner_application)` key for binary search.
 }
 
 impl<'a> PreparedEntries<'a> {
@@ -398,6 +391,8 @@ impl PlacementSeenBitset {
     }
 }
 
+// Stack-allocated buffer for `(semantic_formal_ordinal, native_ordinal)` pairs
+// up to 16 parameters so ordinary callback entries avoid a temporary heap `Vec`.
 const INLINE_FORMAL_ORDINALS_CAP: usize = 16;
 
 enum FormalOrdinalsBuf {

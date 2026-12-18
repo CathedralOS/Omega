@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::selected_input`: prepares target-bound native scopes, lowers them into `VerifiedNativeArtifactInput`, and attaches private entry RAM, provider coordinates, and shared evidence seals.
+
 use super::ArtifactLoweringError;
 use abstract_operations::AbstractOperationPlan;
 use psi_scalar_applications::AdmittedScalarApplications;
@@ -9,14 +11,16 @@ use verified_optimization_input::{VerifiedPsiOptimizationContext, VerifiedPsiOpt
 #[derive(Debug, Clone)]
 pub struct VerifiedNativeArtifactInput {
     optimization_input: VerifiedPsiOptimizationInput,
-    access_view_establishments: Vec<TerminalAccessViewEstablishment>,
-    private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>,
+    access_view_establishments: Vec<TerminalAccessViewEstablishment>, // Ordered 1:1 with the entry machine's declared `access_view_inputs`.
+    private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>, // Validated against the same artifact identity and target layouts as `optimization_input`.
 }
 
 pub struct NativeExecutionSelection<'request> {
+    // Target and post-terminal optimization knobs.
     pub x86_features: target::X86FeatureSet,
     pub fuse_loops: bool,
     pub hoist_loop_lengths: bool,
+    // Checked scope and provider/callback bindings (`scope: None` triggers full-module layout admission).
     pub scope: Option<&'request crate::abstract_lowering::NativeExecutionScope>,
     pub scalar_applications: Option<super::NativeScalarApplications<'request>>,
     pub providers: &'request [crate::abstract_lowering::SelectedProviderAdapter],
@@ -207,6 +211,7 @@ impl<'request> NativeScopePreparation<'request> {
             |closed| closed.geometry().as_ref(),
         );
         for resolved in geometry {
+            // `StructuralTypeId` values are 1-based and usually dense; probe `id - 1` directly before falling back to a linear scan.
             let direct_slot = usize::try_from(resolved.id.get())
                 .ok()
                 .and_then(|value| value.checked_sub(1));
@@ -372,6 +377,7 @@ impl NativeScopePreparation<'_> {
                 ));
             }
         }
+        // Synthesize one minted access-view establishment per RAM recipe so the standard access-view validator checks layout compatibility and non-aliasing uniformly.
         let establishments = recipes
             .iter()
             .enumerate()

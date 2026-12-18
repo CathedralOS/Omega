@@ -1,5 +1,6 @@
-//! Independent enumeration over a frozen set of whole-lifetime domains.
-//! This module consumes plain data. It cannot call the allocator or rewrite its program.
+// Independent branch-and-bound optimality solver and maximum-cardinality-search
+// chordality/treewidth analyzer over plain frozen whole-lifetime domains.
+
 use std::collections::BinaryHeap;
 
 mod certificate;
@@ -9,17 +10,17 @@ mod replay;
 pub(super) const HEADER: &str = "production_status,production_saved,production_broken,solver_status,opt_saved,opt_broken,search_nodes,interference_chordal,width_lower,width_upper";
 
 pub(super) struct View {
-    pub read: Vec<u16>,
-    pub write: Vec<u16>,
-    pub saved: Vec<u16>,
+    pub read: Vec<u16>,  // Physical register units read by this view.
+    pub write: Vec<u16>, // Physical register units overwritten when defining this view.
+    pub saved: Vec<u16>, // Subset of `write` units that are callee-saved under the active ABI.
 }
 
 pub(super) struct Problem {
     pub views: Vec<View>,
-    pub domains: Vec<Vec<usize>>,
-    pub interference: Vec<(usize, usize)>,
-    pub early: Vec<(usize, usize)>,
-    pub copies: Vec<(usize, usize)>,
+    pub domains: Vec<Vec<usize>>, // Legal view indices per collapsed allocation domain.
+    pub interference: Vec<(usize, usize)>, // Undirected domain interference edges.
+    pub early: Vec<(usize, usize)>, // Directed `(def_domain, use_domain)` early-clobber edges.
+    pub copies: Vec<(usize, usize)>, // Copy-affinity domain pairs scored as broken when views differ.
 }
 
 type Cost = (usize, usize);

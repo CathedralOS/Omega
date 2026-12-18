@@ -1,3 +1,10 @@
+// We stage or probe fixed/precolored split requirements and segment homes on
+// top of `StagedOptimizedAllocationLegality` (`compute::derive`), carrying the
+// validated requirements and homes forward for fixed-view copy materialization.
+// Callers inspect `OptimizedFixedPrecoloredSegmentHomeCustodyError::capacity_decline`
+// to distinguish recoverable segment pressure or budget exhaustion from
+// structural defects.
+
 pub(crate) mod compute;
 
 use optimization_core::OptimizationWorkBudget;
@@ -38,9 +45,9 @@ pub fn stage_optimized_fixed_precolored_segment_homes(
 
 #[derive(Debug)]
 pub struct StagedOptimizedFixedPrecoloredSegmentHomes {
-    source: StagedOptimizedAllocationLegality,
-    requirements: ValidatedFixedPrecoloredSplitRequirements,
-    homes: ValidatedFixedPrecoloredSegmentHomes,
+    source: StagedOptimizedAllocationLegality, // Upstream legality stage kept intact for custody forwarding.
+    requirements: ValidatedFixedPrecoloredSplitRequirements, // Split boundaries derived from fixed point intervals.
+    homes: ValidatedFixedPrecoloredSegmentHomes, // Assigned segment homes under MostConstrainedLowestCompatibleViewV1.
 }
 
 impl StagedOptimizedFixedPrecoloredSegmentHomes {

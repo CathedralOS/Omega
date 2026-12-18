@@ -1,3 +1,6 @@
+// Implements the pre-use live-range split that inserts a register copy directly
+// before a single fixed-view use operand.
+
 use super::{RuntimeSplitError, RuntimeSplitReceipt, ValidatedRuntimeSplit, admission};
 use crate::allocation::ValidatedSelectedAnalysis;
 use optimization_core::OptimizationWorkBudget;
@@ -77,6 +80,8 @@ impl ValidatedRuntimeSplit {
             .ok_or(RuntimeSplitError::UnsupportedUse)?;
         let consumer = &function.blocks[block_index].instructions[instruction_index];
         let chosen = &consumer.operands[operand_index];
+        // Reject if another operand on the consumer is tied to `chosen`:
+        // rebinding only the Use operand would silently sever the tie.
         if chosen.access != RegisterOperandAccess::Use
             || consumer
                 .operands
@@ -112,6 +117,8 @@ impl ValidatedRuntimeSplit {
             .instructions
             .insert(instruction_index, copy);
         body.virtual_registers.push(result);
+        // Inserting `copy` at `instruction_index` shifts the consumer and every
+        // later instruction in this block forward by one slot.
         let insertion =
             u32::try_from(instruction_index).map_err(|_| RuntimeSplitError::IdentityOverflow)?;
         for settlement in &mut body.boundary_settlements {

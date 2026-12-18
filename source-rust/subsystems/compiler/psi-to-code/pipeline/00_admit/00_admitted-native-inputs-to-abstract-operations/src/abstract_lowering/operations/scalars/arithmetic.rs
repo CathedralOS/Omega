@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers wrapping, exact, and saturating integer arithmetic operations into `AbstractOperation::IntegerArithmetic`.
+
 use abstract_operations::{
     AbstractOperation, IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy,
 };

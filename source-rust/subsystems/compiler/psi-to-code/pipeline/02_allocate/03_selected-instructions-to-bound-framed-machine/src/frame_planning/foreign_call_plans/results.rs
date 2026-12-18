@@ -1,3 +1,7 @@
+// Verifies scalar and structural foreign-call result capture (including
+// indirect hidden-pointer copies, register-piece stores, and scalar-reference
+// codec writes) and records the required instruction-span obligations.
+
 use super::*;
 
 fn structural_result_capture(
@@ -294,6 +298,8 @@ fn structural_result_capture(
         previous = store.id;
         position = position.checked_add(1)?;
     }
+    // Scalar-reference results carry a trailing codec tag materialized and
+    // stored at `ScalarReferenceLayout::NATIVE.codec_byte_offset`.
     if let Some(codec) = codec {
         let descriptor = runtime_abi::ScalarReferenceLayout::NATIVE;
         let materialize = block.instructions.get(position)?;

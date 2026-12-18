@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers integer bitwise unary, bit-counting/manipulation, and binary operations into `AbstractOperation`.
+
 use abstract_operations::AbstractOperation;
 use terminal_psi::{Operation, OperationKind};
 

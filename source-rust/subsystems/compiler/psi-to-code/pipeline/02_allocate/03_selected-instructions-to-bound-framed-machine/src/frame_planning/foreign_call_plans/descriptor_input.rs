@@ -1,3 +1,6 @@
+// Validates that a descriptor-input foreign call is preceded by its exact
+// `MaterializeI64(max_bytes)` + trapping `Subtract` bounds guard.
+
 use selected_instructions::{
     SelectedBlock, SelectedFunction, SelectedInstructionKind as Kind,
     SelectedNormalizedForeignCall, VirtualRegisterOrigin,

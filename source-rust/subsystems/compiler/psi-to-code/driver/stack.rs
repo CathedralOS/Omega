@@ -1,4 +1,7 @@
 //! Stack machine lowering consumes admitted operations before register selection.
+// Support module for `driver`: emits WebAssembly artifacts directly from an
+// admitted realization without entering register-machine instruction selection.
+
 use super::{AdmittedRealization, Produced, runtime};
 use diagnostics::Diagnostic;
 use published_object_verification::RetainedStageInputs;

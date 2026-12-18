@@ -1,3 +1,4 @@
+// Unit tests for `FixedActivationLayout::pack` offset alignment, overflow rejection, and `fits` bounds checks.
 use super::*;
 
 #[test]

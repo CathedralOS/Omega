@@ -1,3 +1,5 @@
+// Groups authenticated fixed-view boundaries into shared predecessor-exit copy emissions (when all group members share one incoming edge connector) or individual per-site emissions.
+
 use selected_instructions::LiveRangeEdgeConnector;
 
 use selected_instructions::VirtualFixedConstraintSite;
@@ -6,7 +8,7 @@ use super::evidence::AuthenticatedFixedViewBoundary;
 
 pub(crate) struct CopyEmission<'a> {
     pub(crate) members: Vec<&'a AuthenticatedFixedViewBoundary>,
-    pub(crate) exit: Option<LiveRangeEdgeConnector>,
+    pub(crate) exit: Option<LiveRangeEdgeConnector>, // `Some` only when 2+ members share the exact same incoming `(source, terminator)` connector.
 }
 
 pub(crate) fn copy_emissions<'a>(
@@ -57,6 +59,9 @@ pub(crate) fn copy_emissions<'a>(
     let mut emissions = Vec::with_capacity(group_runs.len());
     for (_, run_start, run_end) in group_runs {
         let run_len = run_end - run_start;
+        // Only coalesce a multi-member group onto one shared copy if every
+        // member arrives from the exact same predecessor block and terminator;
+        // otherwise emit each member independently at its own use site.
         let exit = if run_len > 1 {
             let first = boundaries[ordered_indices[run_start].1];
             first.incoming.filter(|first_connector| {

@@ -1,4 +1,30 @@
 //! Register machines select instructions and assign homes before emission.
+
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// `produce` is the single register-machine dispatch point after `driver` has
+// admitted providers and verified producer authorization:
+//   - `Riscv64`: delegates to `riscv64::produce` for a standalone static Linux
+//     console executable (subsystem 3, no linked components, no cohorts).
+//   - `Alpha`: delegates to `alpha::produce` for a single raw `AlphaTape`
+//     executable without linked components or cohorts.
+//   - Hosted test cohort (`cohort.is_some()`): prepares a shared cohort object
+//     via `image::prepare_cohort_program_image`, attaches component products,
+//     and emits one image per cohort entry.
+//   - Standard native image (x86-64 / AArch64): prepares the fragment object
+//     via `image::prepare_program_image`, attaches component products and
+//     optional stage originals, and emits the final `FinishedNativeImage`.
+//
+// All register targets share `compile_body::prepare_register_body` for stages
+// 05-07 (selection, selected optimization, register allocation) and timing
+// instrumentation.
+
+// Scope Boundary
+//
+// We dispatch admitted register-machine realizations to their target emitter
+// and attach linked component products. Stack-machine (WebAssembly) lowering
+// lives in `driver::stack`, and fragment-object assembly lives in `driver::image`.
+
 mod alpha;
 pub(crate) mod compile_body;
 mod riscv64;

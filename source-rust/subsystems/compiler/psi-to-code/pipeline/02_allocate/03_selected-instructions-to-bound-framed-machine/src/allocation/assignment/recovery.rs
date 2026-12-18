@@ -1,9 +1,6 @@
-// The three allocation procedures. `stage_register_allocation` runs the
-// one the selected allocation-recovery catalog entry names, or plain
-// assignment when none is selected. Each procedure falls back to runtime
-// spilling when register pressure remains, and none depends on which
-// Omega 04 phase produced its input: that history is in the legality
-// stage's record and reaches the manifest unchanged.
+// Support submodule for `assignment`: dispatches the three catalog-selected
+// allocation procedures (direct assignment, fixed-view copies, and pressure
+// rematerialization), each falling back to `runtime_spill` when register pressure remains.
 use crate::RegisterAllocationError;
 use crate::allocation::FixedViewCopyPolicy;
 use crate::allocation::output::StagedAllocation;
@@ -84,6 +81,8 @@ pub(crate) fn fixed_view_allocation(
     legality: StagedOptimizedAllocationLegality,
     policy: FixedViewCopyPolicy,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
+    // Probe segment capacity before committing to shared-entry fixed-view copies;
+    // when the probe declines on capacity, hand directly to runtime spill recovery.
     if policy == FixedViewCopyPolicy::SharedEntryAfterCompareBeforeBranchV1 {
         let budget = legality.budget_per_pass();
         if probe_optimized_fixed_precolored_segment_homes(&legality, budget)

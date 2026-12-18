@@ -1,3 +1,4 @@
+// Unit tests for recovery candidate ranking, loop-aware spill priority, natural/SCC loop depth, cold headroom, and focused `BatchFunctionIndex` lookups.
 use super::{FailedDomain, candidate_position};
 use crate::allocation::RegisterHomeError;
 use register_model::RegisterClassId;

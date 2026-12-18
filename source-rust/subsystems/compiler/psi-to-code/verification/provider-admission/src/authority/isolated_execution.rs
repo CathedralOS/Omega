@@ -1,5 +1,6 @@
-//! Reconcile the selected entry's physical operations with the resources that
-//! the receiving executor will establish before invoking it.
+// Reconciles an admitted entry's physical and foreign authority leaves against
+// the bounded resources (`IsolatedExecutionGrant`) provided by an isolated runner.
+
 use crate::AdmittedNativeProviders;
 use crate::terminal_authority_policy::private_linux_syscall_classes;
 use diagnostics::Diagnostic;
@@ -17,6 +18,8 @@ use terminal_authority_receipts::{
     TerminalMechanismIdentity,
 };
 
+// Packs `TerminalAuthorityClass` tags into a u16 bitmask so grant checks
+// reduce to `required & !granted` and `trailing_zeros` indexes `Class::ALL`.
 const fn class_mask(classes: &[Class]) -> u16 {
     let mut mask = 0u16;
     let mut index = 0usize;
@@ -39,8 +42,8 @@ const fn first_missing_in_mask(granted: u16, required: u16) -> Option<Class> {
 struct ScopedForeignEntry {
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
-    requires_private_fs: bool,
-    mask: u16,
+    requires_private_fs: bool, // True when the runner must have mapped a private filesystem root before allowing this import.
+    mask: u16,                 // Bitmask of `TerminalAuthorityClass` tags required by this import.
 }
 
 fn sort_scoped_foreign_entries(entries: &mut [ScopedForeignEntry]) {
@@ -65,9 +68,9 @@ fn lookup_scoped_foreign_entry(
 
 #[derive(Debug, Clone)]
 pub struct IsolatedExecutionGrant {
-    classes_mask: u16,
-    target: TargetProfile,
-    private_filesystem: bool,
+    classes_mask: u16, // Bitmask of `TerminalAuthorityClass` tags granted by the isolated runner.
+    target: TargetProfile, // Exact target profile this grant applies to; foreign/syscall leaves for other targets fail closed.
+    private_filesystem: bool, // True when the runner confines filesystem operations beneath a private root.
 }
 
 impl IsolatedExecutionGrant {

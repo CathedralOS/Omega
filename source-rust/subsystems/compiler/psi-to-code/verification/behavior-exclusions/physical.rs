@@ -1,5 +1,6 @@
-//! Only the receiving provider review establishes which physical classes
-//! each selected mechanism can exercise. An unclassified leaf cannot satisfy a ban.
+// Support module for behavior-exclusions: checks physical authority class bans
+// against the reviewed terminal authority closure receipt, failing closed on
+// any unclassified leaf.
 
 use crate::BehaviorExclusions;
 use diagnostics::Diagnostic;
@@ -14,6 +15,8 @@ impl BehaviorExclusions {
         }
         let mut violations = Vec::new();
         for leaf in closure_review.leaves() {
+            // An unclassified mechanism leaf cannot prove absence of any
+            // excluded physical authority class, so we fail closed.
             let Some(exercised) = leaf.exercised() else {
                 violations.push(format!(
                     "authority subject `{}` has no physical authority classification for mechanism {:?}; requested exclusions cannot be established",

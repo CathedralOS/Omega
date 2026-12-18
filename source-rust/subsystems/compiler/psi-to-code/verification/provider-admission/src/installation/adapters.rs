@@ -1,4 +1,5 @@
-// Selected provider adapter retention and synchronous call-graph construction.
+// Selected provider adapter retention and synchronous call-graph construction
+// bound to a receiver's admitted provider selections.
 //
 // Source custody qualifies whole plans before release, and the selected closure
 // carries Terminal-derived specialization and family aliases.
@@ -23,7 +24,7 @@ use terminal_semantics::synchronous_calls::SynchronousCallGraph;
 pub struct AdmittedProgramProviderContext {
     psi: terminal_psi::TerminalPsiIdentity,
     profile: target::TargetProfile,
-    selected_plans: [u8; 32],
+    selected_plans: [u8; 32], // Closure digest; distinguishes different selecting declarations even when they share a realizing machine.
     providers: Option<AdmittedProviderSelections>,
     entry_bridge: Option<(BoundaryMachineId, MachineId)>,
 }

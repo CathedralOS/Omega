@@ -1,3 +1,5 @@
+// Support module in `operations` that hoists leading loop-invariant descriptor length reads out of read-only loop headers into their unconditional preheader edge.
+
 //! Move the leading descriptor measurements of a loop header to its unconditional
 //! incoming edge. Even a zero-trip loop executes these reads in the original order.
 use abstract_operations::{AbstractFunction, AbstractOperation};
@@ -48,6 +50,8 @@ fn read_only(op: &AbstractOperation) -> bool {
     }
 }
 
+// `BlockId`s are 1-based and usually dense in `function.blocks`; probe the
+// expected slot in O(1) before falling back to binary search after CFG edits.
 fn block_index(function: &AbstractFunction, block_id: BlockId) -> Option<usize> {
     if let Some(slot) = usize::try_from(block_id.get())
         .ok()

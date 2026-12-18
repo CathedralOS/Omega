@@ -1,4 +1,6 @@
-//! Check the native plans for the Psi programs published by the source provider tests.
+// Integration tests verifying native provider plan settlement, artifact
+// identity checks, Build overrides, and missing-provider refusals against
+// saved source-provider-choice Psi fixtures.
 #[path = "../../../../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 #[path = "../../../../../../../../tests/support/provider_choice_programs.rs"]

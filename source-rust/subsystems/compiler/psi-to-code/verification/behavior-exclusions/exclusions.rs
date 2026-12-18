@@ -1,5 +1,30 @@
-//! Verify Build's restrictions against a selected native composition. Semantic
-//! operations and physical mechanism receipts must satisfy their own checks.
+// We verify Build's behavior-exclusion policy against a selected native
+// composition across three axes: crash causes (`Trap`, `Abort`), semantic
+// services, and physical authority classes. Semantic exclusions are checked
+// by walking the retained pre-optimization behavior closure (`closure.rs`)
+// under the target's selected provider plans, while physical authority class
+// exclusions are checked against the reviewed mechanism closure receipt
+// (`physical.rs`). Portable, content-addressed receipts (`receipt.rs`) seal a
+// verified policy to the exact artifact, semantic Psi identity, target, entry,
+// execution scope, provider closure, authority review, and optional native
+// realization identity.
+//
+// Each `BehaviorExclusions` set keeps its vectors strictly sorted and
+// deduplicated so membership queries use binary search and set unions merge
+// linearly. When projecting a consumer's exclusions onto an independent
+// supplier module, service exclusions are resolved by canonical hermetic
+// identity via `ModuleServiceIndex`; a service absent from the supplier's
+// namespace is recorded as verified-absent rather than dropped, while
+// ambiguous declarations always fail closed.
+//
+// We intentionally do not trust post-optimization IR, producer claims, or
+// cached receipts on their own. Native optimization removing a `Trap` does
+// not satisfy a `Trap` exclusion because we inspect the unoptimized behavior
+// captured at publication, and `verify_saved_publication_exclusions` re-runs
+// full verification from scratch after checking receipt integrity and binding.
+// Any missing unoptimized behavior, unknown boundary, or unclassified physical
+// mechanism leaf is reported as an evidence gap and fails closed.
+
 #![forbid(unsafe_code)]
 
 pub mod closure;
@@ -51,12 +76,12 @@ impl BehaviorExclusion {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BehaviorExclusions {
-    crash_causes: Vec<CrashCause>,
-    services: Vec<ServiceId>,
+    crash_causes: Vec<CrashCause>, // Strictly sorted and deduplicated.
+    services: Vec<ServiceId>,      // Strictly sorted and deduplicated; queried via binary_search.
     /// Canonical service identities authenticated in a consumer or envelope
     /// that have zero declarations in this module's service namespace.
-    absent_service_identities: Vec<String>,
-    physical_authority_classes: Vec<TerminalAuthorityClass>,
+    absent_service_identities: Vec<String>, // Strictly sorted and deduplicated.
+    physical_authority_classes: Vec<TerminalAuthorityClass>, // Strictly sorted and deduplicated.
 }
 
 impl BehaviorExclusions {
@@ -210,6 +235,7 @@ pub(crate) fn union_sorted_dedup<T: Ord + Clone>(dst: &mut Vec<T>, rhs: &[T]) {
         dst.extend_from_slice(rhs);
         return;
     }
+    // Disjoint ascending ranges can append in place without allocating a merge buffer.
     if let (Some(last), Some(first)) = (dst.last(), rhs.first())
         && last < first
     {
@@ -259,6 +285,8 @@ pub(crate) enum ModuleServiceIndex<'a> {
 }
 
 impl<'a> ModuleServiceIndex<'a> {
+    // Avoid allocating and sorting an index when a single query or a small
+    // service table (<= 8 entries) makes a linear scan cheaper.
     pub(crate) fn new(module: &'a TerminalModule, query_count: usize) -> Self {
         if query_count <= 1 || module.interfaces.services.len() <= 8 {
             return Self::Direct(module);

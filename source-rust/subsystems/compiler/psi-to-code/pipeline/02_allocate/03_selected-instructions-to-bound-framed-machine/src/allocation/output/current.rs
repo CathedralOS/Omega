@@ -1,3 +1,5 @@
+// Owned snapshot of an admitted allocation, retaining the selected program, analyses, and pre-allocation machine effects for downstream lowering and optional replay.
+
 use std::sync::Arc;
 
 use crate::allocation::{AssignedRegisterHomes, ValidatedPostAllocationOptimizationManifest};
@@ -15,15 +17,15 @@ use super::{AllocationEvidence, AllocationOutput};
 
 #[derive(Debug)]
 pub(crate) struct CurrentAllocation {
-    pub(crate) program: AllocatedProgram,
-    pub(super) selected: OwnedSelectedProgram,
+    pub(crate) program: AllocatedProgram, // Arc-shared selected plan and assigned homes handed to post-allocation lowering.
+    pub(super) selected: OwnedSelectedProgram, // Retained backing storage so `view()` can borrow a `SelectedProgramRef`.
     liveness: ValidatedLiveness,
     pub(super) ranges: ValidatedLiveRanges,
     pub(super) legality: ValidatedAllocationLegality,
     homes: AssignedRegisterHomes,
     manifest: ValidatedPostAllocationOptimizationManifest,
     pub(super) environment: ValidatedTargetRegisterEnvironment,
-    pub(super) effects: Arc<PreAllocationMachineEffectPlan>,
+    pub(super) effects: Arc<PreAllocationMachineEffectPlan>, // Computed once at capture time over the post-recovery program.
     evidence: AllocationEvidence,
     selections: OptimizationSelections,
     budget: OptimizationWorkBudget,
@@ -32,6 +34,9 @@ pub(crate) struct CurrentAllocation {
 }
 
 impl CurrentAllocation {
+    // Freeze the borrowed `AllocationOutput` into owned state and compute
+    // pre-allocation machine effects once over the final post-recovery program
+    // so downstream machine lowering does not re-analyze the selected CFG.
     pub(crate) fn capture(
         source: &AllocationOutput<'_>,
         publication: Arc<register_homes::AllocationPublicationFacts>,

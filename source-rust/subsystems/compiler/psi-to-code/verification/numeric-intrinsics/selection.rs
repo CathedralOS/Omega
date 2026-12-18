@@ -1,3 +1,6 @@
+// Validates that every retained external provider realization demanded by the
+// module belongs to its selected declaring owner.
+
 use build_providers::plans::ProviderPlan;
 use provider_correspondence::external_providers::{
     matches_external_selection, selected_sealed_native_provider,
@@ -54,6 +57,8 @@ pub(crate) fn validate_retained_provider_owners(
     retained: &[&str],
 ) -> Result<(), String> {
     let total_rows: usize = facts.plans().iter().map(|plan| plan.rows.len()).sum();
+    // Build a sorted `(requirement, callable)` index only when both tables are
+    // non-trivial so small selections avoid sorting and allocating.
     let external_index: Option<Vec<(&str, &str, usize)>> =
         (external_providers.len() > 8 && total_rows > 1).then(|| {
             let mut rows: Vec<(&str, &str, usize)> = external_providers

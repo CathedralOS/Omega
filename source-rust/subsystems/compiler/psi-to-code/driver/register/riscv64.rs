@@ -1,4 +1,7 @@
 //! Run the register pipeline for a standalone, statically bound Linux process.
+// Support module for `driver::register`: compiles a standalone `linux_riscv64`
+// program without linked components, callbacks, or native foreign adapters.
+
 use super::compile_body::prepare_register_body;
 use crate::driver::image::plan_callables::{NativeProgramPlanningRequest, plan_program};
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};

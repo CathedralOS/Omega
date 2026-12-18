@@ -1,6 +1,26 @@
-//! Bind the caller-stack contribution of an opaque provider to the selected plan,
-//! requirement and admission receipt. Native call records carry this evidence
-//! through register allocation, frame accounting and image publication.
+// Binds the caller-stack contribution of an opaque same-stack provider to its
+// selected provider plan, requirement identity, and admission receipt so native
+// call records can carry verified frame evidence through register allocation,
+// frame accounting, and image publication.
+//
+// `admit_same_stack_contribution` verifies that the candidate's plan report
+// identity, BLAKE3 plan commitment, and requirement identity match the selected
+// plan and that `alignment` is a nonzero power of two. It then derives a compact
+// FNV-1a `report_identity` and a domain-separated BLAKE3 `commitment`
+// (`omega.task.same-stack-contribution.v1\0`). When an opaque provider reaches
+// hosted native bindings whose foreign frames have no finite bound,
+// `AdmittedSameStackContribution::with_hosted_foreign_frames` folds those
+// sorted, deduplicated receipts into `commitment` under
+// `omega.task.same-stack-contribution.hosted.v1\0` so callers inherit the
+// hosted-stack requirement.
+//
+// Scope boundary: this crate validates and seals one provider's stack
+// contribution record; it does not compute frame sizes or walk call graphs.
+//
+// Unit tests live in `tests.rs` (zero-byte leaf digest pin, plan/requirement
+// mismatch rejection, zero receipt and invalid alignment rejection, and hosted
+// foreign-frame commitment updates).
+
 #![forbid(unsafe_code)]
 
 use wire::fnv1a::Fnv1a;
@@ -93,14 +113,14 @@ commitment_digest!(SameStackContributionCommitment);
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AdmittedSameStackContribution {
     report_identity: AdmittedStackContributionReportId,
-    commitment: SameStackContributionCommitment,
+    commitment: SameStackContributionCommitment, // BLAKE3 commitment over the contribution and any folded `hosted_foreign_frames`.
     provider_plan_report_identity: u64,
     provider_plan_commitment: SameStackProviderPlanCommitment,
     requirement_identity: terminal_psi::TerminalIdentityIndex,
     receipt: SameStackContributionAdmissionReceiptId,
     bytes: u64,
-    alignment: u64,
-    hosted_foreign_frames: Vec<[u8; 32]>,
+    alignment: u64,                       // Guaranteed nonzero power of two.
+    hosted_foreign_frames: Vec<[u8; 32]>, // Sorted and deduplicated receipts of unbounded hosted foreign callees.
 }
 
 impl AdmittedSameStackContribution {

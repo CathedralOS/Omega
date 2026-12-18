@@ -1,13 +1,15 @@
-//! Replay the allocator's ordered equality links. This implementation is independent
-//! of maximum cardinality search. Every result carries a directly checkable witness.
+// Independent bitset-matrix chordality classifier and certificate checker for
+// replaying ordered equality merges, producing either a perfect elimination
+// ordering or a shortest induced hole witness.
+
 use std::collections::VecDeque;
 
 const INLINE_VERTEX_ID_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
 pub(super) struct VertexIdLookup {
-    ids: Vec<usize>,
-    buckets: Vec<u32>,
+    ids: Vec<usize>, // Insertion-ordered external vertex IDs; scanned linearly up to `INLINE_VERTEX_ID_LIMIT`.
+    buckets: Vec<u32>, // Power-of-two open-addressed table mapping hashed ID -> index in `ids` (`EMPTY_SLOT` = empty).
 }
 
 impl VertexIdLookup {
@@ -108,8 +110,8 @@ const UNVISITED: u32 = u32::MAX;
 pub(super) struct Graph {
     pub ids: Vec<usize>,
     id_lookup: VertexIdLookup,
-    row_words: usize,
-    link_words: Vec<u64>,
+    row_words: usize, // Number of `u64` words per adjacency row (`ids.len().div_ceil(64)`).
+    link_words: Vec<u64>, // Symmetric flat bitset adjacency matrix of size `ids.len() * row_words`.
     pub edges: usize,
 }
 

@@ -1,23 +1,4 @@
-/*
-Exhaustive `(Target × RegisterClass × TransferKind)` runtime-spill and
-edge-transfer matrix tests across ALL SIX hosted targets:
-  - `linux_x86_64`, `macos_x86_64`, `windows_x86_64`
-  - `linux_arm64`, `macos_arm64`, `windows_arm64`
-
-Verifies:
-1. Every allocatable `RegisterClass` (`GPR64`, `Float32`, `Float64`, `Vector128`,
-   and x86-64 AVX2 `Vector256`) under >40 live values and large stack frames
-   (`> 4 KiB` and `> 32 KiB`), including frame-layout disjointness and
-   `verify_function_register_homes`.
-2. Diamond-CFG end-of-block spill (single + batch) and rematerialization
-   sharing so multi-successor branches feeding one `SameHomeComponent` diamond
-   never produce interfering reload registers (`UnsupportedEdgeTransfer`).
-3. Live-across-call spilling & ABI preservation (`x18` never allocated on
-   `macos_arm64` / `windows_arm64`; `d8..d15` callee-saved on AArch64;
-   `xmm6..xmm15`, `rdi`, `rsi`, zero red zone on `windows_x86_64`).
-4. Cyclic loop back-edge swaps under `reg->reg`, `reg->slot`, `slot->reg`, and
-   `slot->slot` edge transfers.
-*/
+// Exhaustive six-target `(Target × RegisterClass × TransferKind)` runtime-spill, rematerialization, diamond-CFG, ABI-preservation, and cyclic-swap tests.
 
 use std::sync::Arc;
 

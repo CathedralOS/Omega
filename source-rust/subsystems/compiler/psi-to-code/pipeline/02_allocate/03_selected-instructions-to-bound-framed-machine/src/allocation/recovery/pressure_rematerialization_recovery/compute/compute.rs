@@ -1,3 +1,16 @@
+// Computes a terminal pressure-rematerialization plan and its transformed `SelectedInstructionPlan`.
+//
+// We first validate the target's `MaterializeI64` constraint row via
+// `materialize_constraint::select`, then walk every function in lockstep across
+// the selected plan, live ranges, and recovery classifications (`build_functions`)
+// to derive and apply each eligible rematerialization action. Finally, we count
+// applied actions and rewritten uses, check the resulting work usage against
+// `budget`, and share the transformed plan via `Arc` between the plan and output.
+
+// Scope boundary: this module computes and budget-checks the rewrite only;
+// sealing the public `PressureRematerializationReceipt` lives in the parent
+// `pressure_rematerialization_recovery` anchor.
+
 pub(crate) mod application;
 pub(crate) mod candidate_action;
 pub(crate) mod function_plans;
@@ -65,7 +78,7 @@ pub(crate) fn compute_terminal_pressure_rematerialization<S: ValidatedSelectedAn
 
 pub(crate) struct ComputedPressureRematerialization {
     pub(crate) plan: PressureRematerializationPlan,
-    pub(crate) transformed: std::sync::Arc<selected_instructions::SelectedInstructionPlan>,
-    pub(crate) applied: usize,
-    pub(crate) rewritten_uses: usize,
+    pub(crate) transformed: std::sync::Arc<selected_instructions::SelectedInstructionPlan>, // Same `Arc` stored in `plan.transformed_selected`.
+    pub(crate) applied: usize, // Count of functions that received an action (>= 1).
+    pub(crate) rewritten_uses: usize, // Total rewritten use operands across all actions.
 }

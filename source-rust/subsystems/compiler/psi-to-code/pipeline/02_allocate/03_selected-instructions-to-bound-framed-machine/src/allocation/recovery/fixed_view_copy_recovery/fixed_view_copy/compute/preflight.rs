@@ -1,3 +1,5 @@
+// Preflight validation, work estimation, fresh-ID allocation, and destination-block lookup for `fixed_view_copy::compute`.
+
 use super::{
     OptimizationWorkUsage, PreparedRegisterConstraintCatalog, RegisterInstructionConstraint,
     RegisterOperandAccess, SelectedInstructionId, SelectedProgram, SelectedTerminator,
@@ -44,6 +46,9 @@ pub(crate) fn validate_roots(
     Ok(())
 }
 
+// Require a pure same-class `Use -> Def` copy constraint with no fixed views,
+// tied operands, early clobbers, or implicit register effects so inserting a
+// copy cannot introduce new allocation constraints.
 pub(crate) fn copy_row<'a>(
     constraints: &'a PreparedRegisterConstraintCatalog,
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
@@ -98,6 +103,9 @@ pub(crate) fn work_usage(
     })
 }
 
+// Verify that every existing instruction ID (including block terminators) is
+// unique and densely packed in `[0, total)`, so `total` is safe as the first
+// fresh instruction ID for inserted copies.
 pub(crate) fn next_instruction_id(
     function_index: usize,
     function: &selected_instructions::SelectedFunction,
@@ -167,6 +175,7 @@ pub(crate) fn find_leaf_block(
         if destination.id != instruction {
             continue;
         }
+        // Leaf-local policy only rewrites return terminators in non-entry blocks.
         if block.id == function.entry_block {
             return Err(FixedViewCopyError::NonLeafDestination {
                 function: function_index,

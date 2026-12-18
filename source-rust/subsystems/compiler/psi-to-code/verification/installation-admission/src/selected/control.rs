@@ -1,10 +1,14 @@
+// Support module for installation-admission::selected: builds a flat CSR CFG
+// and Cooper-Harvey-Kennedy Euler-tour dominator table for O(1) dominance and
+// instruction-precedence queries.
+
 use super::Error;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedInstructionId};
 
 pub struct Graph {
-    positions: Vec<(SelectedInstructionId, (usize, usize))>,
-    dom_tin: Vec<u32>,
-    dom_tout: Vec<u32>,
+    positions: Vec<(SelectedInstructionId, (usize, usize))>, // Sorted by `SelectedInstructionId`; maps ID -> (block_index, position_in_block).
+    dom_tin: Vec<u32>, // 1-based Euler-tour entry timestamp per block; 0 means unreachable from entry.
+    dom_tout: Vec<u32>, // 1-based Euler-tour exit timestamp; `a` dominates `b` iff tin[a] <= tin[b] && tout[b] <= tout[a].
 }
 
 fn compute_euler_dominators(

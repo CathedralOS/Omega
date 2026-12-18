@@ -1,12 +1,23 @@
-//! Find a function's selected instructions by id without rescanning its blocks.
-//!
-//! Frame planning and entry planning match every allocated row, call record and
-//! foreign call back to the selected instruction it came from. Scanning every
-//! block for each of those lookups made the checks quadratic in function size.
-//! The roster lists the function's block bodies and terminators once, sorted by
-//! instruction id, and answers each lookup by binary search. Rows that share an
-//! id keep block order, so the first match is the row a front-to-back scan of
-//! `instructions_and_terminators()` would have found.
+// We index a function's selected body instructions and block terminators by
+// `SelectedInstructionId` so frame planning and entry planning can resolve rows
+// without rescanning every block.
+//
+// `SelectedInstructionRoster::new` flattens all blocks once, detects whether IDs
+// are already sorted and unique, and stably sorts only when out of order so
+// duplicate IDs preserve front-to-back block order. Lookups then take the fastest
+// valid tier: O(1) direct indexing when IDs are contiguous (`dense_base`), binary
+// search when IDs are unique (`unique_ids`), or `partition_point` plus a linear
+// run scan when IDs repeat.
+
+// Why a sorted roster instead of scanning blocks on demand: frame planning and
+// entry planning match every allocated row, call record, and foreign call back to
+// its selected instruction. Rescanning every block per lookup made those checks
+// quadratic in function size; building the flat roster once makes each lookup
+// O(1) or O(log N) while matching the first-hit order of
+// `instructions_and_terminators()`.
+
+// Provenance: unit tests for dense, sparse, and duplicate-ID lookups live in
+// `tests.rs`.
 
 use selected_instructions::{
     SelectedBlock, SelectedInstruction, SelectedInstructionId, terminator_instruction,
@@ -14,14 +25,14 @@ use selected_instructions::{
 
 #[derive(Clone, Copy)]
 struct RosterRow<'function> {
-    block: &'function SelectedBlock,
-    instruction: &'function SelectedInstruction,
-    terminator: bool,
+    block: &'function SelectedBlock, // Owning block for `instruction`.
+    instruction: &'function SelectedInstruction, // Body instruction or block terminator.
+    terminator: bool, // Distinguishes terminator rows from body instructions when callers filter them out.
 }
 
 #[derive(Default)]
 pub struct SelectedInstructionRoster<'function> {
-    rows: Vec<RosterRow<'function>>,
+    rows: Vec<RosterRow<'function>>, // Stably sorted by `instruction.id`; duplicates keep block order.
     /// When `Some(base)`, `rows` is strictly increasing by 1 starting at `base`,
     /// enabling O(1) direct lookup with zero binary searches.
     dense_base: Option<u32>,

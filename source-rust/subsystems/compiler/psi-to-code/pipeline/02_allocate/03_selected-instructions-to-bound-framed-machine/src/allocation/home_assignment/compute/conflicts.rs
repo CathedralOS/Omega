@@ -1,3 +1,6 @@
+// Binary-searches the sorted canonical `VirtualInterferences` table for
+// pairwise virtual-register interference.
+
 use selected_instructions::VirtualRegisterId;
 
 use selected_instructions::{VirtualInterference, VirtualInterferences};

@@ -1,50 +1,44 @@
 //! Compile a retained Terminal Psi program to a native image, a test cohort, or
 //! Psi interpreter runtime provisions.
 
-/*
-Mechanism (Notes Last Updated: 2026-12-11)
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// All three entry points (`compile`, `compile_cohort`, `admit_runtime`) feed a
+// retained `RetainedTerminalArtifact` + `NativeCompileRequest` into the same
+// linear front stages inside `produce_inner`:
+//   1. `inputs::prepare` (Native 01): validate entry settlement, private entry RAM,
+//      installation assumptions, and completed scalar applications against the bound program.
+//   2. `synchronization::admit` screens every body, including contained programs.
+//      `image::components::{bind, emit}` binds and compiles independent component
+//      suppliers (refused if the artifact is admitted only for contained execution).
+//   3. `provider_realization::abstract_lowering::lower` + `admit_realization`
+//      (Native 02): lower bound Psi to abstract operations and run provider/authority
+//      admission for the selected `ExecutionEngine` (`Psi` or `Native`).
+//
+// From there the two engines diverge:
+//   - `admit_runtime` (`ExecutionEngine::Psi`): stops immediately after admission,
+//     compiles foreign adapters (or refuses them when contained), and returns
+//     `AdmittedRuntimeProgram` without invoking native codegen.
+//   - `compile` / `compile_cohort` (`ExecutionEngine::Native`): verifies host
+//     producer authorization, then dispatches on the target operand model.
+//     Stack machines structure control flow and place operands on the stack.
+//     Register machines select instructions, allocate registers, and emit images.
 
-All three entry points (`compile`, `compile_cohort`, `admit_runtime`) feed a
-retained `RetainedTerminalArtifact` + `NativeCompileRequest` into the same
-linear front stages inside `produce_inner`:
-  1. `inputs::prepare` (Native 01): validate entry settlement, private entry RAM,
-     and completed scalar applications against the bound program.
-  2. `synchronization::admit` screens every body, including contained programs.
-     `image::components::{bind, emit}` binds and compiles independent component
-     suppliers (refused if the artifact is admitted only for contained execution).
-  3. `provider_realization::abstract_lowering::lower` + `admit_realization`
-     (Native 02): lower bound Psi to abstract operations and run provider/authority
-     admission for the selected `ExecutionEngine` (`Psi` or `Native`).
+// Scope Boundary
+//
+// We own target-side realization from an already-published Psi artifact to
+// executable images or runtime provisions. We never parse source text or
+// re-check source proof obligations — every obligation in the artifact was
+// discharged by `source-to-psi` stage 06 before publication.
 
-From there the two engines diverge:
-  - `admit_runtime` (`ExecutionEngine::Psi`): stops immediately after admission,
-    compiles foreign adapters (or refuses them when contained), and returns
-    `AdmittedRuntimeProgram` without invoking native codegen.
-  - `compile` / `compile_cohort` (`ExecutionEngine::Native`): verifies host
-    producer authorization, then dispatches on the target operand model.
-    Stack machines structure control flow and place operands on the stack.
-    Register machines select instructions, allocate registers and emit images.
-*/
-
-/*
-Scope Boundary
-
-This driver owns target-side realization from an already-published Psi artifact
-to executable images or runtime provisions. It never parses source text or
-re-checks source proof obligations — every obligation in the artifact was
-discharged by `source-to-psi` stage 06 before publication.
-*/
-
-/*
-Why producer authorization is checked after `ExecutionEngine::Psi` returns:
-
-Contained artifacts may execute on the reference Psi interpreter (without
-components or native foreign adapters) using only structural validation. Past
-runtime admission, every native stage trusts the artifact's carried proof
-judgments to omit runtime checks and emit machine code, so `produce_inner`
-requires `retained.authorization().authorized()` before entering Wasm or native
-emission.
-*/
+// Why producer authorization is checked after `ExecutionEngine::Psi` returns:
+//
+// Contained artifacts may execute on the reference Psi interpreter (without
+// components or native foreign adapters) using only structural validation. Past
+// runtime admission, every native stage trusts the artifact's carried proof
+// judgments to omit runtime checks and emit machine code, so `produce_inner`
+// requires `retained.authorization().authorized()` before entering Wasm or native
+// emission.
 
 #[cfg(feature = "graph-probes")]
 mod frontier;
@@ -577,9 +571,9 @@ fn produce_inner(
 
 pub(crate) struct AdmittedRealization<'request> {
     pub(crate) admitted: AdmittedNativeRealization<'request>,
-    pub(crate) entry_settlement: Option<ValidatedNativeProgramEntrySettlement>,
+    pub(crate) entry_settlement: Option<ValidatedNativeProgramEntrySettlement>, // `None` for shared libraries.
     pub(crate) runtime_provisions:
-        Option<runtime::NativeRuntimePlan<runtime::NativeForeignAdapterRequest>>,
+        Option<runtime::NativeRuntimePlan<runtime::NativeForeignAdapterRequest>>, // Present only for checked program entries.
 }
 
 fn admit_realization<'execution>(

@@ -1,7 +1,12 @@
+// Validates per-register legality/live-range agreement and rejects empty-span
+// virtual registers that still appear in constraints, occurrences, or relations.
+
 use crate::allocation::RegisterHomeError;
 use register_homes::VirtualRegisterAllocationLegality;
 use selected_instructions::{FunctionLiveRanges, VirtualLiveRange, VirtualRegisterId};
 
+// Dense bitset indexed by `VirtualRegisterId` tracking every register named in
+// ties, edge transfers, copy affinities, early clobbers, or interference edges.
 pub(crate) struct ReferencedRegisters(Vec<u64>);
 
 impl ReferencedRegisters {

@@ -1,5 +1,5 @@
-// Locator normalization retains authored targets and refuses unsupported
-// mechanisms before any provider selection or admission.
+// Unit tests for `native_bindings::plans` covering target-locator rejection,
+// authored-target retention, and requirement/service contract matching.
 
 use super::*;
 use build_model::accounting::BuildEvaluationSponsor;

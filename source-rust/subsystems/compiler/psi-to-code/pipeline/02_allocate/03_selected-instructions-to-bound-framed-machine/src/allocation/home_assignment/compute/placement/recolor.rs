@@ -1,11 +1,13 @@
-//! Bounded pressure repair and copy coalescing after greedy assignment.
+// Bounded single-neighbor pressure repair and post-coloring fan-out copy
+// coalescing run after greedy MRV placement.
+
 pub(super) mod exchange;
 use super::super::prepared_conflicts::DomainPair;
 use super::{AllocationDomain, PreparedConflicts, RegisterHomeError, RegisterViewId};
 
 pub(super) struct Unplaced<'errors> {
-    first: Option<usize>,
-    errors: Option<&'errors mut Vec<RegisterHomeError>>,
+    first: Option<usize>, // First unplaced domain index; single-neighbor repair only runs if no second domain failed.
+    errors: Option<&'errors mut Vec<RegisterHomeError>>, // When `Some`, collects every unplaced domain in original order for recovery.
 }
 
 impl<'errors> Unplaced<'errors> {

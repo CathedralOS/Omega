@@ -1,10 +1,5 @@
-/*
-These tests build small x86-64 selected programs by hand and run the runtime
-recovery rewrites on them directly. Each positive case first shows that home
-assignment refuses the program under register pressure, then that the rewrite
-relieves the pressure and assignment succeeds. Each negative twin changes one
-input and pins the refusal.
-*/
+// Unit tests for runtime spill, rematerialization, and split recovery using
+// hand-built x86-64 and AArch64 selected programs with positive/negative twins.
 
 use std::sync::Arc;
 

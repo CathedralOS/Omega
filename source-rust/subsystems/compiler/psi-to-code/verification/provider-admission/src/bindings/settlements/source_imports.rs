@@ -1,14 +1,5 @@
-// Source-selected import and syscall demand to exact terminal mechanism
-// custody. The Darwin clock policy also requires the selected service declaration.
-//
-// `prepare_source_evaluated_bindings` already settled one execution per
-// demanded import and syscall from these selected plans, and provider
-// settlement extracted the external rows from the same plans, so
-// `derive_source_evaluated_mechanisms` does not rejoin settlement coverage or
-// re-compare targets, locators, and syscall numbers. Each leaf must still
-// resolve to one selected row, one Terminal boundary, and (for an import or
-// table binding) one external implementation contract to derive its
-// `TerminalMechanismIdentity` and optional Darwin clock review.
+// Support module mapping demanded source-evaluated imports, syscalls, and
+// native callback registrars to exact `TerminalMechanismIdentity` rows.
 
 use crate::AdmittedTerminalMechanism;
 use crate::NativeCallbackArgumentProposal;
@@ -35,6 +26,9 @@ fn require_exact_native_declaration_abi(
     Ok(())
 }
 
+// Track whether every native callback registered against a boundary agrees on
+// the exact same registrar boundary entry plan and context; disagreement rejects
+// when deriving the normalized foreign mechanism.
 #[derive(Default)]
 struct UnanimousCallbackSummary<'input> {
     first: Option<&'input NativeCallbackArgumentProposal>,
@@ -145,15 +139,15 @@ impl<'input, T> BoundaryIdentityIndex<'input, T> {
 }
 
 struct ImportCoverageRows<'input> {
-    boundary: BoundaryMachineId,
+    boundary: BoundaryMachineId, // Demanded Terminal boundary; `demanded` is sorted by this ID for binary search.
     requirement: &'input str,
-    selected_count: usize,
+    selected_count: usize, // Total matching selected provider rows; >1 rejects as ambiguous.
     selected_external: Option<(&'input ProviderPlan, &'input ProviderPlanRow)>,
     selected_external_fingerprint: u64,
     native_binding: Option<&'input native_binding_admission::RetainedNativeBinding>,
-    native_binding_count: usize,
+    native_binding_count: usize, // Must be disjoint from `selected_count` for callback authentication.
     external: Option<&'input calling_conventions::ExternalBindingRow>,
-    external_count: usize,
+    external_count: usize, // Must equal 1 for normalized foreign imports.
     callbacks: UnanimousCallbackSummary<'input>,
 }
 

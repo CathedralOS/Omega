@@ -1,6 +1,9 @@
 //! Run stages 04 through 15 for application entries and private callables.
 //! Callers bind measured handlers between frame planning and instruction encoding.
 //! Validators can request the original stage inputs for verification.
+// Support module for `driver::register`: drives per-body lowering, selection,
+// optimization, allocation, encoding, and fragment publication while keeping
+// optional audit originals synchronized across every stage boundary.
 
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
@@ -56,6 +59,8 @@ pub fn plan_native_body(
     )
 }
 
+// All four stage snapshots are retained together or all omitted; a mismatch
+// indicates a broken retention contract across stages 04-07.
 struct PhysicalPlanningOriginals {
     target_operations: RetainedTargetOperations,
     selection: Box<selected_rewrites::RetainedSelection>,
@@ -141,7 +146,7 @@ pub(crate) type BoundPhysicalBody = PhysicalBody<entry_planning::BoundFunctionBo
 
 pub(crate) struct PhysicalBody<Stage> {
     pub stage: Stage,
-    originals: Option<PhysicalPlanningOriginals>,
+    originals: Option<PhysicalPlanningOriginals>, // `Some` iff `retain_original` was set during stage 04.
 }
 
 impl PreparedPhysicalBody {
@@ -342,7 +347,7 @@ pub(crate) struct EncodedBody {
     program: encoded_body::EncodedFunctionBody<
         machine_code::layout::EncodedBodyPublication<entry_planning::BoundBodyPublication>,
     >,
-    originals: Option<PhysicalPlanningOriginals>,
+    originals: Option<PhysicalPlanningOriginals>, // Paired with `program.current()` and `baseline_for_audit` during publication.
 }
 
 #[cfg(test)]

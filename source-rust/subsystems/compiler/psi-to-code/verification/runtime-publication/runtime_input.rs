@@ -1,3 +1,5 @@
+// Borrows admitted artifact, target, and native-scope custody behind a capability-gated issuer token.
+
 //! Runtime capture borrows admitted artifact and selection custody, not the
 //! executable abstract graph. Only `verified-optimization-input` holds the
 //! issuer token that lends this projection; its private fields preserve the
@@ -44,13 +46,13 @@ pub struct AdmittedRuntimeInputParts<'input> {
 
 #[derive(Clone, Copy)]
 pub struct AdmittedRuntimeInput<'input> {
-    artifact: &'input AdmittedTerminalArtifact,
-    entry: MachineId,
-    boundaries: &'input [terminal_psi::BoundaryMachineDeclaration],
-    borrowed_storage: &'input runtime_abi::NativeBorrowedStorageLayouts,
-    target: Option<&'input TerminalTargetContext>,
-    scalar_applications: Option<&'input AdmittedScalarApplications>,
-    native_scope: Option<&'input NativeExecutionScope>,
+    artifact: &'input AdmittedTerminalArtifact, // Admitted artifact whose manifest and module anchor all checks.
+    entry: MachineId, // Physical or semantic entry machine bound by admission.
+    boundaries: &'input [terminal_psi::BoundaryMachineDeclaration], // Canonical boundary declarations for host matching.
+    borrowed_storage: &'input runtime_abi::NativeBorrowedStorageLayouts, // Admitted borrowed-storage geometry.
+    target: Option<&'input TerminalTargetContext>, // Target context when lowered for a concrete deployment.
+    scalar_applications: Option<&'input AdmittedScalarApplications>, // Completed scalar applications if present.
+    native_scope: Option<&'input NativeExecutionScope>, // Lowered scope binding provider selection and native bindings.
 }
 
 impl<'input> AdmittedRuntimeInput<'input> {

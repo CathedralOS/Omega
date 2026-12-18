@@ -1,5 +1,22 @@
-//! Runtime spill derivation orchestrating use scanning, constraint verification,
-//! reload-span planning, structural chunk-load matching, and slot assignment.
+// Pure analysis and planning pipeline for runtime stack-slot spilling.
+//
+// `derive_runtime_spill_with_excluded_slots` drives the full derivation without
+// mutating the `SelectedInstructionPlan`:
+// 1. `uses::collect_victim_uses` validates victim lineage and scans every
+//    definition, redefinition, use, structural binding, and self-pass back-edge.
+// 2. `constraints::verify_spill_constraints` selects the target `SpillTransferKind`
+//    (`Word`, `FloatWordDirectFrame`, carrier-converted float, or `Packed128`/`256`/`512`)
+//    and computes effective reload/store clobbers.
+// 3. After charging the work budget and checking dominated uses, `reload_spans`
+//    computes shared-reload eligibility and span-close points, `structural_uses`
+//    matches edge-transfer chunk loads, `retain_immediate_post_def_uses` keeps
+//    adjacent uses live to avoid back-to-back store/reload pairs, and
+//    `call_boundary` plans call-free splits and loop-preheader hoists.
+// 4. `unit_effects::preserve_or_defer_live_units` guards live clobbered units,
+//    and `slot::assign` assigns reusable 8-byte slots or a private slot.
+
+// Scope boundary: this module only derives `RuntimeSpillDerivation`; applying
+// the stores, reloads, elisions, and settlement remaps lives in `rewrite.rs`.
 
 mod call_boundary;
 mod constraints;
@@ -28,7 +45,7 @@ pub(crate) use uses::is_foreign_call_return_transport;
 #[derive(Debug, Default)]
 pub(crate) struct SparseBlockLists<T> {
     items: Vec<T>,
-    block_ranges: Vec<(u32, u32, u32)>,
+    block_ranges: Vec<(u32, u32, u32)>, // `(block_index, start, end)` in strictly ascending `block_index` order.
 }
 
 impl<T> SparseBlockLists<T> {
@@ -167,9 +184,9 @@ pub(crate) fn decode_definition_anchor(slot: u32) -> Option<usize> {
 /// (12 bytes vs 24 bytes). `start == u32::MAX` encodes `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RegisterInstructionSpan {
-    start: u32,
-    end: u32,
-    has_interior: bool,
+    start: u32, // First instruction index touching the victim, or `u32::MAX` for `None`.
+    end: u32,   // Last instruction index touching the victim (inclusive).
+    has_interior: bool, // True when another reference lies strictly between `start` and `end`.
 }
 
 impl RegisterInstructionSpan {
@@ -222,17 +239,16 @@ use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, ScalarType};
 
 pub(crate) struct RuntimeSpillDerivation<'env> {
     pub block_count: usize,
-    /// Ascending, one entry per block that uses the victim.
-    pub use_blocks: Vec<usize>,
-    pub shared_reload: Vec<bool>,
-    pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>,
-    pub span_closes: SparseBlockLists<usize>,
+    pub use_blocks: Vec<usize>, // Strictly ascending block indices with at least one reloaded use.
+    pub shared_reload: Vec<bool>, // Indexed by block; true when unpinned uses can share one reload until a span close.
+    pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>, // `(inst_idx, operand)` early-clobber tied uses that must not share a reload.
+    pub span_closes: SparseBlockLists<usize>, // Instruction indices that close an open shared reload span.
     pub register_instruction_spans: Vec<RegisterInstructionSpan>,
-    pub definition_anchors: Vec<u32>,
+    pub definition_anchors: Vec<u32>, // Encoded instruction index per `definitions[i]`, or `NO_DEFINITION_ANCHOR`.
     pub crossed_unit_write: bool,
-    pub has_established_store_retains: bool,
-    pub retained_uses: Vec<(SelectedInstructionId, u16)>,
-    pub retained_end_of_block: Vec<bool>,
+    pub has_established_store_retains: bool, // True if any `FrameAddress` establishing store kept the original register.
+    pub retained_uses: Vec<(SelectedInstructionId, u16)>, // Sorted `(inst_id, operand)` pairs that keep the original victim register.
+    pub retained_end_of_block: Vec<bool>, // Blocks whose unpinned end-of-block uses stay on the original register (call-boundary split).
     pub hoisted_loop_reloads: Vec<HoistedLoopReload>,
     pub victim: VirtualRegister,
     pub lineage: VictimLineage,
@@ -241,7 +257,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub self_pass_edges: Vec<SelfPassBackEdge>,
     pub assignment: slot::Assignment,
     pub structural_uses: Vec<StructuralArgumentUse>,
-    pub resident_bindings: Vec<(EdgeId, usize)>,
+    pub resident_bindings: Vec<(EdgeId, usize)>, // Sorted `(edge, binding_index)` self-resident descriptor bindings left untouched.
     pub first_instruction: u32,
     pub first_register: u32,
     pub address: &'env RegisterInstructionConstraint,
@@ -824,7 +840,7 @@ const RETAINED_USE_EMPTY_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct RetainedUseSet {
     entries: Vec<(SelectedInstructionId, u16)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<Box<[u32]>>, // `None` below `RETAINED_USE_INLINE_LIMIT`; power-of-two linear-probing index once promoted.
 }
 
 impl RetainedUseSet {

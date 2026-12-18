@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::selected_input`: validates caller-supplied `TerminalAccessViewEstablishment` entries against the entry machine's declared access-view inputs and enforces exclusive-borrow non-aliasing.
+
 pub use terminal_semantics::entry_values::TerminalAccessViewEstablishment;
 
 use super::ArtifactLoweringError;
@@ -8,6 +10,7 @@ const fn exclusive(access: StructuralAccess) -> bool {
     matches!(access, terminal_psi::exclusive_borrow_pair_pattern!())
 }
 
+// Two views alias if they share an opaque referent identity and either path is a prefix of the other (including identical paths).
 fn referent_overlaps(left: &TerminalStructuralValue, right: &TerminalStructuralValue) -> bool {
     left.opaque_identity == right.opaque_identity
         && (left.path.starts_with(&right.path) || right.path.starts_with(&left.path))
@@ -33,6 +36,7 @@ pub(super) fn establish_native_access_view_inputs(
         .iter()
         .filter(|row| row.machine == entry)
         .collect::<Vec<_>>();
+    // Slot establishments into the entry machine's declared `access_view_inputs` order so every input is matched exactly once and downstream stages see a deterministic order.
     let mut matched: Vec<Option<&TerminalAccessViewEstablishment>> = vec![None; entry_rows.len()];
     for establishment in establishments {
         let Some(slot) = entry_rows

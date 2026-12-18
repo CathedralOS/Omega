@@ -1,4 +1,24 @@
-//! Bind each checked POSIX import contract to all of its selected call sites.
+// Checked POSIX import contract verification and mechanism refinement.
+//
+// Some libSystem and glibc imports (such as `_poll` and `socket`) are only safe
+// to classify with a narrow authority disposition when every selected call site
+// in the program satisfies an argument contract (for example, `poll` with
+// `nfds == 0` as a pure sleep, or `socket` creating an unconnected UDP socket).
+// `classify_checked_calls` inspects each unclassified `NormalizedForeign` leaf
+// whose locator matches a `contracts::Contract`, verifies its boundary
+// signature and calling plan, then walks every selected call site in the
+// abstract operation plan in lockstep with the original Terminal Psi block to
+// confirm the constant argument values and fold every call site's coordinate
+// into a domain-separated `CheckedSyscallArgumentContractIdentity` digest.
+//
+// Because the digest commits to the artifact manifest, entry machine, boundary,
+// raw mechanism identity, and every verified call-site coordinate, the
+// resulting policy row admits only this exact checked program closure and
+// cannot be replayed against a modified call site.
+
+// Scope boundary: this module only refines imports whose `argument_contract` is
+// still `AdmittedPlan` and that the caller's supplied policy did not already
+// classify. Unconstrained imports are handled by `posix_operations`.
 mod contracts;
 use super::{TerminalAuthorityPolicy, TerminalAuthorityPolicyRow};
 use crate::{
@@ -56,6 +76,10 @@ fn verify_calls(
 ) -> Option<()> {
     let mut found = false;
     let mut coordinate = Vec::with_capacity(9);
+    // Walk the selected abstract operations and the original Psi block's
+    // boundary invocations in lockstep: if a call was dropped, reordered, or
+    // added during lowering, we fail closed rather than classifying a partial
+    // set of occurrences.
     for function in &plan.functions {
         let machine = module.machine(function.machine)?;
         let mut scalars = None;

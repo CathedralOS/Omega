@@ -1,3 +1,6 @@
+// Combines the upstream legality custody receipt with the fixed-view copy
+// receipt into a single staged custody record.
+
 use crate::allocation::FixedViewCopyReceipt;
 
 use crate::allocation::StagedOptimizedAllocationLegalityCustodyReceipt;

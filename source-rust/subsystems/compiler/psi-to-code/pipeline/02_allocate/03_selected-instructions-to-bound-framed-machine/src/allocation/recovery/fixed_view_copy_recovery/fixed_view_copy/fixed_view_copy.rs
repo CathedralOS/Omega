@@ -1,3 +1,17 @@
+// We materialize explicit `CopyI64` instructions across authenticated
+// fixed-view segment boundaries so that transition-free register home
+// assignment can run on the resulting CFG. `materialize_fixed_view_copies`
+// validates input roots, derives the canonical boundary list from split
+// requirements and segment homes, inserts copies under the requested
+// `FixedViewCopyPolicy` within the work budget, and seals a
+// `FixedViewCopyReceipt`.
+
+// Scope boundary: this module rewrites the selected CFG to eliminate fixed-view
+// entry transitions and returns `MaterializedFixedViewCopies`. It does not
+// re-analyze liveness or legality on the transformed program (that belongs to
+// `reanalysis`) and it only materializes 64-bit integer register copies
+// (`CopyI64`).
+
 use crate::allocation::ValidatedAllocationLegality;
 use crate::allocation::ValidatedFixedPrecoloredSegmentHomes;
 
@@ -63,7 +77,7 @@ pub struct FixedViewCopyReceipt {
     pub(crate) optimization_unit: optimization_core::OptimizationUnitIdentity,
     pub(crate) work_schedule: semantic_vocabulary::WorkScheduleIdentity,
     pub(crate) policy: FixedViewCopyPolicy,
-    pub(crate) usage: OptimizationWorkUsage,
+    pub(crate) usage: OptimizationWorkUsage, // Combined evidence-derivation and copy-materialization work charged against the pass budget.
     pub(crate) function_count: usize,
     pub(crate) copy_count: usize,
 }

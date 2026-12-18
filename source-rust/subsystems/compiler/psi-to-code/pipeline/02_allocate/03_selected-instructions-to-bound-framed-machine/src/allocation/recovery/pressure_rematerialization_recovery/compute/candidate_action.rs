@@ -1,3 +1,5 @@
+// Validates a single recovery candidate and derives its `PressureRematerializationAction` if eligible.
+
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{SelectedFunction, SelectedInstructionId, VirtualRegisterId};
 
@@ -45,6 +47,9 @@ pub(crate) fn derive(
     if !eligible_arity {
         return Ok(None);
     }
+    // Future uses must be strictly ascending within the candidate's block and
+    // strictly after the pressure point so inserting one `MaterializeI64` before
+    // `future_uses[0]` dominates every rewritten use.
     if future_uses.windows(2).any(|pair| pair[0] >= pair[1])
         || future_uses
             .iter()
@@ -140,6 +145,9 @@ pub(crate) fn derive(
             });
         }
     }
+    // Dense ID validation in `function_plans` guarantees `0..instruction_count`
+    // and `0..virtual_registers.len()` are contiguous, so the next fresh IDs are
+    // simply the current counts.
     let fresh_instruction = SelectedInstructionId(selected_structure::instruction_count(
         function_index,
         function,

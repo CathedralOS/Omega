@@ -1,3 +1,22 @@
+// Runtime stack-slot spilling for virtual registers that cannot stay resident.
+//
+// Spilling runs in two phases separated by `RuntimeSpillDerivation`:
+// 1. `derivation` validates the victim's lineage, discovers all definitions and
+//    uses (including block parameters, structural edge transfers, and case
+//    payloads), verifies target spill instruction constraints (`Word` direct or
+//    carrier-converted, `Packed128`/`256`/`512`), plans shared reload spans,
+//    retains immediate post-def uses and call-boundary/loop-preheader hoists,
+//    preserves live clobbered units (`unit_effects`), and assigns reusable
+//    8-byte slots or a private slot (`slot`).
+// 2. `rewrite` applies one derivation in place (`apply_runtime_spill`) or a
+//    batch of independent derivations in a single pass over touched blocks
+//    (`apply_runtime_spills_batch`), remapping boundary settlements and
+//    verifying that no reused spill slot is clobbered before a reload.
+
+// Scope boundary: this module owns stack-backed spill rewrites. Cheap
+// recomputable values belong to `runtime_rematerialization`, and loop-cold
+// call-only live-range splitting belongs to `cold_call_split`.
+
 pub(crate) mod admission;
 pub(crate) mod case_payload_address;
 #[path = "derivation/derivation.rs"]
@@ -34,8 +53,8 @@ pub enum RuntimeSpillSpanPolicy {
     /// Emit a dedicated reload immediately before each use without sharing
     /// a reload register across multiple uses in the same block.
     PerUse,
-    UnitWriteBounded,
-    UnitWriteCrossing,
+    UnitWriteBounded, // Share one reload across unpinned uses in a block until any instruction writes a class unit.
+    UnitWriteCrossing, // Extend shared reload spans across class-unit writes while at least one allocatable view survives.
 }
 
 validated_transformed_receipt!(ValidatedRuntimeSpill, RuntimeSpillReceipt);
@@ -166,9 +185,9 @@ impl SpillWidth {
 }
 
 pub(crate) struct StorageDefinition {
-    pub block_index: usize,
-    pub position: StoragePosition,
-    pub register: VirtualRegisterId,
+    pub block_index: usize,          // Block where the spill store is emitted.
+    pub position: StoragePosition,   // Exact insertion point inside `block_index`.
+    pub register: VirtualRegisterId, // Register whose value is stored into the spill slot.
 }
 
 /// A dominated back-edge (`block_index` -> `BlockParameter` owner) that passes
@@ -197,16 +216,16 @@ pub(crate) struct StructuralArgumentUse {
     pub edge: EdgeId,
     pub place: PlaceId,
     pub source_byte_offset: u32,
-    pub byte_size: u32,
+    pub byte_size: u32, // 0 forces a dedicated end-of-block reload with no chunk loads.
     pub source_read_roles: Vec<selected_instructions::SelectedMemoryAccessRole>,
-    pub loads: Vec<SelectedInstructionId>,
-    pub dedicated_reload: bool,
+    pub loads: Vec<SelectedInstructionId>, // Chunk-load or snapshot-copy instructions reading the spilled base pointer.
+    pub dedicated_reload: bool, // True when chunk loads cannot share one reload up to the terminator.
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BitsConversion<'source> {
-    pub to_bits: &'source RegisterInstructionConstraint,
-    pub from_bits: &'source RegisterInstructionConstraint,
+    pub to_bits: &'source RegisterInstructionConstraint, // Float -> GPR carrier conversion constraint.
+    pub from_bits: &'source RegisterInstructionConstraint, // GPR carrier -> float conversion constraint.
     pub to_kind: SelectedInstructionKind,
     pub from_kind: SelectedInstructionKind,
 }

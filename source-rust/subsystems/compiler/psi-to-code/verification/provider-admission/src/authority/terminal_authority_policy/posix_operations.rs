@@ -1,7 +1,5 @@
-//! A source method cannot establish what a different library symbol or system
-//! call will do. Both provider routes classify the exact selected operation.
-//! Reads, writes and closes on an arbitrary descriptor need evidence about
-//! the installed object before they can receive a narrower classification.
+// Support module classifying reviewed Linux syscalls and libSystem/glibc
+// imports by physical operation identity rather than authored method names.
 
 use runtime_abi::{DescriptorOperation, descriptor_system_call};
 use semantic_vocabulary::{TerminalAuthorityClass as Class, TerminalAuthorityDisposition};
@@ -63,6 +61,10 @@ fn linux_filesystem_classes(operation: Op) -> Option<&'static [Class]> {
         Op::Ftruncate => SET_LENGTH,
         Op::Dup | Op::Fsync | Op::Fdatasync | Op::Lseek | Op::Flock => &[],
         Op::Openat => FILESYSTEM_ALL,
+        // Arbitrary descriptor read/write/close cannot receive a host-independent
+        // filesystem-only classification because the descriptor may refer to a
+        // socket, pipe, or terminal; they require private-namespace or checked
+        // lifecycle evidence instead.
         Op::Close | Op::Pread64 | Op::Pwrite64 => return None,
     })
 }
@@ -109,8 +111,8 @@ fn private_linux_syscall_authority(
 }
 
 struct PosixImport {
-    locator: target::ForeignLocatorIdentityDigest,
-    classes: &'static [Class],
+    locator: target::ForeignLocatorIdentityDigest, // Normalized Mach-O or ELF versioned locator digest; table is sorted by these bytes.
+    classes: &'static [Class], // Physical authority classes exercised by this exact export.
 }
 
 fn reviewed_import(

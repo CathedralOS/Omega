@@ -1,4 +1,6 @@
-//! The receipt binds one physical program and checked frame to the exact handler measurements.
+// Support module for installation-admission: re-composes retained handler stack
+// measurements against the final physical program and frame plan to seal
+// `BoundInstallationAuthority`.
 use crate::{PlannedInstallationResources, arrival};
 use bound_installations::BoundInstalledEntry;
 use frame_admission::frame_layout::ValidatedTargetFrameLayout;
@@ -10,8 +12,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundInstallationAuthority {
     resources: Arc<PlannedInstallationResources>,
-    physical_program: [u8; 32],
-    frame_layout: Arc<TargetFrameLayoutPlan>,
+    physical_program: [u8; 32], // Verified `PostAllocationMachineProgram::identity`.
+    frame_layout: Arc<TargetFrameLayoutPlan>, // Shared frame plan tying this receipt to the register-allocated machine.
 }
 
 impl BoundInstallationAuthority {

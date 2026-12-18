@@ -1,4 +1,6 @@
-//! Recovery candidate enumeration, transformation concatenation, and per-function interference indexing.
+// Support submodule for `runtime_spill::recovery`: enumerates spill/split/remat
+// candidates, computes natural and Tarjan-SCC loop topologies, and builds
+// `BatchFunctionIndex` for per-function interference and on-demand loop-use queries.
 
 use register_homes::PostAllocationSelectedTransformation;
 use register_model::RegisterOperandAccess;
@@ -76,31 +78,31 @@ pub(crate) fn transformations(
 }
 
 pub(crate) struct BatchFunctionIndex {
-    pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents,
-    degrees: Vec<u32>,
-    indexed_bits: Option<Vec<u64>>,
-    neighbor_offsets: Vec<u32>,
-    neighbor_targets: Vec<VirtualRegisterId>,
-    extra_neighbors: std::cell::RefCell<ExtraNeighborTable>,
-    pub(super) live_points: Vec<u64>,
-    pub(super) occurrence_counts: Vec<u32>,
-    pub(super) zero_relief: Vec<bool>,
-    loop_use_index: LoopUseIndex,
-    pub(super) topology: std::sync::Arc<LoopTopology>,
+    pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents, // Tied-register union-find components for this function.
+    degrees: Vec<u32>, // Interference degree indexed by `VirtualRegisterId`.
+    indexed_bits: Option<Vec<u64>>, // Optional focus bitset; `None` means every register has a CSR row.
+    neighbor_offsets: Vec<u32>, // CSR row offsets into `neighbor_targets` (length `max_reg_id + 2`).
+    neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for indexed registers.
+    extra_neighbors: std::cell::RefCell<ExtraNeighborTable>, // Lazy fallback neighbor cache for registers excluded by `indexed_bits`.
+    pub(super) live_points: Vec<u64>, // Total live-range point span per virtual register.
+    pub(super) occurrence_counts: Vec<u32>, // Saturated occurrence count per virtual register.
+    pub(super) zero_relief: Vec<bool>, // True for single-step, single-fragment temps whose spill cannot break interference.
+    loop_use_index: LoopUseIndex, // Lazy depth-weighted loop-use scorer queried only on failing neighborhoods.
+    pub(super) topology: std::sync::Arc<LoopTopology>, // Natural + SCC loop depths and exit edges shared with `next_use`.
 }
 
 /// On-demand per-register loop-use scorer. Spill recovery queries only the
 /// small neighborhood of the failed component (typically tens of registers)
 /// rather than all virtual registers in the function.
 struct LoopUseIndex {
-    depths: Vec<u32>,
-    domains_sorted: bool,
-    loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>,
-    domain_min: LiveRangePoint,
-    domain_max: LiveRangePoint,
-    transfer_loop_uses: Vec<u64>,
-    reg_to_range: Vec<u32>,
-    cached: Vec<std::cell::Cell<u64>>,
+    depths: Vec<u32>, // Loop nesting depth indexed by `SelectedBlockId`; empty when function is acyclic.
+    domains_sorted: bool, // True when `block_domains` are monotonic in `(start, end)` for cursor/binary search.
+    loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>, // `(start, end, weight)` for blocks with `depth > 0` when `domains_sorted` holds.
+    domain_min: LiveRangePoint, // Lowest point covered by `block_domains` (fast-path guard).
+    domain_max: LiveRangePoint, // Exclusive upper bound of `block_domains`.
+    transfer_loop_uses: Vec<u64>, // Pre-accumulated loop-weighted edge-transfer uses per virtual register.
+    reg_to_range: Vec<u32>, // Dense map `VirtualRegisterId -> index in ranges.virtual_registers` (`u32::MAX` if absent).
+    cached: Vec<std::cell::Cell<u64>>, // Memoized loop-use scores; `UNCOMPUTED` (`u64::MAX`) marks unqueried slots.
 }
 
 impl LoopUseIndex {
@@ -1364,8 +1366,8 @@ const EXTRA_NEIGHBOR_EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct ExtraNeighborTable {
-    entries: Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>, // Linearly scanned up to `EXTRA_NEIGHBOR_INLINE_LIMIT` (16) entries.
+    slots: Option<Box<[u32]>>, // Open-addressed index into `entries` once above 16 entries; rehashed above 50% load.
 }
 
 impl ExtraNeighborTable {

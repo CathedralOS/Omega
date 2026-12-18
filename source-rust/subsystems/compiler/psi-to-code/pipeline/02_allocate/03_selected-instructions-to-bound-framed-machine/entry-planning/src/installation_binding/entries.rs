@@ -1,3 +1,5 @@
+// Support submodule for `installation_binding`: seals planner-issued entry recipes
+// into `BoundEntry` values using `bound_framed_machine::issuer::BINDER` for Stage 11 encoding.
 use crate::{
     PhysicalRecipeOrigin as Planner,
     callable_entry::{PlannedCallableEntryTransport, PlannedPrivateEntry},

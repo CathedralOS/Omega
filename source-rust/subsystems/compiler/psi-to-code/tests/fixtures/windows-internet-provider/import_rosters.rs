@@ -1,3 +1,6 @@
+// We exercise the Windows x64 classful IPv4 provider's PE import-roster matching
+// across named, ordinal, case-variant, cross-architecture, and unknown locators.
+
 use target::{
     ForeignLocatorCandidate, NormalizedImportLocatorRef, TargetProfile, normalize_foreign_locator,
 };

@@ -1,9 +1,5 @@
-//! Content-addressed behavior-exclusion receipts, saved-publication checks,
-//! and replacement-envelope checks.
-//!
-//! Verification always re-checks the saved Psi module, execution scope,
-//! provider closure, and reviewed mechanisms from scratch rather than trusting
-//! a producer claim or cached receipt.
+// Support module for behavior-exclusions: seals and re-verifies content-addressed
+// behavior-exclusion receipts against saved publications and replacement policies.
 
 use crate::closure::VerifiedComponentBoundaryExclusion;
 use crate::{BehaviorExclusion, BehaviorExclusions};
@@ -25,9 +21,9 @@ const RECEIPT_DIGEST_DOMAIN: &[u8] = b"omega.behavior-exclusion-receipt.v1";
 /// separate artifacts and replacements can compare policies directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CanonicalBehaviorExclusionSet {
-    crash_causes: Vec<CrashCause>,
-    service_identities: Vec<String>,
-    physical_authority_classes: Vec<TerminalAuthorityClass>,
+    crash_causes: Vec<CrashCause>,   // Strictly sorted and deduplicated.
+    service_identities: Vec<String>, // Strictly sorted and deduplicated canonical service names.
+    physical_authority_classes: Vec<TerminalAuthorityClass>, // Strictly sorted and deduplicated.
 }
 
 impl CanonicalBehaviorExclusionSet {
@@ -191,17 +187,17 @@ impl CanonicalBehaviorExclusionSet {
 /// optional native build identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BehaviorExclusionReceipt {
-    schema: u32,
+    schema: u32, // Must equal `BEHAVIOR_EXCLUSION_SCHEMA_V1`.
     artifact_identity: [u8; 32],
     terminal_psi: TerminalPsiIdentity,
     target: String,
     entry: MachineId,
-    selected_machines: Vec<MachineId>,
+    selected_machines: Vec<MachineId>, // Sorted and deduplicated during `seal`.
     selected_provider_closure: [u8; 32],
     terminal_authority_closure_review: [u8; 32],
     realization_identity: Option<[u8; 32]>,
     exclusions: CanonicalBehaviorExclusionSet,
-    evidence_digest: [u8; 32],
+    evidence_digest: [u8; 32], // Domain-separated digest over all fields above.
 }
 
 impl BehaviorExclusionReceipt {
@@ -341,6 +337,9 @@ impl BehaviorExclusionReceipt {
     }
 }
 
+// @Volatile: field order and discriminant tags (1=Trap, 2=Abort, 0/1 option
+// flag) are part of the content-addressed receipt format; any change here
+// invalidates saved receipts and requires bumping `BEHAVIOR_EXCLUSION_SCHEMA_V1`.
 fn compute_receipt_digest(
     schema: u32,
     artifact_identity: &[u8; 32],

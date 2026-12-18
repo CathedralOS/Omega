@@ -1,31 +1,30 @@
-/*
-Home assignment breaks its final ties between equally good legal views by
-preservation cost instead of by raw view number.
-
-A value placed in a callee-saved register costs a save in the prologue and a
-restore on every exit, while a call-clobbered register costs nothing because
-legality already keeps call-clobbered views away from values live across calls.
-The x86-64 model lists `rbx` second and `rbp` seventh, so "lowest view" handed
-short temporaries in leaf and loop code callee-saved homes. That stole the six
-callee-saved registers from the values that actually cross calls (which then
-spilled to stack homes reloaded on every loop iteration) and made functions save
-registers that a free call-clobbered register could have served.
-
-The cost of a view, lowest first:
-
-0. Call-clobbered under every preservation convention of the physical model.
-1. Callee-saved somewhere, but a view sharing its written units already holds a
-   value in this function, so the register is saved anyway.
-2. Callee-saved under some conventions only (`rsi`/`rdi` are callee-saved on
-   Microsoft x64 but not System V).
-3. Callee-saved under every convention and not yet used.
-
-The physical model carries every convention its targets can select and home
-assignment never sees the target, so cost reads the conventions together rather
-than the one target ABI; this only orders legal candidates and never changes
-which views are legal, so allocation soundness does not depend on it. Ties at
-equal cost still fall back to the lowest view.
-*/
+// Preservation-cost tie-breaking for equally good legal register views,
+// preferring call-clobbered registers before already-saved or unused
+// callee-saved registers.
+//
+// A value placed in a callee-saved register costs a save in the prologue and a
+// restore on every exit, while a call-clobbered register costs nothing because
+// legality already keeps call-clobbered views away from values live across calls.
+// The x86-64 model lists `rbx` second and `rbp` seventh, so "lowest view" handed
+// short temporaries in leaf and loop code callee-saved homes. That stole the six
+// callee-saved registers from the values that actually cross calls (which then
+// spilled to stack homes reloaded on every loop iteration) and made functions save
+// registers that a free call-clobbered register could have served.
+//
+// The cost of a view, lowest first:
+//
+// 0. Call-clobbered under every preservation convention of the physical model.
+// 1. Callee-saved somewhere, but a view sharing its written units already holds a
+//    value in this function, so the register is saved anyway.
+// 2. Callee-saved under some conventions only (`rsi`/`rdi` are callee-saved on
+//    Microsoft x64 but not System V).
+// 3. Callee-saved under every convention and not yet used.
+//
+// The physical model carries every convention its targets can select and home
+// assignment never sees the target, so cost reads the conventions together rather
+// than the one target ABI; this only orders legal candidates and never changes
+// which views are legal, so allocation soundness does not depend on it. Ties at
+// equal cost still fall back to the lowest view.
 
 use std::cell::RefCell;
 

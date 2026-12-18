@@ -1,3 +1,6 @@
+// Unit tests for `IsolatedExecutionGrant` checks across Linux syscalls/libc,
+// Windows PE imports, Darwin libSystem, and WASI Preview 1/2.
+
 use super::*;
 use build_providers::plans::BoundaryCallingPlanCommitment;
 use terminal_authority_receipts::{

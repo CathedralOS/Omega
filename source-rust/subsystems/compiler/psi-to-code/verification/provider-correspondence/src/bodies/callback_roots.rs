@@ -1,5 +1,5 @@
-// Include the functions that an installed interrupt entry can call when
-// selecting their target operations.
+// Resolves the three ordinary helper machine roots owned by each installed
+// interrupt registration so target lowering retains their bodies before optimization.
 
 pub struct CallbackProviderDeclarations;
 
@@ -20,6 +20,9 @@ impl CallbackProviderDeclarations {
         if registrations.is_empty() {
             return Vec::new();
         }
+        // Fast path for the common single-installation case: resolves ordinals
+        // 1..=3 in place without sorting or allocating index vectors, while
+        // keeping ordinal-1 error precedence intact.
         if let [registration] = registrations.as_slice() {
             let mut apps: [Option<&terminal_psi::TerminalCallbackApplication>; 3] = [None; 3];
             let mut app_counts = [0u8; 3];
@@ -190,6 +193,9 @@ impl CallbackProviderDeclarations {
             })();
             result.push(((registration.machine, registration.operation), roots));
         }
+        // Compact sorted results so duplicate `(machine, operation)`
+        // registrations turn into a single explicit error rather than silently
+        // keeping one entry.
         if result.len() > 1 && !result.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             if !result.is_sorted_by_key(|(operation, _)| *operation) {
                 result.sort_unstable_by_key(|(operation, _)| *operation);

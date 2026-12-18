@@ -1,3 +1,5 @@
+// Unit tests verifying that frame protocol effect planning records both GPR and XMM callee-save reads and writes on Windows x64.
+
 use super::plan_frame_protocol_effects;
 use calling_conventions::MachineRegister;
 use machine_code::{

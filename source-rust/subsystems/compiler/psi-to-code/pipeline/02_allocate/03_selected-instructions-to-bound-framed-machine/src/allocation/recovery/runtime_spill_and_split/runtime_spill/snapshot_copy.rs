@@ -1,3 +1,5 @@
+// Matches a bulk byte-copy instruction's source pointer (direct or via `AddressOffset`) and materialized byte count for spilled structural arguments.
+
 use super::RuntimeSpillError;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{SelectedBlock, SelectedInstructionKind, VirtualRegisterId};
@@ -40,6 +42,9 @@ pub(crate) fn source_use(
     ceiling: u64,
 ) -> Result<Option<usize>, RuntimeSpillError> {
     let instruction = &block.instructions[copy];
+    // A bulk copy has operands `[source, dest, count, scratch0, scratch1]`;
+    // `source` is either `register` directly (when `source_offset == 0`) or the
+    // result of an `AddressOffset { byte_offset: source_offset }` on `register`.
     let [source, _, count, _, _] = instruction.operands.as_slice() else {
         return Err(RuntimeSpillError::UnsupportedUse);
     };

@@ -1,6 +1,5 @@
-//! Trace a noncommutative checked operation through ordered ABI live-ins.
-//! The fixture uses unsigned exact subtraction, so every accepted call must
-//! have discharged the proof that its minuend is at least its subtrahend.
+// We trace a noncommutative checked unsigned subtraction through ordered ABI
+// live-ins, accepted obligation facts, physical bindings, and emitted machine bytes.
 
 use super::*;
 use optimization_core::AcceptedObligationFactIdentity;
@@ -16,11 +15,11 @@ pub(super) struct Difference {
     pub(super) machine: MachineId,
     block: BlockId,
     operation: OperationId,
-    parameters: [ValueId; 2],
+    parameters: [ValueId; 2], // `[minuend, subtrahend]` in ABI parameter order.
     result: ValueDeclaration,
     edge: EdgeId,
-    obligation: ObligationId,
-    fingerprint: [u8; 32],
+    obligation: ObligationId, // Discharged `minuend >= subtrahend` proof obligation.
+    fingerprint: [u8; 32],    // Nonzero published evidence seal fingerprint for `obligation`.
 }
 
 impl Difference {

@@ -1,13 +1,22 @@
-/*
-  Module, machine, terminator, call, and effect lowering from `TerminalModule`
-  into `AbstractOperationPlan` (`lower_selected_module`,
-  `LoweringError`).
-
-  Consumes the selected native execution scope, scalar applications, and target
-  layouts, traverses each reachable machine's blocks in order, and dispatches
-  every operation and terminator into source-free abstract operations while
-  retaining canonical Terminal identity.
-*/
+// Mechanism:
+// We lower a selected `ClosedTerminalModule` into a source-free
+// `AbstractOperationPlan` via `lower_selected_module`. Before lowering any
+// machine, we fail closed on unclosed scalar conditions, a missing entry
+// machine, missing admitted target placements for native lifecycles, invalid
+// owned sequence bounds, or malformed package sites. We then filter to the
+// machines in `scope` (or all machines when unscoped), snapshot
+// `ProvedValueRanges`, and lower each machine through `machine::lower_machine`
+// — fanning out across `worker_budget` workers when multiple machines and
+// workers are available. When requested, we run intra-function counted-loop
+// fusion per machine, cross-machine tail-chained loop fusion across functions,
+// and loop-header length hoisting, then assemble the `StructuralTypeCatalog`,
+// filtered boundary machines, and provider candidates into the final plan.
+//
+// Scope boundary:
+// We only lower the IR and run target-neutral abstract-operation cleanups
+// (adjacency folding, loop fusion, length hoisting). Provider admission,
+// behavior-exclusion verification, and executable entry custody live in the
+// sibling `admit_providers` and `entry_receiver` modules.
 use abstract_operations::AbstractOperationPlan;
 use worker_budget::prelude::*;
 mod error;
@@ -24,6 +33,8 @@ type LoweredAffineLocal = (
 
 /// Flat sorted lookup table for a machine's scalar value types.
 pub(crate) struct ValueTypeTable {
+    // Sorted by `ValueId` with last-write-wins deduplication; `get` probes
+    // `id - 1` in O(1) for dense 1-based IDs before falling back to binary search.
     rows: Vec<(
         semantic_vocabulary::ValueId,
         semantic_vocabulary::ScalarType,
@@ -75,6 +86,8 @@ impl ValueTypeTable {
 
 /// Flat sorted lookup table for a machine's blocks by `BlockId`.
 pub(crate) struct BlockTable<'a> {
+    // Sorted by `BlockId`; `get` probes `id - 1` in O(1) for dense 1-based IDs
+    // before falling back to binary search.
     rows: Vec<(semantic_vocabulary::BlockId, &'a terminal_psi::Block)>,
 }
 

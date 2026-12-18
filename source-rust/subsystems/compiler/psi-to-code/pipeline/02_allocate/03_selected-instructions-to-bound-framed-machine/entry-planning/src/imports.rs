@@ -1,4 +1,5 @@
-//! Select every import body and its resource contract before encoding.
+// Support submodule for `entry-planning`: collects private function references,
+// deduplicates dynamic import locators, and selects per-target import stub recipes and resource contracts.
 use physical_recipes::imports as recipes;
 use recipes::ImportInstructions;
 pub use recipes::ImportRecipe;
@@ -10,9 +11,9 @@ pub type PlannedFunctionBody = physical_recipes::frame_protocol::PlannedFunction
 >;
 
 pub struct PreparedFunctionBody {
-    program: PlannedFunctionBody,
-    facts: physical_program::EmissionFacts,
-    installations: std::sync::Arc<installation_admission::PlannedInstallationResources>,
+    program: PlannedFunctionBody, // Framed body paired with its deduplicated private refs and import plan.
+    facts: physical_program::EmissionFacts, // Semantic + physical emission facts scoped to this body.
+    installations: std::sync::Arc<installation_admission::PlannedInstallationResources>, // Shared installation resource plan retained for downstream entry binding.
 }
 
 impl PreparedFunctionBody {
@@ -178,6 +179,8 @@ pub fn plan_import_program(
     target: NativeTarget,
     imports: impl IntoIterator<Item = NormalizedImportLocator>,
 ) -> Result<PhysicalImportProgram, &'static str> {
+    // Most bodies have <= 8 imports, where linear scanning beats hashing and avoids
+    // computing identity digests; switch to an open-addressed table once we pass 8.
     const LINEAR_THRESHOLD: usize = 8;
     const EMPTY_SLOT: u32 = u32::MAX;
 
@@ -246,6 +249,7 @@ pub fn plan_import_program(
                         let retained_index = retained.len();
                         retained.push(import);
                         retained_digests.push(digest);
+                        // Grow at > 70% load (`retained * 10 > buckets * 7` avoids integer division).
                         if retained.len() * 10 > buckets.len() * 7 {
                             let new_cap = buckets.len() * 2;
                             let mut new_buckets = vec![EMPTY_SLOT; new_cap];

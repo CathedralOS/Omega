@@ -1,5 +1,5 @@
-//! Rank only completed allocations. An unresolved address has no score.
-//! Count selected spill transfers, excluding unrelated frame traffic.
+// We sum selected spill transfer bytes for a completed allocation, excluding
+// unrelated frame traffic and returning `None` if any spill address is unresolved.
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedFunction, SelectedInstruction,
     SelectedInstructionKind as Kind, terminator_instruction,

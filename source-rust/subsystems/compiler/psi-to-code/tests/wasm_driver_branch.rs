@@ -1,7 +1,5 @@
-//! End-to-end integration tests for the `driver.rs::produce` Wasm branch
-//! (`TargetProfile::Wasm32Freestanding` & `TargetProfile::Wasm32Wasi`),
-//! verifying `RequestedNativeArtifact::Wasm`, zero Stages 04–15 entry,
-//! `validate_wasm_binary`, and real execution in Wasmtime.
+// We test the native driver's Wasm branch (`Wasm32Freestanding` and
+// `Wasm32WasiP2`), verifying register-stage bypass, validation, and Wasmtime execution.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

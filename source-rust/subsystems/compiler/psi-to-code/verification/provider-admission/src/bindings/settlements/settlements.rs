@@ -1,30 +1,31 @@
-/*
-Provider-execution boundary settlement: derive each demanded leaf's terminal
-mechanism, admit each exact boundary realization, and publish executions in
-canonical order.
+// Provider-execution boundary settlement: derive each demanded leaf's terminal
+// mechanism, admit each exact boundary realization, and publish executions in
+// canonical order.
+//
+// Preparation settles one execution per selected row, whose retained family and
+// specialization relations may serve several original call contracts.
+// `settle_provider_executions` first derives source-evaluated import and
+// syscall mechanisms via `source_imports::derive_source_evaluated_mechanisms`,
+// then `settle_boundary` rejoins each settlement's exact selected plan, checks
+// its declaration contract on every matching boundary (including dormant family
+// members), and emits an `AdmittedBoundarySettlement` for each boundary the
+// entry actually demands.
+//
+// We keep physical settlement separated by transport role:
+// - `rejoin_normalized_foreign_call`: joins same-stack custody, external
+//   calling application, and an evaluated import locator (`Import`).
+// - `rejoin_component_call`: joins an already checked cross-artifact call,
+//   verifying the producer's `AdmittedNativeCallableAuthority`, export slot
+//   commitment, ABI application, and same-stack contribution without inferring
+//   any `ForeignBinding` row or callback body composition from the locator.
+// - `rejoin_system_call`: joins a direct kernel entry to its exact selected
+//   provider and evaluated target syscall calling policy without a foreign
+//   same-stack reserve.
 
-Preparation settles one execution per selected row, whose retained family and
-specialization relations may serve several original call contracts.
-`settle_boundary` rejoins each settlement's exact selected plan, checks its
-declaration contract on every matching boundary (including dormant family
-members), and emits an `AdmittedBoundarySettlement` for each boundary the entry
-actually demands.
-*/
-
-/*
-We keep physical settlement separated by transport role:
-- `rejoin_normalized_foreign_call`: joins same-stack custody, external calling
-  application, and an evaluated import locator (`Import`). Function-table
-  bindings settle exclusively through Build-owned `FunctionFieldBinding` in
-  `native_binding_settlements`.
-- `rejoin_component_call`: joins an already checked cross-artifact call,
-  verifying the producer's `AdmittedNativeCallableAuthority`, export slot
-  commitment, ABI application, and same-stack contribution without inferring
-  any `ForeignBinding` row or callback body composition from the locator.
-- `rejoin_system_call`: joins a direct kernel entry to its exact selected
-  provider and evaluated target syscall calling policy without a foreign
-  same-stack reserve.
-*/
+// Scope boundary: function-table bindings do not settle here — they settle
+// exclusively through Build-owned `FunctionFieldBinding` in
+// `native_binding_settlements`, and `external_calling_application` rejects any
+// dispatch-only table projection that attempts to enter through this path.
 
 mod source_imports;
 

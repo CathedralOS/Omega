@@ -1,5 +1,5 @@
-//! Admitted callback and installed-interrupt cohorts and entry-execution guards.
-//! Only `provider-admission` holds `ProviderCohortIssuer` to mint non-empty records.
+// Defines sealed callback and installed-interrupt cohort records and the
+// `AdmittedInstalledEntryExecution` guard that re-verifies parent installation custody.
 
 use std::sync::Arc;
 
@@ -199,8 +199,8 @@ impl std::ops::Deref for AdmittedNativeCallbackArgument {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedNativeCallbackCohort {
-    psi: TerminalPsiIdentity,
-    callbacks: Arc<[AdmittedNativeCallbackArgument]>,
+    psi: TerminalPsiIdentity, // Exact artifact identity this cohort was admitted against.
+    callbacks: Arc<[AdmittedNativeCallbackArgument]>, // Scoped to one executable occurrence; non-empty only via `ProviderCohortIssuer`.
 }
 
 impl AdmittedNativeCallbackCohort {
@@ -230,7 +230,7 @@ impl AdmittedNativeCallbackCohort {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedInstalledInterruptCohort {
-    psi: TerminalPsiIdentity,
+    psi: TerminalPsiIdentity, // Exact artifact identity this cohort was admitted against.
     entries: Arc<[AdmittedInstalledInterruptEntry]>,
     scopes: Arc<[AdmittedInstalledInterruptScope]>,
     helpers: Arc<[AdmittedInstalledInterruptHelper]>,
@@ -382,6 +382,8 @@ impl AdmittedInstalledEntryExecution {
     }
 }
 
+// Linear scan for <= 8 entries; above that, binary-search directly if already
+// sorted by `key_of`, otherwise sort a temporary key slice to avoid O(n^2).
 fn all_entries_contained<T, K>(
     needles: &[T],
     haystack: &[T],

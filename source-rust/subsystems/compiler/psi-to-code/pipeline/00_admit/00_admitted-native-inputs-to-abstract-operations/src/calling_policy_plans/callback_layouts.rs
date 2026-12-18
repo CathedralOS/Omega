@@ -1,10 +1,4 @@
-/*
-We materialize inline callback storage paths (`TerminalCallbackLayouts`) from
-canonical Terminal declarations and selected target bytes. We treat references as
-carrier leaves so only an explicitly supplied formal backing root starts a path,
-and we verify that private callback slots neither overlap semantic field storage
-(including fragmented and repeated fields) nor collide with sibling slots.
-*/
+// Support module for `calling_policy_plans`: materializes inline callback storage paths (`TerminalCallbackLayouts`) from Terminal declarations and verifies private callback slots do not overlap semantic fields or sibling slots.
 
 use calling_conventions::{
     BoundaryCallbackLayout, CallbackDataGeometry, CallbackInlineFieldGeometry,
@@ -35,6 +29,7 @@ pub struct TerminalCallbackLayouts<'module, Extents> {
     module: &'module TerminalModule,
     target: TargetProfile,
     extents: Extents,
+    // Memoized record geometry and sorted `(StructuralTypeId, index)` lookup table so shared inline records are closed once.
     closed: Vec<ClosedRecord>,
     closed_by_record: Vec<(StructuralTypeId, usize)>,
 }
@@ -478,6 +473,7 @@ impl OccupiedBits {
                 if element_size == 0 || element_count == 0 || stride == 0 || end <= occupied {
                     return false;
                 }
+                // O(1) overlap check against the arithmetic progression of elements without expanding `element_count` (which can be near `u64::MAX / stride`).
                 let last = ((end - 1 - occupied) / stride).min(element_count - 1);
                 if start <= occupied {
                     return true;

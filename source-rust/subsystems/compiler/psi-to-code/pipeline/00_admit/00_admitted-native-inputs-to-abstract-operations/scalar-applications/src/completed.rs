@@ -1,4 +1,8 @@
 //! Extend the actual Product completion with the native entry's requested scalar observations.
+// Support module for `scalar-applications`: carries the Product phase's
+// completed scalar values and verifies artifact, target, and provider-proposal
+// stability before extending them with entry-specific native demand.
+
 use build_time_evaluation::scalars::CanonicalScalarEvaluationReceipt;
 use target_provider_admission::TerminalTargetProviderProposal;
 
@@ -6,8 +10,8 @@ use target_provider_admission::TerminalTargetProviderProposal;
 /// Native completion adds application roots and demanded values to this owner.
 /// It is never encoded in saved native inputs.
 pub struct ProductScalarCompletion {
-    pub(super) completed: build_time_evaluation::scalars::ScalarApplicationCompletion,
-    pub(super) proposals: Vec<TerminalTargetProviderProposal>,
+    pub(super) completed: build_time_evaluation::scalars::ScalarApplicationCompletion, // Product-phase scalar results; extended in place with native demand.
+    pub(super) proposals: Vec<TerminalTargetProviderProposal>, // Snapshot checked field-by-field in `extend` to reject proposal drift.
 }
 
 impl ProductScalarCompletion {

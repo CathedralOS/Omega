@@ -1,6 +1,32 @@
-//! Build bindings supply one exact boundary without naming a provider.
-//! Keep the evaluated receipt and full service schema together; a locator
-//! alone establishes neither behavior nor execution permission.
+// Build bindings supply one exact native boundary without naming an Omega
+// provider. Keeping the evaluated receipt, full service schema, and calling
+// plan together is load-bearing: a symbol locator or syscall number alone
+// establishes neither the boundary's contract nor permission to execute it.
+//
+// `RetainedNativeBindings::retain` is the ingestion gate. It rejects duplicate
+// boundaries, re-validates every `EvaluatedBindingReceipt` by reconstructing
+// its digest from the producer and completed Build occurrence, re-interns
+// producer identities into one shared `TerminalIdentityTable`, and interns
+// identical `ServiceSchema` payloads by digest.
+//
+// `CheckedNativeBinding::admit` checks a retained row against the published
+// `TerminalModule` and target profile: schema commitment, specialized vs.
+// unspecialized callable identity, declared parameter/result types,
+// completion/termination/suspension/blocking parity, and (for `FunctionField`
+// bindings) external table provenance via `function_field::check_table_issuers`.
+// `execution` and `validate_native_binding_realization` then check the
+// `BoundaryCallingApplication` (telescope parameters, scalar/owned/reference
+// geometry, opaque representation custody, callback context closure, and exact
+// physical mechanism match) and mint a `NativeBindingExecution` commitment.
+//
+// Scope boundary: this crate only verifies retained bindings, calling plans,
+// and physical mechanisms. It does not evaluate Build code, choose providers,
+// or emit machine code.
+//
+// Unit tests live in `unit_tests/mod.rs` (receipts, declared types, foreign
+// scalar reference ABI, calling-plan width, opaque representation drift, and
+// entry table provenance) and `unit_tests/provenance.rs` (`view_extent` and
+// `AccessView` wrapper provenance).
 
 #![forbid(unsafe_code)]
 
@@ -19,17 +45,17 @@ use terminal_psi::{TerminalIdentityTable, TerminalIdentityTableBuilder};
 
 #[derive(Debug, Clone, Copy)]
 pub struct NativeBindingInput<'input> {
-    pub boundary: BoundaryMachineId,
+    pub boundary: BoundaryMachineId, // Must be unique across a retained batch.
     pub binding: &'input EvaluatedNativeBinding,
-    pub identities: &'input TerminalIdentityTable,
+    pub identities: &'input TerminalIdentityTable, // Interning table that owns the receipt's producer and requirement IDs.
     pub schema: &'input ServiceSchema,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedNativeBinding {
     pub boundary: BoundaryMachineId,
-    pub binding: EvaluatedNativeBinding,
-    pub schema: Arc<ServiceSchema>,
+    pub binding: EvaluatedNativeBinding, // Producer/requirement IDs are re-interned into `RetainedNativeBindings::identities`.
+    pub schema: Arc<ServiceSchema>, // Deduplicated by `ServiceSchema::identity_digest` across rows.
 }
 
 /// Accepted entry, handoff, or foreign export whose external caller supplies
@@ -51,9 +77,9 @@ pub enum EntryTableSupplier {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RetainedNativeBindings {
-    pub identities: Arc<TerminalIdentityTable>,
-    pub rows: Vec<RetainedNativeBinding>,
-    pub entry_table_suppliers: Vec<EntryTableSupplier>,
+    pub identities: Arc<TerminalIdentityTable>, // Shared identity table for all `rows` after `retain`.
+    pub rows: Vec<RetainedNativeBinding>,       // Unique per `BoundaryMachineId`.
+    pub entry_table_suppliers: Vec<EntryTableSupplier>, // Sorted and deduplicated by `with_entry_table_suppliers`.
 }
 
 impl RetainedNativeBindings {
@@ -140,11 +166,12 @@ struct RetainedSchemaTable {
         build_providers::plans::ServiceSchemaDigest,
         Arc<ServiceSchema>,
     )>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Empty for <= 8 schemas (linear scan); otherwise power-of-two open-addressed table storing 1-based entry indices (0 = empty).
 }
 
 impl RetainedSchemaTable {
     fn with_capacity(capacity: usize) -> Self {
+        // Skip hashing overhead for tiny rosters; cap at u32::MAX / 2 so 1-based u32 indices never overflow.
         let use_buckets = capacity > 8 && capacity <= (u32::MAX as usize / 2);
         let buckets = if use_buckets {
             vec![0u32; capacity.saturating_mul(2).next_power_of_two().max(16)]
@@ -167,6 +194,7 @@ impl RetainedSchemaTable {
             self.entries.push((digest, Arc::clone(&arc)));
             return arc;
         }
+        // The schema digest is already cryptographic, so its low 64 bits make a uniform probe index without extra hashing.
         let mask = self.buckets.len() - 1;
         let bytes = digest.as_bytes();
         let mut slot = (u64::from_le_bytes([
@@ -208,6 +236,8 @@ pub fn validate_receipt(
     {
         return Err("native Build receipt changed its supplier or locator".into());
     }
+    // Reconstruct the receipt into a fresh identity table and compare digests so
+    // any tampered field or stale identity index fails closed.
     let mut reconstructed_identities = TerminalIdentityTableBuilder::default();
     let mut reconstructed = EvaluatedBindingReceipt::from_evaluation(
         receipt.producer_package(),
@@ -271,7 +301,7 @@ fn validate_schema_declaration(schema: &ServiceSchema, checked: [u8; 32]) -> Res
 
 /// A Build binding verified against its declaration in the Psi module.
 pub struct CheckedNativeBinding<'input> {
-    caller_stack_bytes: u64,
+    caller_stack_bytes: u64, // Admitted same-stack budget from the verified `ServiceMethod`.
     row: &'input RetainedNativeBinding,
     module: &'input terminal_psi::TerminalModule,
     profile: target::TargetProfile,
@@ -761,6 +791,8 @@ fn validate_native_geometry(
         SortedCopy(Vec<semantic_vocabulary::StructuralTypeId>),
     }
 
+    // Build a sorted lookup lazily only when the module has more than 8 opaque
+    // representations so small modules stay allocation-free.
     let mut opaque_selection_types: Option<OpaqueSelectionLookup> = None;
     let mut owned = |kind: semantic_vocabulary::StructuralTypeId,
                      root: u16|
@@ -1046,6 +1078,8 @@ fn has_duplicate_boundaries(inputs: &[NativeBindingInput<'_>]) -> bool {
     boundaries.windows(2).any(|rows| rows[0] == rows[1])
 }
 
+// Fast path for <= 64 opaque rows avoids heap allocation while tracking
+// whether each `actual` slot was matched by more than one `expected` row.
 enum SeenOpaqueSlots {
     Inline(u64),
     Heap(Vec<bool>),
@@ -1074,6 +1108,10 @@ impl SeenOpaqueSlots {
     }
 }
 
+// Checks exact set equality with no duplicates in either slice while preserving
+// error precedence: a missing custody row must be reported before duplicate or
+// unmatched rows, regardless of whether we take the small linear path or the
+// > 8 binary-search path.
 fn check_opaque_application_sets(
     expected: &[calling_conventions::BoundaryOpaqueApplication],
     actual: &[calling_conventions::BoundaryOpaqueApplication],

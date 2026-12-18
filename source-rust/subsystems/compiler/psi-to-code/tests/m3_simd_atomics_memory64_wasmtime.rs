@@ -1,8 +1,6 @@
-﻿//! M3 verification tests for `native_compiler::wasm`:
-//! - `0xFD` SIMD `v128` (`PackedInteger*`, `PackedFloat*`, `udot_u8x16`, FMA) + validator + Wasmtime execution
-//! - `0xFE` Atomics & `WaitWake` (`shared` memory, passive data init-once, `wait32`/`wait64`/`notify`, unaligned trap) + Wasmtime `-W threads=y -W shared-memory=y`
-//! - `wasm64` (`memory64`) + `WasmMemory::grow_pages` (`$__heap_cursor` sync) + Wasmtime `-W memory64=y`
-//! - `wasm32` checked `u64 -> i32` range-trap positive & negative twins
+// We validate and execute `native_compiler::wasm` M3 SIMD (`0xFD`), atomics and
+// `WaitWake` (`0xFE` shared memory), `memory64` page growth, and `wasm32`
+// checked `u64 -> i32` range narrowing under `wasmtime`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -87,9 +85,9 @@ fn wasmtime_invoke_with_flags(
 }
 
 struct TestScratch {
-    next_local: u32,
-    locals: Vec<ValType>,
-    is_memory64: bool,
+    next_local: u32, // Starts at `param_count` so allocated locals follow parameters.
+    locals: Vec<ValType>, // Extra locals appended by SIMD emitters for the `DefinedFunction`.
+    is_memory64: bool, // Selects `i64` vs `i32` address types during SIMD emission.
 }
 
 impl TestScratch {

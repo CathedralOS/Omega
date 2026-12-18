@@ -1,10 +1,7 @@
-/*
-We join checked external provider declarations from canonical Terminal Psi with
-selected provider plans without consulting source declarations. Display names
-serve only as consistency checks; exact overload identities, package ownership,
-binding kinds, and deployment targets establish the requirement association and
-reconcile portable numeric meanings with selected compiler intrinsics.
-*/
+// Joins checked external provider declarations from canonical Terminal Psi with
+// selected provider plans without consulting source declarations, using exact
+// overload identities, package ownership, binding kinds, and deployment targets
+// to reconcile portable numeric and sealed native intrinsic meanings.
 
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow};
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
@@ -73,6 +70,9 @@ fn matches_requirement_schema(
         .matches(plan, method, row)
 }
 
+// Pre-indexes `CompilerIntrinsic` conformances by callable and
+// `(requirement, callable)` so multi-demand selection binary-searches a narrow
+// slice instead of scanning the full provider table.
 pub(crate) struct ExternalProviderIndex<'a> {
     sealed_by_callable: Vec<(&'a str, usize, &'a ExternalProviderConformance)>,
     numeric_by_req_callable: Vec<((&'a str, &'a str), usize, &'a ExternalProviderConformance)>,

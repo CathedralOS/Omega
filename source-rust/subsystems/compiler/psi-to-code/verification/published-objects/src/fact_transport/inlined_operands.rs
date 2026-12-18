@@ -1,14 +1,4 @@
-//! Verify call-site operand bindings when an inlined exact arithmetic
-//! instruction reads a register supplied by an enclosing caller.
-//!
-//! Call inlining remaps callee registers into the caller and later cleanup or
-//! pair-load passes (`dce_and_copy_prop`, `pair_memory::Load64Pair`) can
-//! replace the callee parameter register directly with the caller's argument
-//! register or a paired descriptor-length scratch register.
-//!
-//! Every caller-to-callee operand binding is verified against Stage 04
-//! `legalized_plan` call sites and Stage 06 descriptor/load invariants; any
-//! forged call chain, changed descriptor, or changed load offset fails closed.
+// Verifies caller-to-callee operand bindings when an inlined exact arithmetic instruction reads a register supplied by an enclosing caller.
 
 use super::{OperandDefinitions, entry_lengths};
 use legalized_operations::{
@@ -114,6 +104,8 @@ fn reconstruct_unique_chain(
             let current = path.last().unwrap().callee;
             if current == owner_machine {
                 matches.push(path);
+                // Multiple distinct inlining paths to `owner_machine` make operand
+                // translation ambiguous, so fail closed immediately.
                 if matches.len() > 1 {
                     return None;
                 }
@@ -215,8 +207,8 @@ fn resolve_register_for_chain(
     source_values: &[Option<ValueId>],
     definitions: &OperandDefinitions,
 ) -> Option<ValueId> {
-    // Follow single-def caller `CopyI64` steps while preserving any register
-    // already owned by `owner_machine`.
+    // Follow single-def caller `CopyI64` steps (capped at 16 hops to guard against
+    // cyclic synthetic IR) while preserving any register already owned by `owner_machine`.
     for _ in 0..16 {
         let register = function.virtual_register(current_register)?;
         match register.origin {

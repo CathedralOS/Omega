@@ -1,5 +1,18 @@
-//! Close boundary source correspondence before any bytes are encoded.
-//! Publication later resolves these anchors and independently decodes the bytes.
+// We close boundary source correspondence before encoding drops instruction
+// columns, recording the concrete `SelectedInstructionId` anchor for every
+// hosted boundary settlement so publication can later resolve those anchors and
+// independently decode the emitted bytes.
+//
+// `capture_function` locates each settlement's block and instruction (or block
+// terminator at `index == block.instructions.len()`) and checks that:
+//   - `HostedWriteByteI32` sits in a block body with its matching boundary
+//     scratch slot, single operand, and exact operation/value provenance.
+//   - `HostedExitProcessI32` sits on a `HostedExitProcess` terminator with its
+//     matching completion edge and exact value provenance.
+//   - `ClaimCompletion` carries its anchor directly.
+
+// Provenance: unit tests covering anchor preservation, source/slot substitution
+// refusal, and duplicate/missing block handling live in `tests.rs`.
 
 use machine_code::boundary_settlements::{
     PhysicalBoundarySettlement, PhysicalBoundarySettlementFunction, PhysicalBoundarySettlements,
@@ -30,6 +43,8 @@ pub fn capture_function(
     if function.boundary_settlements.is_empty() {
         return Ok(Vec::new());
     }
+    // Only index directly by `block.id` when IDs densely match `0..len` (which
+    // also guarantees uniqueness); otherwise scan to catch duplicate block IDs.
     let dense_blocks = function.boundary_settlements.len() > 1
         && function
             .blocks
