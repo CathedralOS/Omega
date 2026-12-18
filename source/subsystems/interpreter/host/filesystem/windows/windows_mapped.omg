@@ -12,8 +12,8 @@
 // admission, directory staging byte extents, WideCharToMultiByte bounds,
 // LockFileEx zeroed OVERLAPPED checking, and lockstep sorted UTF-16 extraction.
 
-use filesystem.omg as fs_core;
-use windows_contracts.omg as win_contracts;
+use model.omg as fs_core;
+use windows/windows_contracts.omg as win_contracts;
 
 public const HANDLE_SLOT_EMPTY: u8 = 0u8;
 public const HANDLE_SLOT_OPEN: u8 = 1u8;

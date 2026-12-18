@@ -8,7 +8,7 @@
 // stages `realpath` and `fstat`/`fstatat` buffers, and updates the per-instance
 // Darwin errno cell on failure.
 
-use filesystem.omg as fs_core;
+use model.omg as fs_core;
 
 // Darwin mapped operation kinds (`darwin_mapped.rs::DarwinOp`).
 public const DARWIN_MAPPED_OP_NONE: u8 = 0u8;

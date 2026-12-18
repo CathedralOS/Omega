@@ -8,7 +8,7 @@
 // (null path address for utimensat, i32 descriptor bounds, metadata extents),
 // and computes status/EBADF/Darwin-errno write/read dispatch results.
 
-use filesystem.omg as fs_core;
+use model.omg as fs_core;
 
 // Linux filesystem kernel operations (`target::LinuxFilesystemOperation`).
 public const LINUX_FS_OP_NONE: u8 = 0u8;
