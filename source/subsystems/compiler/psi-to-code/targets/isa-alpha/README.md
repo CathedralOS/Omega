@@ -54,8 +54,16 @@ adds the length when stamping a seed.
 ## Current limits
 
 The hosted source path handles standalone files with a zero-argument unit
-`main`. This backend accepts verified scalar blocks and direct calls. It
-supports same-signedness comparisons, bit-test branches, wrapping arithmetic
+`main`, and `encoding.omg` also provides relocatable package emission
+(`encode_package`, `encode_with_imports`, `encode_entry_stub`) for linking
+multi-package Alpha tapes with cross-package direct calls. This backend accepts
+verified scalar and aggregate blocks, local frame-slot addressing
+(`SEL_OP_FRAME_ADDRESS`), indirect aggregate returns (`SEL_OP_RESULT_POINTER`
+and caller-owned `result_storage_bytes` buffers via `R0`), direct two-word
+aggregate returns (`R0`/`R9` via `high_result`), direct calls, and Alpha
+runtime service calls (`SEL_OP_CALL_EXTERNAL` for console byte/slice I/O,
+process exit, abort, and bump heap allocation; unknown service IDs fail closed).
+It supports same-signedness comparisons, bit-test branches, wrapping arithmetic
 (including negation, negated/shifted multiply, signed/wrapping/unsigned 64-bit
 division and remainder, bitwise AND/OR/XOR, bitfield extraction, shifted/extended
 ALU, 64-bit shifts and immediate right-rotates, and unsigned 8/16/32/64-bit
@@ -65,12 +73,12 @@ arithmetic, shifts and conversions on standard integer widths up to 64 bits,
 and 1/2/4/8-byte little-endian memory loads and stores. Narrow saturating
 products use the same minimum and maximum instructions as narrow sums, while
 64-bit saturating and trapping products detect overflow via 32-bit half-word
-splitting. Service calls and Abort exits fail emission.
+splitting.
 
 The encoder uses the bound program limits of 128 functions, 2,048 blocks
 and 8,192 instructions. Each function can receive up to 64 arguments (the first
 eight in R16 through R23, with overflow words passed in 8-byte stack slots
 below the callee's entry `R1`). The source bridge has separate tables for 1,024
 parameters and 1,024 argument references across the entire program. The
-[bootstrap roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the package and
-runtime support needed to build the compiler itself.
+[bootstrap roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the remaining
+compiler construction work.
