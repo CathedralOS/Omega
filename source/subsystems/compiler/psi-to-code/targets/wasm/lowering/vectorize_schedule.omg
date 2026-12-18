@@ -1,0 +1,1134 @@
+// WebAssembly SIMD128 counted-loop expression DAG scheduler.
+//
+// Mirrors `targets/wasm/src/lower/vectorize/emit.rs` (`CountedLoop::schedule`):
+// schedules an acyclic SIMD expression DAG once into a flat postorder step
+// stream (`STEP_COMPUTE`, `STEP_REUSE`, `STEP_BROADCAST`), deduplicates loop-
+// invariant broadcasts directly onto splat slots (avoiding duplicate saved
+// `v128` locals when a broadcast node is shared), rejects overlapping or
+// shifted map loads, enforces constant trip-count bounds against array
+// storage, accumulates `WasmSimd128` vector pressure and arithmetic demand,
+// and selects the equal-work unroll width via `wasm_simd128_group_width`.
+
+use {selected_analyses_dataflow}/simd_cost.omg as sc;
+use simd/simd_emit.omg as semit;
+
+public const MAX_VECTOR_NODES: u64 = 64u64;
+const MAX_DFS_STACK: u64 = 128u64;
+
+public const UNIFORM_CONSTANT: u8 = 0u8;
+public const UNIFORM_F32_CONSTANT: u8 = 1u8;
+public const UNIFORM_LOCAL: u8 = 2u8;
+
+public const WIDENING_NONE: u8 = 0u8;
+public const WIDENING_I16_TO_I32_S: u8 = 1u8;
+public const WIDENING_I16_TO_I32_U: u8 = 2u8;
+public const WIDENING_I8_TO_I16_S: u8 = 3u8;
+public const WIDENING_I8_TO_I16_U: u8 = 4u8;
+public const WIDENING_I8_TO_I32_S: u8 = 5u8;
+public const WIDENING_I8_TO_I32_U: u8 = 6u8;
+
+public const PAIRWISE_U8_TO_I32: u8 = 0u8;
+public const PAIRWISE_I8_TO_I32: u8 = 1u8;
+public const PAIRWISE_U16_TO_I32: u8 = 2u8;
+public const PAIRWISE_I16_TO_I32: u8 = 3u8;
+
+public const NODE_LOAD: u8 = 0u8;
+public const NODE_BROADCAST: u8 = 1u8;
+public const NODE_BINARY: u8 = 2u8;
+public const NODE_SHIFT: u8 = 3u8;
+public const NODE_SIGN_EXTEND_HALF: u8 = 4u8;
+public const NODE_ABS: u8 = 5u8;
+public const NODE_ABS_DIFF: u8 = 6u8;
+public const NODE_PAIRWISE_SUM: u8 = 7u8;
+
+public const TARGET_MAP: u8 = 0u8;
+public const TARGET_REDUCTION: u8 = 1u8;
+
+public const STEP_COMPUTE: u8 = 0u8;
+public const STEP_REUSE: u8 = 1u8;
+public const STEP_BROADCAST: u8 = 2u8;
+
+public data VectorArray {
+    base: u32;
+    offset: u64;
+    count: u64;
+    stride: u64;
+}
+
+public data VectorUniform {
+    kind: u8;
+    bits: u32;
+    local: u32;
+    val_type: u8;
+}
+
+public data VectorNode {
+    kind: u8;
+    array: VectorArray;
+    has_offset: bool;
+    widening: u8;
+    uniform: VectorUniform;
+    opcode: u32;
+    left: u64;
+    right: u64;
+    pairwise_kind: u8;
+}
+
+public data VectorLoopTarget {
+    kind: u8;
+    output: VectorArray;
+    acc_local: u32;
+}
+
+public data VectorScheduleStep {
+    kind: u8;
+    index: u64;
+}
+
+public data VectorScheduleResult {
+    valid: bool;
+    step_count: u64;
+    broadcast_count: u64;
+    reused_count: u16;
+    capacity: u64;
+    lanes: u32;
+    width: u32;
+    demand: |sc|::WasmSimd128;
+}
+
+data PendingFrame {
+    index: u64;
+    ready: bool;
+}
+
+data EndChecked {
+    ok: bool;
+    end: u64;
+}
+
+data BroadcastInsertResult {
+    ok: bool;
+    slot: u64;
+    next_count: u64;
+    added: bool;
+}
+
+public machine empty_vector_array(
+) -> VectorArray {
+    VectorArray { base: 0u32, offset: 0u64, count: 0u64, stride: 0u64 }
+}
+
+public machine vector_uniform_const(
+    bits: u32
+) -> VectorUniform {
+    VectorUniform {
+        kind: UNIFORM_CONSTANT,
+        bits: bits,
+        local: 0u32,
+        val_type: 0u8
+    }
+}
+
+public machine vector_uniform_f32_const(
+    bits: u32
+) -> VectorUniform {
+    VectorUniform {
+        kind: UNIFORM_F32_CONSTANT,
+        bits: bits,
+        local: 0u32,
+        val_type: 0u8
+    }
+}
+
+public machine vector_uniform_local(
+    local: u32,
+    val_type: u8
+) -> VectorUniform {
+    VectorUniform {
+        kind: UNIFORM_LOCAL,
+        bits: 0u32,
+        local: local,
+        val_type: val_type
+    }
+}
+
+public machine vector_node_load(
+    array: VectorArray,
+    has_offset: bool,
+    widening: u8
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_LOAD,
+        array: array,
+        has_offset: has_offset,
+        widening: widening,
+        uniform: vector_uniform_const(0u32),
+        opcode: 0u32,
+        left: 0u64,
+        right: 0u64,
+        pairwise_kind: 0u8
+    }
+}
+
+public machine vector_node_broadcast(
+    source: VectorUniform
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_BROADCAST,
+        array: empty_vector_array(),
+        has_offset: false,
+        widening: WIDENING_NONE,
+        uniform: source,
+        opcode: 0u32,
+        left: 0u64,
+        right: 0u64,
+        pairwise_kind: 0u8
+    }
+}
+
+public machine vector_node_binary(
+    opcode: u32,
+    left: u64,
+    right: u64
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_BINARY,
+        array: empty_vector_array(),
+        has_offset: false,
+        widening: WIDENING_NONE,
+        uniform: vector_uniform_const(0u32),
+        opcode: opcode,
+        left: left,
+        right: right,
+        pairwise_kind: 0u8
+    }
+}
+
+public machine vector_node_unary(
+    kind: u8,
+    opcode: u32,
+    operand: u64,
+    pairwise_kind: u8
+) -> VectorNode {
+    VectorNode {
+        kind: kind,
+        array: empty_vector_array(),
+        has_offset: false,
+        widening: WIDENING_NONE,
+        uniform: vector_uniform_const(0u32),
+        opcode: opcode,
+        left: operand,
+        right: 0u64,
+        pairwise_kind: pairwise_kind
+    }
+}
+
+public machine vector_node_abs_diff(
+    left: u64,
+    right: u64
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_ABS_DIFF,
+        array: empty_vector_array(),
+        has_offset: false,
+        widening: WIDENING_NONE,
+        uniform: vector_uniform_const(0u32),
+        opcode: 0u32,
+        left: left,
+        right: right,
+        pairwise_kind: 0u8
+    }
+}
+
+public machine empty_schedule_step(
+) -> VectorScheduleStep {
+    VectorScheduleStep { kind: STEP_COMPUTE, index: 0u64 }
+}
+
+machine empty_demand(
+) -> |sc|::WasmSimd128 {
+    |sc|::WasmSimd128 {
+        loads: 0u16,
+        multiplies: 0u16,
+        other_arithmetic: 0u16,
+        broadcasts: 0u16,
+        peak_vectors: 0u16,
+        reduction: false
+    }
+}
+
+machine invalid_schedule(
+) -> VectorScheduleResult
+    ensures !result.valid && result.step_count == 0u64 && result.broadcast_count == 0u64
+{
+    VectorScheduleResult {
+        valid: false,
+        step_count: 0u64,
+        broadcast_count: 0u64,
+        reused_count: 0u16,
+        capacity: 0u64,
+        lanes: 0u32,
+        width: 0u32,
+        demand: empty_demand()
+    }
+}
+
+machine sat_add_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a <= 65535u16 - b {
+        true -> a + b,
+        false -> 65535u16
+    }
+}
+
+machine max_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine array_end_checked(
+    array: @VectorArray
+) -> EndChecked {
+    transition array.stride > 0u64 && array.stride <= 8u64 {
+        false -> EndChecked { ok: false, end: 0u64 },
+        true -> {
+            transition array.count <= 0x0FFFFFFFFFFFFFFFu64 && array.offset <= 0x0FFFFFFFFFFFFFFFu64 {
+                false -> EndChecked { ok: false, end: 0u64 },
+                true -> EndChecked { ok: true, end: array.offset + array.count * array.stride }
+            }
+        }
+    }
+}
+
+machine arrays_equal(
+    a: @VectorArray,
+    b: @VectorArray
+) -> bool {
+    a.base == b.base && a.offset == b.offset && a.count == b.count && a.stride == b.stride
+}
+
+machine uniforms_equal(
+    a: @VectorUniform,
+    b: @VectorUniform
+) -> bool {
+    transition a.kind != b.kind {
+        true -> false,
+        false ->
+            match a.kind == UNIFORM_LOCAL {
+                true -> a.local == b.local && a.val_type == b.val_type,
+                false -> a.bits == b.bits
+            }
+    }
+}
+
+machine is_multiply_subop(
+    opcode: u32
+) -> bool {
+    opcode == |semit|::SUBOP_I32X4_MUL || opcode == |semit|::SUBOP_I16X8_MUL || opcode == |semit|::SUBOP_F32X4_MUL
+}
+
+machine load_aliases_output(
+    target: @VectorLoopTarget,
+    array: @VectorArray,
+    has_offset: bool
+) -> bool {
+    transition target.kind == TARGET_MAP {
+        false -> false,
+        true -> {
+            transition array.base == target.output.base {
+                false -> false,
+                true -> {
+                    let arr_end: EndChecked = array_end_checked(array);
+                    let out_end: EndChecked = array_end_checked(@target.output);
+                    transition arr_end.ok && out_end.ok {
+                        false -> true,
+                        true -> {
+                            let overlaps: bool = array.offset < out_end.end && target.output.offset < arr_end.end;
+                            transition overlaps {
+                                false -> false,
+                                true -> !arrays_equal(array, @target.output) || has_offset
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_broadcast_loop(
+    out_broadcasts: @[VectorUniform],
+    count: u64,
+    source: @VectorUniform,
+    cursor: u64
+) -> u64
+    requires count <= out_broadcasts.length && cursor <= count
+    ensures result <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> count,
+        true -> {
+            transition uniforms_equal(@out_broadcasts[cursor], source) {
+                true -> cursor,
+                false -> find_broadcast_loop(out_broadcasts, count, source, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine find_or_insert_broadcast(
+    out_broadcasts: @mutable [VectorUniform],
+    count: u64,
+    source: @VectorUniform
+) -> BroadcastInsertResult
+    requires count <= out_broadcasts.length
+    ensures result.next_count <= out_broadcasts.length
+{
+    let found: u64 = find_broadcast_loop(@out_broadcasts[..], count, source, 0u64);
+    transition found < count {
+        true -> BroadcastInsertResult { ok: true, slot: found, next_count: count, added: false },
+        false -> {
+            transition count < out_broadcasts.length {
+                false -> BroadcastInsertResult { ok: false, slot: 0u64, next_count: count, added: false },
+                true -> {
+                    out_broadcasts[count] = VectorUniform {
+                        kind: source.kind,
+                        bits: source.bits,
+                        local: source.local,
+                        val_type: source.val_type
+                    };
+                    BroadcastInsertResult { ok: true, slot: count, next_count: count + 1u64, added: true }
+                }
+            }
+        }
+    }
+}
+
+machine clear_reused_loop(
+    out_reused: @mutable [bool],
+    count: u64,
+    cursor: u64
+)
+    requires count <= out_reused.length && cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> {},
+        true -> {
+            out_reused[cursor] = false;
+            clear_reused_loop(out_reused, count, cursor + 1u64)
+        }
+    }
+}
+
+machine lanes_for_bytes(
+    lane_bytes: u64
+) -> u32
+    ensures result == 0u32 || result == 4u32 || result == 8u32 || result == 16u32
+{
+    transition lane_bytes == 1u64 {
+        true -> 16u32,
+        false -> {
+            transition lane_bytes == 2u64 {
+                true -> 8u32,
+                false -> {
+                    transition lane_bytes == 4u64 {
+                        true -> 4u32,
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_schedule(
+    target: @VectorLoopTarget,
+    bound: @VectorUniform,
+    lane_bytes: u64,
+    node_count: u64,
+    scheduled_count: u64,
+    step_count: u64,
+    broadcast_count: u64,
+    reused_count: u16,
+    capacity_in: u64,
+    demand_in: |sc|::WasmSimd128,
+    has_abs_diff: bool
+) -> VectorScheduleResult
+    ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count
+{
+    transition scheduled_count == node_count && demand_in.loads > 0u16 {
+        false -> invalid_schedule(),
+        true -> {
+            let peak_with_reuse: u16 = sat_add_u16(demand_in.peak_vectors, reused_count);
+            let peak_final: u16 = match has_abs_diff {
+                true -> sat_add_u16(peak_with_reuse, 1u16),
+                false -> peak_with_reuse
+            };
+            let target_is_reduction: bool = target.kind == TARGET_REDUCTION;
+            let extra_arith: u16 = match target_is_reduction {
+                true -> 1u16,
+                false ->
+                    match target.output.stride != lane_bytes {
+                        true -> 1u16,
+                        false -> 0u16
+                    }
+            };
+            let other_final: u16 = sat_add_u16(demand_in.other_arithmetic, extra_arith);
+            transition demand_in.multiplies == 0u16 && other_final == 0u16 {
+                true -> invalid_schedule(),
+                false -> {
+                    let bound_ok: bool = match bound.kind == UNIFORM_CONSTANT {
+                        true -> (bound.bits as u64) <= capacity_in,
+                        false -> true
+                    };
+                    transition bound_ok {
+                        false -> invalid_schedule(),
+                        true -> {
+                            let capacity_final: u64 = match bound.kind == UNIFORM_CONSTANT {
+                                true -> bound.bits as u64,
+                                false -> capacity_in
+                            };
+                            let lanes: u32 = lanes_for_bytes(lane_bytes);
+                            transition lanes > 0u32 {
+                                false -> invalid_schedule(),
+                                true -> {
+                                    let vectors: u64 = capacity_final / (lanes as u64);
+                                    transition vectors > 0u64 {
+                                        false -> invalid_schedule(),
+                                        true -> {
+                                            let demand_final: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                                loads: demand_in.loads,
+                                                multiplies: demand_in.multiplies,
+                                                other_arithmetic: other_final,
+                                                broadcasts: demand_in.broadcasts,
+                                                peak_vectors: peak_final,
+                                                reduction: target_is_reduction
+                                            };
+                                            let width: u32 = |sc|::wasm_simd128_group_width(@demand_final, vectors);
+                                            VectorScheduleResult {
+                                                valid: true,
+                                                step_count: step_count,
+                                                broadcast_count: broadcast_count,
+                                                reused_count: reused_count,
+                                                capacity: capacity_final,
+                                                lanes: lanes,
+                                                width: width,
+                                                demand: demand_final
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pairwise_arith_cost(
+    pairwise_kind: u8
+) -> u16 {
+    transition pairwise_kind == PAIRWISE_U8_TO_I32 || pairwise_kind == PAIRWISE_I8_TO_I32 {
+        true -> 2u16,
+        false -> 1u16
+    }
+}
+
+machine schedule_dfs_step(
+    target: @VectorLoopTarget,
+    bound: @VectorUniform,
+    lane_bytes: u64,
+    nodes: @[VectorNode],
+    node_count: u64,
+    scheduled: @mutable [bool],
+    pending: @mutable [PendingFrame],
+    pending_len: u64,
+    scheduled_count: u64,
+    reused_count: u16,
+    step_count: u64,
+    broadcast_count: u64,
+    capacity: u64,
+    demand: |sc|::WasmSimd128,
+    depth: u16,
+    has_abs_diff: bool,
+    out_steps: @mutable [VectorScheduleStep],
+    out_reused: @mutable [bool],
+    out_broadcasts: @mutable [VectorUniform],
+    rem_steps: u64
+) -> VectorScheduleResult
+    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES
+    requires node_count <= scheduled.length && node_count <= out_reused.length
+    requires pending_len <= pending.length && pending.length == MAX_DFS_STACK
+    requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    terminates by rem_steps
+{
+    transition pending_len == 0u64 {
+        true ->
+            finish_schedule(target, bound, lane_bytes, node_count, scheduled_count, step_count, broadcast_count, reused_count, capacity, demand, has_abs_diff),
+        false -> {
+            transition rem_steps == 0u64 {
+                true -> invalid_schedule(),
+                false -> {
+                    let top_idx: u64 = pending_len - 1u64;
+                    let idx: u64 = pending[top_idx].index;
+                    let is_ready: bool = pending[top_idx].ready;
+                    transition idx < node_count {
+                        false -> invalid_schedule(),
+                        true -> {
+                            transition !is_ready {
+                                true ->
+                                    schedule_visit_unready(
+                                        target,
+                                        bound,
+                                        lane_bytes,
+                                        nodes,
+                                        node_count,
+                                        scheduled,
+                                        pending,
+                                        top_idx,
+                                        idx,
+                                        scheduled_count,
+                                        reused_count,
+                                        step_count,
+                                        broadcast_count,
+                                        capacity,
+                                        demand,
+                                        depth,
+                                        has_abs_diff,
+                                        out_steps,
+                                        out_reused,
+                                        out_broadcasts,
+                                        rem_steps - 1u64
+                                    ),
+                                false ->
+                                    schedule_visit_ready(
+                                        target,
+                                        bound,
+                                        lane_bytes,
+                                        nodes,
+                                        node_count,
+                                        scheduled,
+                                        pending,
+                                        top_idx,
+                                        idx,
+                                        scheduled_count,
+                                        reused_count,
+                                        step_count,
+                                        broadcast_count,
+                                        capacity,
+                                        demand,
+                                        depth,
+                                        has_abs_diff,
+                                        out_steps,
+                                        out_reused,
+                                        out_broadcasts,
+                                        rem_steps - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schedule_visit_unready(
+    target: @VectorLoopTarget,
+    bound: @VectorUniform,
+    lane_bytes: u64,
+    nodes: @[VectorNode],
+    node_count: u64,
+    scheduled: @mutable [bool],
+    pending: @mutable [PendingFrame],
+    base_len: u64,
+    idx: u64,
+    scheduled_count: u64,
+    reused_count: u16,
+    step_count: u64,
+    broadcast_count: u64,
+    capacity: u64,
+    demand: |sc|::WasmSimd128,
+    depth: u16,
+    has_abs_diff: bool,
+    out_steps: @mutable [VectorScheduleStep],
+    out_reused: @mutable [bool],
+    out_broadcasts: @mutable [VectorUniform],
+    rem_steps: u64
+) -> VectorScheduleResult
+    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && idx < node_count
+    requires node_count <= scheduled.length && node_count <= out_reused.length
+    requires base_len < pending.length && pending.length == MAX_DFS_STACK
+    requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    terminates by rem_steps
+{
+    transition rem_steps == 0u64 {
+        true -> invalid_schedule(),
+        false -> {
+            let node_kind: u8 = nodes[idx].kind;
+            transition node_kind == NODE_BROADCAST {
+                true -> {
+                    let was_scheduled: bool = scheduled[idx];
+                    scheduled[idx] = true;
+                    let next_sched: u64 = match was_scheduled {
+                        true -> scheduled_count,
+                        false ->
+                            match scheduled_count < node_count {
+                                true -> scheduled_count + 1u64,
+                                false -> scheduled_count
+                            }
+                    };
+                    let b_ins: BroadcastInsertResult = find_or_insert_broadcast(out_broadcasts, broadcast_count, @nodes[idx].uniform);
+                    transition b_ins.ok && step_count < out_steps.length {
+                        false -> invalid_schedule(),
+                        true -> {
+                            out_steps[step_count] = VectorScheduleStep { kind: STEP_BROADCAST, index: b_ins.slot };
+                            let next_depth: u16 = sat_add_u16(depth, 1u16);
+                            let next_bcast_demand: u16 = match b_ins.added {
+                                true -> sat_add_u16(demand.broadcasts, 1u16),
+                                false -> demand.broadcasts
+                            };
+                            let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                loads: demand.loads,
+                                multiplies: demand.multiplies,
+                                other_arithmetic: demand.other_arithmetic,
+                                broadcasts: next_bcast_demand,
+                                peak_vectors: max_u16(demand.peak_vectors, next_depth),
+                                reduction: demand.reduction
+                            };
+                            schedule_dfs_step(
+                                target,
+                                bound,
+                                lane_bytes,
+                                nodes,
+                                node_count,
+                                scheduled,
+                                pending,
+                                base_len,
+                                next_sched,
+                                reused_count,
+                                step_count + 1u64,
+                                b_ins.next_count,
+                                capacity,
+                                next_demand,
+                                next_depth,
+                                has_abs_diff,
+                                out_steps,
+                                out_reused,
+                                out_broadcasts,
+                                rem_steps - 1u64
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition scheduled[idx] {
+                        true -> {
+                            let was_reused: bool = out_reused[idx];
+                            out_reused[idx] = true;
+                            let next_reused: u16 = match was_reused {
+                                true -> reused_count,
+                                false -> sat_add_u16(reused_count, 1u16)
+                            };
+                            transition step_count < out_steps.length {
+                                false -> invalid_schedule(),
+                                true -> {
+                                    out_steps[step_count] = VectorScheduleStep { kind: STEP_REUSE, index: idx };
+                                    let next_depth: u16 = sat_add_u16(depth, 1u16);
+                                    let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                        loads: demand.loads,
+                                        multiplies: demand.multiplies,
+                                        other_arithmetic: demand.other_arithmetic,
+                                        broadcasts: demand.broadcasts,
+                                        peak_vectors: max_u16(demand.peak_vectors, next_depth),
+                                        reduction: demand.reduction
+                                    };
+                                    schedule_dfs_step(
+                                        target,
+                                        bound,
+                                        lane_bytes,
+                                        nodes,
+                                        node_count,
+                                        scheduled,
+                                        pending,
+                                        base_len,
+                                        scheduled_count,
+                                        next_reused,
+                                        step_count + 1u64,
+                                        broadcast_count,
+                                        capacity,
+                                        next_demand,
+                                        next_depth,
+                                        has_abs_diff,
+                                        out_steps,
+                                        out_reused,
+                                        out_broadcasts,
+                                        rem_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            scheduled[idx] = true;
+                            let next_sched: u64 = match scheduled_count < node_count {
+                                true -> scheduled_count + 1u64,
+                                false -> scheduled_count
+                            };
+                            pending[base_len] = PendingFrame { index: idx, ready: true };
+                            let node_left: u64 = nodes[idx].left;
+                            let node_right: u64 = nodes[idx].right;
+                            let is_binary: bool = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
+                            transition is_binary {
+                                true -> {
+                                    transition node_left < idx && node_right < idx && base_len + 3u64 <= MAX_DFS_STACK {
+                                        false -> invalid_schedule(),
+                                        true -> {
+                                            pending[base_len + 1u64] = PendingFrame { index: node_right, ready: false };
+                                            pending[base_len + 2u64] = PendingFrame { index: node_left, ready: false };
+                                            schedule_dfs_step(
+                                                target,
+                                                bound,
+                                                lane_bytes,
+                                                nodes,
+                                                node_count,
+                                                scheduled,
+                                                pending,
+                                                base_len + 3u64,
+                                                next_sched,
+                                                reused_count,
+                                                step_count,
+                                                broadcast_count,
+                                                capacity,
+                                                demand,
+                                                depth,
+                                                has_abs_diff,
+                                                out_steps,
+                                                out_reused,
+                                                out_broadcasts,
+                                                rem_steps - 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let is_unary: bool = node_kind == NODE_SHIFT || node_kind == NODE_SIGN_EXTEND_HALF || node_kind == NODE_ABS
+                                        || node_kind == NODE_PAIRWISE_SUM;
+                                    transition is_unary {
+                                        true -> {
+                                            transition node_left < idx && base_len + 2u64 <= MAX_DFS_STACK {
+                                                false -> invalid_schedule(),
+                                                true -> {
+                                                    pending[base_len + 1u64] = PendingFrame { index: node_left, ready: false };
+                                                    schedule_dfs_step(
+                                                        target,
+                                                        bound,
+                                                        lane_bytes,
+                                                        nodes,
+                                                        node_count,
+                                                        scheduled,
+                                                        pending,
+                                                        base_len + 2u64,
+                                                        next_sched,
+                                                        reused_count,
+                                                        step_count,
+                                                        broadcast_count,
+                                                        capacity,
+                                                        demand,
+                                                        depth,
+                                                        has_abs_diff,
+                                                        out_steps,
+                                                        out_reused,
+                                                        out_broadcasts,
+                                                        rem_steps - 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            schedule_dfs_step(
+                                                target,
+                                                bound,
+                                                lane_bytes,
+                                                nodes,
+                                                node_count,
+                                                scheduled,
+                                                pending,
+                                                base_len + 1u64,
+                                                next_sched,
+                                                reused_count,
+                                                step_count,
+                                                broadcast_count,
+                                                capacity,
+                                                demand,
+                                                depth,
+                                                has_abs_diff,
+                                                out_steps,
+                                                out_reused,
+                                                out_broadcasts,
+                                                rem_steps - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schedule_visit_ready(
+    target: @VectorLoopTarget,
+    bound: @VectorUniform,
+    lane_bytes: u64,
+    nodes: @[VectorNode],
+    node_count: u64,
+    scheduled: @mutable [bool],
+    pending: @mutable [PendingFrame],
+    base_len: u64,
+    idx: u64,
+    scheduled_count: u64,
+    reused_count: u16,
+    step_count: u64,
+    broadcast_count: u64,
+    capacity: u64,
+    demand: |sc|::WasmSimd128,
+    depth: u16,
+    has_abs_diff: bool,
+    out_steps: @mutable [VectorScheduleStep],
+    out_reused: @mutable [bool],
+    out_broadcasts: @mutable [VectorUniform],
+    rem_steps: u64
+) -> VectorScheduleResult
+    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && idx < node_count
+    requires node_count <= scheduled.length && node_count <= out_reused.length
+    requires base_len < pending.length && pending.length == MAX_DFS_STACK
+    requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    terminates by rem_steps
+{
+    transition rem_steps == 0u64 || step_count >= out_steps.length {
+        true -> invalid_schedule(),
+        false -> {
+            out_steps[step_count] = VectorScheduleStep { kind: STEP_COMPUTE, index: idx };
+            let node_kind: u8 = nodes[idx].kind;
+            transition node_kind == NODE_LOAD {
+                true -> {
+                    transition load_aliases_output(target, @nodes[idx].array, nodes[idx].has_offset) {
+                        true -> invalid_schedule(),
+                        false -> {
+                            let widen_cost: u16 = match nodes[idx].widening != WIDENING_NONE {
+                                true -> 1u16,
+                                false -> 0u16
+                            };
+                            let next_depth: u16 = sat_add_u16(depth, 1u16);
+                            let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                loads: sat_add_u16(demand.loads, 1u16),
+                                multiplies: demand.multiplies,
+                                other_arithmetic: sat_add_u16(demand.other_arithmetic, widen_cost),
+                                broadcasts: demand.broadcasts,
+                                peak_vectors: max_u16(demand.peak_vectors, next_depth),
+                                reduction: demand.reduction
+                            };
+                            schedule_dfs_step(
+                                target,
+                                bound,
+                                lane_bytes,
+                                nodes,
+                                node_count,
+                                scheduled,
+                                pending,
+                                base_len,
+                                scheduled_count,
+                                reused_count,
+                                step_count + 1u64,
+                                broadcast_count,
+                                min_u64(capacity, nodes[idx].array.count),
+                                next_demand,
+                                next_depth,
+                                has_abs_diff,
+                                out_steps,
+                                out_reused,
+                                out_broadcasts,
+                                rem_steps - 1u64
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF {
+                        true -> {
+                            transition depth > 0u16 {
+                                false -> invalid_schedule(),
+                                true -> {
+                                    let next_depth: u16 = depth - 1u16;
+                                    let is_abs_diff: bool = node_kind == NODE_ABS_DIFF;
+                                    let is_mul: bool = !is_abs_diff && is_multiply_subop(nodes[idx].opcode);
+                                    let add_mul: u16 = match is_mul {
+                                        true -> 1u16,
+                                        false -> 0u16
+                                    };
+                                    let add_other: u16 = match is_abs_diff {
+                                        true -> 3u16,
+                                        false ->
+                                            match is_mul {
+                                                true -> 0u16,
+                                                false -> 1u16
+                                            }
+                                    };
+                                    let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                        loads: demand.loads,
+                                        multiplies: sat_add_u16(demand.multiplies, add_mul),
+                                        other_arithmetic: sat_add_u16(demand.other_arithmetic, add_other),
+                                        broadcasts: demand.broadcasts,
+                                        peak_vectors: max_u16(demand.peak_vectors, next_depth),
+                                        reduction: demand.reduction
+                                    };
+                                    schedule_dfs_step(
+                                        target,
+                                        bound,
+                                        lane_bytes,
+                                        nodes,
+                                        node_count,
+                                        scheduled,
+                                        pending,
+                                        base_len,
+                                        scheduled_count,
+                                        reused_count,
+                                        step_count + 1u64,
+                                        broadcast_count,
+                                        capacity,
+                                        next_demand,
+                                        next_depth,
+                                        has_abs_diff || is_abs_diff,
+                                        out_steps,
+                                        out_reused,
+                                        out_broadcasts,
+                                        rem_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let add_other: u16 = match node_kind == NODE_SIGN_EXTEND_HALF {
+                                true -> 2u16,
+                                false ->
+                                    match node_kind == NODE_PAIRWISE_SUM {
+                                        true -> pairwise_arith_cost(nodes[idx].pairwise_kind),
+                                        false -> 1u16
+                                    }
+                            };
+                            let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                loads: demand.loads,
+                                multiplies: demand.multiplies,
+                                other_arithmetic: sat_add_u16(demand.other_arithmetic, add_other),
+                                broadcasts: demand.broadcasts,
+                                peak_vectors: max_u16(demand.peak_vectors, depth),
+                                reduction: demand.reduction
+                            };
+                            schedule_dfs_step(
+                                target,
+                                bound,
+                                lane_bytes,
+                                nodes,
+                                node_count,
+                                scheduled,
+                                pending,
+                                base_len,
+                                scheduled_count,
+                                reused_count,
+                                step_count + 1u64,
+                                broadcast_count,
+                                capacity,
+                                next_demand,
+                                depth,
+                                has_abs_diff,
+                                out_steps,
+                                out_reused,
+                                out_broadcasts,
+                                rem_steps - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine schedule_counted_loop(
+    target: @VectorLoopTarget,
+    bound: @VectorUniform,
+    lane_bytes: u64,
+    root: u64,
+    nodes: @[VectorNode],
+    node_count: u64,
+    out_steps: @mutable [VectorScheduleStep],
+    out_reused: @mutable [bool],
+    out_broadcasts: @mutable [VectorUniform]
+) -> VectorScheduleResult
+    requires node_count <= nodes.length && node_count <= out_reused.length
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+{
+    let lanes: u32 = lanes_for_bytes(lane_bytes);
+    transition lanes == 0u32 || node_count == 0u64 || node_count > MAX_VECTOR_NODES || root >= node_count {
+        true -> invalid_schedule(),
+        false -> {
+            clear_reused_loop(out_reused, node_count, 0u64);
+            mutable scheduled: [bool; 64] = zero_value::<[bool; 64]>();
+            mutable pending: [PendingFrame; 128] = zero_value::<[PendingFrame; 128]>();
+            pending[0u64] = PendingFrame { index: root, ready: false };
+            let init_capacity: u64 = match target.kind == TARGET_MAP {
+                true -> target.output.count,
+                false -> 0xFFFFFFFFFFFFFFFFu64
+            };
+            let max_steps: u64 = node_count * 8u64 + 16u64;
+            schedule_dfs_step(
+                target,
+                bound,
+                lane_bytes,
+                nodes,
+                node_count,
+                @mutable scheduled[..],
+                @mutable pending[..],
+                1u64,
+                0u64,
+                0u16,
+                0u64,
+                0u64,
+                init_capacity,
+                empty_demand(),
+                0u16,
+                false,
+                out_steps,
+                out_reused,
+                out_broadcasts,
+                max_steps
+            )
+        }
+    }
+}

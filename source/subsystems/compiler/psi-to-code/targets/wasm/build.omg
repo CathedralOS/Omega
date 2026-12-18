@@ -15,6 +15,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions/analyses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
