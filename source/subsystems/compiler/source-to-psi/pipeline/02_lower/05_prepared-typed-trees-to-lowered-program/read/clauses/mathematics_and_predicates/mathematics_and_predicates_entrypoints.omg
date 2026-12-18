@@ -19,10 +19,42 @@ public machine formal_subject_matches(
     slots: @[|preds|::FormalSlot],
     is_scalar_value: bool,
     target_id: u64
-) -> bool
-    requires slots.length <= 1024u64
-{
+) -> bool {
     |preds|::formal_subject_matches(slots, is_scalar_value, target_id)
+}
+
+public machine collect_ancestor_domains(
+    defs: @[|preds|::DomainDef],
+    members: @[u64],
+    chain_scratch: @mutable [u64],
+    ancestors_out: @mutable [u64]
+) -> |preds|::AncestorResult
+    ensures result.out_len <= ancestors_out.length
+{
+    |preds|::collect_ancestor_domains(defs, members, chain_scratch, ancestors_out)
+}
+
+public machine collect_domain_one(
+    defs: @[|preds|::DomainDef],
+    facts: @[|preds|::DomainFact],
+    dom: u64,
+    nested: bool,
+    frames: @mutable [|preds|::CollectFrame],
+    expanded_dom: @mutable [u64],
+    expanded_nested: @mutable [bool],
+    exp_len: u64,
+    out_facts: @mutable [u64],
+    out_len: u64
+) -> |preds|::CollectResult
+    requires frames.length <= |preds|::MAX_PREDICATE_FRAMES
+    requires exp_len <= expanded_dom.length
+    requires exp_len <= expanded_nested.length
+    requires out_len <= out_facts.length
+    ensures result.out_len <= out_facts.length
+    ensures result.expanded_len <= expanded_dom.length
+    ensures result.expanded_len <= expanded_nested.length
+{
+    |preds|::collect_domain_one(defs, facts, dom, nested, frames, expanded_dom, expanded_nested, exp_len, out_facts, out_len)
 }
 
 public machine plan_of_value_reads(

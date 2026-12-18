@@ -12,6 +12,13 @@ public const FACT_SELF_MEMBERSHIP: u64 = 1u64;
 public const FACT_FIELD_MEMBERSHIP: u64 = 2u64;
 public const FACT_PROPOSITION: u64 = 3u64;
 
+public const MAX_PREDICATE_FRAMES: u64 = 65536u64;
+public const MAX_PREDICATE_FACTS: u64 = 65536u64;
+public const MAX_PREDICATE_DEFS: u64 = 65536u64;
+const MAX_PREDICATE_UNPUSHED: u64 = 131072u64;
+const MAX_PREDICATE_STACK_FACTS: u64 = 4294967296u64;
+const PREDICATE_UNPUSHED_WEIGHT: u64 = 65538u64;
+
 public data FormalSlot [copy] {
     erased: bool;
     is_record: bool;
@@ -82,7 +89,6 @@ machine formal_place_root_loop(
     idx: u64,
     place_counter: u64
 ) -> bool
-    requires slots.length <= 1024u64
     requires idx <= slots.length
     requires place_counter <= idx
     terminates by slots.length - idx
@@ -110,9 +116,7 @@ public machine formal_subject_matches(
     slots: @[FormalSlot],
     is_scalar_value: bool,
     target_id: u64
-) -> bool
-    requires slots.length <= 1024u64
-{
+) -> bool {
     match is_scalar_value {
         true -> formal_scalar_loop(slots, target_id, 0u64),
         false -> formal_place_root_loop(slots, target_id, 0u64, 0u64)
@@ -314,19 +318,19 @@ machine collect_stack_loop(
     rem_unpushed: u64,
     rem_stack_facts: u64
 ) -> CollectResult
-    requires facts.length <= 1024u64
-    requires frames.length <= 32u64
+    requires facts.length <= MAX_PREDICATE_FACTS
+    requires frames.length <= MAX_PREDICATE_FRAMES
     requires sp <= frames.length
-    requires sp <= 32u64
+    requires sp <= MAX_PREDICATE_FRAMES
     requires exp_len <= expanded_dom.length
     requires exp_len <= expanded_nested.length
     requires out_len <= out_facts.length
-    requires rem_unpushed <= 2048u64
-    requires rem_stack_facts <= 32768u64
+    requires rem_unpushed <= MAX_PREDICATE_UNPUSHED
+    requires rem_stack_facts <= MAX_PREDICATE_STACK_FACTS
     ensures result.out_len <= out_facts.length
     ensures result.expanded_len <= expanded_dom.length
     ensures result.expanded_len <= expanded_nested.length
-    terminates by 32802u64 * rem_unpushed + rem_stack_facts + sp
+    terminates by PREDICATE_UNPUSHED_WEIGHT * rem_unpushed + rem_stack_facts + sp
 {
     match sp == 0u64 {
         true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
@@ -460,7 +464,7 @@ machine collect_stack_loop(
                                                                                         false ->
                                                                                             match sp < frames.length && rem_unpushed > 0u64 && theory.facts_start <= facts.length
                                                                                                     && theory.facts_len <= facts.length - theory.facts_start
-                                                                                                    && theory.facts_len <= 32768u64 - after_fact {
+                                                                                                    && theory.facts_len <= MAX_PREDICATE_STACK_FACTS - after_fact {
                                                                                                 false ->
                                                                                                     CollectResult {
                                                                                                         status: PRED_FOREIGN,
@@ -471,7 +475,8 @@ machine collect_stack_loop(
                                                                                                     let next_facts: u64 = after_fact + theory.facts_len;
                                                                                                     let next_sp: u64 = sp + 1u64;
                                                                                                     let next_unpushed: u64 = rem_unpushed - 1u64;
-                                                                                                    match next_facts <= 32768u64 && (32802u64 * next_unpushed + next_facts + next_sp) < (32802u64 * rem_unpushed + rem_stack_facts + sp) {
+                                                                                                    match next_facts <= MAX_PREDICATE_STACK_FACTS
+                                                                                                            && (PREDICATE_UNPUSHED_WEIGHT * next_unpushed + next_facts + next_sp) < (PREDICATE_UNPUSHED_WEIGHT * rem_unpushed + rem_stack_facts + sp) {
                                                                                                         false ->
                                                                                                             CollectResult {
                                                                                                                 status: PRED_FOREIGN,
@@ -638,7 +643,7 @@ public machine collect_domain_one(
     out_facts: @mutable [u64],
     out_len: u64
 ) -> CollectResult
-    requires frames.length <= 32u64
+    requires frames.length <= MAX_PREDICATE_FRAMES
     requires exp_len <= expanded_dom.length
     requires exp_len <= expanded_nested.length
     requires out_len <= out_facts.length
@@ -660,16 +665,16 @@ public machine collect_domain_one(
                     match !d.has_predicates {
                         true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
                         false ->
-                            match frames.length > 0u64 && facts.length <= 1024u64 && d.facts_start <= facts.length && d.facts_len <= facts.length - d.facts_start {
+                            match frames.length > 0u64 && facts.length <= MAX_PREDICATE_FACTS && d.facts_start <= facts.length && d.facts_len <= facts.length - d.facts_start {
                                 false -> CollectResult {
                                         status: PRED_FOREIGN,
                                         out_len: out_len,
                                         expanded_len: exp_len
                                     },
                                 true -> {
-                                    let init_unpushed: u64 = match defs.length <= 1024u64 {
+                                    let init_unpushed: u64 = match defs.length <= MAX_PREDICATE_DEFS {
                                         true -> 2u64 * defs.length,
-                                        false -> 2048u64
+                                        false -> MAX_PREDICATE_UNPUSHED
                                     };
                                     frames[0u64] = CollectFrame {
                                         dom: dom,
