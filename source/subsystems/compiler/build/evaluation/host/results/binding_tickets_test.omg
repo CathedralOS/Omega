@@ -1,4 +1,4 @@
-use host_results_entrypoints.omg as hr_ep;
+use results.omg as hr_ep;
 use {build_host_requests}/dependency_options.omg as options;
 use service_catalog.omg as reflection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;

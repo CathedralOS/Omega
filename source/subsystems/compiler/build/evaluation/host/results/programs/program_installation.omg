@@ -5,7 +5,7 @@
 // - `source-rust/subsystems/compiler/build/evaluation/host/programs/programs.rs`
 // - `source-rust/subsystems/compiler/build/evaluation/host/programs/files.rs`
 
-use program_result.omg as pr;
+use programs/program_result.omg as pr;
 
 // `TerminalBuildRequestOperation` tags relevant to `ProgramInstallation::admit`.
 public const CALL_ACTION_OTHER: u8 = 0u8;
