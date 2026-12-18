@@ -13,6 +13,57 @@ pub(crate) const INLINE_MAX_BYTES: u32 = 64;
 /// lane writes or two-GPR aggregate returns).
 pub(crate) const VECTOR128_MIN_BYTES: u32 = 32;
 
+/// Returns whether 256-bit x86-64 vector copies (`vmovups ymm`) are guaranteed
+/// by the deployment's architectural CPU feature set.
+pub(crate) fn allows_x86_vector256_copy(
+    architecture: target::Architecture,
+    x86_deployment_features: target::X86FeatureSet,
+) -> bool {
+    architecture == target::Architecture::X86_64
+        && x86_deployment_features
+            .with_implied()
+            .contains(target::X86TargetFeature::Avx)
+}
+
+/// Returns whether 512-bit x86-64 vector copies (`vmovdqu64 zmm`) are
+/// guaranteed by the deployment's architectural CPU feature set.
+pub(crate) fn allows_x86_vector512_copy(
+    architecture: target::Architecture,
+    x86_deployment_features: target::X86FeatureSet,
+) -> bool {
+    architecture == target::Architecture::X86_64
+        && x86_deployment_features
+            .with_implied()
+            .contains(target::X86TargetFeature::Avx512f)
+}
+
+/// Returns whether 128-bit vector zero-fill is legal for the deployment.
+/// On x86-64, `PackedMaterializeZero` encodes VEX `vpxor xmm, xmm, xmm` and
+/// therefore requires AVX; AArch64 NEON uses baseline `movi`.
+pub(crate) fn allows_vector128_zero_fill(
+    architecture: target::Architecture,
+    x86_deployment_features: target::X86FeatureSet,
+) -> bool {
+    match architecture {
+        target::Architecture::X86_64 => x86_deployment_features
+            .with_implied()
+            .contains(target::X86TargetFeature::Avx),
+        _ => true,
+    }
+}
+
+/// Returns whether 256-bit vector zero-fill is legal for the deployment.
+/// On x86-64, `PackedMaterializeZero256` encodes `vpxor ymm, ymm, ymm` (AVX2).
+pub(crate) fn allows_vector256_zero_fill(
+    architecture: target::Architecture,
+    x86_deployment_features: target::X86FeatureSet,
+) -> bool {
+    architecture == target::Architecture::X86_64
+        && x86_deployment_features
+            .with_implied()
+            .contains(target::X86TargetFeature::Avx2)
+}
+
 pub(crate) fn chunks_with_max(byte_size: u32, max_width: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;
     std::iter::from_fn(move || {

@@ -156,14 +156,24 @@ mod tests {
     };
 
     fn run_zeroed_u8_array(length: u64) -> Vec<SelectedInstructionKind> {
-        run_zeroed_u8_array_for_target(NativeTarget::host(), length, true)
+        run_zeroed_u8_array_for_target_with_x86_features(
+            NativeTarget::host(),
+            length,
+            true,
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx2),
+        )
     }
 
     fn run_zeroed_u8_array_with_vector_policy(
         length: u64,
         allow_vector128_copy: bool,
     ) -> Vec<SelectedInstructionKind> {
-        run_zeroed_u8_array_for_target(NativeTarget::host(), length, allow_vector128_copy)
+        run_zeroed_u8_array_for_target_with_x86_features(
+            NativeTarget::host(),
+            length,
+            allow_vector128_copy,
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx2),
+        )
     }
 
     fn run_zeroed_u8_array_for_target(
@@ -171,9 +181,24 @@ mod tests {
         length: u64,
         allow_vector128_copy: bool,
     ) -> Vec<SelectedInstructionKind> {
+        run_zeroed_u8_array_for_target_with_x86_features(
+            target,
+            length,
+            allow_vector128_copy,
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx2),
+        )
+    }
+
+    fn run_zeroed_u8_array_for_target_with_x86_features(
+        target: NativeTarget,
+        length: u64,
+        allow_vector128_copy: bool,
+        x86_deployment_features: target::X86FeatureSet,
+    ) -> Vec<SelectedInstructionKind> {
         let mut kinds = Vec::new();
         with_builder(target, |builder, _| {
             builder.allow_vector128_copy = allow_vector128_copy;
+            builder.x86_deployment_features = x86_deployment_features;
             let block_id = BlockId::new(1).unwrap();
             builder.open_block = Some(OpenBlock {
                 id: SelectedBlockId(0),
@@ -473,5 +498,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn x86_zero_init_gates_vex_and_avx2_forms_on_deployment_features() {
+        for sse_features in [
+            target::X86FeatureSet::EMPTY,
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Sse4_1),
+        ] {
+            for length in [16_u64, 48, 64, 256] {
+                let selected_kinds = run_zeroed_u8_array_for_target_with_x86_features(
+                    NativeTarget::linux_x64(),
+                    length,
+                    true,
+                    sse_features,
+                );
+                assert!(
+                    !selected_kinds.iter().any(|instruction_kind| matches!(
+                        instruction_kind,
+                        SelectedInstructionKind::PackedMaterializeZero
+                            | SelectedInstructionKind::PackedMaterializeZero256
+                            | SelectedInstructionKind::PackedStore128 { .. }
+                            | SelectedInstructionKind::PackedStore256 { .. }
+                    )),
+                    "SSE-only x86 zero-init of {length} bytes must not emit VEX zero materialization or YMM stores: {selected_kinds:?}"
+                );
+            }
+        }
+
+        let avx1_kinds = run_zeroed_u8_array_for_target_with_x86_features(
+            NativeTarget::linux_x64(),
+            64,
+            true,
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx),
+        );
+        assert!(avx1_kinds.iter().any(|instruction_kind| matches!(
+            instruction_kind,
+            SelectedInstructionKind::PackedMaterializeZero
+        )));
+        assert!(
+            !avx1_kinds.iter().any(|instruction_kind| matches!(
+                instruction_kind,
+                SelectedInstructionKind::PackedMaterializeZero256
+                    | SelectedInstructionKind::PackedStore256 { .. }
+            )),
+            "AVX1-only x86 zero-init must not emit AVX2 vpxor ymm: {avx1_kinds:?}"
+        );
+        assert_eq!(
+            avx1_kinds
+                .iter()
+                .filter(|instruction_kind| matches!(
+                    instruction_kind,
+                    SelectedInstructionKind::PackedStore128 { .. }
+                ))
+                .count(),
+            4
+        );
     }
 }
