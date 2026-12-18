@@ -1012,3 +1012,124 @@ public machine test_wired_all_runtime_spill_slots_entrypoints()
     let parents: [u64; 3] = [0u64, 0u64, 1u64];
     require_ok(|entry|::runtime_spill_slots_uf_find(@parents[..], 2u64) == 0u64);
 }
+
+public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    // 1. 300 windows (> legacy 256 cap) in reverse order + 1 out-of-range window (300) ignored.
+    mutable positions: [|sl|::WindowPositionEntry; 301];
+    init_300_positions(@mutable positions[..], 0u64);
+    positions[300u64] = |sl|::WindowPositionEntry {
+        block_index: 9u32,
+        inst_index: 9u32,
+        window_index: 300u32,
+        reload_index: 9u32
+    };
+    mutable win_offsets: [u64; 301];
+    mutable win_cursors: [u64; 300];
+    mutable win_bucketed: [|sl|::WindowPositionEntry; 301];
+    let win_valid: u64 = |entry|::runtime_spill_slots_bucket_window_positions(
+        300u64,
+        @positions[..],
+        @mutable win_offsets[..],
+        @mutable win_cursors[..],
+        @mutable win_bucketed[..]
+    );
+    require_ok(win_valid == 300u64);
+    require_ok(win_offsets[0u64] == 0u64 && win_offsets[299u64] == 299u64 && win_offsets[300u64] == 300u64);
+    require_ok(win_bucketed[0u64].window_index == 0u32 && win_bucketed[299u64].window_index == 299u32);
+
+    // 2. 300 candidate slots (> legacy 256 cap) with slot 150 invalidated + 1 out-of-range slot (300) ignored.
+    mutable invalid_slots: [bool; 300];
+    mutable raw_accesses: [|sl|::RawSlotAccessEntry; 301];
+    init_300_accesses(@mutable invalid_slots[..], @mutable raw_accesses[..], 0u64);
+    invalid_slots[150u64] = true;
+    raw_accesses[300u64] = |sl|::RawSlotAccessEntry {
+        slot_index: 300u32,
+        block_index: 1u32,
+        inst_index: 1u32,
+        event_kind: |sl|::EVENT_NEW_LOAD
+    };
+    mutable slot_offsets: [u64; 301];
+    mutable slot_cursors: [u64; 300];
+    mutable slot_bucketed: [|sl|::RawSlotAccessEntry; 301];
+    let slot_valid: u64 = |entry|::runtime_spill_slots_bucket_valid_slot_accesses(
+        300u64,
+        @invalid_slots[..],
+        @raw_accesses[..],
+        @mutable slot_offsets[..],
+        @mutable slot_cursors[..],
+        @mutable slot_bucketed[..]
+    );
+    require_ok(slot_valid == 299u64);
+    require_ok(slot_offsets[150u64] == 150u64 && slot_offsets[151u64] == 150u64 && slot_offsets[300u64] == 299u64);
+    require_ok(slot_bucketed[0u64].slot_index == 0u32 && slot_bucketed[298u64].slot_index == 299u32);
+
+    // 3. Multiword reaching entrypoint parity check.
+    let last_def: [u32; 2] = [64u32, |sl|::NO_DEF];
+    let succ_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let succ_targets: [u64; 1] = [1u64];
+    mutable entry_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable state_scratch: [u64; 2] = [0u64, 0u64];
+    mutable queued: [bool; 2] = [false, false];
+    mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    require_ok(|entry|::runtime_spill_slots_compute_reaching_entries_multiword(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        2u64,
+        @mutable entry_words[..],
+        @mutable state_scratch[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        16u64
+    ));
+    require_ok(entry_words[2u64] == 0u64 && entry_words[3u64] == 1u64);
+
+    machine init_300_positions(
+        out: @mutable [|sl|::WindowPositionEntry],
+        idx: u64
+    )
+        requires out.length == 301u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx == 300u64 {
+            true -> {},
+            false -> {
+                let win_id: u32 = (299u64 - idx) as u32;
+                out[idx] = |sl|::WindowPositionEntry {
+                    block_index: 0u32,
+                    inst_index: idx as u32,
+                    window_index: win_id,
+                    reload_index: idx as u32
+                };
+                init_300_positions(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_300_accesses(
+        inv: @mutable [bool],
+        acc: @mutable [|sl|::RawSlotAccessEntry],
+        idx: u64
+    )
+        requires inv.length == 300u64 && acc.length == 301u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx == 300u64 {
+            true -> {},
+            false -> {
+                inv[idx] = false;
+                let slot_id: u32 = (299u64 - idx) as u32;
+                acc[idx] = |sl|::RawSlotAccessEntry {
+                    slot_index: slot_id,
+                    block_index: 0u32,
+                    inst_index: idx as u32,
+                    event_kind: |sl|::EVENT_NEW_LOAD
+                };
+                init_300_accesses(inv, acc, idx + 1u64)
+            }
+        }
+    }
+}

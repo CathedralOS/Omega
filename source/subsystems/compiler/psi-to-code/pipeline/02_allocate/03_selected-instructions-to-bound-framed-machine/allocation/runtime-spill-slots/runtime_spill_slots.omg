@@ -6,6 +6,7 @@
 //    slot liveness interference checking.
 
 public const NO_DEF: u32 = 4294967295u32;
+public const MAX_SPILL_BUCKETS: u64 = 1048576u64;
 
 public const STATE_NONE: u8 = 0u8;
 public const STATE_EXISTING: u8 = 1u8;
@@ -480,11 +481,11 @@ public machine bucket_window_positions(
     cursors: @mutable [u64],
     bucketed_out: @mutable [WindowPositionEntry]
 ) -> u64
-    requires window_count <= 256u64
+    requires window_count <= MAX_SPILL_BUCKETS
         && window_count < offsets_out.length
         && window_count <= cursors.length
         && positions.length <= bucketed_out.length
-        && positions.length <= 1048576u64
+        && positions.length <= MAX_SPILL_BUCKETS
 {
     zero_counts(window_count, cursors, 0u64);
     let total_valid: u64 = count_positions(window_count, positions, cursors, 0u64, 0u64);
@@ -714,12 +715,12 @@ public machine bucket_valid_slot_accesses(
     cursors: @mutable [u64],
     bucketed_out: @mutable [RawSlotAccessEntry]
 ) -> u64
-    requires slot_count <= 256u64
+    requires slot_count <= MAX_SPILL_BUCKETS
         && slot_count <= invalid_slots.length
         && slot_count < offsets_out.length
         && slot_count <= cursors.length
         && raw_accesses.length <= bucketed_out.length
-        && raw_accesses.length <= 1048576u64
+        && raw_accesses.length <= MAX_SPILL_BUCKETS
 {
     zero_slot_counts(slot_count, cursors, 0u64);
     let valid_total: u64 = count_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, 0u64, 0u64);
