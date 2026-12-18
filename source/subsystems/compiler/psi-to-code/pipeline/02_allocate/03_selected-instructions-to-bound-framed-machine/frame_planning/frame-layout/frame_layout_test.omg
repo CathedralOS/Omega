@@ -1,6 +1,7 @@
 use callee_save_storage.omg as cs;
 use frame_layout.omg as fl;
 use frame_layout_entrypoints.omg as entrypoints;
+use scalar.omg as sc;
 
 public trait FrameLayoutTests {
     machine run()
@@ -1171,4 +1172,236 @@ public machine test_wired_all_frame_layout_entrypoints()
 
     let r_ok: |fl|::CheckedU64 = |entrypoints|::frame_layout_align_to_residue(17u64, 16u64, 8u64);
     assert_eq_u64(r_ok.value, 24u64);
+
+    let zs: |sc|::SavedRegisterSlot = |sc|::SavedRegisterSlot { reg: 0u8, offset: 0u64 };
+    mutable local_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable spill_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable saved_out: [|sc|::SavedRegisterSlot; 4] = [zs, zs, zs, zs];
+    mutable float_out: [|sc|::SavedRegisterSlot; 4] = [zs, zs, zs, zs];
+    let alpha_saved: [u8; 3] = [31u8, 24u8, 31u8];
+    let s_alpha: |sc|::ScalarFrameSummary = |entrypoints|::frame_layout_plan_scalar_frame(
+        2u64,
+        1u64,
+        @alpha_saved[..],
+        3u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(s_alpha.status, |sc|::SCALAR_OK);
+    assert_eq_u64(s_alpha.size_bytes, 48u64);
+
+    let rv_saved: [u8; 3] = [27u8, 9u8, 27u8];
+    let s_rv: |sc|::ScalarFrameSummary = |entrypoints|::frame_layout_plan_riscv64_frame(
+        2u64,
+        1u64,
+        @rv_saved[..],
+        3u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(s_rv.status, |sc|::SCALAR_OK);
+    assert_eq_u64(s_rv.size_bytes, 64u64);
+
+    let ext_locals: [|sc|::LocalLayoutSpec; 1] = [|sc|::LocalLayoutSpec { byte_size: 8u64, alignment: 8u64 }];
+    let ext_empty: [u8; 1] = [8u8];
+    let s_ext: |sc|::Riscv64FrameSummary = |entrypoints|::frame_layout_plan_riscv64_frame_extended(
+        @ext_locals[..],
+        1u64,
+        0u64,
+        @ext_empty[..],
+        0u64,
+        @ext_empty[..],
+        0u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..],
+        @mutable float_out[..]
+    );
+    assert_eq_u8(s_ext.status, |sc|::SCALAR_OK);
+    assert_eq_u64(s_ext.size_bytes, 32u64);
+}
+
+public machine test_scalar_alpha_and_riscv64_frame_layout()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+{
+    let zs: |sc|::SavedRegisterSlot = |sc|::SavedRegisterSlot { reg: 0u8, offset: 0u64 };
+    mutable local_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable spill_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable saved_out: [|sc|::SavedRegisterSlot; 6] = [zs, zs, zs, zs, zs, zs];
+    mutable float_out: [|sc|::SavedRegisterSlot; 4] = [zs, zs, zs, zs];
+
+    // 1. RISC-V 64 LP64D frame with 2 locals, 1 spill, saved [27, 9, 27].
+    let rv_saved: [u8; 3] = [27u8, 9u8, 27u8];
+    let rv: |sc|::ScalarFrameSummary = |sc|::plan_riscv64_frame_into(
+        2u64,
+        1u64,
+        @rv_saved[..],
+        3u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(rv.status, |sc|::SCALAR_OK);
+    assert_eq_u64(rv.size_bytes, 64u64);
+    assert_eq_u64(local_out[0u64], 0u64);
+    assert_eq_u64(local_out[1u64], 8u64);
+    assert_eq_u64(spill_out[0u64], 16u64);
+    assert_eq_u64(rv.saved_count, 4u64);
+    assert_eq_u8(saved_out[0u64].reg, 9u8);
+    assert_eq_u64(saved_out[0u64].offset, 24u64);
+    assert_eq_u8(saved_out[1u64].reg, 27u8);
+    assert_eq_u64(saved_out[1u64].offset, 32u64);
+    assert_eq_u8(saved_out[2u64].reg, 8u8);
+    assert_eq_u64(saved_out[2u64].offset, 48u64);
+    assert_eq_u8(saved_out[3u64].reg, 1u8);
+    assert_eq_u64(saved_out[3u64].offset, 56u64);
+
+    // 2. Empty RISC-V 64 frame still places [fp=8, ra=1] at [0, 8] in a 16-byte frame.
+    let rv_empty: |sc|::ScalarFrameSummary = |sc|::plan_riscv64_frame_into(
+        0u64,
+        0u64,
+        @rv_saved[..],
+        0u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(rv_empty.status, |sc|::SCALAR_OK);
+    assert_eq_u64(rv_empty.size_bytes, 16u64);
+    assert_eq_u64(rv_empty.saved_count, 2u64);
+    assert_eq_u8(saved_out[0u64].reg, 8u8);
+    assert_eq_u64(saved_out[0u64].offset, 0u64);
+    assert_eq_u8(saved_out[1u64].reg, 1u8);
+    assert_eq_u64(saved_out[1u64].offset, 8u64);
+
+    // 3. Invalid RISC-V 64 saved register and oversized roster rejections.
+    let rv_bad: [u8; 1] = [10u8];
+    let rv_err: |sc|::ScalarFrameSummary = |sc|::plan_riscv64_frame_into(
+        0u64,
+        0u64,
+        @rv_bad[..],
+        1u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(rv_err.status, |sc|::SCALAR_ERR_INVALID_REGISTER);
+    assert_eq_u8(rv_err.invalid_register, 10u8);
+
+    let rv_over: |sc|::ScalarFrameSummary = |sc|::plan_riscv64_frame_into(
+        |fl|::MAX_FRAME_BYTES / 8u64 - 1u64,
+        0u64,
+        @rv_saved[..],
+        0u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(rv_over.status, |sc|::SCALAR_ERR_OVERFLOW);
+
+    // 4. Alpha scalar frame with 2 locals, 1 spill, saved [31, 24, 31].
+    let alpha_saved: [u8; 3] = [31u8, 24u8, 31u8];
+    let al: |sc|::ScalarFrameSummary = |sc|::plan_scalar_frame_into(
+        2u64,
+        1u64,
+        @alpha_saved[..],
+        3u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(al.status, |sc|::SCALAR_OK);
+    assert_eq_u64(al.size_bytes, 48u64);
+    assert_eq_u64(al.saved_count, 2u64);
+    assert_eq_u8(saved_out[0u64].reg, 24u8);
+    assert_eq_u64(saved_out[0u64].offset, 24u64);
+    assert_eq_u8(saved_out[1u64].reg, 31u8);
+    assert_eq_u64(saved_out[1u64].offset, 32u64);
+
+    let al_empty: |sc|::ScalarFrameSummary = |sc|::plan_scalar_frame_into(
+        0u64,
+        0u64,
+        @alpha_saved[..],
+        0u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(al_empty.status, |sc|::SCALAR_OK);
+    assert_eq_u64(al_empty.size_bytes, 0u64);
+
+    let al_bad: [u8; 1] = [23u8];
+    let al_err: |sc|::ScalarFrameSummary = |sc|::plan_scalar_frame_into(
+        0u64,
+        0u64,
+        @al_bad[..],
+        1u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..]
+    );
+    assert_eq_u8(al_err.status, |sc|::SCALAR_ERR_INVALID_REGISTER);
+    assert_eq_u8(al_err.invalid_register, 23u8);
+
+    // 5. Extended RISC-V 64 LP64D frame with variable-sized aligned locals + int & float saves.
+    let ext_locals: [|sc|::LocalLayoutSpec; 3] = [
+        |sc|::LocalLayoutSpec { byte_size: 1u64, alignment: 1u64 },
+        |sc|::LocalLayoutSpec { byte_size: 16u64, alignment: 16u64 },
+        |sc|::LocalLayoutSpec { byte_size: 4u64, alignment: 4u64 }
+    ];
+    let ext_int: [u8; 4] = [27u8, 8u8, 9u8, 27u8];
+    let ext_flt: [u8; 3] = [27u8, 8u8, 27u8];
+    let ext: |sc|::Riscv64FrameSummary = |sc|::plan_riscv64_frame_extended_into(
+        @ext_locals[..],
+        3u64,
+        1u64,
+        @ext_int[..],
+        4u64,
+        @ext_flt[..],
+        3u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..],
+        @mutable float_out[..]
+    );
+    assert_eq_u8(ext.status, |sc|::SCALAR_OK);
+    assert_eq_u64(ext.size_bytes, 96u64);
+    assert_eq_u64(local_out[0u64], 0u64);
+    assert_eq_u64(local_out[1u64], 16u64);
+    assert_eq_u64(local_out[2u64], 32u64);
+    assert_eq_u64(spill_out[0u64], 40u64);
+    assert_eq_u64(ext.saved_int_count, 4u64);
+    assert_eq_u8(saved_out[0u64].reg, 9u8);
+    assert_eq_u64(saved_out[0u64].offset, 48u64);
+    assert_eq_u8(saved_out[1u64].reg, 27u8);
+    assert_eq_u64(saved_out[1u64].offset, 56u64);
+    assert_eq_u8(saved_out[2u64].reg, 8u8);
+    assert_eq_u64(saved_out[2u64].offset, 80u64);
+    assert_eq_u8(saved_out[3u64].reg, 1u8);
+    assert_eq_u64(saved_out[3u64].offset, 88u64);
+    assert_eq_u64(ext.saved_float_count, 2u64);
+    assert_eq_u8(float_out[0u64].reg, 8u8);
+    assert_eq_u64(float_out[0u64].offset, 64u64);
+    assert_eq_u8(float_out[1u64].reg, 27u8);
+    assert_eq_u64(float_out[1u64].offset, 72u64);
+
+    // Non-power-of-two local alignment refuses SCALAR_ERR_NON_CANONICAL.
+    let bad_align_locals: [|sc|::LocalLayoutSpec; 1] = [|sc|::LocalLayoutSpec { byte_size: 8u64, alignment: 3u64 }];
+    let ext_bad_align: |sc|::Riscv64FrameSummary = |sc|::plan_riscv64_frame_extended_into(
+        @bad_align_locals[..],
+        1u64,
+        0u64,
+        @ext_int[..],
+        0u64,
+        @ext_flt[..],
+        0u64,
+        @mutable local_out[..],
+        @mutable spill_out[..],
+        @mutable saved_out[..],
+        @mutable float_out[..]
+    );
+    assert_eq_u8(ext_bad_align.status, |sc|::SCALAR_ERR_NON_CANONICAL);
 }

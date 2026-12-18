@@ -6,6 +6,26 @@ use calling_conventions::{
 };
 
 const WORD_BYTES: u64 = 8;
+const ALPHA_CALLEE_SAVED_MASK: u32 = 0xFF << 24;
+const RISCV_CALLEE_SAVED_MASK: u32 = (1 << 8) | (1 << 9) | (0x3FF << 18);
+
+const fn build_saved_register_mask(saved: &[u8], allowed_mask: u32) -> Result<u32, u8> {
+    let mut mask = 0u32;
+    let mut index = 0;
+    while index < saved.len() {
+        let register = saved[index];
+        if register >= 32 {
+            return Err(register);
+        }
+        let bit = 1u32 << register;
+        if (allowed_mask & bit) == 0 {
+            return Err(register);
+        }
+        mask |= bit;
+        index += 1;
+    }
+    Ok(mask)
+}
 
 /// Byte offsets start at the frame bottom. This is the new sp on RISC-V
 /// and the new stack pointer minus `size_bytes` on upward-growing Alpha.
@@ -24,13 +44,8 @@ pub fn plan_scalar_frame(
     spills: usize,
     saved: &[u8],
 ) -> Result<ScalarFrame, String> {
-    if let Some(register) = saved
-        .iter()
-        .copied()
-        .find(|r| !ALPHA_CALLEE_SAVED_REGISTERS.contains(r))
-    {
-        return Err(format!("R{register} is not an Alpha callee-saved register"));
-    }
+    let saved_mask = build_saved_register_mask(saved, ALPHA_CALLEE_SAVED_MASK)
+        .map_err(|register| format!("R{register} is not an Alpha callee-saved register"))?;
     let convention = register_environment::validated_alpha_physical_register_model()
         .model()
         .convention_named("alpha")
@@ -38,7 +53,8 @@ pub fn plan_scalar_frame(
     layout(
         locals,
         spills,
-        ALPHA_CALLEE_SAVED_REGISTERS.filter(|register| saved.contains(register)),
+        ALPHA_CALLEE_SAVED_REGISTERS.filter(|register| (saved_mask & (1u32 << *register)) != 0),
+        saved_mask.count_ones() as usize,
         convention.stack_alignment,
         None,
     )
@@ -63,35 +79,28 @@ pub fn plan_riscv64_frame_extended(
     saved_int: &[u8],
     saved_float: &[u8],
 ) -> Result<Riscv64Frame, String> {
-    if let Some(register) = saved_int
-        .iter()
-        .find(|register| !RISCV_CALLEE_SAVED_REGISTERS.contains(register))
-    {
-        return Err(format!("x{register} is not an LP64D callee-saved register"));
-    }
-    if let Some(register) = saved_float
-        .iter()
-        .find(|register| !RISCV_FLOAT_CALLEE_SAVED_REGISTERS.contains(register))
-    {
-        return Err(format!(
-            "f{register} is not an LP64D callee-saved float register"
-        ));
-    }
+    let int_mask = build_saved_register_mask(saved_int, RISCV_CALLEE_SAVED_MASK)
+        .map_err(|register| format!("x{register} is not an LP64D callee-saved register"))?
+        & !(1u32 << 8);
+    let float_mask = build_saved_register_mask(saved_float, RISCV_CALLEE_SAVED_MASK)
+        .map_err(|register| format!("f{register} is not an LP64D callee-saved float register"))?;
     let convention = register_environment::validated_riscv64_physical_register_model()
         .model()
         .convention_named("lp64d")
         .ok_or("missing LP64D calling convention")?;
     let int_registers = RISCV_CALLEE_SAVED_REGISTERS
         .into_iter()
-        .filter(|register| *register != 8 && saved_int.contains(register));
+        .filter(|register| (int_mask & (1u32 << *register)) != 0);
     let float_registers = RISCV_FLOAT_CALLEE_SAVED_REGISTERS
         .into_iter()
-        .filter(|register| saved_float.contains(register));
+        .filter(|register| (float_mask & (1u32 << *register)) != 0);
     layout_riscv64(
         local_layouts,
         spills,
         int_registers,
+        int_mask.count_ones() as usize,
         float_registers,
+        float_mask.count_ones() as usize,
         convention.stack_alignment,
     )
     .map_err(|error| format!("invalid LP64D frame: {error:?}"))
@@ -101,15 +110,17 @@ fn layout_riscv64(
     local_layouts: &[(u64, u64)],
     spills: usize,
     saved_int: impl Iterator<Item = u8>,
+    saved_int_count: usize,
     saved_float: impl Iterator<Item = u8>,
+    saved_float_count: usize,
     stack_alignment: u16,
 ) -> Result<Riscv64Frame, TargetFrameLayoutError> {
     let mut saves = FrameArea::empty();
-    let mut saved_int_registers = Vec::new();
+    let mut saved_int_registers = Vec::with_capacity(saved_int_count + 2);
     for register in saved_int {
         saved_int_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
     }
-    let mut saved_float_registers = Vec::new();
+    let mut saved_float_registers = Vec::with_capacity(saved_float_count);
     for register in saved_float {
         saved_float_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
     }
@@ -168,23 +179,21 @@ pub fn plan_riscv64_frame(
     spills: usize,
     saved: &[u8],
 ) -> Result<ScalarFrame, String> {
-    if let Some(register) = saved
-        .iter()
-        .find(|register| !RISCV_CALLEE_SAVED_REGISTERS.contains(register))
-    {
-        return Err(format!("x{register} is not an LP64D callee-saved register"));
-    }
+    let saved_mask = build_saved_register_mask(saved, RISCV_CALLEE_SAVED_MASK)
+        .map_err(|register| format!("x{register} is not an LP64D callee-saved register"))?
+        & !(1u32 << 8);
     let convention = register_environment::validated_riscv64_physical_register_model()
         .model()
         .convention_named("lp64d")
         .ok_or("missing LP64D calling convention")?;
     let registers = RISCV_CALLEE_SAVED_REGISTERS
         .into_iter()
-        .filter(|register| *register != 8 && saved.contains(register));
+        .filter(|register| (saved_mask & (1u32 << *register)) != 0);
     layout(
         locals,
         spills,
         registers,
+        saved_mask.count_ones() as usize,
         convention.stack_alignment,
         Some([8, 1]),
     )
@@ -195,11 +204,13 @@ fn layout(
     locals: usize,
     spills: usize,
     saved: impl Iterator<Item = u8>,
+    saved_count: usize,
     stack_alignment: u16,
     frame_record: Option<[u8; 2]>,
 ) -> Result<ScalarFrame, TargetFrameLayoutError> {
     let mut saves = FrameArea::empty();
-    let mut saved_registers = Vec::new();
+    let mut saved_registers =
+        Vec::with_capacity(saved_count + usize::from(frame_record.is_some()) * 2);
     for register in saved {
         saved_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
     }

@@ -1279,6 +1279,36 @@ fn riscv_frame_keeps_the_link_chain_at_the_top_of_an_aligned_frame() {
 }
 
 #[test]
+fn riscv_extended_frame_packs_aligned_locals_and_float_saves() {
+    let frame = super::plan_riscv64_frame_extended(
+        &[(1, 1), (16, 16), (4, 4)],
+        1,
+        &[27, 8, 9, 27],
+        &[27, 8, 27],
+    )
+    .unwrap();
+    assert_eq!(frame.size_bytes, 96);
+    assert_eq!(frame.local_offsets, [0, 16, 32]);
+    assert_eq!(frame.spill_offsets, [40]);
+    assert_eq!(
+        frame.saved_int_registers,
+        [(9, 48), (27, 56), (8, 80), (1, 88)]
+    );
+    assert_eq!(frame.saved_float_registers, [(8, 64), (27, 72)]);
+
+    let empty = super::plan_riscv64_frame_extended(&[], 0, &[], &[]).unwrap();
+    assert_eq!(empty.size_bytes, 16);
+    assert!(empty.local_offsets.is_empty());
+    assert!(empty.spill_offsets.is_empty());
+    assert_eq!(empty.saved_int_registers, [(8, 0), (1, 8)]);
+    assert!(empty.saved_float_registers.is_empty());
+
+    assert!(super::plan_riscv64_frame_extended(&[], 0, &[10], &[]).is_err());
+    assert!(super::plan_riscv64_frame_extended(&[], 0, &[], &[10]).is_err());
+    assert!(super::plan_riscv64_frame_extended(&[(8, 3)], 0, &[], &[]).is_err());
+}
+
+#[test]
 fn scalar_frame_packs_words_and_saves_each_modified_register_once() {
     let frame = super::plan_scalar_frame(2, 1, &[31, 24, 31]).unwrap();
     assert_eq!(frame.local_offsets, [0, 8]);
