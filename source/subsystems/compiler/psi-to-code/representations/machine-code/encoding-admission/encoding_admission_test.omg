@@ -993,3 +993,67 @@ public machine test_layout_geometry_unbounded_slices_exceed_legacy_cap(
     let invalid_count: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@offset_entries[..], 49u64, 0u32);
     require_ok(!missing_offset.some && !invalid_count.some);
 }
+
+machine fill_frame_locals_descending_ids(
+    locals: @mutable [|fa|::LocalSlotSpec],
+    local_index: u64,
+    total_locals: u64
+)
+    requires total_locals <= locals.length && local_index <= total_locals && total_locals <= 65536u64
+    terminates by total_locals - local_index
+{
+    transition local_index < total_locals {
+        false -> {},
+        true -> {
+            let reversed_id: u32 = ((total_locals - 1u64) - local_index) as u32;
+            locals[local_index] = |fa|::LocalSlotSpec {
+                id: reversed_id +% 100u32,
+                frame_offset_bytes: 16u64 +% (local_index *% 8u64),
+                size_bytes: 8u32,
+                alignment_bytes: 8u16
+            };
+            fill_frame_locals_descending_ids(locals, local_index + 1u64, total_locals)
+        }
+    }
+}
+
+public machine test_frame_layout_validation_unbounded_scratch_exceeds_legacy_cap(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+{
+    let _unused: u64 = bufs.offsets.count;
+    // 48 locals (> legacy 32-local cap) at 8-byte slots starting at offset 16..400, plus 16-byte callee save at 400..416.
+    let spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {
+        frame_size_bytes: 416u64,
+        red_zone_resident_bytes: 0u64,
+        outgoing_byte_size: 16u64,
+        outgoing_shadow_bytes: 0u32,
+        abi_stack_alignment_bytes: 16u16,
+        low_preservation: false,
+        saved_link_end: 0u64
+    };
+    mutable locals: [|fa|::LocalSlotSpec; 48];
+    fill_frame_locals_descending_ids(@mutable locals[..], 0u64, 48u64);
+    let loans: [u32; 4] = [100u32, 115u32, 132u32, 147u32];
+    let bad_loans: [u32; 2] = [100u32, 148u32];
+    let saves: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 400u64, size_bytes: 16u64 }];
+    mutable sorted_ids: [u32; 48];
+
+    // Negative twin: legacy fixed-32 wrapper refuses 48 locals with FRAME_ERR_CAPACITY.
+    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans[..], @saves[..]) == |fa|::FRAME_ERR_CAPACITY);
+
+    // Negative twin: undersized caller scratch slice fails closed with FRAME_ERR_CAPACITY.
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans[..], @saves[..], @mutable sorted_ids[0u64..47u64]) == |fa|::FRAME_ERR_CAPACITY);
+
+    // Positive run: 48 locals with descending IDs validate beyond the legacy 32-local cap.
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans[..], @saves[..], @mutable sorted_ids[..]) == |fa|::FRAME_OK);
+
+    // Negative twin: unknown loan ID rejected across the 48 sorted local IDs.
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @bad_loans[..], @saves[..], @mutable sorted_ids[..]) == |fa|::FRAME_ERR_UNKNOWN_LOAN);
+
+    // Negative twin: duplicate local ID beyond slot 32 rejected via binary-search insertion.
+    locals[40u64].id = 147u32;
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans[..], @saves[..], @mutable sorted_ids[..]) == |fa|::FRAME_ERR_DUPLICATE_LOCAL);
+}
