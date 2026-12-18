@@ -7,10 +7,11 @@ import subprocess
 
 def program(closure):
     helpers = Path(__file__).with_name("runtime-invariants")
-    source = closure + b"\n" + b"\n".join(
-        (helpers / name).read_bytes()
-        for name in ("support.delta", "observations.delta", "console_output.delta")
-    )
+    source = closure + b"\n" + b"\n".join([
+        (helpers / "support.delta").read_bytes(),
+        (helpers / "observations.delta").read_bytes(),
+        Path(__file__).with_name("console_output.delta").read_bytes(),
+    ])
     # Tag 5 returns the accumulated output, starting with 'A'. Tag 3 carries
     # the internal-error offset. Tag 1 carries the trap kind and prior output.
     internal = b"\x03\x00\x00\x00\x00"

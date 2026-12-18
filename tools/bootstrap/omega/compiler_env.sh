@@ -74,8 +74,8 @@ OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SHA256=aab5a0d89d66eb2cebabffc5d9b6d29dfabbe5a
 # per-gate framing. The identical record lives in tools/bootstrap/README.md;
 # the gate's own README record and run.sh/identity-gate wiring land with the
 # omega-executable claim fence.
-OMEGA_OCREQ_ENTRY_SIZE=180
-OMEGA_OCREQ_ENTRY_SHA256=9cc2d065cf33e3a9de241d061f407665892f7171a431936a0e5ad9e5d3eeea85
+OMEGA_OCREQ_ENTRY_SIZE=184
+OMEGA_OCREQ_ENTRY_SHA256=94630b5a9c95a026561ccf6e990039238e00edda5ef6946cf66f799ee8e8a2b9
 
 # require_omega_compiler_identity : the canonical manifest is the bound file
 # and repacking it reproduces exactly the bound D closure. Every
