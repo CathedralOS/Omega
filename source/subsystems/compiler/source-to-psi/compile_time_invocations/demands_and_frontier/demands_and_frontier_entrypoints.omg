@@ -1099,6 +1099,30 @@ public machine daf_authority_scope_grant_edge_slices(
     |fr|::authority_scope_grant_edge_slices(header, packages, grants, requester_identity, owner_identity)
 }
 
+public machine daf_authority_scope_allows_grant_slices(
+    header: @|fr|::AuthorityScopeHeader,
+    grants: @[|fr|::AuthorityGrantEdge],
+    requester_identity: u64,
+    owner_identity: u64
+) -> bool
+    reaches none
+{
+    |fr|::authority_scope_allows_grant_slices(header, grants, requester_identity, owner_identity)
+}
+
+public machine daf_authority_scope_equals_slices(
+    left_header: @|fr|::AuthorityScopeHeader,
+    left_packages: @[u64],
+    left_grants: @[|fr|::AuthorityGrantEdge],
+    right_header: @|fr|::AuthorityScopeHeader,
+    right_packages: @[u64],
+    right_grants: @[|fr|::AuthorityGrantEdge]
+) -> bool
+    reaches none
+{
+    |fr|::authority_scope_equals_slices(left_header, left_packages, left_grants, right_header, right_packages, right_grants)
+}
+
 public machine daf_pre_check_rejoin_source_authority_slices(
     state: @mutable |fr|::PreCheckAuthorityHeader,
     state_packages: @mutable [u64],
