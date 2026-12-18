@@ -237,3 +237,108 @@ public machine test_wired_all_private_storage_locations_and_lock_checks_entrypoi
     let h: |sl|::HomeSpec = |entrypoints|::private_storage_empty_home();
     assert_true(h.alloc_kind == |sl|::ALLOC_PRIVATE);
 }
+
+machine insert_distinct_conjunctions(
+    pos_masks: @mutable [u64],
+    neg_masks: @mutable [u64],
+    current_len: u64,
+    bit_cursor: u64,
+    bit_count: u64
+) -> |bcw|::ActiveCondSliceResult
+    requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
+    requires bit_cursor <= bit_count && bit_count <= 40u64
+    ensures result.len <= pos_masks.length
+    terminates by bit_count - bit_cursor
+{
+    transition (bit_cursor == bit_count) {
+        true -> |bcw|::ActiveCondSliceResult { len: current_len, overflow: false },
+        false -> {
+            // Each conjunction requires shared guard bit 0 plus its own unique guard bit (bit_cursor + 1).
+            let conj: |bcw|::GuardConj = |bcw|::GuardConj {
+                pos_mask: 1u64 | (1u64 << (bit_cursor + 1u64)),
+                neg_mask: 0u64
+            };
+            let next_state: |bcw|::ActiveCondSliceResult = |entrypoints|::private_storage_witness_include_in_place(pos_masks, neg_masks, current_len, conj);
+            transition (next_state.overflow) {
+                true -> next_state,
+                false -> insert_distinct_conjunctions(pos_masks, neg_masks, next_state.len, bit_cursor + 1u64, bit_count)
+            }
+        }
+    }
+}
+
+public machine test_active_conditions_unbounded_scratch_past_16_cap()
+    satisfies PrivateStorageLocationsAndLockChecksTests::run
+    crashes? Trap
+{
+    mutable left_pos: [u64; 32];
+    mutable left_neg: [u64; 32];
+    mutable right_pos: [u64; 32];
+    mutable right_neg: [u64; 32];
+    mutable out_pos: [u64; 48];
+    mutable out_neg: [u64; 48];
+
+    // 1. Insert 24 distinct conjunctions (> legacy 16-clause cap), all sharing bit 0.
+    let left_res: |bcw|::ActiveCondSliceResult = insert_distinct_conjunctions(@mutable left_pos[..], @mutable left_neg[..], 0u64, 0u64, 24u64);
+    assert_true(!left_res.overflow && left_res.len == 24u64);
+
+    // 2. active_common_slice finds shared bit 0 across all 24 conjunctions.
+    let comm: |bcw|::GuardConj = |entrypoints|::private_storage_active_common_slice(@left_pos[..], @left_neg[..], left_res.len);
+    assert_true(comm.pos_mask == 1u64 && comm.neg_mask == 0u64);
+
+    // 3. active_permits_slice permits bit 0 and rejects !bit 0.
+    assert_true(|entrypoints|::private_storage_active_permits_slice(
+        @left_pos[..],
+        @left_neg[..],
+        left_res.len,
+        |bcw|::GuardConj { pos_mask: 1u64, neg_mask: 0u64 }
+    ));
+    assert_true(!|entrypoints|::private_storage_active_permits_slice(
+        @left_pos[..],
+        @left_neg[..],
+        left_res.len,
+        |bcw|::GuardConj { pos_mask: 0u64, neg_mask: 1u64 }
+    ));
+
+    // 4. active_join_with_scratch joins 24 left conjunctions with 8 disjoint right conjunctions -> 32 clauses (> 16 cap).
+    let right_res: |bcw|::ActiveCondSliceResult = insert_distinct_conjunctions(@mutable right_pos[..], @mutable right_neg[..], 0u64, 24u64, 32u64);
+    assert_true(!right_res.overflow && right_res.len == 8u64);
+    let join_res: |bcw|::ActiveCondSliceResult = |entrypoints|::private_storage_active_join_with_scratch(
+        @left_pos[..],
+        @left_neg[..],
+        left_res.len,
+        @right_pos[..],
+        @right_neg[..],
+        right_res.len,
+        @mutable out_pos[..],
+        @mutable out_neg[..]
+    );
+    assert_true(!join_res.overflow && join_res.len == 32u64);
+
+    // 5. active_select_with_scratch narrows 32 conjunctions with guard bit 40 -> 32 conjunctions all containing bit 40.
+    let exp_bit40: [|bcw|::GuardConj; 1] = [|bcw|::GuardConj { pos_mask: 1u64 << 40u64, neg_mask: 0u64 }];
+    let sel_res: |bcw|::ActiveCondSliceResult = |entrypoints|::private_storage_active_select_with_scratch(
+        @out_pos[..],
+        @out_neg[..],
+        join_res.len,
+        @exp_bit40[..],
+        @mutable left_pos[..],
+        @mutable left_neg[..]
+    );
+    assert_true(!sel_res.overflow && sel_res.len == 32u64);
+    let sel_common: |bcw|::GuardConj = |entrypoints|::private_storage_active_common_slice(@left_pos[..], @left_neg[..], sel_res.len);
+    assert_true(sel_common.pos_mask == (1u64 | (1u64 << 40u64)) && sel_common.neg_mask == 0u64);
+
+    // 6. Undersized output buffer reports overflow = true instead of silently dropping clauses.
+    let overflow_res: |bcw|::ActiveCondSliceResult = |entrypoints|::private_storage_active_join_with_scratch(
+        @out_pos[..],
+        @out_neg[..],
+        join_res.len,
+        @right_pos[..],
+        @right_neg[..],
+        right_res.len,
+        @mutable left_pos[..16u64],
+        @mutable left_neg[..16u64]
+    );
+    assert_true(overflow_res.overflow);
+}
