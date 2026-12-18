@@ -240,11 +240,17 @@ pub(super) fn placed(
             value_type: ValueType::record(accessor),
             byte_predicates: semantic_vocabulary::ByteSequencePredicateSet::EMPTY,
         });
+        let layout_slot = placement
+            .layout()
+            .entries
+            .iter()
+            .position(|layout_entry| layout_entry.field == entry.field())
+            .ok_or_else(fail)?;
         let byte_offset = placement
             .layout()
             .offsets
             .as_ref()
-            .and_then(|offsets| offsets.get(slot))
+            .and_then(|offsets| offsets.get(layout_slot))
             .copied()
             .ok_or_else(fail)?;
         fields.push(ReadAccessViewField {
@@ -392,6 +398,109 @@ impl BodyLowerer<'_, '_> {
                     access: borrow.access,
                     place: Box::new(place),
                     resident: None,
+                },
+            }));
+        }
+        if library_member(self.context, path, LAYOUT, "read") {
+            let [argument] = args else {
+                return Err(fail());
+            };
+            let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) else {
+                return Err(fail());
+            };
+            if borrow.access != language_core::ReferenceAccess::Shared {
+                return Err(fail());
+            }
+            let place = self.lower_expression(borrow.target)?;
+            let Some(ValueType::Record(leaf, ..)) = place.result else {
+                return Err(fail());
+            };
+            let rejection_origin = match expressions.expression(borrow.target) {
+                ExpressionNode::Member(member) => {
+                    crate::SourceOrigin::of(member.member.source_span())
+                }
+                _ => place.source,
+            };
+            let field = self
+                .context
+                .views
+                .iter()
+                .flat_map(|view| &view.fields)
+                .find(|field| field.accessor_leaf == leaf)
+                .ok_or_else(fail)?;
+            let boundary = field
+                .operations
+                .iter()
+                .find(|operation| operation.kind == TerminalAccessorKind::Read)
+                .ok_or_else(|| {
+                    crate::reject(
+                        machine,
+                        rejection_origin,
+                        format!(
+                            "field `{}` is not readable under its access policy",
+                            field.view_field_identity
+                        ),
+                    )
+                })?
+                .boundary;
+            let [accessor, result_type] = call.machine_arguments.as_ref() else {
+                return Err(fail());
+            };
+            let application = accessor.application.as_deref().ok_or_else(fail)?;
+            let [element] = application.arguments.as_ref() else {
+                return Err(fail());
+            };
+            let expected = self
+                .context
+                .boundaries
+                .rows
+                .get(boundary)
+                .and_then(|row| row.signature.result)
+                .ok_or_else(fail)?;
+            let scalar = super::scalar_identity(expected).ok_or_else(fail)?;
+            let same_scalar = [element, result_type].iter().all(|argument| {
+                let [name] = argument.path.as_ref() else {
+                    return false;
+                };
+                argument.application.is_none()
+                    && application_identity::type_identity::compiler_type_identity(
+                        name.as_str(self.context.syntax),
+                    ) == scalar
+            });
+            if !library_member(self.context, &accessor.path, LAYOUT, "Accessor")
+                || application.member.is_valid()
+                || !application.lifetime_arguments.is_empty()
+                || !same_scalar
+            {
+                return Err(fail());
+            }
+            let argument = Expression {
+                source,
+                call_context: None,
+                result: place.result,
+                kind: ExpressionKind::Borrow {
+                    access: borrow.access,
+                    place: Box::new(place),
+                    home: None,
+                    window: None,
+                },
+            };
+            return Ok(Some(Expression {
+                source,
+                call_context: None,
+                result: Some(expected),
+                kind: ExpressionKind::Call {
+                    callee: CallTarget::Boundary {
+                        boundary,
+                        installed_interrupt: None,
+                    },
+                    required_contract: None,
+                    static_reach_binding: None,
+                    static_reach_arguments: Vec::new(),
+                    forwarded_binders: Vec::new(),
+                    proof_arguments: Vec::new(),
+                    arguments: vec![argument],
+                    designated: None,
                 },
             }));
         }
