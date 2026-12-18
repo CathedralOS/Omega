@@ -2,12 +2,20 @@
 // `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees`.
 
 use build_root_operands.omg as bro;
+use declarations/record_casts.omg as rec_casts;
+use expressions/projection_embeddings.omg as proj_emb;
 use type_syntax.omg as typer;
 use types/implementation_values.omg as impv;
 use types/side_table_fnv_lookups.omg as fnv_lookups;
+use types/type_declarations.omg as type_decl;
+use types/type_packages_and_borrows.omg as pkg_bor;
+use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
+use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
 use {wire}/hashes/fnv_table.omg as fnv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 public machine test_requirement(
@@ -57,4 +65,82 @@ public machine lookup_indexed_data_symbol_by_name(
     target_name: @[u8]
 ) -> u32 {
     |fnv_lookups|::lookup_indexed_data_symbol_by_name(resolved, header, entries, buckets, target_name)
+}
+
+public machine closed_extent_into(
+    page: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    pending: @mutable [|rel|::PageHandle]
+) -> |tside|::IndexValue {
+    |type_decl|::closed_extent_into(page, handle, pending)
+}
+
+public machine compute_type_storage_usage_into(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32,
+    depth_limit: u64,
+    wrappers: @mutable [u8]
+) -> u8 {
+    |pkg_bor|::compute_type_storage_usage_into(typed, type_id, depth_limit, wrappers)
+}
+
+public machine validate_witness_bindings_and_escapes_into(
+    left_bindings: @[|pkg_esc|::WitnessBinding],
+    right_bindings: @[|pkg_esc|::WitnessBinding],
+    invalidate_after_merge: bool,
+    queried_witness: |pkg_esc|::SymbolKey,
+    sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
+    state_symbol: |pkg_esc|::SymbolKey,
+    span_start: u64,
+    span_end: u64,
+    merged: @mutable [|pkg_esc|::WitnessBinding],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    |pkg_bor|::validate_witness_bindings_and_escapes_into(
+        left_bindings,
+        right_bindings,
+        invalidate_after_merge,
+        queried_witness,
+        sorted_state_openings,
+        state_symbol,
+        span_start,
+        span_end,
+        merged,
+        typed
+    )
+}
+
+public machine literals_into(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    pending: @mutable [u32]
+) -> bool {
+    |proj_emb|::literals_into(tables, handle, pending)
+}
+
+public machine contract_operands_into(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32,
+    pending: @mutable [u32]
+) -> u32 {
+    |proj_emb|::contract_operands_into(tables, typed, expression, left, right, pending)
+}
+
+public machine account_record_casts_into(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    destination: |rel|::PageHandle,
+    carrier: u32,
+    outer: |rel|::PageHandle,
+    base: |rel|::PageHandle,
+    sites: @mutable [|cast_acct|::CastSite],
+    seen: @mutable [bool],
+    result: @mutable [bool],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    |rec_casts|::account_into(source, tables, resolved, destination, carrier, outer, base, sites, seen, result, typed)
 }

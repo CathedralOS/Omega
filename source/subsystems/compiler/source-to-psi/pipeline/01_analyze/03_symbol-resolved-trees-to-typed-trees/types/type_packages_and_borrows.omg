@@ -26,7 +26,8 @@ machine bump_metric_u32(
 }
 
 // Computes canonical `package_fields` storage usage for a lowered `TypeId` in `typed.pool`
-// via tail-recursive peeling and wrapper folding (zero non-tail recursion).
+// via tail-recursive peeling and wrapper folding (zero non-tail recursion) using a legacy
+// 8-wrapper stack buffer.
 public machine compute_type_storage_usage(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32,
@@ -37,8 +38,19 @@ public machine compute_type_storage_usage(
         false -> 8u64
     };
     mutable wrappers: [u8; 8] = zero_value::<[u8; 8]>();
-    let peeled_base: u8 = peel_wrappers(typed, type_id, @mutable wrappers[..], 0u64, max_depth);
-    peeled_base
+    compute_type_storage_usage_into(typed, type_id, max_depth, @mutable wrappers[..])
+}
+
+// Caller-owned wrapper-stack variant of `compute_type_storage_usage`, lifting the
+// 8-wrapper depth cap and failing closed to `STORAGE_INVALID` when wrapper nesting
+// exceeds `depth_limit` or `wrappers.length`.
+public machine compute_type_storage_usage_into(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32,
+    depth_limit: u64,
+    wrappers: @mutable [u8]
+) -> u8 {
+    peel_wrappers(typed, type_id, wrappers, 0u64, depth_limit)
 
     machine peel_wrappers(
         typed: @|tside|::TypedSyntaxSideTable,
@@ -50,22 +62,37 @@ public machine compute_type_storage_usage(
         requires wrapper_count <= wrappers.length
         terminates by remaining_depth
     {
-        transition remaining_depth == 0u64 || current_type == |tside|::TYPE_NONE || wrapper_count == wrappers.length {
+        transition current_type == |tside|::TYPE_NONE {
             true -> fold_wrappers(@wrappers[..], wrapper_count, |pkg_fields|::STORAGE_INDEPENDENT),
             false -> {
                 let kind: u8 = |tside|::type_kind(@typed.pool, current_type);
                 match kind {
                     |tside|::TY_KIND_REFERENCE -> {
-                        wrappers[wrapper_count] = 1u8;
-                        peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                        transition remaining_depth == 0u64 || wrapper_count == wrappers.length {
+                            true -> |pkg_fields|::STORAGE_INVALID,
+                            false -> {
+                                wrappers[wrapper_count] = 1u8;
+                                peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                            }
+                        }
                     },
                     |tside|::TY_KIND_SLICE -> {
-                        wrappers[wrapper_count] = 2u8;
-                        peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                        transition remaining_depth == 0u64 || wrapper_count == wrappers.length {
+                            true -> |pkg_fields|::STORAGE_INVALID,
+                            false -> {
+                                wrappers[wrapper_count] = 2u8;
+                                peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                            }
+                        }
                     },
                     |tside|::TY_KIND_ARRAY -> {
-                        wrappers[wrapper_count] = 3u8;
-                        peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                        transition remaining_depth == 0u64 || wrapper_count == wrappers.length {
+                            true -> |pkg_fields|::STORAGE_INVALID,
+                            false -> {
+                                wrappers[wrapper_count] = 3u8;
+                                peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                            }
+                        }
                     },
                     |tside|::TY_KIND_DATA -> {
                         let data_symbol: u32 = |tside|::type_data_a(@typed.pool, current_type);
@@ -231,8 +258,8 @@ public machine validate_package_openings_and_reborrow(
 }
 
 // Validates package witness bindings, branch merges, state opening envelopes, and
-// refuses reads/escapes of stale witness bindings via `package_escapes`.
-// Fails closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`.
+// refuses reads/escapes of stale witness bindings via `package_escapes` using a
+// legacy 64-binding stack buffer. Fails closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`.
 public machine validate_witness_bindings_and_escapes(
     left_bindings: @[|pkg_esc|::WitnessBinding],
     right_bindings: @[|pkg_esc|::WitnessBinding],
@@ -244,6 +271,36 @@ public machine validate_witness_bindings_and_escapes(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool {
+    mutable merged: [|pkg_esc|::WitnessBinding; WITNESS_TABLE_CAPACITY];
+    validate_witness_bindings_and_escapes_into(
+        left_bindings,
+        right_bindings,
+        invalidate_after_merge,
+        queried_witness,
+        sorted_state_openings,
+        state_symbol,
+        span_start,
+        span_end,
+        @mutable merged[..],
+        typed
+    )
+}
+
+// Caller-owned merge-buffer variant of `validate_witness_bindings_and_escapes`,
+// lifting the 64-binding cap while failing closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`
+// when `merged` overflows.
+public machine validate_witness_bindings_and_escapes_into(
+    left_bindings: @[|pkg_esc|::WitnessBinding],
+    right_bindings: @[|pkg_esc|::WitnessBinding],
+    invalidate_after_merge: bool,
+    queried_witness: |pkg_esc|::SymbolKey,
+    sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
+    state_symbol: |pkg_esc|::SymbolKey,
+    span_start: u64,
+    span_end: u64,
+    merged: @mutable [|pkg_esc|::WitnessBinding],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
     let envelope: |pkg_esc|::StateEnvelope = |pkg_esc|::build_state_opening_envelope(sorted_state_openings, sorted_state_openings.length);
     let opening_range: |pkg_esc|::StateOpeningRange = |pkg_esc|::find_state_openings(sorted_state_openings, envelope, state_symbol);
@@ -253,13 +310,12 @@ public machine validate_witness_bindings_and_escapes(
         false -> {}
     };
 
-    mutable merged: [|pkg_esc|::WitnessBinding; WITNESS_TABLE_CAPACITY];
     let merged_res: |pkg_esc|::WitnessMergeResult = |pkg_esc|::merge_witness_bindings(
         left_bindings,
         left_bindings.length,
         right_bindings,
         right_bindings.length,
-        @mutable merged[..]
+        merged
     );
     transition merged_res.overflow {
         true -> {
@@ -269,7 +325,7 @@ public machine validate_witness_bindings_and_escapes(
         false -> {
             let merged_count: u64 = merged_res.count;
             match invalidate_after_merge {
-                true -> |pkg_esc|::invalidate_all_witness_bindings(@mutable merged[..], merged_count),
+                true -> |pkg_esc|::invalidate_all_witness_bindings(merged, merged_count),
                 false -> {}
             };
             let lookup: |pkg_esc|::WitnessLookupResult = |pkg_esc|::lookup_witness_binding(@merged[..], merged_count, queried_witness);

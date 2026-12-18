@@ -3150,8 +3150,24 @@ public machine closed_extent(
     handle: |rel|::PageHandle
 ) -> |tside|::IndexValue {
     mutable pending: [|rel|::PageHandle; 64];
-    pending[0] = handle;
-    sum(page, @mutable pending[..], 1, 0, page.count)
+    closed_extent_into(page, handle, @mutable pending[..])
+}
+
+// Caller-owned workstack variant of `closed_extent`, lifting the 64-entry stack
+// cap while failing closed to `IndexValue::Unknown` when `pending` overflows or
+// is empty.
+public machine closed_extent_into(
+    page: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    pending: @mutable [|rel|::PageHandle]
+) -> |tside|::IndexValue {
+    transition pending.length == 0u64 {
+        true -> |tside|::IndexValue::Unknown,
+        false -> {
+            pending[0] = handle;
+            sum(page, pending, 1u64, 0u64, page.count)
+        }
+    }
 
     machine sum(
         page: @|exprs|::ExpressionTable,
@@ -3163,22 +3179,22 @@ public machine closed_extent(
         terminates by remaining
     {
         transition {
-            count == 0 -> |tside|::IndexValue::Literal { value: total },
-            remaining == 0 || count > pending.length -> |tside|::IndexValue::Unknown,
+            count == 0u64 -> |tside|::IndexValue::Literal { value: total },
+            remaining == 0u64 || count > pending.length -> |tside|::IndexValue::Unknown,
             _ -> {
-                let handle: |rel|::PageHandle = pending[count - 1];
+                let handle: |rel|::PageHandle = pending[count - 1u64];
                 let id: u64 = handle.arena_index as u64;
-                transition id > 0 && id <= page.count && id <= page.nodes.length {
+                transition id > 0u64 && id <= page.count && id <= page.nodes.length {
                     false -> |tside|::IndexValue::Unknown,
                     true -> {
-                        let node: |exprs|::ExpressionNode = page.nodes[id - 1];
+                        let node: |exprs|::ExpressionNode = page.nodes[id - 1u64];
                         transition node {
                             |exprs|::ExpressionNode::Integer { value,.. } if unsigned_extent(value) && value.magnitude <= 18446744073709551615u64 - total ->
-                                sum(page, pending, count - 1, total +| value.magnitude, remaining - 1),
+                                sum(page, pending, count - 1u64, total +| value.magnitude, remaining - 1u64),
                             |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::Add && expression.policy == |numeric|::ARITH_EXACT && count < pending.length && expression.left.generation == handle.generation && expression.right.generation == handle.generation -> {
-                                pending[count - 1] = expression.left;
+                                pending[count - 1u64] = expression.left;
                                 pending[count] = expression.right;
-                                sum(page, pending, count + 1, total, remaining - 1)
+                                sum(page, pending, count + 1u64, total, remaining - 1u64)
                             },
                             _ -> |tside|::IndexValue::Unknown
                         }

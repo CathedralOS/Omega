@@ -260,6 +260,22 @@ machine domain(
     }
 }
 
+machine zero_bool_slice(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            zero_bool_slice(buf, idx + 1u64)
+        }
+    }
+}
+
 public machine account(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -270,38 +286,55 @@ public machine account(
     base: |spans|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> bool {
+    // Legacy stack-buffer wrapper over `account_into`.
+    mutable sites: [|accounting|::CastSite; 512];
+    mutable seen: [bool; |symbols|::MAX_SYMBOLS];
+    mutable result: [bool; |symbols|::MAX_SYMBOLS];
+    account_into(source, tables, resolved, destination, carrier, outer, base, @mutable sites[..], @mutable seen[..], @mutable result[..], typed)
+}
+
+// Caller-owned scratch-slice variant of `account`, lifting the 512-site and
+// fixed `MAX_SYMBOLS` stack-array caps. Zeroes `seen` and `result` on entry and
+// fails closed when any scratch slice is undersized.
+public machine account_into(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    destination: |spans|::PageHandle,
+    carrier: u32,
+    outer: |spans|::PageHandle,
+    base: |spans|::PageHandle,
+    sites: @mutable [|accounting|::CastSite],
+    seen: @mutable [bool],
+    result: @mutable [bool],
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> bool {
     let id: u64 = base.arena_index as u64;
     let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
     let constraints: |spans|::PageHandleSpan = qualification(@tables.type_references, destination.arena_index as u64);
     let count: u64 = constraints.count as u64;
     let first: u64 = constraints.start.arena_index as u64;
-    // Each accepted entry must account for a distinct destination atom.
-    mutable sites: [|accounting|::CastSite; 512];
     transition {
         !local_data(resolved, owner) -> false,
-        |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_DATA && !(|types|::valid_data_application(typed, carrier) && |types|::type_data_c(@typed.pool, carrier) == 0) ->
+        |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_DATA && !(|types|::valid_data_application(typed, carrier) && |types|::type_data_c(@typed.pool, carrier) == 0u32) ->
             false,
-        id == 0 || id > typed.expr_types.length || id > resolved.expr_syms.length -> false,
-        typed.expr_types[id - 1] != carrier || (resolved.expr_syms[id - 1] != owner && !|types|::is_variant(typed, resolved.expr_syms[id - 1])) -> false,
-        count == 0 || count > sites.length || first == 0 || first > tables.type_references.constraint_count -> false,
-        count > tables.type_references.constraint_count - (first - 1) || tables.type_references.constraint_count > tables.type_references.constraints.length ->
+        id == 0u64 || id > typed.expr_types.length || id > resolved.expr_syms.length -> false,
+        typed.expr_types[id - 1u64] != carrier || (resolved.expr_syms[id - 1u64] != owner && !|types|::is_variant(typed, resolved.expr_syms[id - 1u64])) ->
+            false,
+        count == 0u64 || count > sites.length || first == 0u64 || first > tables.type_references.constraint_count -> false,
+        count > tables.type_references.constraint_count - (first - 1u64) || tables.type_references.constraint_count > tables.type_references.constraints.length ->
             false,
         !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) -> false,
         _ -> {
             // A direct record literal has no carried atoms.
             let carried: [bool; 0] = [];
-            mutable seen: [bool; |symbols|::MAX_SYMBOLS];
-            mutable result: [bool; |symbols|::MAX_SYMBOLS];
-            let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
-                @carried[..],
-                @sites[..count],
-                @mutable seen[..],
-                @mutable result[..]
-            );
+            zero_bool_slice(seen, 0u64);
+            zero_bool_slice(result, 0u64);
+            let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(@carried[..], @sites[..count], seen, result);
             transition {
-                plan.status != 0 || plan.result_count != count -> false,
-                !matches_destination(source, @tables.type_references, resolved, carrier, first - 1, count, typed, @mutable result[..]) -> false,
-                _ -> publish(@tables.expressions, @sites[..count], carrier, typed, 0)
+                plan.status != 0u8 || plan.result_count != count -> false,
+                !matches_destination(source, @tables.type_references, resolved, carrier, first - 1u64, count, typed, result) -> false,
+                _ -> publish(@tables.expressions, @sites[..count], carrier, typed, 0u64)
             }
         }
     }
