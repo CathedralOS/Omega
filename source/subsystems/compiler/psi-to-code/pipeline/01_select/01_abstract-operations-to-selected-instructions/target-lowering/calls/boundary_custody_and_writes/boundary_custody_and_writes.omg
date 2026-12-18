@@ -153,6 +153,25 @@ public machine validate_builtin_boundary_call(
 // 2. Accessor scalar & structural transfer (`accessor_scalar_access.rs`)
 // ---------------------------------------------------------------------------
 
+public data AccessorAccessHeader [copy] {
+    source_type: u64;
+    demand_accessor_type: u64;
+    demand_value_type: u64;
+    scalar_arg_count: u64;
+    scalar_arg_type: u64;
+    replacement_count: u64;
+    replacement_type: u64;
+    result_type: u64;
+    operation: u8;
+    arg_access: u8;
+    demand_access: u8;
+    replacement_access: u8;
+    result_kind: u8;
+    has_suspension_crossing: bool;
+    is_scalar_value: bool;
+    uses_stable_observation: bool;
+}
+
 public data AccessorAccessSpec [copy] {
     operation: u8;
     has_suspension_crossing: bool;
@@ -192,37 +211,34 @@ machine receipts_valid_loop(
     }
 }
 
-public machine validate_accessor_access_with_receipts(
-    spec: @AccessorAccessSpec,
+public machine validate_accessor_access_slices(
+    header: @AccessorAccessHeader,
     receipts: @[u64]
 ) -> u8 {
-    let tags_valid: bool = spec.operation <= ACC_SWAP && spec.arg_access <= ACCESS_WRITE_ONLY_BORROW && spec.demand_access <= ACCESS_WRITE_ONLY_BORROW
-        && spec.result_kind <= RES_STRUCTURAL;
-    match (!tags_valid || spec.has_suspension_crossing || spec.arg_access != spec.demand_access || spec.source_type != spec.demand_accessor_type) {
+    let tags_valid: bool = header.operation <= ACC_SWAP && header.arg_access <= ACCESS_WRITE_ONLY_BORROW && header.demand_access <= ACCESS_WRITE_ONLY_BORROW
+        && header.result_kind <= RES_STRUCTURAL;
+    match (!tags_valid || header.has_suspension_crossing || header.arg_access != header.demand_access || header.source_type != header.demand_accessor_type) {
         true -> ERR_ACCESSOR_INVALID,
         _ -> {
-            let writes: bool = spec.operation == ACC_WRITE || spec.operation == ACC_SWAP;
-            let yields: bool = spec.operation != ACC_WRITE;
-            match spec.is_scalar_value {
+            let writes: bool = header.operation == ACC_WRITE || header.operation == ACC_SWAP;
+            let yields: bool = header.operation != ACC_WRITE;
+            match header.is_scalar_value {
                 true -> {
-                    let arg_ok: bool = (writes && spec.scalar_arg_count == 1u64 && spec.scalar_arg_type == spec.demand_value_type) || (!writes
-                        && spec.scalar_arg_count == 0u64);
-                    let res_ok: bool = (yields && spec.result_kind == RES_SCALAR && spec.result_type == spec.demand_value_type) || (!yields && spec.result_kind == RES_UNIT);
-                    match spec.replacement_count == 0u64 && receipts.length == 0u64 && arg_ok && res_ok {
+                    let arg_ok: bool = (writes && header.scalar_arg_count == 1u64 && header.scalar_arg_type == header.demand_value_type) || (!writes
+                        && header.scalar_arg_count == 0u64);
+                    let res_ok: bool = (yields && header.result_kind == RES_SCALAR && header.result_type == header.demand_value_type) || (!yields
+                        && header.result_kind == RES_UNIT);
+                    match header.replacement_count == 0u64 && receipts.length == 0u64 && arg_ok && res_ok {
                         true -> ERR_OK,
                         _ -> ERR_ACCESSOR_INVALID
                     }
                 },
                 _ -> {
-                    let rep_ok: bool = (writes && spec.replacement_count == 1u64 && spec.replacement_access == ACCESS_OWNED && spec.replacement_type == spec.demand_value_type)
-                        || (!writes && spec.replacement_count == 0u64);
-                    let res_ok: bool = (yields && spec.result_kind == RES_STRUCTURAL && spec.result_type == spec.demand_value_type) || (!yields
-                        && spec.result_kind == RES_UNIT);
-                    match (spec.scalar_arg_count == 0u64 && spec.uses_stable_observation && receipts_valid_loop(
-                            receipts,
-                            writes,
-                            0u64
-                        ) && rep_ok && res_ok) {
+                    let rep_ok: bool = (writes && header.replacement_count == 1u64 && header.replacement_access == ACCESS_OWNED && header.replacement_type == header.demand_value_type)
+                        || (!writes && header.replacement_count == 0u64);
+                    let res_ok: bool = (yields && header.result_kind == RES_STRUCTURAL && header.result_type == header.demand_value_type) || (!yields
+                        && header.result_kind == RES_UNIT);
+                    match (header.scalar_arg_count == 0u64 && header.uses_stable_observation && receipts_valid_loop(receipts, writes, 0u64) && rep_ok && res_ok) {
                         true -> ERR_OK,
                         _ -> ERR_ACCESSOR_INVALID
                     }
@@ -230,6 +246,31 @@ public machine validate_accessor_access_with_receipts(
             }
         }
     }
+}
+
+public machine validate_accessor_access_with_receipts(
+    spec: @AccessorAccessSpec,
+    receipts: @[u64]
+) -> u8 {
+    let header: AccessorAccessHeader = AccessorAccessHeader {
+        source_type: spec.source_type,
+        demand_accessor_type: spec.demand_accessor_type,
+        demand_value_type: spec.demand_value_type,
+        scalar_arg_count: spec.scalar_arg_count,
+        scalar_arg_type: spec.scalar_arg_type,
+        replacement_count: spec.replacement_count,
+        replacement_type: spec.replacement_type,
+        result_type: spec.result_type,
+        operation: spec.operation,
+        arg_access: spec.arg_access,
+        demand_access: spec.demand_access,
+        replacement_access: spec.replacement_access,
+        result_kind: spec.result_kind,
+        has_suspension_crossing: spec.has_suspension_crossing,
+        is_scalar_value: spec.is_scalar_value,
+        uses_stable_observation: spec.uses_stable_observation
+    };
+    validate_accessor_access_slices(@header, receipts)
 }
 
 public machine validate_accessor_access(
@@ -380,6 +421,11 @@ public machine validate_run_custody_op(
 // 4. Byte-sequence stores, writes & membership disjointness (`byte_write.rs`)
 // ---------------------------------------------------------------------------
 
+public data FlatPathSpan [copy] {
+    offset: u64;
+    len: u64;
+}
+
 public data PathRow [copy] {
     segments: [u64; 16];
     len: u64;
@@ -414,6 +460,56 @@ public machine paths_may_overlap_slices(
         _ -> b.length
     };
     paths_overlap_slices_loop(a, b, min_len)
+}
+
+machine projected_disjoint_flat_loop(
+    projected_spans: @[FlatPathSpan],
+    path_pool: @[u64],
+    written: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= projected_spans.length
+    terminates by projected_spans.length - idx
+{
+    transition idx < projected_spans.length {
+        false -> true,
+        true -> {
+            let span: FlatPathSpan = projected_spans[idx];
+            transition span.offset <= path_pool.length && span.len <= path_pool.length - span.offset {
+                false -> false,
+                true ->
+                    match paths_may_overlap_slices(@path_pool[span.offset..span.offset + span.len], written) {
+                        true -> false,
+                        _ -> projected_disjoint_flat_loop(projected_spans, path_pool, written, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine check_byte_field_membership_disjoint_flat(
+    require_disjoint: bool,
+    whole_count: u64,
+    projected_spans: @[FlatPathSpan],
+    path_pool: @[u64],
+    written: @[u64]
+) -> u8 {
+    match !require_disjoint {
+        true -> ERR_OK,
+        _ ->
+            match whole_count > 0u64 {
+                true -> ERR_MEMBERSHIP_OVERLAP,
+                _ ->
+                    match projected_spans.length == 0u64 {
+                        true -> ERR_OK,
+                        _ ->
+                            match projected_disjoint_flat_loop(projected_spans, path_pool, written, 0u64) {
+                                true -> ERR_OK,
+                                _ -> ERR_MEMBERSHIP_OVERLAP
+                            }
+                    }
+            }
+    }
 }
 
 machine paths_may_overlap(

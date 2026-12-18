@@ -16,3 +16,48 @@ public machine boundary_custody_lower_establish_scalar_array(
 ) -> u8 {
     |odl|::lower_establish_scalar_array(site, spec)
 }
+
+public machine boundary_custody_validate_accessor_access_slices(
+    header: @|bcw|::AccessorAccessHeader,
+    receipts: @[u64]
+) -> u8 {
+    |bcw|::validate_accessor_access_slices(header, receipts)
+}
+
+public machine boundary_custody_check_byte_field_membership_disjoint_flat(
+    require_disjoint: bool,
+    whole_count: u64,
+    projected_spans: @[|bcw|::FlatPathSpan],
+    path_pool: @[u64],
+    written: @[u64]
+) -> u8 {
+    |bcw|::check_byte_field_membership_disjoint_flat(require_disjoint, whole_count, projected_spans, path_pool, written)
+}
+
+public machine boundary_custody_lower_establish_scalar_array_into(
+    counts: @mutable |odl|::RowSiteCounts,
+    homes: @mutable [|odl|::RowHomeEntry],
+    ops: @mutable [|odl|::EmittedTargetOp],
+    header: @|odl|::EstablishScalarArrayHeader,
+    elem_resolved: @[bool],
+    elem_scalars: @[u8]
+) -> u8
+    requires elem_resolved.length == elem_scalars.length
+{
+    |odl|::lower_establish_scalar_array_into(counts, homes, ops, header, elem_resolved, elem_scalars)
+}
+
+public machine boundary_custody_lower_abstract_operation_into(
+    counts: @mutable |odl|::RowSiteCounts,
+    homes: @mutable [|odl|::RowHomeEntry],
+    views: @mutable [|odl|::RowViewEntry],
+    scalars: @mutable [|odl|::RowScalarEntry],
+    ops: @mutable [|odl|::EmittedTargetOp],
+    spec: @|odl|::OperationDispatchSpec,
+    array_elem_resolved: @[bool],
+    array_elem_scalars: @[u8]
+) -> u8
+    requires array_elem_resolved.length == array_elem_scalars.length
+{
+    |odl|::lower_abstract_operation_into(counts, homes, views, scalars, ops, spec, array_elem_resolved, array_elem_scalars)
+}

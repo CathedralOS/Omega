@@ -501,3 +501,284 @@ public machine test_wired_boundary_custody_and_writes_entrypoints()
     mutable arr_spec: |odl|::EstablishScalarArraySpec;
     require_true(|ep|::boundary_custody_lower_establish_scalar_array(@mutable site, @arr_spec) != 0u8);
 }
+
+public machine test_unbounded_boundary_custody_and_operation_dispatch()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Accessor validation with 20 receipts (> legacy MAX_RECEIPTS = 16)
+    let acc_hdr: |bcw|::AccessorAccessHeader = |bcw|::AccessorAccessHeader {
+        source_type: 100u64,
+        demand_accessor_type: 100u64,
+        demand_value_type: 200u64,
+        scalar_arg_count: 0u64,
+        scalar_arg_type: 0u64,
+        replacement_count: 1u64,
+        replacement_type: 200u64,
+        result_type: 200u64,
+        operation: |bcw|::ACC_SWAP,
+        arg_access: |bcw|::ACCESS_MUTABLE_BORROW,
+        demand_access: |bcw|::ACCESS_MUTABLE_BORROW,
+        replacement_access: |bcw|::ACCESS_OWNED,
+        result_kind: |bcw|::RES_STRUCTURAL,
+        has_suspension_crossing: false,
+        is_scalar_value: false,
+        uses_stable_observation: true
+    };
+    mutable receipts20: [u64; 20];
+    fill_ones(@mutable receipts20[..], 0u64);
+    require_true(|ep|::boundary_custody_validate_accessor_access_slices(@acc_hdr, @receipts20[..]) == |bcw|::ERR_OK);
+    // Negative twin: 20th receipt index != 1 fails closed
+    receipts20[19] = 2u64;
+    require_true(|ep|::boundary_custody_validate_accessor_access_slices(@acc_hdr, @receipts20[..]) == |bcw|::ERR_ACCESSOR_INVALID);
+
+    // 2. Flat byte-field membership disjointness with 20-segment paths (> legacy MAX_PATH = 16)
+    mutable path_pool: [u64; 40];
+    fill_path_pool(@mutable path_pool[..], 0u64);
+    let spans: [|bcw|::FlatPathSpan; 2] = [
+        |bcw|::FlatPathSpan { offset: 0u64, len: 20u64 },
+        |bcw|::FlatPathSpan { offset: 20u64, len: 20u64 }
+    ];
+    mutable written20: [u64; 20];
+    fill_written20(@mutable written20[..], 0u64);
+    require_true(|ep|::boundary_custody_check_byte_field_membership_disjoint_flat(true, 0u64, @spans[..], @path_pool[..], @written20[..]) == |bcw|::ERR_OK);
+    // Negative twin: matching all 20 segments of second projected path reports overlap
+    written20[19] = 2019u64;
+    require_true(|ep|::boundary_custody_check_byte_field_membership_disjoint_flat(true, 0u64, @spans[..], @path_pool[..], @written20[..]) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
+    // Negative twin: out-of-bounds span fails closed
+    let bad_spans: [|bcw|::FlatPathSpan; 1] = [|bcw|::FlatPathSpan { offset: 30u64, len: 20u64 }];
+    require_true(|ep|::boundary_custody_check_byte_field_membership_disjoint_flat(true, 0u64, @bad_spans[..], @path_pool[..], @written20[..]) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
+
+    // 3. Unbounded RowSiteCounts + caller slices (>16 homes/views/scalars, >32 ops, >16 array elems, >1000 moved leaves)
+    mutable counts: |odl|::RowSiteCounts;
+    mutable homes: [|odl|::RowHomeEntry; 24];
+    mutable views: [|odl|::RowViewEntry; 24];
+    mutable scalars: [|odl|::RowScalarEntry; 24];
+    mutable ops: [|odl|::EmittedTargetOp; 64];
+
+    // Push 20 scalar-array homes (> MAX_ROW_HOMES = 16) each with 24 elements (> MAX_ARRAY_ELEMS = 16)
+    mutable arr_res24: [bool; 24];
+    mutable arr_sc24: [u8; 24];
+    fill_array_elems(@mutable arr_res24[..], @mutable arr_sc24[..], 0u64);
+    require_true(push_20_scalar_arrays(@mutable counts, @mutable homes[..], @mutable ops[..], @arr_res24[..], @arr_sc24[..], 0u64));
+    require_true(counts.home_count == 20u64 && counts.op_count == 20u64);
+    // Negative twin: element 23 mismatched scalar fails closed
+    arr_sc24[23] = |odl|::STYPE_F32;
+    let bad_arr_hdr: |odl|::EstablishScalarArrayHeader = |odl|::EstablishScalarArrayHeader {
+        op_id: 999u64,
+        result_place: 999u64,
+        result_type: 999u64,
+        storage_found: true,
+        storage_matches: true,
+        expected_elem_scalar: |odl|::STYPE_U64
+    };
+    require_true(|ep|::boundary_custody_lower_establish_scalar_array_into(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable ops[..],
+        @bad_arr_hdr,
+        @arr_res24[..],
+        @arr_sc24[..]
+    ) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Push 20 byte-sequence literal views (> MAX_ROW_VIEWS = 16) and 20 machine-address scalars (> MAX_ROW_SCALARS = 16)
+    // Total ops reaches 60 (> MAX_ROW_OPS = 32)!
+    require_true(push_20_views_and_scalars(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable views[..],
+        @mutable scalars[..],
+        @mutable ops[..],
+        @arr_res24[..],
+        @arr_sc24[..],
+        0u64
+    ));
+    require_true(counts.view_count == 20u64 && counts.scalar_count == 20u64 && counts.op_count == 60u64 && counts.provenance_count == 60u64);
+
+    // Boundary call with 5000 moved leaves (> old 1000 cap) and retain_origin on op index 60 (> MAX_ROW_OPS = 32)
+    mutable bc: |odl|::OperationDispatchSpec;
+    bc.op_kind = |odl|::OP_BOUNDARY_CALL;
+    bc.op_id = 6100u64;
+    bc.has_selected_boundary = true;
+    bc.selected_resolve_ok = true;
+    bc.selected_origin_id = 888u64;
+    bc.retain_origin_ok = true;
+    bc.boundary_settlement_found = true;
+    bc.boundary_realization = |odl|::BREAL_HOSTED_OR_FOREIGN;
+    bc.moved_leaves_count = 5000u64;
+    bc.execution_admits_moved_leaves = true;
+    bc.boundary_sub_lower_ok = true;
+    bc.boundary_result_has_home = false;
+    require_true(|ep|::boundary_custody_lower_abstract_operation_into(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable views[..],
+        @mutable scalars[..],
+        @mutable ops[..],
+        @bc,
+        @arr_res24[..],
+        @arr_sc24[..]
+    ) == |odl|::ODL_OK);
+    require_true(counts.op_count == 61u64 && counts.committed_move_count == 5000u64);
+    require_true(ops[60].has_retained_origin && ops[60].retained_origin_id == 888u64);
+
+    // Negative twin: full ops slice fails closed
+    mutable tiny_ops: [|odl|::EmittedTargetOp; 1];
+    mutable tiny_counts: |odl|::RowSiteCounts;
+    tiny_counts.op_count = 1u64;
+    require_true(|ep|::boundary_custody_lower_abstract_operation_into(
+        @mutable tiny_counts,
+        @mutable homes[..],
+        @mutable views[..],
+        @mutable scalars[..],
+        @mutable tiny_ops[..],
+        @bc,
+        @arr_res24[..],
+        @arr_sc24[..]
+    ) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    machine fill_ones(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 1u64;
+                fill_ones(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_path_pool(
+        pool: @mutable [u64],
+        idx: u64
+    )
+        requires pool.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                pool[idx] = match idx < 20u64 {
+                    true -> 1000u64 + idx,
+                    false -> 2000u64 + (idx - 20u64)
+                };
+                fill_path_pool(pool, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_written20(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires buf.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx < 20u64 {
+            false -> {},
+            true -> {
+                buf[idx] = match idx == 19u64 {
+                    true -> 9999u64,
+                    false -> 2000u64 + idx
+                };
+                fill_written20(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_array_elems(
+        resolved: @mutable [bool],
+        scalars: @mutable [u8],
+        idx: u64
+    )
+        requires resolved.length == scalars.length && idx <= resolved.length
+        terminates by resolved.length - idx
+    {
+        transition idx < resolved.length {
+            false -> {},
+            true -> {
+                resolved[idx] = true;
+                scalars[idx] = |odl|::STYPE_U64;
+                fill_array_elems(resolved, scalars, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_20_scalar_arrays(
+        counts: @mutable |odl|::RowSiteCounts,
+        homes: @mutable [|odl|::RowHomeEntry],
+        ops: @mutable [|odl|::EmittedTargetOp],
+        resolved: @[bool],
+        scalars: @[u8],
+        idx: u64
+    ) -> bool
+        requires resolved.length == scalars.length && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx < 20u64 {
+            false -> true,
+            true -> {
+                let hdr: |odl|::EstablishScalarArrayHeader = |odl|::EstablishScalarArrayHeader {
+                    op_id: 100u64 + idx,
+                    result_place: 1000u64 + idx,
+                    result_type: 500u64,
+                    storage_found: true,
+                    storage_matches: true,
+                    expected_elem_scalar: |odl|::STYPE_U64
+                };
+                match |ep|::boundary_custody_lower_establish_scalar_array_into(counts, homes, ops, @hdr, resolved, scalars) == |odl|::ODL_OK {
+                    false -> false,
+                    true -> push_20_scalar_arrays(counts, homes, ops, resolved, scalars, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_20_views_and_scalars(
+        counts: @mutable |odl|::RowSiteCounts,
+        homes: @mutable [|odl|::RowHomeEntry],
+        views: @mutable [|odl|::RowViewEntry],
+        scalars: @mutable [|odl|::RowScalarEntry],
+        ops: @mutable [|odl|::EmittedTargetOp],
+        arr_res: @[bool],
+        arr_sc: @[u8],
+        idx: u64
+    ) -> bool
+        requires arr_res.length == arr_sc.length && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx < 20u64 {
+            false -> true,
+            true -> {
+                mutable v_spec: |odl|::OperationDispatchSpec;
+                v_spec.op_kind = |odl|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL;
+                v_spec.op_id = 200u64 + idx;
+                v_spec.result_place = 2000u64 + idx;
+                v_spec.result_type = 600u64;
+                v_spec.literal_place_kind_matches = true;
+                v_spec.literal_is_borrowed_view = true;
+                v_spec.literal_type_lookup_matches = true;
+                match |ep|::boundary_custody_lower_abstract_operation_into(counts, homes, views, scalars, ops, @v_spec, arr_res, arr_sc) == |odl|::ODL_OK {
+                    false -> false,
+                    true -> {
+                        mutable s_spec: |odl|::OperationDispatchSpec;
+                        s_spec.op_kind = |odl|::OP_MACHINE_ADDRESS;
+                        s_spec.op_id = 300u64 + idx;
+                        s_spec.result_value = 3000u64 + idx;
+                        s_spec.result_scalar_type = |odl|::STYPE_ADDR;
+                        match |ep|::boundary_custody_lower_abstract_operation_into(counts, homes, views, scalars, ops, @s_spec, arr_res, arr_sc) == |odl|::ODL_OK {
+                            false -> false,
+                            true -> push_20_views_and_scalars(counts, homes, views, scalars, ops, arr_res, arr_sc, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
