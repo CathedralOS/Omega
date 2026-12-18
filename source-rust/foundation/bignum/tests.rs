@@ -1077,3 +1077,43 @@ fn inline_16_limb_fast_path_and_transparent_heap_spill_boundaries() {
         assert_eq!(decoded.is_inline(), sample.is_inline());
     }
 }
+
+#[test]
+fn symmetric_squaring_and_shifted_gcd_match_reference() {
+    // 1. Symmetric squaring (`&a * &a`) must match distinct-buffer multiplication (`&a * &a.clone()`)
+    //    across inline (4..=16 limbs) and heap-spilled (17..=24 limbs) values, including all-MAX and sparse.
+    for len in [4usize, 5, 8, 9, 15, 16, 17, 20, 24] {
+        let all_max = BigInt::from_canonical_words(false, vec![u64::MAX; len]).unwrap();
+        let all_max_clone = all_max.clone();
+        assert_eq!(all_max.mul(&all_max), all_max.mul(&all_max_clone));
+
+        let mut pattern = Vec::with_capacity(len);
+        for i in 0..len {
+            let word = if i % 3 == 1 && i + 1 < len {
+                0
+            } else {
+                0x9e37_79b9_7f4a_7c15u64.wrapping_mul((i as u64) + 1)
+            };
+            pattern.push(word);
+        }
+        let patterned = BigInt::from_canonical_words(false, pattern).unwrap();
+        let patterned_clone = patterned.clone();
+        let sq = patterned.mul(&patterned);
+        assert_eq!(sq, patterned.mul(&patterned_clone));
+        let (q, r) = sq.div_rem(&patterned).unwrap();
+        assert_eq!(q, patterned);
+        assert!(r.is_zero());
+    }
+
+    // 2. Shared trailing-zero factor stripping in multi-limb `BigInt::gcd` and `gcd_u128` -> `gcd_u64`.
+    let g_base = BigInt::from_u64(0x1234_5678_9abc_def1u64);
+    let a = g_base.mul(&BigInt::from_u64(1_000_000_007)).shl_bits(320);
+    let b = g_base.mul(&BigInt::from_u64(1_000_000_009)).shl_bits(385);
+    assert_eq!(a.gcd(&b), g_base.shl_bits(320));
+    assert_eq!(a.negate().gcd(&b), g_base.shl_bits(320));
+
+    // 128-bit GCD that drops below u64::MAX after the first step.
+    let big_128_a = BigInt::from_u128(((1u128 << 100) + 12345) * 97);
+    let big_128_b = BigInt::from_u128(((1u128 << 70) + 6789) * 97);
+    assert_eq!(big_128_a.gcd(&big_128_b), BigInt::from_u64(97));
+}

@@ -545,6 +545,12 @@ pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Magnitu
     if let ([left], [right]) = (left_limbs, right_limbs) {
         return Magnitude::from_u128(u128::from(*left) * u128::from(*right));
     }
+    if left_limbs.len() >= 4
+        && left_limbs.len() == right_limbs.len()
+        && std::ptr::eq(left_limbs.as_ptr(), right_limbs.as_ptr())
+    {
+        return square_magnitudes(left_limbs);
+    }
     let (outer_limbs, inner_limbs) = if left_limbs.len() <= right_limbs.len() {
         (left_limbs, right_limbs)
     } else {
@@ -600,6 +606,51 @@ pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Magnitu
     }
     product_limbs.normalize();
     product_limbs
+}
+
+// Symmetric multi-limb squaring (`a^2 = 2 * sum_{i<j} a_i a_j B^(i+j) + sum_i a_i^2 B^(2i)`),
+// computing roughly half the limb-by-limb products of general multiplication.
+fn square_magnitudes(limbs: &[u64]) -> Magnitude {
+    let n = limbs.len();
+    let mut out = Magnitude::zeroed(2 * n);
+    // 1. Accumulate strictly upper-triangular cross products `i < j`.
+    for i in 0..n {
+        let a = limbs[i];
+        if a == 0 {
+            continue;
+        }
+        let a = u128::from(a);
+        let mut carry = 0u128;
+        let slice = out.as_mut_slice();
+        for (slot, &b) in slice[2 * i + 1..i + n].iter_mut().zip(&limbs[i + 1..]) {
+            let prod = a * u128::from(b) + u128::from(*slot) + carry;
+            *slot = prod as u64;
+            carry = prod >> 64;
+        }
+        slice[i + n] = carry as u64;
+    }
+    // 2. Double the off-diagonal sum (`<< 1`).
+    let mut shift_carry = 0u64;
+    for limb in out.as_mut_slice().iter_mut().skip(1) {
+        let next_carry = *limb >> 63;
+        *limb = (*limb << 1) | shift_carry;
+        shift_carry = next_carry;
+    }
+    debug_assert_eq!(shift_carry, 0);
+    // 3. Add diagonal squares `limbs[i]^2` at `(2*i, 2*i + 1)`.
+    let slice = out.as_mut_slice();
+    let mut carry = 0u128;
+    for (i, &limb) in limbs.iter().enumerate() {
+        let sq = u128::from(limb) * u128::from(limb);
+        let lo = u128::from(slice[2 * i]) + (sq & u128::from(u64::MAX)) + carry;
+        slice[2 * i] = lo as u64;
+        let hi = u128::from(slice[2 * i + 1]) + (sq >> 64) + (lo >> 64);
+        slice[2 * i + 1] = hi as u64;
+        carry = hi >> 64;
+    }
+    debug_assert_eq!(carry, 0);
+    out.normalize();
+    out
 }
 
 pub(super) fn mul_add_u64_in_place(magnitude: &mut Magnitude, factor: u64, addend: u64) {

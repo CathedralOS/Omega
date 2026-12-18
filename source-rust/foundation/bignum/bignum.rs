@@ -495,27 +495,43 @@ impl BigInt {
         if let Some(bits) = self.power_of_two_exponent() {
             return Self::from_u64(1).shl_bits(bits.min(other.trailing_zero_bits()));
         }
-        let mut dividend = self.magnitude.clone();
-        let mut divisor = other.magnitude.clone();
+        // Factor out any shared power-of-two factor before running multi-limb
+        // Euclid so dyadic/shifted values collapse quickly to u64/u128 GCD.
+        let common_shift = self.trailing_zero_bits().min(other.trailing_zero_bits());
+        let (mut dividend, mut divisor) = if common_shift > 0 {
+            (
+                self.abs().shr_bits(common_shift).magnitude,
+                other.abs().shr_bits(common_shift).magnitude,
+            )
+        } else {
+            (self.magnitude.clone(), other.magnitude.clone())
+        };
+        let finish = |g: Self| {
+            if common_shift > 0 {
+                g.shl_bits(common_shift)
+            } else {
+                g
+            }
+        };
         while !divisor.is_empty() {
             if dividend.len() == 1 && divisor.len() == 1 {
-                return Self::from_u64(gcd_u64(dividend[0], divisor[0]));
+                return finish(Self::from_u64(gcd_u64(dividend[0], divisor[0])));
             }
             if dividend.len() <= 2 && divisor.len() <= 2 {
                 let left = u128::from(dividend.first().copied().unwrap_or(0))
                     | (u128::from(dividend.get(1).copied().unwrap_or(0)) << 64);
                 let right = u128::from(divisor.first().copied().unwrap_or(0))
                     | (u128::from(divisor.get(1).copied().unwrap_or(0)) << 64);
-                return Self::from_u128(gcd_u128(left, right));
+                return finish(Self::from_u128(gcd_u128(left, right)));
             }
             let remainder = rem_magnitudes(&dividend, &divisor);
             dividend = divisor;
             divisor = remainder;
         }
-        Self {
+        finish(Self {
             negative: false,
             magnitude: dividend,
-        }
+        })
     }
 
     pub fn from_str_radix(text: &str, base: u32) -> Option<Self> {
@@ -1914,6 +1930,9 @@ fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
 
 fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
+        if a <= u128::from(u64::MAX) && b <= u128::from(u64::MAX) {
+            return u128::from(gcd_u64(a as u64, b as u64));
+        }
         let remainder = a % b;
         a = b;
         b = remainder;

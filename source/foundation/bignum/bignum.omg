@@ -1552,48 +1552,7 @@ public machine bi_shr_bits_mag(
     }
 }
 
-// --- BigInt exact binary long division & GCD ---
-
-machine bi_get_bit(
-    value: BigInt,
-    bit: u64
-) -> u64
-    requires bit < 1024
-{
-    let word_index: u64 = bit / 64;
-    let bit_offset: u64 = bit % 64;
-    transition word_index < (value.len as u64) && word_index < 16 {
-        true -> read_bit(value, word_index, bit_offset),
-        _ -> 0
-    }
-    machine read_bit(
-        value: BigInt,
-        word_index: u64,
-        bit_offset: u64
-    ) -> u64
-        requires word_index < 16, bit_offset < 64
-    {
-        (value.limbs[word_index] >>(bit_offset as u8)) & 1
-    }
-}
-
-machine bi_set_bit(
-    value: @mutable BigInt,
-    bit: u64
-)
-    requires bit < 1024
-{
-    let word_index: u64 = bit / 64;
-    let bit_offset: u64 = bit % 64;
-    let bit_mask: u64 = 1u64 << (bit_offset as u8);
-    value.limbs[word_index] = value.limbs[word_index] | bit_mask;
-    match (word_index + 1) >(value.len as u64) {
-        true -> {
-            value.len = (word_index + 1) as u16;
-        },
-        _ -> {}
-    };
-}
+// --- BigInt Knuth Algorithm D division & GCD ---
 
 // The lowest set bit gives both the power-of-two test and the common
 // factor for dyadic fractions. Zero has no set bit in the inline range.
@@ -1758,29 +1717,403 @@ public machine bi_div_rem(
         };
         BigDivRem { q: quotient, r: remainder, ok: true }
     }
+    // Base-2^32 Knuth Algorithm D (single-32-bit-word fast path + full D1..D8).
+    // All intermediate arithmetic fits strictly within u64 without u128.
     machine run_div(
         dividend: BigInt,
         divisor: BigInt
     ) -> BigDivRem {
         let abs_dividend: BigInt = bi_abs(dividend);
         let abs_divisor: BigInt = bi_abs(divisor);
-        let bits: u64 = bi_bit_length(abs_dividend);
-        mutable quotient: BigInt = bi_zero();
-        let divisor_bits: u64 = bi_bit_length(abs_divisor);
-        // The leading divisor_bits - 1 bits are already a remainder.
-        // Only visit positions that can contribute a quotient bit.
-        mutable remainder: BigInt = bi_zero();
-        let valid: bool = divisor_bits >= 1 && bits >= divisor_bits;
-        match valid {
+        transition abs_dividend.len == 0 || abs_divisor.len == 0 || abs_dividend.len > 16 || abs_divisor.len > 16 {
+            true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
+            _ -> run_knuth(dividend, divisor, abs_dividend, abs_divisor)
+        }
+    }
+    machine unpack_u32_words(
+        src: BigInt,
+        dst: @mutable [u32]
+    ) -> u64
+        requires src.len > 0 && src.len <= 16 && dst.length >= 32
+        ensures result <= 32
+    {
+        fill_words(src, dst, 0);
+        trim_words(dst, (src.len as u64) * 2)
+        machine fill_words(
+            src: BigInt,
+            dst: @mutable [u32],
+            limb_index: u64
+        )
+            requires src.len <= 16 && dst.length >= 32 && limb_index <= 16
+            terminates by 16 - limb_index
+        {
+            transition limb_index < (src.len as u64) && limb_index < 16 {
+                true -> {
+                    let limb: u64 = src.limbs[limb_index];
+                    dst[limb_index * 2] = (limb & 4294967295u64) as u32;
+                    dst[limb_index * 2 + 1] = (limb >> 32) as u32;
+                    fill_words(src, dst, limb_index + 1)
+                },
+                _ -> {}
+            }
+        }
+        machine trim_words(
+            words: @mutable [u32],
+            word_len: u64
+        ) -> u64
+            requires word_len <= 32 && words.length >= 32
+            ensures result <= word_len
+            terminates by word_len
+        {
+            transition word_len == 0 {
+                true -> 0,
+                _ -> {
+                    transition words[word_len - 1] == 0u32 {
+                        true -> trim_words(words, word_len - 1),
+                        _ -> word_len
+                    }
+                }
+            }
+        }
+    }
+    machine pack_u32_words(
+        words: @[u32],
+        word_count: u64
+    ) -> BigInt
+        requires word_count <= 32 && word_count <= words.length
+    {
+        mutable out: BigInt = bi_zero();
+        let limb_count: u64 = (word_count + 1) / 2;
+        pack_limbs(words, word_count, @mutable out, 0, limb_count);
+        out.len = limb_count as u16;
+        bi_normalize(@mutable out);
+        out
+        machine pack_limbs(
+            words: @[u32],
+            word_count: u64,
+            out: @mutable BigInt,
+            limb_index: u64,
+            limb_count: u64
+        )
+            requires word_count <= 32 && word_count <= words.length && limb_count <= 16 && limb_index <= limb_count
+            terminates by limb_count - limb_index
+        {
+            transition limb_index < limb_count {
+                true -> {
+                    let lo_index: u64 = limb_index * 2;
+                    let hi_index: u64 = lo_index + 1;
+                    let lo: u64 = read_word_or_zero(words, word_count, lo_index);
+                    let hi: u64 = read_word_or_zero(words, word_count, hi_index);
+                    out.limbs[limb_index] = lo | ((hi & 4294967295u64) << 32);
+                    pack_limbs(words, word_count, out, limb_index + 1, limb_count)
+                },
+                _ -> {}
+            }
+        }
+        machine read_word_or_zero(
+            words: @[u32],
+            word_count: u64,
+            index: u64
+        ) -> u64
+            requires word_count <= words.length
+            ensures result <= 4294967295u64
+        {
+            transition index < word_count {
+                true -> words[index] as u64,
+                _ -> 0
+            }
+        }
+    }
+    machine shl_u32_words(
+        words: @mutable [u32],
+        word_len: u64,
+        shift: u64
+    ) -> u64
+        requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32
+        ensures result <= 4294967295u64
+    {
+        shl_loop(words, word_len, shift, 0, 0)
+        machine shl_loop(
+            words: @mutable [u32],
+            word_len: u64,
+            shift: u64,
+            index: u64,
+            carry: u64
+        ) -> u64
+            requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32 && index <= word_len && carry <= 4294967295u64
+            ensures result <= 4294967295u64
+            terminates by word_len - index
+        {
+            transition index < word_len {
+                true -> {
+                    let shifted: u64 = u64_wrap_shl(words[index] as u64, shift) | carry;
+                    words[index] = (shifted & 4294967295u64) as u32;
+                    shl_loop(words, word_len, shift, index + 1, shifted >> 32)
+                },
+                _ -> carry
+            }
+        }
+    }
+    machine shr_u32_words(
+        words: @mutable [u32],
+        word_len: u64,
+        shift: u64
+    )
+        requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32
+    {
+        shr_loop(words, word_len, shift, 0);
+        machine shr_loop(
+            words: @mutable [u32],
+            word_len: u64,
+            shift: u64,
+            index: u64
+        )
+            requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32 && index <= word_len
+            terminates by word_len - index
+        {
+            transition index < word_len {
+                true -> {
+                    let lo: u64 = (words[index] as u64) >>(shift as u8);
+                    let hi: u64 = read_next_high(words, word_len, shift, index);
+                    words[index] = ((lo | hi) & 4294967295u64) as u32;
+                    shr_loop(words, word_len, shift, index + 1)
+                },
+                _ -> {}
+            }
+        }
+        machine read_next_high(
+            words: @mutable [u32],
+            word_len: u64,
+            shift: u64,
+            index: u64
+        ) -> u64
+            requires word_len <= words.length && shift > 0 && shift < 32 && index < word_len
+        {
+            transition index + 1 < word_len {
+                true -> u64_wrap_shl(words[index + 1] as u64, 32 - shift) & 4294967295u64,
+                _ -> 0
+            }
+        }
+    }
+    machine div_single_u32(
+        u_words: @[u32],
+        u_len: u64,
+        divisor_word: u64,
+        q_words: @mutable [u32],
+        index: u64,
+        rem: u64
+    ) -> u64
+        requires u_len <= 32
+            && u_len <= u_words.length
+            && u_len <= q_words.length
+            && divisor_word > 0
+            && divisor_word <= 4294967295u64
+            && index <= u_len
+            && rem < divisor_word
+        terminates by index
+    {
+        transition index == 0 {
+            true -> rem,
+            _ -> {
+                let word_index: u64 = index - 1;
+                let cur: u64 = ((rem & 4294967295u64) << 32) | (u_words[word_index] as u64);
+                q_words[word_index] = ((cur / divisor_word) & 4294967295u64) as u32;
+                div_single_u32(u_words, u_len, divisor_word, q_words, word_index, cur % divisor_word)
+            }
+        }
+    }
+    machine refine_q_hat(
+        q_hat: @mutable u64,
+        r_hat: @mutable u64,
+        v_hi: u64,
+        v_second: u64,
+        u_lo: u64
+    )
+        requires v_hi <= 4294967295u64 && v_second <= 4294967295u64 && u_lo <= 4294967295u64
+    {
+        transition $r_hat < 4294967296u64 && $q_hat > 0 && $q_hat <= 4294967295u64 {
             true -> {
-                let start: u64 = bits - divisor_bits;
-                remainder = bi_shr_bits_mag(abs_dividend, start + 1);
-                div_loop(abs_dividend, abs_divisor, @mutable quotient, @mutable remainder, start);
+                let lhs: u64 = $q_hat * v_second;
+                let rhs: u64 = (($r_hat & 4294967295u64) << 32) | u_lo;
+                match lhs > rhs {
+                    true -> {
+                        $q_hat = $q_hat - 1;
+                        $r_hat = $r_hat + v_hi;
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
-        };
-        bi_normalize(@mutable quotient);
-        bi_normalize(@mutable remainder);
+        }
+    }
+    machine mul_sub_words(
+        u_words: @mutable [u32],
+        v_words: @[u32],
+        offset: u64,
+        v_len: u64,
+        q_hat: u64
+    ) -> bool
+        requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length && q_hat <= 4294967295u64
+    {
+        sub_loop(u_words, v_words, offset, v_len, q_hat, 0, 0, 0)
+        machine sub_loop(
+            u_words: @mutable [u32],
+            v_words: @[u32],
+            offset: u64,
+            v_len: u64,
+            q_hat: u64,
+            index: u64,
+            prod_carry: u64,
+            sub_borrow: u64
+        ) -> bool
+            requires v_len >= 2
+                && v_len <= 32
+                && offset <= 32
+                && v_len <= v_words.length
+                && offset + v_len < u_words.length
+                && q_hat <= 4294967295u64
+                && index <= v_len
+                && prod_carry <= 4294967295u64
+                && sub_borrow <= 1
+            terminates by v_len - index
+        {
+            transition index < v_len {
+                true -> {
+                    let prod: u64 = q_hat * (v_words[index] as u64) + prod_carry;
+                    let prod_lo: u64 = prod & 4294967295u64;
+                    let next_carry: u64 = prod >> 32;
+                    let sub_val: u64 = prod_lo + sub_borrow;
+                    let u_cur: u64 = u_words[offset + index] as u64;
+                    transition u_cur >= sub_val {
+                        true -> {
+                            u_words[offset + index] = ((u_cur - sub_val) & 4294967295u64) as u32;
+                            sub_loop(u_words, v_words, offset, v_len, q_hat, index + 1, next_carry, 0)
+                        },
+                        _ -> {
+                            u_words[offset + index] = (((4294967296u64 + u_cur) - sub_val) & 4294967295u64) as u32;
+                            sub_loop(u_words, v_words, offset, v_len, q_hat, index + 1, next_carry, 1)
+                        }
+                    }
+                },
+                _ -> {
+                    let total_sub: u64 = prod_carry + sub_borrow;
+                    let u_top_cur: u64 = u_words[offset + v_len] as u64;
+                    transition u_top_cur >= total_sub {
+                        true -> {
+                            u_words[offset + v_len] = ((u_top_cur - total_sub) & 4294967295u64) as u32;
+                            false
+                        },
+                        _ -> {
+                            u_words[offset + v_len] = (((4294967296u64 + u_top_cur) - total_sub) & 4294967295u64) as u32;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine add_back_words(
+        u_words: @mutable [u32],
+        v_words: @[u32],
+        offset: u64,
+        v_len: u64
+    )
+        requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length
+    {
+        add_loop(u_words, v_words, offset, v_len, 0, 0);
+        machine add_loop(
+            u_words: @mutable [u32],
+            v_words: @[u32],
+            offset: u64,
+            v_len: u64,
+            index: u64,
+            carry: u64
+        )
+            requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length && index <= v_len && carry <= 1
+            terminates by v_len - index
+        {
+            transition index < v_len {
+                true -> {
+                    let sum: u64 = (u_words[offset + index] as u64) + (v_words[index] as u64) + carry;
+                    u_words[offset + index] = (sum & 4294967295u64) as u32;
+                    add_loop(u_words, v_words, offset, v_len, index + 1, sum >> 32)
+                },
+                _ -> {
+                    let top_sum: u64 = (u_words[offset + v_len] as u64) + carry;
+                    u_words[offset + v_len] = (top_sum & 4294967295u64) as u32;
+                }
+            }
+        }
+    }
+    machine knuth_loop(
+        u_words: @mutable [u32],
+        v_words: @[u32],
+        q_words: @mutable [u32],
+        v_len: u64,
+        v_hi: u64,
+        v_second: u64,
+        step_plus_one: u64
+    )
+        requires v_len >= 2
+            && v_len <= 32
+            && v_len <= v_words.length
+            && v_hi > 0
+            && v_hi <= 4294967295u64
+            && v_second <= 4294967295u64
+            && step_plus_one <= 32
+            && step_plus_one <= q_words.length
+            && step_plus_one + v_len <= u_words.length
+        terminates by step_plus_one
+    {
+        transition step_plus_one == 0 {
+            true -> {},
+            _ -> {
+                let j: u64 = step_plus_one - 1;
+                let hi_idx: u64 = j + v_len;
+                let mid_idx: u64 = hi_idx - 1;
+                let lo_idx: u64 = hi_idx - 2;
+                transition hi_idx < u_words.length && mid_idx < u_words.length && lo_idx < u_words.length && j + v_len < u_words.length {
+                    true -> {
+                        let u_hi: u64 = u_words[hi_idx] as u64;
+                        let u_mid: u64 = u_words[mid_idx] as u64;
+                        let u_lo: u64 = u_words[lo_idx] as u64;
+                        let top: u64 = (u_hi << 32) | u_mid;
+                        let raw_q: u64 = top / v_hi;
+                        let raw_r: u64 = top % v_hi;
+                        mutable q_hat: u64 = match raw_q >= 4294967296u64 {
+                            true -> 4294967295u64,
+                            _ -> raw_q
+                        };
+                        mutable r_hat: u64 = match raw_q >= 4294967296u64 {
+                            true -> u_mid + v_hi,
+                            _ -> raw_r
+                        };
+                        refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
+                        refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
+                        let underflow: bool = mul_sub_words(u_words, v_words, j, v_len, q_hat & 4294967295u64);
+                        match underflow && q_hat > 0 {
+                            true -> {
+                                q_hat = q_hat - 1;
+                                add_back_words(u_words, v_words, j, v_len);
+                            },
+                            _ -> {}
+                        };
+                        q_words[j] = (q_hat & 4294967295u64) as u32;
+                        knuth_loop(u_words, v_words, q_words, v_len, v_hi, v_second, j)
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+    machine apply_div_signs(
+        dividend: BigInt,
+        divisor: BigInt,
+        quotient_in: BigInt,
+        remainder_in: BigInt
+    ) -> BigDivRem {
+        mutable quotient: BigInt = quotient_in;
+        mutable remainder: BigInt = remainder_in;
         match quotient.len > 0 && dividend.neg != divisor.neg {
             true -> {
                 quotient.neg = 1;
@@ -1793,43 +2126,188 @@ public machine bi_div_rem(
             },
             _ -> {}
         };
-        BigDivRem { q: quotient, r: remainder, ok: valid }
+        BigDivRem { q: quotient, r: remainder, ok: true }
     }
-    machine div_loop(
+    machine run_knuth(
         dividend: BigInt,
         divisor: BigInt,
-        quotient: @mutable BigInt,
-        remainder: @mutable BigInt,
-        bit: u64
-    )
-        requires bit < 1024
-        terminates by bit
+        abs_dividend: BigInt,
+        abs_divisor: BigInt
+    ) -> BigDivRem
+        requires abs_dividend.len > 0 && abs_dividend.len <= 16 && abs_divisor.len > 0 && abs_divisor.len <= 16
     {
-        let shifted: BigInt = bi_shl_bits($remainder, 1);
-        $remainder = shifted;
-        let dividend_bit: u64 = bi_get_bit(dividend, bit);
-        match dividend_bit != 0 {
-            true -> {
-                remainder.limbs[0] = remainder.limbs[0] | 1;
-                match remainder.len == 0 {
+        mutable u_words: [u32; 33] = [
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32
+        ];
+        mutable v_words: [u32; 32] = [
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32
+        ];
+        mutable q_words: [u32; 32] = [
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32
+        ];
+        let u_len: u64 = unpack_u32_words(abs_dividend, @mutable u_words[..]);
+        let v_len: u64 = unpack_u32_words(abs_divisor, @mutable v_words[..]);
+        transition v_len == 0 || u_len < v_len {
+            true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
+            _ -> {
+                transition v_len == 1 {
                     true -> {
-                        remainder.len = 1;
+                        let d_word: u64 = v_words[0] as u64;
+                        transition d_word == 0 {
+                            true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
+                            _ -> {
+                                let rem_word: u64 = div_single_u32(@u_words[..], u_len, d_word, @mutable q_words[..], u_len, 0);
+                                let quotient: BigInt = pack_u32_words(@q_words[..], u_len);
+                                let remainder: BigInt = bi_from_u64(rem_word);
+                                apply_div_signs(dividend, divisor, quotient, remainder)
+                            }
+                        }
                     },
-                    _ -> {}
+                    _ -> run_knuth_multi(dividend, divisor, @mutable u_words[..], @mutable v_words[..], @mutable q_words[..], u_len, v_len)
+                }
+            }
+        }
+    }
+    machine run_knuth_multi(
+        dividend: BigInt,
+        divisor: BigInt,
+        u_words: @mutable [u32],
+        v_words: @mutable [u32],
+        q_words: @mutable [u32],
+        u_len: u64,
+        v_len: u64
+    ) -> BigDivRem
+        requires v_len >= 2 && v_len <= u_len && u_len <= 32 && u_words.length >= 33 && v_words.length >= 32 && q_words.length >= 32
+    {
+        let v_top: u64 = v_words[v_len - 1] as u64;
+        let clz: u64 = clz64(v_top);
+        transition clz < 32 || clz >= 64 {
+            true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
+            _ -> {
+                let shift: u64 = clz - 32;
+                match shift > 0 {
+                    true -> {
+                        let _v_carry: u64 = shl_u32_words(v_words, v_len, shift);
+                        let u_carry: u64 = shl_u32_words(u_words, u_len, shift);
+                        u_words[u_len] = (u_carry & 4294967295u64) as u32;
+                    },
+                    _ -> {
+                        u_words[u_len] = 0u32;
+                    }
                 };
-            },
-            _ -> {}
-        };
-        match bi_cmp_mag($remainder, divisor) != CMP_LT {
-            true -> {
-                $remainder = bi_sub_mag($remainder, divisor);
-                bi_set_bit(quotient, bit);
-            },
-            _ -> {}
-        };
-        transition bit > 0 {
-            true -> div_loop(dividend, divisor, quotient, remainder, bit - 1),
-            _ -> {}
+                let v_hi: u64 = v_words[v_len - 1] as u64;
+                let v_second: u64 = v_words[v_len - 2] as u64;
+                transition v_hi == 0 {
+                    true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
+                    _ -> {
+                        let q_len: u64 = (u_len - v_len) + 1;
+                        knuth_loop(u_words, @v_words[..], q_words, v_len, v_hi, v_second, q_len);
+                        match shift > 0 {
+                            true -> {
+                                shr_u32_words(u_words, v_len, shift);
+                            },
+                            _ -> {}
+                        };
+                        let quotient: BigInt = pack_u32_words(@q_words[..], q_len);
+                        let remainder: BigInt = pack_u32_words(@u_words[..], v_len);
+                        apply_div_signs(dividend, divisor, quotient, remainder)
+                    }
+                }
+            }
         }
     }
 }
@@ -1842,7 +2320,35 @@ public machine bi_gcd(
     let abs_right: BigInt = bi_abs(right);
     transition left.overflow != 0 || right.overflow != 0 {
         true -> bi_overflow(),
-        _ -> gcd_loop(abs_left, abs_right, 0)
+        _ -> start_gcd(abs_left, abs_right)
+    }
+    machine start_gcd(
+        abs_left: BigInt,
+        abs_right: BigInt
+    ) -> BigInt {
+        transition abs_left.len == 0 {
+            true -> abs_right,
+            _ -> {
+                transition abs_right.len == 0 {
+                    true -> abs_left,
+                    _ -> strip_common_twos(abs_left, abs_right)
+                }
+            }
+        }
+    }
+    machine strip_common_twos(
+        abs_left: BigInt,
+        abs_right: BigInt
+    ) -> BigInt {
+        let common_shift: u64 = common_binary_shift(abs_left, abs_right);
+        transition common_shift > 0 && common_shift < 1024 {
+            true -> {
+                let reduced_left: BigInt = bi_shr_bits_mag(abs_left, common_shift);
+                let reduced_right: BigInt = bi_shr_bits_mag(abs_right, common_shift);
+                bi_shl_bits(gcd_loop(reduced_left, reduced_right, 0), common_shift)
+            },
+            _ -> gcd_loop(abs_left, abs_right, 0)
+        }
     }
     machine gcd_u64(
         current_a: u64,

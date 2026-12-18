@@ -585,3 +585,119 @@ public machine test_dyadic_reduction_and_full_width_rounding(
     require_true(|bn|::br_to_f64_bits(reciprocal, |bn|::IEEE_RNE) == unity);
     require_true(|bn|::br_to_f64_bits(reciprocal, |bn|::IEEE_RTN) == unity - 1);
 }
+
+machine verify_div_identity(
+    dividend: |bn|::BigInt,
+    divisor: |bn|::BigInt
+)
+    crashes? Trap
+{
+    let res: |bn|::BigDivRem = |bn|::bi_div_rem(dividend, divisor);
+    require_true(res.ok);
+    let prod: |bn|::BigInt = |bn|::bi_mul(res.q, divisor);
+    let reconstructed: |bn|::BigInt = |bn|::bi_add(prod, res.r);
+    require_true(|bn|::bi_eq(reconstructed, dividend));
+    require_true(|bn|::bi_cmp_mag(res.r, divisor) == |bn|::CMP_LT);
+    match !|bn|::bi_is_zero(res.r) {
+        true -> {
+            require_true(res.r.neg == dividend.neg);
+        },
+        _ -> {}
+    };
+}
+
+public machine test_knuth_multi_limb_division_and_shifted_gcd(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+{
+    // 1. Single-32-bit-word divisor fast path (v_len == 1) across 4-limb and 16-limb dividends.
+    let d1_words: [u64; 1] = [0xfffffffbu64];
+    let d1: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @d1_words[..]);
+    let u4_words: [u64; 4] = [
+        0x1122334455667788u64,
+        0x99aabbccddeeff00u64,
+        0xfedcba9876543210u64,
+        0x8000000000000001u64
+    ];
+    let u4: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @u4_words[..]);
+    verify_div_identity(u4, d1);
+    verify_div_identity(|bn|::bi_negate(u4), d1);
+    verify_div_identity(u4, |bn|::bi_negate(d1));
+    verify_div_identity(|bn|::bi_negate(u4), |bn|::bi_negate(d1));
+
+    // 2. Knuth D3 q_hat saturation (u_hi == v_hi, raw_q >= 2^32).
+    let sat_v_words: [u64; 1] = [0x8000000000000001u64];
+    let sat_u_words: [u64; 2] = [0xffffffff00000000u64, 0x0000000080000000u64];
+    let sat_v: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @sat_v_words[..]);
+    let sat_u: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @sat_u_words[..]);
+    verify_div_identity(sat_u, sat_v);
+
+    // 3. Exact base-2^32 Knuth D6 add-back trigger:
+    //    v = [0xffffffff, 0x00000000, 0x80000000], u = [0, 0, 0, 0x7fffffff]
+    //    -> q = 0xfffffffd, r = [0xfffffffd, 0x00000003, 0x7fffffff].
+    let ab_v_words: [u64; 2] = [0x00000000ffffffffu64, 0x0000000080000000u64];
+    let ab_u_words: [u64; 2] = [0x0000000000000000u64, 0x7fffffff00000000u64];
+    let ab_v: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @ab_v_words[..]);
+    let ab_u: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @ab_u_words[..]);
+    let ab_res: |bn|::BigDivRem = |bn|::bi_div_rem(ab_u, ab_v);
+    require_true(ab_res.ok && |bn|::bi_eq(ab_res.q, |bn|::bi_from_u64(0xfffffffdu64)));
+    let ab_rem_words: [u64; 2] = [0x00000003fffffffdu64, 0x000000007fffffffu64];
+    require_true(|bn|::bi_eq(ab_res.r, |bn|::bi_from_canonical_words(false, @ab_rem_words[..])));
+    verify_div_identity(ab_u, ab_v);
+
+    // 4. Non-zero normalization shift (shift in 1..31) across multi-limb dividends/divisors up to 16 limbs.
+    let v_shift_words: [u64; 3] = [
+        0xffffffffffffffffu64,
+        0x0000000000000001u64,
+        0x0000000000000005u64
+    ];
+    let v_shift: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @v_shift_words[..]);
+    let u_full_words: [u64; 16] = [
+        0xffffffffffffffffu64,
+        0x123456789abcdef0u64,
+        0x0fedcba987654321u64,
+        0x8000000000000000u64,
+        0x7fffffffffffffffu64,
+        0x0000000000000001u64,
+        0xaaaaaaaaaaaaaaaau64,
+        0x5555555555555555u64,
+        0x0000000100000000u64,
+        0xffffffff00000000u64,
+        0x00000000ffffffffu64,
+        0xdeadbeefcafebabeu64,
+        0x0123456789abcdefu64,
+        0xfedcba9876543210u64,
+        0x0000000000000000u64,
+        0xffffffffffffffffu64
+    ];
+    let u_full: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @u_full_words[..]);
+    verify_div_identity(u_full, v_shift);
+    verify_div_identity(|bn|::bi_negate(u_full), v_shift);
+    verify_div_identity(u_full, |bn|::bi_negate(v_shift));
+    verify_div_identity(|bn|::bi_negate(u_full), |bn|::bi_negate(v_shift));
+
+    // Large 8-limb divisor (v_len == 16) dividing 16-limb dividend (u_len == 32).
+    let v8_words: [u64; 8] = [
+        0xffffffffffffffffu64,
+        0x0000000000000000u64,
+        0x123456789abcdef1u64,
+        0x8000000000000000u64,
+        0xfffffffffffffffeu64,
+        0x0000000000000001u64,
+        0x7fffffffffffffffu64,
+        0x0000000000000003u64
+    ];
+    let v8: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @v8_words[..]);
+    verify_div_identity(u_full, v8);
+    verify_div_identity(u_full, u4);
+
+    // 5. Shifted multi-limb GCD fast path (strips shared trailing zeros before Euclid).
+    let shifted_a: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(360u64), 300u64);
+    let shifted_b: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(480u64), 305u64);
+    let expected_gcd: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(120u64), 300u64);
+    require_true(|bn|::bi_eq(|bn|::bi_gcd(shifted_a, shifted_b), expected_gcd));
+    require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_negate(shifted_a), shifted_b), expected_gcd));
+    bufs.out[0u64] = 0u8;
+}
