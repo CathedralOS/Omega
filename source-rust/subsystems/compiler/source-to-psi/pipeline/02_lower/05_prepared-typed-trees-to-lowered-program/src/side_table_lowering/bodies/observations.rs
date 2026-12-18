@@ -238,11 +238,30 @@ impl BodyLowerer<'_, '_> {
             )?
         } else if !operand.path.is_empty() && operand.application.is_none() {
             let last_ident = operand.path.last().expect("non-empty path");
+            // A transparent alias is a declaration, not a data symbol. Use
+            // the selected type declaration even for a file-qualified name.
             if let Some(symbol) = self
                 .context
                 .resolved
-                .static_data_argument(last_ident.source_span())
+                .static_argument_symbol(self.context.dense_index, operand)
             {
+                if !self
+                    .context
+                    .item_for_symbol(symbol.raw())
+                    .is_some_and(|item| {
+                        matches!(
+                            syntax.items.item(item),
+                            syntax_trees::item::Item::Data(_)
+                                | syntax_trees::item::Item::TypeAlias(_)
+                        )
+                    })
+                {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Type("layout query requires a type declaration"),
+                    ));
+                }
                 self.context
                     .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
             } else if operand.path.len() == 1 {

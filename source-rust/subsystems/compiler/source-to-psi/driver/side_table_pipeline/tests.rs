@@ -786,6 +786,19 @@ fn finite_service_ceiling_accepts_forwarded_imported_implementation() {
 }
 
 #[test]
+fn layout_queries_publish_through_a_transparent_record_alias() {
+    let source = r#"
+        data Pair [copy] { first: u64; second: u64; }
+        data Storage = Pair;
+        public machine main() -> u64 {
+            size_of::<Storage>() +% align_of::<Storage>()
+        }
+    "#;
+    let artifact = publish_additive_portable(source, false).expect("layout of the aliased record");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
 fn layout_storage_preserves_nested_copy_permission() {
     let root = repo_root();
     let library = root.join("source/library");

@@ -1642,11 +1642,7 @@ impl<'input> SideTableTyper<'input> {
                                         && entry.is_const
                                 });
                                 if is_const_param {
-                                    let both_literals = self.typed.type_pool.kind(e)
-                                        == Some(TypeKind::ConstInteger)
-                                        && self.typed.type_pool.kind(a)
-                                            == Some(TypeKind::ConstInteger);
-                                    if both_literals { e == a } else { true }
+                                    self.const_arguments_compatible(e, a)
                                 } else {
                                     self.types_compatible_for_conformance(e, a, depth + 1)
                                 }
@@ -6604,7 +6600,7 @@ impl<'input> SideTableTyper<'input> {
                     self.type_at_destination(
                         local.initial_value,
                         annotated_type,
-                        Destination::Local,
+                        Destination::Local(local.type_reference),
                     )
                 } else {
                     None
@@ -6633,7 +6629,7 @@ impl<'input> SideTableTyper<'input> {
                                 local_type,
                                 expected,
                                 local.initial_value,
-                                Destination::Local,
+                                Destination::Local(local.type_reference),
                             );
                         }
                         expected
@@ -7084,6 +7080,27 @@ impl<'input> SideTableTyper<'input> {
         self.apply_at_destination(expression, expected, actual, Destination::Value)
     }
 
+    // Dependent integer expressions may still need preparation. A selected
+    // implementation is already a nominal identity, including its arguments.
+    fn const_arguments_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
+        let pool = &self.typed.type_pool;
+        match (pool.kind(expected), pool.kind(actual)) {
+            (None, _) | (_, None) => false,
+            (Some(TypeKind::ConstInteger), Some(TypeKind::ConstInteger)) => expected == actual,
+            _ if self.implementation_argument(expected) || self.implementation_argument(actual) => {
+                expected == actual
+            }
+            _ => true,
+        }
+    }
+
+    fn implementation_argument(&self, argument: TypeId) -> bool {
+        self.typed.type_pool.row(argument).is_some_and(|row| {
+            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                && self.conformance_owners.contains(&row.data_first)
+        })
+    }
+
     fn apply_at_destination(
         &mut self,
         expression: ExpressionHandle,
@@ -7343,14 +7360,7 @@ impl<'input> SideTableTyper<'input> {
                                                     && entry.is_const
                                             });
                                         if is_const_param {
-                                            let both_literals = self.typed.type_pool.kind(e)
-                                                == Some(TypeKind::ConstInteger)
-                                                && self.typed.type_pool.kind(a)
-                                                    == Some(TypeKind::ConstInteger);
-                                            if both_literals {
-                                                return e == a;
-                                            }
-                                            return true;
+                                            return self.const_arguments_compatible(e, a);
                                         }
                                         let const_int_compat = matches!(
                                             (

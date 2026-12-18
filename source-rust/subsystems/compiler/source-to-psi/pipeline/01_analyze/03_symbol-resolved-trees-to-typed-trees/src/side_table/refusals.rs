@@ -1,6 +1,7 @@
 //! Describe type errors while the declaring names and destination are still available.
 use super::{
-    FixedArrayExtent, REFERENCE_ACCESS_SHARED, SideTableTyper, TypeId, TypeKind, TypeRefusalKind,
+    FixedArrayExtent, Item, REFERENCE_ACCESS_SHARED, SideTableTyper, TypeId, TypeKind,
+    TypeReferenceHandle, TypeReferenceNode, TypeRefusalKind,
 };
 
 // Keep borrowed names only while checking the state and initializer.
@@ -35,7 +36,7 @@ impl ReceivingContext<'_> {
 #[derive(Clone, Copy)]
 pub(super) enum Destination {
     Value,
-    Local,
+    Local(TypeReferenceHandle),
     ArrayElement,
     Field,
     Assignment,
@@ -48,7 +49,7 @@ pub(super) enum Destination {
 impl Destination {
     fn receiver(self) -> &'static str {
         match self {
-            Self::Local => "the local it initializes",
+            Self::Local(_) => "the local it initializes",
             Self::Argument => "the parameter it is passed for",
             Self::ArrayElement => "the array element it initializes",
             _ => self.description(),
@@ -57,7 +58,7 @@ impl Destination {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Value | Self::Local | Self::ArrayElement => "the destination",
+            Self::Value | Self::Local(_) | Self::ArrayElement => "the destination",
             Self::Field => "the field it initializes",
             Self::Assignment => "the place it is assigned to",
             Self::Result => "the machine's result",
@@ -69,13 +70,18 @@ impl Destination {
 }
 
 impl SideTableTyper<'_> {
-    fn type_description(&self, carrier: TypeId, depth: u8) -> Option<String> {
+    fn type_description(
+        &self,
+        carrier: TypeId,
+        depth: u8,
+        annotation: Option<TypeReferenceHandle>,
+    ) -> Option<String> {
         if depth > 8 {
             return None;
         }
         let pool = &self.typed.type_pool;
         let row = pool.row(carrier)?;
-        let inner = || self.type_description(TypeId::new(row.data_first)?, depth + 1);
+        let inner = || self.type_description(TypeId::new(row.data_first)?, depth + 1, None);
         Some(match row.kind {
             TypeKind::Int if row.data_second == 0 => if row.data_first == 0 {
                 "address"
@@ -109,17 +115,55 @@ impl SideTableTyper<'_> {
                 _ => return None,
             },
             TypeKind::Data | TypeKind::GenericInstance => {
-                let (_, name) = self
+                let name = self
                     .data_names
                     .iter()
-                    .find(|(symbol, _)| *symbol == row.data_first)?;
+                    .find(|(symbol, _)| *symbol == row.data_first)
+                    .map(|(_, name)| name.as_str())
+                    .or_else(|| {
+                        self.ast.roots.items.iter().find_map(|&handle| {
+                            let Item::Conformance(declaration) = self.ast.items.item(handle) else {
+                                return None;
+                            };
+                            let symbol = self.resolved.item_symbol(self.dense_index, handle)?;
+                            (symbol.raw() == row.data_first)
+                                .then_some(declaration.alias.as_ref()?.as_str(self.ast))
+                        })
+                    })?;
+                // Keep the written qualifier only for a matching declaration.
+                // An alias may expand to a different owner and argument list.
+                let written = annotation
+                    .filter(|&reference| {
+                        self.resolved
+                            .type_symbol(self.dense_index, reference)
+                            .is_some_and(|symbol| symbol.raw() == row.data_first)
+                    })
+                    .map(|reference| self.ast.type_references.type_reference(reference));
                 if row.kind == TypeKind::Data {
-                    name.clone()
+                    match written {
+                        Some(TypeReferenceNode::Named(identifier)) => {
+                            identifier.as_str(self.ast).to_owned()
+                        }
+                        _ => name.to_owned(),
+                    }
                 } else {
+                    let references = match written {
+                        Some(TypeReferenceNode::Generic { arguments, .. }) => {
+                            self.ast.type_references.type_reference_handles(*arguments)
+                        }
+                        _ => &[],
+                    };
                     let arguments = pool
                         .arguments_slice(row.data_second, row.data_third)
                         .iter()
-                        .map(|&argument| self.type_description(TypeId::new(argument)?, depth + 1))
+                        .enumerate()
+                        .map(|(index, &argument)| {
+                            self.type_description(
+                                TypeId::new(argument)?,
+                                depth + 1,
+                                references.get(index).copied(),
+                            )
+                        })
                         .collect::<Option<Vec<_>>>()?;
                     format!("{name}<{}>", arguments.join(", "))
                 }
@@ -174,7 +218,7 @@ impl SideTableTyper<'_> {
         expression: Option<super::ExpressionHandle>,
     ) -> String {
         if kind == TypeRefusalKind::NotCallable
-            && let Some(name) = found.and_then(|carrier| self.type_description(carrier, 0))
+            && let Some(name) = found.and_then(|carrier| self.type_description(carrier, 0, None))
         {
             return format!("a value of type `{name}` is not callable (NotCallable)");
         }
@@ -237,9 +281,37 @@ impl SideTableTyper<'_> {
                 );
             }
             if let (Some(required), Some(actual)) = (
-                self.type_description(expected, 0),
-                self.type_description(found, 0),
+                self.type_description(
+                    expected,
+                    0,
+                    match destination {
+                        Destination::Local(reference) if reference.is_valid() => Some(reference),
+                        _ => None,
+                    },
+                ),
+                self.type_description(found, 0, None),
             ) {
+                if let (Some(left), Some(right)) =
+                    (pool.row(expected_carrier), pool.row(found_carrier))
+                    && left.kind == TypeKind::GenericInstance
+                    && right.kind == TypeKind::GenericInstance
+                    && left.data_first == right.data_first
+                    && pool
+                        .arguments_slice(left.data_second, left.data_third)
+                        .iter()
+                        .zip(pool.arguments_slice(right.data_second, right.data_third))
+                        .any(|(&first, &second)| {
+                            first != second
+                                && TypeId::new(first)
+                                    .is_some_and(|id| self.implementation_argument(id))
+                                && TypeId::new(second)
+                                    .is_some_and(|id| self.implementation_argument(id))
+                        })
+                {
+                    return format!(
+                        "{place} expects `{required}` but got `{actual}` because these types select different implementations (TypeMismatch)"
+                    );
+                }
                 let scalar = |carrier| {
                     matches!(
                         pool.kind(carrier),

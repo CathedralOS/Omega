@@ -709,6 +709,35 @@ fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
 }
 
 #[test]
+fn const_implementation_arguments_preserve_identity_at_destinations() {
+    let source = r#"
+        trait Tag<T> {}
+        First<T> satisfies Tag<T> {}
+        Second satisfies Tag<u32> {}
+        data Boxed<T, const Policy: Tag<T>> [copy] { value: T; }
+        data Original = Boxed<u32, First<u32>>;
+        machine read(item: Original) -> u32 {
+            let copied: Boxed<u32, First<u32>> = item;
+            copied.value
+        }
+    "#;
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.refusals());
+    let invalid = parse_resolve_and_type(&source.replace("First<u32>> = item", "Second> = item"));
+    assert!(
+        invalid.typing_diagnostics().iter().any(|error| {
+            error.message.contains("Boxed<u32, Second>")
+                && error.message.contains("Boxed<u32, First<u32>>")
+                && error
+                    .message
+                    .contains("these types select different implementations")
+        }),
+        "{:?}",
+        invalid.typing_diagnostics()
+    );
+}
+
+#[test]
 fn layout_queries_follow_the_selected_declaration() {
     use language_core::data_layout_queries::DataLayoutQueryKind;
     use symbol_resolved_trees::side_table::CallRouteKind;
