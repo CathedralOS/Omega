@@ -2246,7 +2246,7 @@ machine insert_140_whole_identities(
     transition id_cursor < id_count {
         false -> true,
         true -> {
-            let ok: bool = |sstor|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
+            let ok: bool = |mse|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
             match ok {
                 false -> false,
                 true -> insert_140_whole_identities(header, whole_slots, id_cursor + 1u64, id_count)
@@ -2321,21 +2321,21 @@ public machine test_retained_tracker_unbounded_slices()
     mutable regions: [|sstor|::RetainedRegion; 70];
     mutable frame_arrays: [|sstor|::FrameArrayEntry; 40];
 
-    assert_true(|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
-    assert_true(!|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(|mse|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(!|mse|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
     assert_true(insert_140_whole_identities(@mutable header, @mutable whole_slots[..], 0u64, 140u64));
     assert_true(header.whole_has_zero && header.whole_count == 140u64);
-    assert_true(|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1000u64));
-    assert_true(|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1139u64));
-    assert_true(!|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1140u64));
+    assert_true(|mse|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1000u64));
+    assert_true(|mse|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1139u64));
+    assert_true(!|mse|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1140u64));
     // Duplicate whole identity rejected.
-    assert_true(!|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 1139u64));
+    assert_true(!|mse|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 1139u64));
 
     // 70 partial regions (> legacy 64 cap) inserted and queried via facade.
     assert_true(insert_70_partial_regions(@mutable header, @mutable whole_slots[..], @mutable regions[..], 0u64, 70u64));
     assert_true(header.region_count == 70u64);
-    assert_true(|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5069u64));
-    assert_true(!|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5070u64));
+    assert_true(|mse|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5069u64));
+    assert_true(!|mse|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5070u64));
 
     let f70: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 70u64 };
     let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
@@ -2369,8 +2369,8 @@ public machine test_retained_tracker_unbounded_slices()
     // 40 frame arrays (> legacy 32 cap) inserted, queried, deduplicated, and fail-closed on overflow.
     assert_true(insert_40_frame_arrays(@mutable header, @mutable frame_arrays[..], 0u64, 40u64));
     assert_true(header.frame_array_count == 40u64);
-    assert_true(|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 40u64, 939u64));
-    assert_true(!|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 41u64, 940u64));
+    assert_true(|mse|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 40u64, 939u64));
+    assert_true(!|mse|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 41u64, 940u64));
     assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 40u64, 939u64));
     assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 41u64, 940u64));
 }
@@ -2448,13 +2448,16 @@ public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
     remove_16_bindings_loop(@mutable hdr, @mutable rows[..], 0u64);
     assert_true(hdr.row_count == 48u64 && hdr.live_count == 32u64 && |sab|::sab_has_retired_header(@hdr));
     assert_true(!|mse|::sab_get_live_slice(@hdr, @rows[..], 100u64).found);
-    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 100u64));
+    assert_true(|mse|::sab_retains_retired_slice(@hdr, @rows[..], 100u64));
 
     let retained: [u64; 4] = [100u64, 105u64, 110u64, 115u64];
     let dropped: u64 = |mse|::sab_collect_retired_slice(@mutable hdr, @mutable rows[..], @retained[..]);
     assert_true(dropped == 12u64 && hdr.row_count == 36u64 && hdr.live_count == 32u64 && hdr.live_cells == 144u64 && hdr.peak_live_cells == 192u64);
-    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 105u64));
-    assert_true(!|sab|::sab_retains_retired_slice(@hdr, @rows[..], 101u64));
+    assert_true(|mse|::sab_retains_retired_slice(@hdr, @rows[..], 105u64));
+    assert_true(!|mse|::sab_retains_retired_slice(@hdr, @rows[..], 101u64));
+    let backing_retired: |sab|::BindingLookupOutcome = |mse|::sab_get_backing_slice(@hdr, @rows[..], 105u64);
+    assert_true(backing_retired.found && !backing_retired.live && backing_retired.payload_token == 505u64);
+    assert_true(!|mse|::sab_get_backing_slice(@hdr, @rows[..], 101u64).found);
     assert_true(|mse|::sab_get_live_slice(@hdr, @rows[..], 147u64).found);
 
     // 2. Multi-word coverage check for 100 elements (> legacy 64-bit cap).

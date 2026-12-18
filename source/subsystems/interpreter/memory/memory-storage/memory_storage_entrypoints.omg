@@ -497,3 +497,71 @@ public machine array_init_children_covered_with_scratch(
 ) -> u32 {
     |sab|::array_init_children_covered_with_scratch(child_indices, literal_length, seen_words)
 }
+
+public machine psi_mem_write_slice(
+    arena: @mutable |pma|::PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    bytes: @[u8]
+) -> u8 {
+    |pma|::psi_mem_write_slice(arena, spill, address, bytes)
+}
+
+public machine psi_mem_read_slice(
+    arena: @|pma|::PsiMemArena,
+    spill: @[u8],
+    address: u64,
+    destination: @mutable [u8]
+) -> u8 {
+    |pma|::psi_mem_read_slice(arena, spill, address, destination)
+}
+
+public machine sab_get_backing_slice(
+    header: @|sab|::ScalarArrayBindingHeader,
+    rows: @[|sab|::PackedBindingRow],
+    slot_id: u64
+) -> |sab|::BindingLookupOutcome {
+    |sab|::sab_get_backing_slice(header, rows, slot_id)
+}
+
+public machine sab_retains_retired_slice(
+    header: @|sab|::ScalarArrayBindingHeader,
+    rows: @[|sab|::PackedBindingRow],
+    slot_id: u64
+) -> bool {
+    |sab|::sab_retains_retired_slice(header, rows, slot_id)
+}
+
+public machine retained_whole_contains_in_slices(
+    header: @|sstor|::RetainedTrackerHeader,
+    whole_slots: @[u64],
+    identity: u64
+) -> bool {
+    |sstor|::retained_whole_contains_in_slices(header, whole_slots, identity)
+}
+
+public machine retained_insert_whole_in_slices(
+    header: @mutable |sstor|::RetainedTrackerHeader,
+    whole_slots: @mutable [u64],
+    identity: u64
+) -> bool {
+    |sstor|::retained_insert_whole_in_slices(header, whole_slots, identity)
+}
+
+public machine retained_retains_identity_in_slices(
+    header: @|sstor|::RetainedTrackerHeader,
+    whole_slots: @[u64],
+    regions: @[|sstor|::RetainedRegion],
+    identity: u64
+) -> bool {
+    |sstor|::retained_retains_identity_in_slices(header, whole_slots, regions, identity)
+}
+
+public machine retained_contains_frame_array_in_slices(
+    header: @|sstor|::RetainedTrackerHeader,
+    frame_arrays: @[|sstor|::FrameArrayEntry],
+    depth: u64,
+    slot_id: u64
+) -> bool {
+    |sstor|::retained_contains_frame_array_in_slices(header, frame_arrays, depth, slot_id)
+}
