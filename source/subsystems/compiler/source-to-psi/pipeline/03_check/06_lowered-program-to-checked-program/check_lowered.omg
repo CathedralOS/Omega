@@ -125,8 +125,12 @@ data MachineCheckWorkspace {
     loan_segment_count: u64;
     loan_instruction: [u32; MAX_ACTIVE_LOANS];
     first_use: [u32; |lpir|::MAX_LOWERED_INSTS];
-    dirty_val_min: u64;
-    dirty_val_max: u64;
+    // Blocks are dense and machine-relative. SSA slots are program-relative
+    // and can be sparse (including loads retired outside the current span).
+    block_dirty_end: u64;
+    touched_values: [u32; |lpir|::MAX_LOWERED_INSTS];
+    value_dirty: [bool; |lpir|::MAX_LOWERED_INSTS];
+    touched_count: u64;
     val_retired_dirty: bool;
 }
 
@@ -316,18 +320,20 @@ machine mark_val_dirty(
 )
     requires value_slot < |lpir|::MAX_LOWERED_INSTS
 {
-    match value_slot < workspace.dirty_val_min {
-        true -> {
-            workspace.dirty_val_min = value_slot;
+    let count: u64 = workspace.touched_count;
+    // At capacity every slot is already listed. Repeated writes (including
+    // known bits and retirement) must never displace a later first touch.
+    match {
+        workspace.value_dirty[value_slot] -> {},
+        count < |lpir|::MAX_LOWERED_INSTS -> {
+            workspace.touched_values[count] = value_slot as u32;
+            workspace.value_dirty[value_slot] = true;
+            workspace.touched_count = count + 1;
         },
-        false -> {}
-    };
-    let next_end: u64 = value_slot + 1u64;
-    match next_end > workspace.dirty_val_max {
-        true -> {
-            workspace.dirty_val_max = next_end;
-        },
-        false -> {}
+        // An inconsistent list must prevent reuse of this workspace.
+        _ -> {
+            workspace.touched_count = |lpir|::MAX_LOWERED_INSTS + 1;
+        }
     };
 }
 
@@ -379,23 +385,33 @@ machine clear_active_loans(
 machine reset_machine_workspace(
     workspace: @mutable MachineCheckWorkspace,
     block_count: u64
-)
+) -> bool
     requires block_count <= MAX_MACHINE_BLOCKS
 {
     clear_active_loans(workspace);
     |deadlock_graph|::reset_deadlock_graph(@mutable workspace.deadlock);
     workspace.history.latest = 0;
-    clear_blocks(workspace, 0u64, block_count);
-    let dirty_start: u64 = workspace.dirty_val_min;
-    let dirty_end: u64 = workspace.dirty_val_max;
+    // Clear the previous CFG, even when the next machine is smaller.
+    // SCC construction itself initializes out_cyclic for the new CFG.
+    let dirty_end: u64 = workspace.block_dirty_end;
+    let count: u64 = workspace.touched_count;
     let clear_retired: bool = workspace.val_retired_dirty;
-    match dirty_start < dirty_end && dirty_end <= |lpir|::MAX_LOWERED_INSTS {
-        true -> clear_values(workspace, dirty_start, dirty_end, clear_retired),
-        false -> {}
-    };
-    workspace.dirty_val_min = |lpir|::MAX_LOWERED_INSTS;
-    workspace.dirty_val_max = 0u64;
-    workspace.val_retired_dirty = false;
+    match dirty_end <= MAX_MACHINE_BLOCKS && count <= |lpir|::MAX_LOWERED_INSTS {
+        false -> false,
+        true -> {
+            match dirty_end != 0 {
+                true -> clear_blocks(workspace, 0, dirty_end),
+                false -> {}
+            };
+            workspace.block_dirty_end = block_count;
+            workspace.touched_count = 0;
+            workspace.val_retired_dirty = false;
+            match count == 0 {
+                true -> true,
+                false -> clear_values(workspace, count, clear_retired)
+            }
+        }
+    }
 
     machine clear_blocks(
         workspace: @mutable MachineCheckWorkspace,
@@ -412,7 +428,6 @@ machine reset_machine_workspace(
                 workspace.normal_entry[block_index] = false;
                 workspace.normal_exit[block_index] = false;
                 workspace.known_taken[block_index] = 0u32;
-                workspace.out_cyclic[block_index] = 0u8;
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
             false -> {}
@@ -421,37 +436,43 @@ machine reset_machine_workspace(
 
     machine clear_values(
         workspace: @mutable MachineCheckWorkspace,
-        value_slot: u64,
-        limit: u64,
+        remaining: u64,
         clear_retired: bool
-    )
-        requires value_slot <= limit && limit <= |lpir|::MAX_LOWERED_INSTS
-        terminates by limit - value_slot
+    ) -> bool
+        requires remaining <= |lpir|::MAX_LOWERED_INSTS
+        terminates by remaining
     {
-        transition value_slot < limit {
+        transition remaining > 0 {
             true -> {
-                workspace.val_def_block[value_slot] = 0u32;
-                workspace.first_use[value_slot] = 0;
-                match clear_retired {
+                let value_slot: u64 = workspace.touched_values[remaining - 1] as u64;
+                transition value_slot < |lpir|::MAX_LOWERED_INSTS {
                     true -> {
-                        workspace.val_retired_in[value_slot] = 0u32;
+                        workspace.value_dirty[value_slot] = false;
+                        workspace.val_def_block[value_slot] = 0u32;
+                        workspace.first_use[value_slot] = 0;
+                        match clear_retired {
+                            true -> {
+                                workspace.val_retired_in[value_slot] = 0u32;
+                            },
+                            false -> {}
+                        };
+                        workspace.val_kb_mask[value_slot] = 0u64;
+                        workspace.val_kb_value[value_slot] = 0u64;
+                        workspace.val_kb_width[value_slot] = 0u32;
+                        workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
+                        workspace.val_ctor_origin[value_slot] = |lpir|::VALUE_NONE;
+                        workspace.val_projection_writable[value_slot] = false;
+                        workspace.val_write_only[value_slot] = false;
+                        workspace.val_opaque_owner[value_slot] = 0;
+                        workspace.val_origin_has_field[value_slot] = false;
+                        workspace.val_origin_field_offset[value_slot] = 0u64;
+                        workspace.collection_lengths[value_slot] = |cverdict|::Interval { .. };
+                        clear_values(workspace, remaining - 1, clear_retired)
                     },
-                    false -> {}
-                };
-                workspace.val_kb_mask[value_slot] = 0u64;
-                workspace.val_kb_value[value_slot] = 0u64;
-                workspace.val_kb_width[value_slot] = 0u32;
-                workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
-                workspace.val_ctor_origin[value_slot] = |lpir|::VALUE_NONE;
-                workspace.val_projection_writable[value_slot] = false;
-                workspace.val_write_only[value_slot] = false;
-                workspace.val_opaque_owner[value_slot] = 0;
-                workspace.val_origin_has_field[value_slot] = false;
-                workspace.val_origin_field_offset[value_slot] = 0u64;
-                workspace.collection_lengths[value_slot] = |cverdict|::Interval { .. };
-                clear_values(workspace, value_slot + 1u64, limit, clear_retired)
+                    false -> false
+                }
             },
-            false -> {}
+            false -> true
         }
     }
 }
@@ -1208,6 +1229,7 @@ machine check_ssa_use(
     let value: u64 = value_id as u64;
     match workspace.loan_count != 0 && value > 0 && value <= workspace.first_use.length && workspace.first_use[value - 1] == 0 {
         true -> {
+            mark_val_dirty(workspace, value - 1);
             workspace.first_use[value - 1] = current_inst_id;
         },
         false -> {}
@@ -9355,8 +9377,6 @@ public machine check_lowered_program(
             mutable states: LocalStateTable;
             mutable workspace: MachineCheckWorkspace;
             workspace.unproved_count = 0;
-            workspace.dirty_val_min = |lpir|::MAX_LOWERED_INSTS;
-            workspace.dirty_val_max = 0u64;
             collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
             check_requirement_ceilings(program, typed, @workspace, 0u64, machine_count, verdict);
             loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
@@ -9474,8 +9494,13 @@ public machine check_lowered_program(
                                 ),
                             false -> {
                                 let entry_local_slot: u64 = entry_id - min_block_id;
-                                reset_machine_workspace(workspace, block_count);
-                                let edge_count: u64 = collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict);
+                                let edge_count: u64 = match reset_machine_workspace(workspace, block_count) {
+                                    true -> collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict),
+                                    false -> {
+                                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0, 0, 0);
+                                        0
+                                    }
+                                };
                                 match |cverdict|::is_ok(verdict) {
                                     true -> {
                                         let topo_rc: u8 = |s6_cf|::build_csr_topology(
