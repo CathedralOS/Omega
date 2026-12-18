@@ -1370,3 +1370,930 @@ public machine choose_selected_frontier(
         }
     }
 }
+
+// ============================================================================
+// Multi-word bitset shortage clique, witness, and certification
+// (lifts FRONTIER_MAX_PEERS = 64 cap and upgrades peer sorting to O(V log V))
+// ============================================================================
+
+public data ShortageCertificateSummary [copy] {
+    valid: bool;
+    capacity: u64;
+    member_count: u64;
+    obstruction_count: u64;
+    rematerialize_count: u64;
+}
+
+public machine frontier_bitset_words(
+    peer_count: u64
+) -> u64 {
+    match peer_count == 0u64 {
+        true -> 0u64,
+        false -> ((peer_count - 1u64) / 64u64) + 1u64
+    }
+}
+
+public machine frontier_bitset_set_edge(
+    adj_words: @mutable [u64],
+    row_words: u64,
+    peer_count: u64,
+    left: u64,
+    right: u64
+) {
+    match left < peer_count && right < peer_count && left != right && peer_count <= 65536u64 && row_words > 0u64 && row_words <= 1024u64 {
+        false -> {},
+        true -> {
+            let left_base: u64 = left * row_words;
+            let right_base: u64 = right * row_words;
+            let rw: u64 = right / 64u64;
+            let rb: u64 = right % 64u64;
+            let lw: u64 = left / 64u64;
+            let lb: u64 = left % 64u64;
+            match rw < row_words && lw < row_words {
+                false -> {},
+                true -> {
+                    let left_slot: u64 = left_base + rw;
+                    let right_slot: u64 = right_base + lw;
+                    match left_slot < adj_words.length && right_slot < adj_words.length {
+                        false -> {},
+                        true -> {
+                            adj_words[left_slot] = adj_words[left_slot] | (1u64 << rb);
+                            adj_words[right_slot] = adj_words[right_slot] | (1u64 << lb);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bitset_row_test(
+    words: @[u64],
+    base: u64,
+    row_words: u64,
+    bit_index: u64
+) -> bool {
+    let w: u64 = bit_index / 64u64;
+    let b: u64 = bit_index % 64u64;
+    match w < row_words && base <= words.length && w <= 1073741824u64 && base <= 1073741824u64 {
+        false -> false,
+        true -> {
+            let slot: u64 = base + w;
+            match slot < words.length {
+                false -> false,
+                true -> (words[slot] & (1u64 << b)) != 0u64
+            }
+        }
+    }
+}
+
+machine bitset_row_set(
+    words: @mutable [u64],
+    base: u64,
+    row_words: u64,
+    bit_index: u64
+) {
+    let w: u64 = bit_index / 64u64;
+    let b: u64 = bit_index % 64u64;
+    match w < row_words && base <= words.length && w <= 1073741824u64 && base <= 1073741824u64 {
+        false -> {},
+        true -> {
+            let slot: u64 = base + w;
+            match slot < words.length {
+                false -> {},
+                true -> {
+                    words[slot] = words[slot] | (1u64 << b);
+                }
+            }
+        }
+    }
+}
+
+machine bitset_row_contains_all(
+    adj_words: @[u64],
+    base: u64,
+    chosen_words: @[u64],
+    row_words: u64,
+    w: u64
+) -> bool
+    requires w <= row_words && row_words <= chosen_words.length && base <= adj_words.length && row_words <= adj_words.length - base
+    terminates by row_words - w
+{
+    match w < row_words {
+        false -> true,
+        true ->
+            match (adj_words[base + w] & chosen_words[w]) == chosen_words[w] {
+                false -> false,
+                true -> bitset_row_contains_all(adj_words, base, chosen_words, row_words, w + 1u64)
+            }
+    }
+}
+
+machine bitset_row_popcount(
+    adj_words: @[u64],
+    base: u64,
+    row_words: u64,
+    w: u64,
+    acc: u64
+) -> u64
+    requires w <= row_words && row_words <= 1024u64 && base <= adj_words.length && row_words <= adj_words.length - base && acc <= 65536u64
+    terminates by row_words - w
+{
+    match w < row_words {
+        false -> acc,
+        true -> {
+            let c: u64 = popcount_u64(adj_words[base + w]);
+            let next_acc: u64 = match c <= 64u64 && acc <= 65536u64 - c {
+                true -> acc + c,
+                false -> 65536u64
+            };
+            bitset_row_popcount(adj_words, base, row_words, w + 1u64, next_acc)
+        }
+    }
+}
+
+machine compute_bitset_degrees_loop(
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    degrees: @mutable [u64],
+    peer: u64
+)
+    requires peer_count <= 65536u64 && row_words <= 1024u64 && peer_count <= degrees.length && peer <= peer_count
+    terminates by peer_count - peer
+{
+    match peer < peer_count {
+        false -> {},
+        true -> {
+            let base: u64 = peer * row_words;
+            degrees[peer] = match base <= adj_words.length && row_words <= adj_words.length - base {
+                true -> bitset_row_popcount(adj_words, base, row_words, 0u64, 0u64),
+                false -> 0u64
+            };
+            compute_bitset_degrees_loop(adj_words, row_words, peer_count, degrees, peer + 1u64)
+        }
+    }
+}
+
+// Max-heap comparator so draining yields descending degree, ascending peer index.
+machine peer_belongs_after(
+    left_peer: u64,
+    right_peer: u64,
+    degrees: @[u64]
+) -> bool
+    requires left_peer < degrees.length && right_peer < degrees.length
+{
+    let ld: u64 = degrees[left_peer];
+    let rd: u64 = degrees[right_peer];
+    match ld != rd {
+        true -> ld < rd,
+        false -> left_peer > right_peer
+    }
+}
+
+machine sift_down_peer_order(
+    order: @mutable [u64],
+    degrees: @[u64],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires root < end && end <= order.length && end <= 65536u64
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root + root + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let left_p: u64 = order[left];
+                    let best: u64 = match right < end {
+                        false -> left,
+                        true -> {
+                            let right_p: u64 = order[right];
+                            match left_p < degrees.length && right_p < degrees.length && peer_belongs_after(right_p, left_p, degrees) {
+                                true -> right,
+                                false -> left
+                            }
+                        }
+                    };
+                    let root_p: u64 = order[root];
+                    let best_p: u64 = order[best];
+                    match root_p < degrees.length && best_p < degrees.length && peer_belongs_after(best_p, root_p, degrees) {
+                        false -> {},
+                        true -> {
+                            order[root] = best_p;
+                            order[best] = root_p;
+                            sift_down_peer_order(order, degrees, best, end, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_peer_order_heapsort(
+    order: @mutable [u64],
+    degrees: @[u64],
+    peer_count: u64
+)
+    requires peer_count <= order.length && peer_count <= 65536u64
+{
+    match peer_count > 1u64 {
+        false -> {},
+        true -> {
+            build_heap(order, degrees, peer_count, peer_count / 2u64);
+            drain_heap(order, degrees, peer_count);
+        }
+    }
+
+    machine build_heap(
+        arr: @mutable [u64],
+        degs: @[u64],
+        n: u64,
+        rem: u64
+    )
+        requires n <= arr.length && n <= 65536u64 && rem <= n
+        terminates by rem
+    {
+        match rem > 0u64 {
+            false -> {},
+            true -> {
+                sift_down_peer_order(arr, degs, rem - 1u64, n, 64u64);
+                build_heap(arr, degs, n, rem - 1u64)
+            }
+        }
+    }
+
+    machine drain_heap(
+        arr: @mutable [u64],
+        degs: @[u64],
+        end: u64
+    )
+        requires end <= arr.length && end <= 65536u64
+        terminates by end
+    {
+        match end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u64 = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_peer_order(arr, degs, 0u64, last, 64u64);
+                drain_heap(arr, degs, last)
+            }
+        }
+    }
+}
+
+machine add_clique_seeds_bitset_loop(
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    chosen_words: @mutable [u64],
+    out_members: @mutable [u64],
+    member_len: @mutable u64,
+    seed_index: u64
+) -> bool
+    requires peer_count <= 65536u64 && row_words > 0u64 && row_words <= 1024u64 && row_words <= chosen_words.length
+    requires seed_count <= seeds.length && seed_index <= seed_count
+    terminates by seed_count - seed_index
+{
+    match seed_index < seed_count {
+        false -> true,
+        true -> {
+            let seed: u64 = seeds[seed_index];
+            match seed < peer_count && $member_len < out_members.length {
+                false -> false,
+                true -> {
+                    let base: u64 = seed * row_words;
+                    match base <= adj_words.length && row_words <= adj_words.length - base {
+                        false -> false,
+                        true -> {
+                            let already: bool = bitset_row_test(@chosen_words[..], 0u64, row_words, seed);
+                            let linked_all: bool = bitset_row_contains_all(adj_words, base, @chosen_words[..], row_words, 0u64);
+                            match already || !linked_all {
+                                true -> false,
+                                false -> {
+                                    bitset_row_set(chosen_words, 0u64, row_words, seed);
+                                    out_members[$member_len] = seed;
+                                    $member_len = $member_len + 1u64;
+                                    add_clique_seeds_bitset_loop(
+                                        adj_words,
+                                        row_words,
+                                        peer_count,
+                                        seeds,
+                                        seed_count,
+                                        chosen_words,
+                                        out_members,
+                                        member_len,
+                                        seed_index + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine extend_clique_greedy_bitset_loop(
+    order: @[u64],
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    chosen_words: @mutable [u64],
+    out_members: @mutable [u64],
+    member_len: @mutable u64,
+    order_index: u64
+)
+    requires peer_count <= 65536u64 && peer_count <= order.length && row_words > 0u64 && row_words <= 1024u64 && row_words <= chosen_words.length
+    requires order_index <= peer_count
+    terminates by peer_count - order_index
+{
+    match order_index < peer_count {
+        false -> {},
+        true -> {
+            let peer: u64 = order[order_index];
+            match peer < peer_count && $member_len < out_members.length {
+                false -> {},
+                true -> {
+                    let base: u64 = peer * row_words;
+                    match base <= adj_words.length && row_words <= adj_words.length - base {
+                        false -> {},
+                        true -> {
+                            let already: bool = bitset_row_test(@chosen_words[..], 0u64, row_words, peer);
+                            match !already && bitset_row_contains_all(adj_words, base, @chosen_words[..], row_words, 0u64) {
+                                false -> {},
+                                true -> {
+                                    bitset_row_set(chosen_words, 0u64, row_words, peer);
+                                    out_members[$member_len] = peer;
+                                    $member_len = $member_len + 1u64;
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            extend_clique_greedy_bitset_loop(order, adj_words, row_words, peer_count, chosen_words, out_members, member_len, order_index + 1u64)
+        }
+    }
+}
+
+public machine find_shortage_clique_bitset(
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    out_members: @mutable [u64]
+) -> u64
+    ensures result <= out_members.length
+{
+    let needed_words: u64 = frontier_bitset_words(peer_count);
+    match capacity == 0u64 || peer_count == 0u64 || peer_count > 65536u64 || row_words == 0u64 || row_words > 1024u64 || row_words < needed_words
+            || peer_count * row_words > adj_words.length || seed_count == 0u64 || seed_count > seeds.length || peer_count > degrees_scratch.length
+            || peer_count > order_scratch.length || row_words > chosen_words_scratch.length {
+        true -> 0u64,
+        false -> {
+            zero_u64_array(@mutable chosen_words_scratch[0u64..row_words], 0u64);
+            mutable member_len: u64 = 0u64;
+            let seeds_ok: bool = add_clique_seeds_bitset_loop(
+                adj_words,
+                row_words,
+                peer_count,
+                seeds,
+                seed_count,
+                chosen_words_scratch,
+                out_members,
+                @mutable member_len,
+                0u64
+            );
+            match !seeds_ok {
+                true -> 0u64,
+                false -> {
+                    compute_bitset_degrees_loop(adj_words, row_words, peer_count, degrees_scratch, 0u64);
+                    init_peer_order_loop(order_scratch, peer_count, 0u64);
+                    sort_peer_order_heapsort(order_scratch, @degrees_scratch[..], peer_count);
+                    extend_clique_greedy_bitset_loop(
+                        @order_scratch[..],
+                        adj_words,
+                        row_words,
+                        peer_count,
+                        chosen_words_scratch,
+                        out_members,
+                        @mutable member_len,
+                        0u64
+                    );
+                    match member_len > capacity && member_len <= out_members.length {
+                        true -> member_len,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_seed_overlap_unbounded_loop(
+    members: @[u64],
+    member_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    member_index: u64,
+    acc: u64
+) -> u64
+    requires member_count <= members.length && seed_count <= seeds.length && member_index <= member_count && acc <= member_index
+    terminates by member_count - member_index
+{
+    match member_index < member_count {
+        false -> acc,
+        true -> {
+            let hit: bool = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
+            let next_acc: u64 = match hit {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_seed_overlap_unbounded_loop(members, member_count, seeds, seed_count, member_index + 1u64, next_acc)
+        }
+    }
+}
+
+public machine find_shortage_witness_bitset(
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    cand_members_scratch: @mutable [u64],
+    out_members: @mutable [u64]
+) -> u64
+    ensures result <= out_members.length
+{
+    let joint_len: u64 = find_shortage_clique_bitset(
+        adj_words,
+        row_words,
+        peer_count,
+        seeds,
+        seed_count,
+        capacity,
+        degrees_scratch,
+        order_scratch,
+        chosen_words_scratch,
+        out_members
+    );
+    match joint_len > 0u64 {
+        true -> joint_len,
+        false ->
+            match seed_count <= seeds.length {
+                false -> 0u64,
+                true -> {
+                    mutable best_len: u64 = 0u64;
+                    mutable best_overlap: u64 = 0u64;
+                    search_single_seeds(
+                        adj_words,
+                        row_words,
+                        peer_count,
+                        seeds,
+                        seed_count,
+                        capacity,
+                        degrees_scratch,
+                        order_scratch,
+                        chosen_words_scratch,
+                        cand_members_scratch,
+                        out_members,
+                        @mutable best_len,
+                        @mutable best_overlap,
+                        0u64
+                    );
+                    match best_len > 0u64 && best_len <= out_members.length {
+                        false -> 0u64,
+                        true -> {
+                            sort_members_by_seed_rank_loop(out_members, best_len, seeds, seed_count, 0u64);
+                            best_len
+                        }
+                    }
+                }
+            }
+    }
+
+    machine search_single_seeds(
+        adj: @[u64],
+        rw: u64,
+        pc: u64,
+        seed_list: @[u64],
+        sc: u64,
+        cap: u64,
+        degs: @mutable [u64],
+        ord: @mutable [u64],
+        chosen: @mutable [u64],
+        cand: @mutable [u64],
+        out: @mutable [u64],
+        best_l: @mutable u64,
+        best_ov: @mutable u64,
+        sidx: u64
+    )
+        requires sc <= seed_list.length && sidx <= sc
+        terminates by sc - sidx
+    {
+        match sidx < sc {
+            false -> {},
+            true -> {
+                let single: [u64; 1] = [seed_list[sidx]];
+                let cand_len: u64 = find_shortage_clique_bitset(adj, rw, pc, @single[..], 1u64, cap, degs, ord, chosen, cand);
+                match cand_len > 0u64 && cand_len <= cand.length && cand_len <= out.length {
+                    false -> {},
+                    true -> {
+                        let cand_ov: u64 = count_seed_overlap_unbounded_loop(@cand[..], cand_len, seed_list, sc, 0u64, 0u64);
+                        let beats: bool = $best_l == 0u64 || cand_len > $best_l || (cand_len == $best_l && cand_ov >= $best_ov);
+                        match beats {
+                            false -> {},
+                            true -> {
+                                copy_u64_slice_loop(@cand[..], out, cand_len, 0u64);
+                                $best_l = cand_len;
+                                $best_ov = cand_ov;
+                            }
+                        }
+                    }
+                };
+                search_single_seeds(adj, rw, pc, seed_list, sc, cap, degs, ord, chosen, cand, out, best_l, best_ov, sidx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_domain_rows_unbounded_loop(
+    domain_rows: @[FrontierDomainRow],
+    sorted_views: @[u32],
+    row_index: u64
+) -> bool
+    requires row_index <= domain_rows.length
+    terminates by domain_rows.length - row_index
+{
+    match row_index < domain_rows.length {
+        false -> true,
+        true -> {
+            let row: FrontierDomainRow = domain_rows[row_index];
+            let vstart: u64 = row.views_start as u64;
+            let vlen: u64 = row.views_len as u64;
+            let dup_reg: bool = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
+            match !dup_reg && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart {
+                false -> false,
+                true -> {
+                    let order_ok: bool = match vlen <= 1u64 {
+                        true -> true,
+                        false -> sorted_views_strictly_ascending_loop(sorted_views, vstart, vlen, 1u64)
+                    };
+                    match order_ok {
+                        false -> false,
+                        true -> validate_domain_rows_unbounded_loop(domain_rows, sorted_views, row_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_palette_peers_slice_loop(
+    domain_rows: @[FrontierDomainRow],
+    sorted_views: @[u32],
+    palette_start: u64,
+    palette_len: u64,
+    peers: @mutable [u32],
+    peer_row_indices: @mutable [u64],
+    peer_count: @mutable u64,
+    row_index: u64
+) -> bool
+    requires row_index <= domain_rows.length
+    terminates by domain_rows.length - row_index
+{
+    match row_index < domain_rows.length {
+        false -> true,
+        true -> {
+            let row: FrontierDomainRow = domain_rows[row_index];
+            let vlen: u64 = row.views_len as u64;
+            let matches_palette: bool = vlen > 0u64 && views_subset_of_palette(sorted_views, row.views_start as u64, vlen, palette_start, palette_len, 0u64);
+            match matches_palette {
+                false ->
+                    collect_palette_peers_slice_loop(
+                        domain_rows,
+                        sorted_views,
+                        palette_start,
+                        palette_len,
+                        peers,
+                        peer_row_indices,
+                        peer_count,
+                        row_index + 1u64
+                    ),
+                true -> {
+                    let cur: u64 = $peer_count;
+                    match cur < peers.length && cur < peer_row_indices.length {
+                        false -> false,
+                        true -> {
+                            peers[cur] = row.register_id;
+                            peer_row_indices[cur] = row_index;
+                            $peer_count = cur + 1u64;
+                            collect_palette_peers_slice_loop(
+                                domain_rows,
+                                sorted_views,
+                                palette_start,
+                                palette_len,
+                                peers,
+                                peer_row_indices,
+                                peer_count,
+                                row_index + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_adjacency_bitset_loop(
+    edges: @[FrontierEdge],
+    peers: @[u32],
+    peer_count: u64,
+    row_words: u64,
+    adj_words: @mutable [u64],
+    edge_index: u64
+)
+    requires peer_count <= peers.length && edge_index <= edges.length
+    terminates by edges.length - edge_index
+{
+    match edge_index < edges.length {
+        false -> {},
+        true -> {
+            let edge: FrontierEdge = edges[edge_index];
+            let left_pos: u64 = find_peer_position(peers, peer_count, edge.lower, 0u64);
+            let right_pos: u64 = find_peer_position(peers, peer_count, edge.higher, 0u64);
+            frontier_bitset_set_edge(adj_words, row_words, peer_count, left_pos, right_pos);
+            build_adjacency_bitset_loop(edges, peers, peer_count, row_words, adj_words, edge_index + 1u64)
+        }
+    }
+}
+
+public machine certify_shortage_bitset(
+    domain_rows: @[FrontierDomainRow],
+    sorted_views: @[u32],
+    edges: @[FrontierEdge],
+    failures: @[u32],
+    has_consecutive_tuples: bool,
+    peers_scratch: @mutable [u32],
+    peer_row_indices_scratch: @mutable [u64],
+    adj_words_scratch: @mutable [u64],
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    seeds_scratch: @mutable [u64],
+    witness_peers_scratch: @mutable [u64],
+    cand_members_scratch: @mutable [u64],
+    members_out: @mutable [u32],
+    obstruction_out: @mutable [u32],
+    rematerialize_out: @mutable [u32]
+) -> ShortageCertificateSummary
+    ensures result.member_count <= members_out.length
+    ensures result.obstruction_count <= obstruction_out.length
+    ensures result.rematerialize_count <= rematerialize_out.length
+{
+    let invalid: ShortageCertificateSummary = ShortageCertificateSummary {
+        valid: false,
+        capacity: 0u64,
+        member_count: 0u64,
+        obstruction_count: 0u64,
+        rematerialize_count: 0u64
+    };
+    match has_consecutive_tuples || failures.length == 0u64 || failures.length > seeds_scratch.length {
+        true -> invalid,
+        false ->
+            match !validate_domain_rows_unbounded_loop(domain_rows, sorted_views, 0u64) {
+                true -> invalid,
+                false -> {
+                    let seed_reg: u32 = failures[0u64];
+                    let seed_row_idx: u64 = find_domain_row_by_register(domain_rows, seed_reg, 0u64);
+                    match seed_row_idx < domain_rows.length {
+                        false -> invalid,
+                        true -> {
+                            let seed_row: FrontierDomainRow = domain_rows[seed_row_idx];
+                            let palette_start: u64 = seed_row.views_start as u64;
+                            let palette_len: u64 = seed_row.views_len as u64;
+                            mutable peer_count: u64 = 0u64;
+                            let peers_ok: bool = collect_palette_peers_slice_loop(
+                                domain_rows,
+                                sorted_views,
+                                palette_start,
+                                palette_len,
+                                peers_scratch,
+                                peer_row_indices_scratch,
+                                @mutable peer_count,
+                                0u64
+                            );
+                            let row_words: u64 = frontier_bitset_words(peer_count);
+                            match !peers_ok || peer_count <= palette_len || peer_count > 65536u64 || peer_count > peers_scratch.length || peer_count > peer_row_indices_scratch.length
+                                    || row_words == 0u64 || row_words > 1024u64 || peer_count * row_words > adj_words_scratch.length {
+                                true -> invalid,
+                                false -> {
+                                    let total_words: u64 = peer_count * row_words;
+                                    zero_u64_array(@mutable adj_words_scratch[0u64..total_words], 0u64);
+                                    build_adjacency_bitset_loop(edges, @peers_scratch[..], peer_count, row_words, adj_words_scratch, 0u64);
+                                    let seeds_ok: bool = map_failures_to_seeds_loop(failures, @peers_scratch[..], peer_count, seeds_scratch, 0u64);
+                                    match !seeds_ok {
+                                        true -> invalid,
+                                        false -> {
+                                            let witness_len: u64 = find_shortage_witness_bitset(
+                                                @adj_words_scratch[..],
+                                                row_words,
+                                                peer_count,
+                                                @seeds_scratch[..],
+                                                failures.length,
+                                                palette_len,
+                                                degrees_scratch,
+                                                order_scratch,
+                                                chosen_words_scratch,
+                                                cand_members_scratch,
+                                                witness_peers_scratch
+                                            );
+                                            match witness_len <= palette_len || witness_len > members_out.length {
+                                                true -> invalid,
+                                                false -> {
+                                                    let deficit: u64 = witness_len - palette_len;
+                                                    match deficit > obstruction_out.length || deficit > rematerialize_out.length {
+                                                        true -> invalid,
+                                                        false -> {
+                                                            mutable obs_count: u64 = 0u64;
+                                                            mutable remat_count: u64 = 0u64;
+                                                            populate_members_slice(
+                                                                @witness_peers_scratch[..],
+                                                                witness_len,
+                                                                @peers_scratch[..],
+                                                                @peer_row_indices_scratch[..],
+                                                                peer_count,
+                                                                domain_rows,
+                                                                deficit,
+                                                                members_out,
+                                                                obstruction_out,
+                                                                @mutable obs_count,
+                                                                rematerialize_out,
+                                                                @mutable remat_count,
+                                                                0u64
+                                                            );
+                                                            match obs_count != deficit {
+                                                                true -> invalid,
+                                                                false -> {
+                                                                    backfill_remat_slice(
+                                                                        deficit,
+                                                                        @obstruction_out[..],
+                                                                        rematerialize_out,
+                                                                        @mutable remat_count,
+                                                                        0u64
+                                                                    );
+                                                                    match obs_count <= obstruction_out.length && remat_count <= rematerialize_out.length {
+                                                                        false -> invalid,
+                                                                        true ->
+                                                                            ShortageCertificateSummary {
+                                                                                valid: true,
+                                                                                capacity: palette_len,
+                                                                                member_count: witness_len,
+                                                                                obstruction_count: obs_count,
+                                                                                rematerialize_count: remat_count
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine populate_members_slice(
+        witness_peers: @[u64],
+        witness_len: u64,
+        peers: @[u32],
+        peer_row_indices: @[u64],
+        peer_count: u64,
+        rows: @[FrontierDomainRow],
+        deficit: u64,
+        out_members: @mutable [u32],
+        out_obs: @mutable [u32],
+        obs_len: @mutable u64,
+        out_remat: @mutable [u32],
+        remat_len: @mutable u64,
+        elem_idx: u64
+    )
+        requires witness_len <= witness_peers.length && witness_len <= out_members.length
+        requires peer_count <= peers.length && peer_count <= peer_row_indices.length
+        requires deficit <= out_obs.length && deficit <= out_remat.length && elem_idx <= witness_len
+        terminates by witness_len - elem_idx
+    {
+        match elem_idx < witness_len {
+            false -> {},
+            true -> {
+                let peer_pos: u64 = witness_peers[elem_idx];
+                match peer_pos < peer_count {
+                    false -> {},
+                    true -> {
+                        let reg_id: u32 = peers[peer_pos];
+                        out_members[elem_idx] = reg_id;
+                        let ridx: u64 = peer_row_indices[peer_pos];
+                        match ridx < rows.length {
+                            false -> {},
+                            true -> {
+                                let row: FrontierDomainRow = rows[ridx];
+                                match row.is_eligible {
+                                    false -> {},
+                                    true -> {
+                                        let oc: u64 = $obs_len;
+                                        match oc < deficit {
+                                            true -> {
+                                                out_obs[oc] = reg_id;
+                                                $obs_len = oc + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                        let rc: u64 = $remat_len;
+                                        match row.is_cheap_frame && rc < deficit {
+                                            true -> {
+                                                out_remat[rc] = reg_id;
+                                                $remat_len = rc + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                populate_members_slice(
+                    witness_peers,
+                    witness_len,
+                    peers,
+                    peer_row_indices,
+                    peer_count,
+                    rows,
+                    deficit,
+                    out_members,
+                    out_obs,
+                    obs_len,
+                    out_remat,
+                    remat_len,
+                    elem_idx + 1u64
+                )
+            }
+        }
+    }
+
+    machine backfill_remat_slice(
+        deficit: u64,
+        obs: @[u32],
+        out_remat: @mutable [u32],
+        remat_len: @mutable u64,
+        obs_idx: u64
+    )
+        requires deficit <= obs.length && deficit <= out_remat.length && obs_idx <= deficit
+        terminates by deficit - obs_idx
+    {
+        match obs_idx < deficit {
+            false -> {},
+            true -> {
+                let reg_id: u32 = obs[obs_idx];
+                let rc: u64 = $remat_len;
+                match rc < deficit && !u32_slice_contains(@out_remat[..], rc, reg_id, 0u64) {
+                    true -> {
+                        out_remat[rc] = reg_id;
+                        $remat_len = rc + 1u64;
+                    },
+                    false -> {}
+                };
+                backfill_remat_slice(deficit, obs, out_remat, remat_len, obs_idx + 1u64)
+            }
+        }
+    }
+}

@@ -1218,3 +1218,178 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
         }
     }
 }
+
+public machine test_frontier_bitset_over_64_peers()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 80 palette peers (> legacy FRONTIER_MAX_PEERS = 64) using 2-word bitsets (words 0 & 1).
+    let sorted_views: [u32; 2] = [1u32, 2u32];
+    mutable domain_rows: [|fr|::FrontierDomainRow; 80];
+    init_rows(@mutable domain_rows[..], 0u64);
+
+    // 4-clique spanning word 0 (peer 10 = reg 110) and word 1 (peers 70, 75, 79 = regs 170, 175, 179).
+    let edges: [|fr|::FrontierEdge; 6] = [
+        |fr|::FrontierEdge { lower: 110u32, higher: 170u32 },
+        |fr|::FrontierEdge { lower: 110u32, higher: 175u32 },
+        |fr|::FrontierEdge { lower: 110u32, higher: 179u32 },
+        |fr|::FrontierEdge { lower: 170u32, higher: 175u32 },
+        |fr|::FrontierEdge { lower: 170u32, higher: 179u32 },
+        |fr|::FrontierEdge { lower: 175u32, higher: 179u32 }
+    ];
+
+    // 1. Direct multi-word bitset clique & witness tests across 80 peers (row_words = 2).
+    require_true(|fr|::frontier_bitset_words(80u64) == 2u64);
+    mutable adj_words: [u64; 160];
+    zero_words(@mutable adj_words[..], 0u64);
+    |fr|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 10u64, 70u64);
+    |fr|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 10u64, 75u64);
+    |fr|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 10u64, 79u64);
+    |fr|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 70u64, 75u64);
+    |fr|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 70u64, 79u64);
+    |fr|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 75u64, 79u64);
+
+    mutable degs: [u64; 80];
+    mutable ord: [u64; 80];
+    mutable chosen: [u64; 2];
+    mutable members_u64: [u64; 80];
+    mutable cand_u64: [u64; 80];
+
+    let joint_seeds: [u64; 2] = [70u64, 79u64];
+    let clique_len: u64 = |rsre|::spill_recovery_find_shortage_clique_bitset(
+        @adj_words[..],
+        2u64,
+        80u64,
+        @joint_seeds[..],
+        2u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members_u64[..]
+    );
+    require_true(clique_len == 4u64 && members_u64[0u64] == 70u64 && members_u64[1u64] == 79u64 && members_u64[2u64] == 10u64 && members_u64[3u64] == 75u64);
+
+    // Negative twin: capacity == 4 has no shortage (4 is not > 4).
+    let no_shortage: u64 = |rsre|::spill_recovery_find_shortage_clique_bitset(
+        @adj_words[..],
+        2u64,
+        80u64,
+        @joint_seeds[..],
+        2u64,
+        4u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members_u64[..]
+    );
+    require_true(no_shortage == 0u64);
+
+    // Witness fallback: disconnected seeds [0, 70] fall back to single-seed search and find 4-clique at peer 70.
+    let split_seeds: [u64; 2] = [0u64, 70u64];
+    let wit_len: u64 = |rsre|::spill_recovery_find_shortage_witness_bitset(
+        @adj_words[..],
+        2u64,
+        80u64,
+        @split_seeds[..],
+        2u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand_u64[..],
+        @mutable members_u64[..]
+    );
+    require_true(wit_len == 4u64 && members_u64[0u64] == 70u64);
+
+    // 2. Full certify_shortage_bitset over 80 palette peers (> 64 legacy cap).
+    let failures: [u32; 2] = [170u32, 179u32];
+    mutable peers_s: [u32; 80];
+    mutable peer_rows_s: [u64; 80];
+    mutable seeds_s: [u64; 2];
+    mutable members_out: [u32; 80];
+    mutable obs_out: [u32; 8];
+    mutable remat_out: [u32; 8];
+
+    let cert_ok: |fr|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+        @domain_rows[..],
+        @sorted_views[..],
+        @edges[..],
+        @failures[..],
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_words[..],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable seeds_s[..],
+        @mutable members_u64[..],
+        @mutable cand_u64[..],
+        @mutable members_out[..],
+        @mutable obs_out[..],
+        @mutable remat_out[..]
+    );
+    require_true(cert_ok.valid && cert_ok.capacity == 2u64 && cert_ok.member_count == 4u64 && cert_ok.obstruction_count == 2u64 && cert_ok.rematerialize_count == 2u64);
+
+    // Negative twin: undersized adj_words_scratch (80 words < 80 * 2) fails closed.
+    let cert_small: |fr|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+        @domain_rows[..],
+        @sorted_views[..],
+        @edges[..],
+        @failures[..],
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_words[0u64..80u64],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable seeds_s[..],
+        @mutable members_u64[..],
+        @mutable cand_u64[..],
+        @mutable members_out[..],
+        @mutable obs_out[..],
+        @mutable remat_out[..]
+    );
+    require_true(!cert_small.valid);
+
+    machine init_rows(
+        rows: @mutable [|fr|::FrontierDomainRow],
+        i: u64
+    )
+        requires rows.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        match i < 80u64 {
+            false -> {},
+            true -> {
+                rows[i] = |fr|::FrontierDomainRow {
+                    register_id: (100u64 + i) as u32,
+                    views_start: 0u32,
+                    views_len: 2u32,
+                    has_entry_transitions: false,
+                    is_eligible: true,
+                    is_cheap_frame: i == 75u64 || i == 79u64
+                };
+                init_rows(rows, i + 1u64)
+            }
+        }
+    }
+
+    machine zero_words(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        match i < buf.length {
+            false -> {},
+            true -> {
+                buf[i] = 0u64;
+                zero_words(buf, i + 1u64)
+            }
+        }
+    }
+}
