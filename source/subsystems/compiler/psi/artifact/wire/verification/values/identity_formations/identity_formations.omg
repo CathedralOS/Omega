@@ -98,6 +98,15 @@ public data ExpectedFormationRow [copy] {
     judgment_hash: u64;
 }
 
+public data IdentityCatalogHeader [copy] {
+    proof_evidence_present: u64;
+    level_arity: u64;
+    context_len: u64;
+    root_term: u64;
+    root_expected: u64;
+    kernel_check_ok: u64;
+}
+
 public data IdentityCatalog [copy] {
     row_count: u64;
     rows: [IdentityFormationRow; 8];
@@ -141,6 +150,13 @@ public data MathArg [copy] {
     scalar_type: u64;
 }
 
+public data MathApplicationHeader [copy] {
+    level_arity: u64;
+    context_len: u64;
+    expected_root_term: u64;
+    expected_result_key: u64;
+}
+
 public data MathApplicationInput [copy] {
     level_arity: u64;
     context_len: u64;
@@ -180,7 +196,7 @@ machine check_subject_origins(
         true ->
             match origins[i].start > origins[i].end {
                 true -> false,
-                _ -> check_subject_origins(origins, n, i + 1)
+                _ -> check_subject_origins(origins, n, i + 1u64)
             },
         _ -> true
     }
@@ -196,9 +212,9 @@ machine check_subject_carriers_present(
 {
     transition i < n {
         true ->
-            match carriers[i] == 0 {
+            match carriers[i] == 0u64 {
                 true -> false,
-                _ -> check_subject_carriers_present(carriers, n, i + 1)
+                _ -> check_subject_carriers_present(carriers, n, i + 1u64)
             },
         _ -> true
     }
@@ -215,13 +231,13 @@ machine peel_lambda_binders(
     ensures result <= terms.length
     terminates by remaining
 {
-    transition remaining > 0 {
+    transition remaining > 0u64 {
         true ->
             match body_term < term_count {
                 true -> {
                     let node: TermNode = terms[body_term];
                     match node.kind == TERM_LAMBDA {
-                        true -> peel_lambda_binders(terms, term_count, node.body_or_codomain, remaining - 1),
+                        true -> peel_lambda_binders(terms, term_count, node.body_or_codomain, remaining - 1u64),
                         _ -> terms.length
                     }
                 },
@@ -235,22 +251,21 @@ machine peel_lambda_binders(
     }
 }
 
-machine receive_catalog_rows_loop(
-    cat: @IdentityCatalog,
-    row_count: u64,
-    sig_count: u64,
-    term_count: u64,
+machine receive_catalog_rows_loop_slice(
+    rows: @[IdentityFormationRow],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
     replay_kernel: u64,
     idx: u64
 ) -> u64
-    requires row_count <= MAX_ROWS && sig_count <= MAX_DECLS && term_count <= MAX_TERMS && idx <= row_count
-    terminates by row_count - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    transition idx < row_count {
+    transition idx < rows.length {
         true -> {
-            let row: IdentityFormationRow = cat.rows[idx];
-            let ordered: bool = match idx > 0 {
-                true -> cat.rows[idx - 1].declaration < row.declaration,
+            let row: IdentityFormationRow = rows[idx];
+            let ordered: bool = match idx > 0u64 {
+                true -> rows[idx - 1u64].declaration < row.declaration,
                 _ -> true
             };
             match !ordered {
@@ -259,38 +274,30 @@ machine receive_catalog_rows_loop(
                     match row.origin_count != row.subject_count || row.subject_count > MAX_SUBJECTS {
                         true -> ERR_SUBJECT_ORIGINS_INVALID,
                         _ ->
-                            match !check_subject_origins(@row.subject_origins[..], row.subject_count, 0) {
+                            match !check_subject_origins(@row.subject_origins[..], row.subject_count, 0u64) {
                                 true -> ERR_SUBJECT_ORIGINS_INVALID,
                                 _ ->
-                                    match row.source_owner == 0 || row.source_carrier == 0 || !check_subject_carriers_present(
+                                    match row.source_owner == 0u64 || row.source_carrier == 0u64 || !check_subject_carriers_present(
                                             @row.subject_carriers[..],
                                             row.subject_count,
-                                            0
+                                            0u64
                                         ) {
                                         true -> ERR_MISSING_SOURCE_CARRIER,
                                         _ ->
-                                            match row.declaration >= sig_count {
+                                            match row.declaration >= signature.length {
                                                 true -> ERR_DECL_ABSENT,
                                                 _ -> {
-                                                    let decl: KernelDeclaration = cat.signature[row.declaration];
-                                                    match decl.has_body == 0 {
+                                                    let decl: KernelDeclaration = signature[row.declaration];
+                                                    match decl.has_body == 0u64 {
                                                         true -> ERR_DECL_ASSUMPTION,
                                                         _ -> {
-                                                            let peeled: u64 = peel_lambda_binders(@cat.terms[..], term_count, decl.body_term, row.subject_count);
-                                                            match peeled >= term_count {
+                                                            let peeled: u64 = peel_lambda_binders(terms, terms.length, decl.body_term, row.subject_count);
+                                                            match peeled >= terms.length {
                                                                 true -> ERR_LOST_SUBJECT_BINDER,
                                                                 _ ->
-                                                                    match replay_kernel == 1 && cat.terms[peeled].kind != TERM_ID {
+                                                                    match replay_kernel == 1u64 && terms[peeled].kind != TERM_ID {
                                                                         true -> ERR_NOT_KERNEL_ID,
-                                                                        _ ->
-                                                                            receive_catalog_rows_loop(
-                                                                                cat,
-                                                                                row_count,
-                                                                                sig_count,
-                                                                                term_count,
-                                                                                replay_kernel,
-                                                                                idx + 1
-                                                                            )
+                                                                        _ -> receive_catalog_rows_loop_slice(rows, signature, terms, replay_kernel, idx + 1u64)
                                                                     }
                                                             }
                                                         }
@@ -306,40 +313,79 @@ machine receive_catalog_rows_loop(
     }
 }
 
-public machine receive_catalog(
-    cat: @IdentityCatalog,
+public machine receive_catalog_slice(
+    header: @IdentityCatalogHeader,
+    rows: @[IdentityFormationRow],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
     replay_kernel: u64
 ) -> u64 {
-    match cat.row_count > MAX_ROWS || cat.signature_count > MAX_DECLS || cat.term_count > MAX_TERMS {
-        true -> ERR_CAPACITY_EXCEEDED,
+    match rows.length == 0u64 {
+        true ->
+            match header.proof_evidence_present == 0u64 {
+                true -> ID_OK_EMPTY,
+                _ -> ERR_EMPTY_ROSTER_WITH_PROOF
+            },
         _ ->
-            match cat.row_count == 0 {
-                true ->
-                    match cat.proof_evidence_present == 0 {
-                        true -> ID_OK_EMPTY,
-                        _ -> ERR_EMPTY_ROSTER_WITH_PROOF
-                    },
+            match header.proof_evidence_present == 0u64 || header.level_arity != 0u64 || header.context_len != 0u64 || header.root_term >= terms.length
+                    || header.root_expected >= terms.length {
+                true -> ERR_NOT_CLOSED_SIGNATURE,
                 _ ->
-                    match cat.proof_evidence_present == 0 || cat.level_arity != 0 || cat.context_len != 0 || cat.root_term >= cat.term_count || cat.root_expected >= cat.term_count {
+                    match terms[header.root_term].kind != TERM_TWO_ZERO || terms[header.root_expected].kind != TERM_TWO {
                         true -> ERR_NOT_CLOSED_SIGNATURE,
                         _ ->
-                            match cat.terms[cat.root_term].kind != TERM_TWO_ZERO || cat.terms[cat.root_expected].kind != TERM_TWO {
-                                true -> ERR_NOT_CLOSED_SIGNATURE,
-                                _ ->
-                                    match replay_kernel == 1 && cat.kernel_check_ok == 0 {
-                                        true -> ERR_KERNEL_CHECK_FAILED,
-                                        _ -> receive_catalog_rows_loop(cat, cat.row_count, cat.signature_count, cat.term_count, replay_kernel, 0)
-                                    }
+                            match replay_kernel == 1u64 && header.kernel_check_ok == 0u64 {
+                                true -> ERR_KERNEL_CHECK_FAILED,
+                                _ -> receive_catalog_rows_loop_slice(rows, signature, terms, replay_kernel, 0u64)
                             }
                     }
             }
     }
 }
 
+public machine receive_catalog(
+    cat: @IdentityCatalog,
+    replay_kernel: u64
+) -> u64 {
+    match cat.row_count > MAX_ROWS || cat.signature_count > MAX_DECLS || cat.term_count > MAX_TERMS {
+        true -> ERR_CAPACITY_EXCEEDED,
+        _ -> {
+            let header: IdentityCatalogHeader = IdentityCatalogHeader {
+                proof_evidence_present: cat.proof_evidence_present,
+                level_arity: cat.level_arity,
+                context_len: cat.context_len,
+                root_term: cat.root_term,
+                root_expected: cat.root_expected,
+                kernel_check_ok: cat.kernel_check_ok
+            };
+            receive_catalog_slice(
+                @header,
+                @cat.rows[0u64..cat.row_count],
+                @cat.signature[0u64..cat.signature_count],
+                @cat.terms[0u64..cat.term_count],
+                replay_kernel
+            )
+        }
+    }
+}
+
+public machine validate_identity_formations_slice(
+    header: @IdentityCatalogHeader,
+    rows: @[IdentityFormationRow],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode]
+) -> u64 {
+    let rc: u64 = receive_catalog_slice(header, rows, signature, terms, 0u64);
+    match rc == ID_OK_EMPTY {
+        true -> ID_OK,
+        _ -> rc
+    }
+}
+
 public machine validate_identity_formations(
     cat: @IdentityCatalog
 ) -> u64 {
-    let rc: u64 = receive_catalog(cat, 0);
+    let rc: u64 = receive_catalog(cat, 0u64);
     match rc == ID_OK_EMPTY {
         true -> ID_OK,
         _ -> rc
@@ -356,7 +402,7 @@ machine hash_prefix_signature(
     terminates by prefix - idx
 {
     transition idx < prefix {
-        true -> hash_prefix_signature(sig, prefix, idx + 1, acc ^ sig[idx].decl_hash),
+        true -> hash_prefix_signature(sig, prefix, idx + 1u64, acc ^ sig[idx].decl_hash),
         _ -> acc
     }
 }
@@ -374,7 +420,7 @@ machine subjects_match_expected(
         true ->
             match row.subject_carriers[i] != exp.subject_carriers[i] || row.subject_origins[i].start != exp.subject_origins[i].start || row.subject_origins[i].end != exp.subject_origins[i].end {
                 true -> false,
-                _ -> subjects_match_expected(row, exp, n, i + 1)
+                _ -> subjects_match_expected(row, exp, n, i + 1u64)
             },
         _ -> true
     }
@@ -398,14 +444,14 @@ machine peel_lambda_pi_telescope(
     requires term_count <= terms.length && remaining <= MAX_SUBJECTS
     terminates by remaining
 {
-    transition remaining > 0 {
+    transition remaining > 0u64 {
         true ->
             match term_id >= term_count || ty_id >= term_count {
                 true -> TelescopeResult {
                         status: ERR_TELESCOPE_TYPE_MISMATCH,
-                        term_id: 0,
-                        ty_id: 0,
-                        context_hash: 0
+                        term_id: 0u64,
+                        ty_id: 0u64,
+                        context_hash: 0u64
                     },
                 _ -> {
                     let tnode: TermNode = terms[term_id];
@@ -413,17 +459,17 @@ machine peel_lambda_pi_telescope(
                     match tnode.kind != TERM_LAMBDA || ynode.kind != TERM_PI {
                         true -> TelescopeResult {
                                 status: ERR_TELESCOPE_TYPE_MISMATCH,
-                                term_id: 0,
-                                ty_id: 0,
-                                context_hash: 0
+                                term_id: 0u64,
+                                ty_id: 0u64,
+                                context_hash: 0u64
                             },
                         _ ->
                             match tnode.domain_term >= term_count || ynode.domain_term >= term_count {
                                 true -> TelescopeResult {
                                         status: ERR_SUBJECT_DOMAIN_CHANGED,
-                                        term_id: 0,
-                                        ty_id: 0,
-                                        context_hash: 0
+                                        term_id: 0u64,
+                                        ty_id: 0u64,
+                                        context_hash: 0u64
                                     },
                                 _ -> {
                                     let dom_t: TermNode = terms[tnode.domain_term];
@@ -431,9 +477,9 @@ machine peel_lambda_pi_telescope(
                                     match dom_t.structural_hash != dom_y.structural_hash {
                                         true -> TelescopeResult {
                                                 status: ERR_SUBJECT_DOMAIN_CHANGED,
-                                                term_id: 0,
-                                                ty_id: 0,
-                                                context_hash: 0
+                                                term_id: 0u64,
+                                                ty_id: 0u64,
+                                                context_hash: 0u64
                                             },
                                         _ ->
                                             peel_lambda_pi_telescope(
@@ -441,7 +487,7 @@ machine peel_lambda_pi_telescope(
                                                 term_count,
                                                 tnode.body_or_codomain,
                                                 ynode.body_or_codomain,
-                                                remaining - 1,
+                                                remaining - 1u64,
                                                 ctx_hash ^ dom_t.structural_hash
                                             )
                                     }
@@ -454,9 +500,9 @@ machine peel_lambda_pi_telescope(
             match term_id >= term_count || ty_id >= term_count {
                 true -> TelescopeResult {
                         status: ERR_TELESCOPE_TYPE_MISMATCH,
-                        term_id: 0,
-                        ty_id: 0,
-                        context_hash: 0
+                        term_id: 0u64,
+                        ty_id: 0u64,
+                        context_hash: 0u64
                     },
                 _ -> TelescopeResult {
                         status: ID_OK,
@@ -468,57 +514,96 @@ machine peel_lambda_pi_telescope(
     }
 }
 
-machine verify_rows_against_expected(
-    cat: @IdentityCatalog,
-    exp: @ExpectedFormations,
-    row_count: u64,
-    sig_count: u64,
-    term_count: u64,
+machine verify_rows_against_expected_slice(
+    rows: @[IdentityFormationRow],
+    expected_rows: @[ExpectedFormationRow],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
     prefix: u64,
     pos: u64
 ) -> u64
-    requires row_count <= MAX_ROWS && sig_count <= MAX_DECLS && term_count <= MAX_TERMS && prefix <= sig_count && pos <= row_count
-    terminates by row_count - pos
+    requires rows.length == expected_rows.length
+    requires prefix <= signature.length
+    requires rows.length == signature.length - prefix
+    requires pos <= rows.length
+    terminates by rows.length - pos
 {
-    transition pos < row_count {
+    transition pos < rows.length {
         true -> {
-            let row: IdentityFormationRow = cat.rows[pos];
-            let trusted: ExpectedFormationRow = exp.rows[pos];
+            let row: IdentityFormationRow = rows[pos];
+            let trusted: ExpectedFormationRow = expected_rows[pos];
             match row.declaration != prefix + pos || row.source_owner != trusted.source_owner || row.source_carrier != trusted.source_carrier
                     || row.subject_count != trusted.subject_count || row.subject_count > MAX_SUBJECTS {
                 true -> ERR_CARRIER_OR_SUBJECT_MISMATCH,
                 _ ->
-                    match !subjects_match_expected(@row, @trusted, row.subject_count, 0) {
+                    match !subjects_match_expected(@row, @trusted, row.subject_count, 0u64) {
                         true -> ERR_CARRIER_OR_SUBJECT_MISMATCH,
-                        _ ->
-                            match row.declaration >= sig_count {
-                                true -> ERR_DECL_ABSENT,
+                        _ -> {
+                            let decl: KernelDeclaration = signature[row.declaration];
+                            match decl.has_body == 0u64 {
+                                true -> ERR_DECL_ASSUMPTION,
                                 _ -> {
-                                    let decl: KernelDeclaration = cat.signature[row.declaration];
-                                    match decl.has_body == 0 {
-                                        true -> ERR_DECL_ASSUMPTION,
-                                        _ -> {
-                                            let tel: TelescopeResult = peel_lambda_pi_telescope(
-                                                @cat.terms[..],
-                                                term_count,
-                                                decl.body_term,
-                                                decl.ty_term,
-                                                row.subject_count,
-                                                0
-                                            );
-                                            match tel.status != ID_OK {
-                                                true -> tel.status,
-                                                _ ->
-                                                    match tel.term_id >= term_count || tel.ty_id >= term_count {
-                                                        true -> ERR_TELESCOPE_TYPE_MISMATCH,
-                                                        _ -> {
-                                                            let actual_judgment: u64 = decl.level_arity ^ tel.context_hash ^ cat.terms[tel.term_id].structural_hash ^ cat.terms[tel.ty_id].structural_hash;
-                                                            match actual_judgment != trusted.judgment_hash {
-                                                                true -> ERR_JUDGMENT_MISMATCH,
-                                                                _ -> verify_rows_against_expected(cat, exp, row_count, sig_count, term_count, prefix, pos + 1)
-                                                            }
-                                                        }
+                                    let tel: TelescopeResult = peel_lambda_pi_telescope(
+                                        terms,
+                                        terms.length,
+                                        decl.body_term,
+                                        decl.ty_term,
+                                        row.subject_count,
+                                        0u64
+                                    );
+                                    match tel.status != ID_OK {
+                                        true -> tel.status,
+                                        _ ->
+                                            match tel.term_id >= terms.length || tel.ty_id >= terms.length {
+                                                true -> ERR_TELESCOPE_TYPE_MISMATCH,
+                                                _ -> {
+                                                    let actual_judgment: u64 = decl.level_arity ^ tel.context_hash ^ terms[tel.term_id].structural_hash ^ terms[tel.ty_id].structural_hash;
+                                                    match actual_judgment != trusted.judgment_hash {
+                                                        true -> ERR_JUDGMENT_MISMATCH,
+                                                        _ -> verify_rows_against_expected_slice(rows, expected_rows, signature, terms, prefix, pos + 1u64)
                                                     }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> ID_OK
+    }
+}
+
+public machine verify_identity_formations_slice(
+    header: @IdentityCatalogHeader,
+    rows: @[IdentityFormationRow],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
+    expected_signature_hash: u64,
+    expected_rows: @[ExpectedFormationRow]
+) -> u64 {
+    match rows.length != expected_rows.length {
+        true -> ERR_ROSTER_LEN_MISMATCH,
+        _ -> {
+            let rc: u64 = receive_catalog_slice(header, rows, signature, terms, 1u64);
+            match rc == ID_OK_EMPTY {
+                true -> ID_OK,
+                _ ->
+                    match rc != ID_OK {
+                        true -> rc,
+                        _ ->
+                            match rows.length == 0u64 {
+                                true -> ID_OK,
+                                _ -> {
+                                    let prefix: u64 = rows[0u64].declaration;
+                                    match prefix > signature.length || signature.length - prefix != rows.length {
+                                        true -> ERR_UNASSOCIATED_DECLS,
+                                        _ -> {
+                                            let shared_hash: u64 = hash_prefix_signature(signature, prefix, 0u64, 0u64);
+                                            match shared_hash != expected_signature_hash {
+                                                true -> ERR_SHARED_SIGNATURE_MISMATCH,
+                                                _ -> verify_rows_against_expected_slice(rows, expected_rows, signature, terms, prefix, 0u64)
                                             }
                                         }
                                     }
@@ -526,8 +611,7 @@ machine verify_rows_against_expected(
                             }
                     }
             }
-        },
-        _ -> ID_OK
+        }
     }
 }
 
@@ -537,33 +621,24 @@ public machine verify_identity_formations(
 ) -> u64 {
     match cat.row_count > MAX_ROWS || exp.row_count > MAX_ROWS || cat.signature_count > MAX_DECLS || cat.term_count > MAX_TERMS {
         true -> ERR_CAPACITY_EXCEEDED,
-        _ ->
-            match cat.row_count != exp.row_count {
-                true -> ERR_ROSTER_LEN_MISMATCH,
-                _ -> {
-                    let rc: u64 = receive_catalog(cat, 1);
-                    match rc == ID_OK_EMPTY {
-                        true -> ID_OK,
-                        _ ->
-                            match rc != ID_OK {
-                                true -> rc,
-                                _ -> {
-                                    let prefix: u64 = cat.rows[0].declaration;
-                                    match prefix > cat.signature_count || cat.signature_count - prefix != cat.row_count {
-                                        true -> ERR_UNASSOCIATED_DECLS,
-                                        _ -> {
-                                            let shared_hash: u64 = hash_prefix_signature(@cat.signature[..], prefix, 0, 0);
-                                            match shared_hash != exp.signature_hash {
-                                                true -> ERR_SHARED_SIGNATURE_MISMATCH,
-                                                _ -> verify_rows_against_expected(cat, exp, cat.row_count, cat.signature_count, cat.term_count, prefix, 0)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
+        _ -> {
+            let header: IdentityCatalogHeader = IdentityCatalogHeader {
+                proof_evidence_present: cat.proof_evidence_present,
+                level_arity: cat.level_arity,
+                context_len: cat.context_len,
+                root_term: cat.root_term,
+                root_expected: cat.root_expected,
+                kernel_check_ok: cat.kernel_check_ok
+            };
+            verify_identity_formations_slice(
+                @header,
+                @cat.rows[0u64..cat.row_count],
+                @cat.signature[0u64..cat.signature_count],
+                @cat.terms[0u64..cat.term_count],
+                exp.signature_hash,
+                @exp.rows[0u64..exp.row_count]
+            )
+        }
     }
 }
 
@@ -584,9 +659,9 @@ machine find_carrier_key(
         true ->
             match carriers[idx].type_identity == type_id {
                 true -> carriers[idx].carrier_key,
-                _ -> find_carrier_key(carriers, count, type_id, idx + 1)
+                _ -> find_carrier_key(carriers, count, type_id, idx + 1u64)
             },
-        _ -> 0
+        _ -> 0u64
     }
 }
 
@@ -607,45 +682,37 @@ machine scope_matches_scalar(
                 true ->
                     match params[idx].scalar_type != scalar_type {
                         true -> false,
-                        _ -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1, true)
+                        _ -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, true)
                     },
-                _ -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1, found)
+                _ -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, found)
             },
         _ -> found
     }
 }
 
-machine resolve_arg_carrier_key(
-    input: @MathApplicationInput,
+machine resolve_arg_carrier_key_slice(
     arg: MathArg,
-    caller_n: u64,
-    trusted_caller_n: u64,
-    slot_n: u64,
-    trusted_slot_n: u64,
-    actual_c_n: u64,
-    expected_c_n: u64
-) -> u64
-    requires caller_n <= MAX_FORMALS
-        && trusted_caller_n <= MAX_FORMALS
-        && slot_n <= MAX_SCALARS
-        && trusted_slot_n <= MAX_SCALARS
-        && actual_c_n <= MAX_CARRIERS
-        && expected_c_n <= MAX_CARRIERS
-{
+    caller: @[ErasedFormal],
+    trusted_caller: @[ErasedFormal],
+    slot_params: @[ScalarParam],
+    trusted_slot_params: @[ScalarParam],
+    actual_carriers: @[CarrierRow],
+    expected_carriers: @[CarrierRow]
+) -> u64 {
     match arg.kind == ARG_FORMAL {
         true ->
-            match arg.formal_position >= caller_n || arg.formal_position >= trusted_caller_n {
-                true -> 0,
+            match arg.formal_position >= caller.length || arg.formal_position >= trusted_caller.length {
+                true -> 0u64,
                 _ -> {
-                    let src_id: u64 = input.caller[arg.formal_position].type_identity;
-                    let exp_id: u64 = input.trusted_caller[arg.formal_position].type_identity;
-                    match exp_id == 0 || src_id != exp_id {
-                        true -> 0,
+                    let src_id: u64 = caller[arg.formal_position].type_identity;
+                    let exp_id: u64 = trusted_caller[arg.formal_position].type_identity;
+                    match exp_id == 0u64 || src_id != exp_id {
+                        true -> 0u64,
                         _ -> {
-                            let exp_key: u64 = find_carrier_key(@input.expected_carriers[..], expected_c_n, exp_id, 0);
-                            let act_key: u64 = find_carrier_key(@input.actual_carriers[..], actual_c_n, src_id, 0);
-                            match exp_key == 0 || act_key != exp_key {
-                                true -> 0,
+                            let exp_key: u64 = find_carrier_key(expected_carriers, expected_carriers.length, exp_id, 0u64);
+                            let act_key: u64 = find_carrier_key(actual_carriers, actual_carriers.length, src_id, 0u64);
+                            match exp_key == 0u64 || act_key != exp_key {
+                                true -> 0u64,
                                 _ -> exp_key
                             }
                         }
@@ -655,84 +722,85 @@ machine resolve_arg_carrier_key(
         _ ->
             match arg.kind == ARG_SCALAR {
                 true ->
-                    match !scope_matches_scalar(@input.slot_params[..], slot_n, arg.scalar_value_id, arg.scalar_type, 0, false) || !scope_matches_scalar(
-                            @input.trusted_slot_params[..],
-                            trusted_slot_n,
+                    match !scope_matches_scalar(slot_params, slot_params.length, arg.scalar_value_id, arg.scalar_type, 0u64, false) || !scope_matches_scalar(
+                            trusted_slot_params,
+                            trusted_slot_params.length,
                             arg.scalar_value_id,
                             arg.scalar_type,
-                            0,
+                            0u64,
                             false
                         ) {
-                        true -> 0,
+                        true -> 0u64,
                         _ -> {
-                            let exp_key: u64 = find_carrier_key(@input.expected_carriers[..], expected_c_n, arg.scalar_type_identity, 0);
-                            let act_key: u64 = find_carrier_key(@input.actual_carriers[..], actual_c_n, arg.scalar_type_identity, 0);
-                            match exp_key == 0 || act_key != exp_key {
-                                true -> 0,
+                            let exp_key: u64 = find_carrier_key(expected_carriers, expected_carriers.length, arg.scalar_type_identity, 0u64);
+                            let act_key: u64 = find_carrier_key(actual_carriers, actual_carriers.length, arg.scalar_type_identity, 0u64);
+                            match exp_key == 0u64 || act_key != exp_key {
+                                true -> 0u64,
                                 _ -> exp_key
                             }
                         }
                     },
-                _ -> 0
+                _ -> 0u64
             }
     }
 }
 
-machine prepare_args_loop(
-    input: @MathApplicationInput,
-    arg_n: u64,
-    caller_n: u64,
-    trusted_caller_n: u64,
-    slot_n: u64,
-    trusted_slot_n: u64,
-    actual_c_n: u64,
-    expected_c_n: u64,
-    term_n: u64,
+machine prepare_args_loop_slice(
+    expected_result_key: u64,
+    args: @[MathArg],
+    caller: @[ErasedFormal],
+    trusted_caller: @[ErasedFormal],
+    slot_params: @[ScalarParam],
+    trusted_slot_params: @[ScalarParam],
+    actual_carriers: @[CarrierRow],
+    expected_carriers: @[CarrierRow],
+    terms: @[TermNode],
     idx: u64,
     result_term: u64
 ) -> u64
-    requires arg_n <= MAX_ARGS
-        && caller_n <= MAX_FORMALS
-        && trusted_caller_n <= MAX_FORMALS
-        && slot_n <= MAX_SCALARS
-        && trusted_slot_n <= MAX_SCALARS
-        && actual_c_n <= MAX_CARRIERS
-        && expected_c_n <= MAX_CARRIERS
-        && term_n <= MAX_TERMS
-        && idx <= arg_n
-    terminates by arg_n - idx
+    requires idx <= args.length
+    terminates by args.length - idx
 {
-    transition idx < arg_n {
+    transition idx < args.length {
         true -> {
-            let carrier_key: u64 = resolve_arg_carrier_key(input, input.args[idx], caller_n, trusted_caller_n, slot_n, trusted_slot_n, actual_c_n, expected_c_n);
-            match carrier_key == 0 {
+            let arg: MathArg = args[idx];
+            let carrier_key: u64 = resolve_arg_carrier_key_slice(
+                arg,
+                caller,
+                trusted_caller,
+                slot_params,
+                trusted_slot_params,
+                actual_carriers,
+                expected_carriers
+            );
+            match carrier_key == 0u64 {
                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                 _ ->
-                    match result_term >= term_n {
+                    match result_term >= terms.length {
                         true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                         _ -> {
-                            let fn_node: TermNode = input.terms[result_term];
-                            match fn_node.kind != TERM_PI || fn_node.domain_term >= term_n {
+                            let fn_node: TermNode = terms[result_term];
+                            match fn_node.kind != TERM_PI || fn_node.domain_term >= terms.length {
                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                                 _ -> {
-                                    let dom_node: TermNode = input.terms[fn_node.domain_term];
-                                    match dom_node.sort_valid == 0 {
+                                    let dom_node: TermNode = terms[fn_node.domain_term];
+                                    match dom_node.sort_valid == 0u64 {
                                         true -> ERR_APP_KERNEL_SORT_FAILED,
                                         _ ->
                                             match dom_node.carrier_key != carrier_key {
                                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                                                 _ ->
-                                                    prepare_args_loop(
-                                                        input,
-                                                        arg_n,
-                                                        caller_n,
-                                                        trusted_caller_n,
-                                                        slot_n,
-                                                        trusted_slot_n,
-                                                        actual_c_n,
-                                                        expected_c_n,
-                                                        term_n,
-                                                        idx + 1,
+                                                    prepare_args_loop_slice(
+                                                        expected_result_key,
+                                                        args,
+                                                        caller,
+                                                        trusted_caller,
+                                                        slot_params,
+                                                        trusted_slot_params,
+                                                        actual_carriers,
+                                                        expected_carriers,
+                                                        terms,
+                                                        idx + 1u64,
                                                         fn_node.body_or_codomain
                                                     )
                                             }
@@ -744,19 +812,53 @@ machine prepare_args_loop(
             }
         },
         _ ->
-            match result_term >= term_n {
+            match result_term >= terms.length {
                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                 _ -> {
-                    let res_node: TermNode = input.terms[result_term];
-                    match res_node.sort_valid == 0 {
+                    let res_node: TermNode = terms[result_term];
+                    match res_node.sort_valid == 0u64 {
                         true -> ERR_APP_KERNEL_SORT_FAILED,
                         _ ->
-                            match res_node.carrier_key != input.expected_result_key {
+                            match res_node.carrier_key != expected_result_key {
                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                                 _ -> APP_OK
                             }
                     }
                 }
+            }
+    }
+}
+
+public machine prepare_mathematical_application_slice(
+    header: @MathApplicationHeader,
+    args: @[MathArg],
+    caller: @[ErasedFormal],
+    trusted_caller: @[ErasedFormal],
+    slot_params: @[ScalarParam],
+    trusted_slot_params: @[ScalarParam],
+    actual_carriers: @[CarrierRow],
+    expected_carriers: @[CarrierRow],
+    terms: @[TermNode]
+) -> u64 {
+    match args.length == 0u64 {
+        true -> ERR_APP_SOURCE_CARRIER_MISMATCH,
+        _ ->
+            match header.level_arity != 0u64 || header.context_len != 0u64 {
+                true -> ERR_APP_OPEN_CONTEXT,
+                _ ->
+                    prepare_args_loop_slice(
+                        header.expected_result_key,
+                        args,
+                        caller,
+                        trusted_caller,
+                        slot_params,
+                        trusted_slot_params,
+                        actual_carriers,
+                        expected_carriers,
+                        terms,
+                        0u64,
+                        header.expected_root_term
+                    )
             }
     }
 }
@@ -768,27 +870,24 @@ public machine prepare_mathematical_application(
             || input.trusted_slot_param_count > MAX_SCALARS || input.actual_carrier_count > MAX_CARRIERS || input.expected_carrier_count > MAX_CARRIERS
             || input.term_count > MAX_TERMS {
         true -> ERR_APP_CAPACITY_EXCEEDED,
-        _ ->
-            match input.arg_count == 0 {
-                true -> ERR_APP_SOURCE_CARRIER_MISMATCH,
-                _ ->
-                    match input.level_arity != 0 || input.context_len != 0 {
-                        true -> ERR_APP_OPEN_CONTEXT,
-                        _ ->
-                            prepare_args_loop(
-                                input,
-                                input.arg_count,
-                                input.caller_count,
-                                input.trusted_caller_count,
-                                input.slot_param_count,
-                                input.trusted_slot_param_count,
-                                input.actual_carrier_count,
-                                input.expected_carrier_count,
-                                input.term_count,
-                                0,
-                                input.expected_root_term
-                            )
-                    }
-            }
+        _ -> {
+            let header: MathApplicationHeader = MathApplicationHeader {
+                level_arity: input.level_arity,
+                context_len: input.context_len,
+                expected_root_term: input.expected_root_term,
+                expected_result_key: input.expected_result_key
+            };
+            prepare_mathematical_application_slice(
+                @header,
+                @input.args[0u64..input.arg_count],
+                @input.caller[0u64..input.caller_count],
+                @input.trusted_caller[0u64..input.trusted_caller_count],
+                @input.slot_params[0u64..input.slot_param_count],
+                @input.trusted_slot_params[0u64..input.trusted_slot_param_count],
+                @input.actual_carriers[0u64..input.actual_carrier_count],
+                @input.expected_carriers[0u64..input.expected_carrier_count],
+                @input.terms[0u64..input.term_count]
+            )
+        }
     }
 }
