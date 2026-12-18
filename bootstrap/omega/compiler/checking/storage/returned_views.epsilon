@@ -200,20 +200,16 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
 // a terminal call can reuse its frame with any caller-supplied backing.
 machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, permitted: OmegaViewOrigin) -> i32 {
     transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::QuotedBytes -> 1
         OmegaCheckedValueKind::Call -> application(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
         OmegaCheckedValueKind::CaseMatch -> case_choose(self.parser.expressions[expression])
-        OmegaCheckedValueKind::ForwardedReference -> incoming(self.value_payloads[expression])
-        OmegaCheckedValueKind::Borrow -> backed_place(self.value_payloads[expression])
-        OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
-        OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expression].backing)
-        _ -> 0
+        _ -> direct(self.direct_loan_backing(expression))
     }
-    machine slice_range(row: OmegaSliceRange) {
-        transition row.constant_image >= 0 {
-            true -> 1
-            _ -> backed_place(row.collection)
+    machine direct(backing: OmegaLoanBacking) {
+        transition backing {
+            OmegaLoanBacking::Image -> 1
+            OmegaLoanBacking::Slot{input} -> incoming(input)
+            _ -> 0
         }
     }
     machine application(row: OmegaCallExpressionSyntax) {
@@ -233,16 +229,6 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
     }
     machine arm(row: OmegaValueMatchArm) {
         transition self.view_backed_by(row.value, permitted) { 1 -> arms(row.next_arm) _ -> 0 }
-    }
-    machine subrange(backing: OmegaSliceBacking) {
-        transition backing {
-            OmegaSliceBacking::Array{place, extent} -> backed_place(place)
-            OmegaSliceBacking::Descriptor{slot} -> incoming(slot)
-            OmegaSliceBacking::Constant{image, extent} -> 1
-        }
-    }
-    machine backed_place(base: i32) {
-        transition self.place_indirect[base] { 1 -> incoming(self.place_roots[base]) _ -> 0 }
     }
     machine incoming(input: i32) {
         transition (input >= 65536) && (input < 81920) {
