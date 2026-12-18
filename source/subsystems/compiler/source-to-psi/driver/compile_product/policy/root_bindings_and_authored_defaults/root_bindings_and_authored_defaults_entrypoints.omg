@@ -36,3 +36,22 @@ public machine root_bindings_resolve_authored_root_binding(
 {
     |bindings|::resolve_authored_root_binding(request, candidates)
 }
+
+public machine root_bindings_harvest_authored_defaults_into(
+    statements: @[|defaults|::AuthoredDefaultStatement],
+    rows: @mutable [|defaults|::HarvestedDefaultRow]
+) -> |defaults|::HarvestedDefaultsOutcome
+    reaches none
+{
+    |defaults|::harvest_authored_defaults_into(statements, rows)
+}
+
+public machine root_bindings_collect_root_bindings_into(
+    requests: @[|bindings|::RootBindingRequest],
+    candidates: @[|bindings|::MachineBindingCandidate],
+    rows: @mutable [|bindings|::AdmittedRootBindingRow]
+) -> |bindings|::RootBindingsOutcome
+    reaches none
+{
+    |bindings|::collect_root_bindings_into(requests, candidates, rows)
+}
