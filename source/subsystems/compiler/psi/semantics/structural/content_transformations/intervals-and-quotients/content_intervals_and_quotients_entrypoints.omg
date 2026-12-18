@@ -26,3 +26,51 @@ public machine content_quotients_transport_observer_allowed(
 ) -> bool {
     |quotients|::quotient_transport_observer_allowed(op_kind)
 }
+
+public machine content_intervals_partition_conserved_slice(
+    inputs: @[|intervals|::HalfOpenInterval],
+    outputs: @[|intervals|::HalfOpenInterval]
+) -> bool {
+    |intervals|::interval_partition_conserved_slice(inputs, outputs)
+}
+
+public machine content_intervals_bounds_order_header_new(
+) -> |intervals|::BoundsOrderHeader {
+    |intervals|::bounds_order_header_new()
+}
+
+public machine content_intervals_bounds_order_clear_slots(
+    slots: @mutable [u32]
+) {
+    |intervals|::bounds_order_clear_slots(slots);
+}
+
+public machine content_intervals_bounds_order_contains_slice(
+    hdr: |intervals|::BoundsOrderHeader,
+    entries: @[|intervals|::TermOrderPair],
+    slots: @[u32],
+    pair: |intervals|::TermOrderPair
+) -> bool {
+    |intervals|::bounds_order_contains_slice(hdr, entries, slots, pair)
+}
+
+public machine content_intervals_bounds_order_record_slice(
+    hdr: @mutable |intervals|::BoundsOrderHeader,
+    entries: @mutable [|intervals|::TermOrderPair],
+    slots: @mutable [u32],
+    mutual_orders: @mutable [|intervals|::TermOrderPair],
+    lower: u64,
+    upper: u64
+) -> bool {
+    |intervals|::bounds_order_record_slice(hdr, entries, slots, mutual_orders, lower, upper)
+}
+
+public machine content_quotients_contains_storage_csr(
+    nodes: @[|quotients|::QuotientTypeNodeSpan],
+    children: @[u64],
+    root_id: u64,
+    worklist: @mutable [u64],
+    seen: @mutable [u8]
+) -> bool {
+    |quotients|::contains_quotient_storage_csr(nodes, children, root_id, worklist, seen)
+}

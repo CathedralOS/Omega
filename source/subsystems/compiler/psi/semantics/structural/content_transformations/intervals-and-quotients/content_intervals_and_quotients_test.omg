@@ -191,3 +191,196 @@ public machine test_wired_all_content_intervals_and_quotients_entrypoints()
     assert_true(!|entrypoints|::content_quotients_transport_producer_allowed(999u64));
     assert_true(!|entrypoints|::content_quotients_transport_observer_allowed(999u64));
 }
+
+machine fill_partition_32(
+    outs: @mutable [|ip|::HalfOpenInterval],
+    idx: u64
+)
+    requires outs.length == 32u64
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx == 32u64 {
+        true -> {},
+        false -> {
+            outs[idx] = |ip|::HalfOpenInterval { start: idx * 10u64, end: (idx + 1u64) * 10u64 };
+            fill_partition_32(outs, idx + 1u64)
+        }
+    }
+}
+
+machine fill_bounds_orders_slice_loop(
+    hdr: @mutable |ip|::BoundsOrderHeader,
+    entries: @mutable [|ip|::TermOrderPair],
+    slots: @mutable [u32],
+    mutuals: @mutable [|ip|::TermOrderPair],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 100u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let lower: u64 = step + 1u64;
+            let upper: u64 = step + 201u64;
+            assert_true(|entrypoints|::content_intervals_bounds_order_record_slice(hdr, entries, slots, mutuals, lower, upper));
+            assert_true(!|entrypoints|::content_intervals_bounds_order_record_slice(hdr, entries, slots, mutuals, lower, upper));
+            fill_bounds_orders_slice_loop(hdr, entries, slots, mutuals, step + 1u64, limit)
+        }
+    }
+}
+
+machine init_quotient_chain_80(
+    nodes: @mutable [|qor|::QuotientTypeNodeSpan],
+    children: @mutable [u64],
+    idx: u64
+)
+    requires nodes.length == 80u64
+    requires children.length == 82u64
+    requires idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    // Node 1 (index 0) has fan-out 3 (1-based IDs 2, 3, 4)
+                    children[0u64] = 2u64;
+                    children[1u64] = 3u64;
+                    children[2u64] = 4u64;
+                    nodes[0u64] = |qor|::QuotientTypeNodeSpan {
+                        exists: true,
+                        has_quotient_carrier: false,
+                        shape_kind: 2u64,
+                        child_start: 0u64,
+                        child_len: 3u64
+                    };
+                },
+                false ->
+                    match idx == 79u64 {
+                        true -> {
+                            nodes[79u64] = |qor|::QuotientTypeNodeSpan {
+                                exists: true,
+                                has_quotient_carrier: true,
+                                shape_kind: 0u64,
+                                child_start: 0u64,
+                                child_len: 0u64
+                            };
+                        },
+                        false -> {
+                            // Node (idx + 1) points to (idx + 2)
+                            children[idx + 2u64] = idx + 2u64;
+                            nodes[idx] = |qor|::QuotientTypeNodeSpan {
+                                exists: true,
+                                has_quotient_carrier: false,
+                                shape_kind: 2u64,
+                                child_start: idx + 2u64,
+                                child_len: 1u64
+                            };
+                        }
+                    }
+            };
+            init_quotient_chain_80(nodes, children, idx + 1u64)
+        }
+    }
+}
+
+public machine test_intervals_bounds_and_quotient_unbounded()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap
+{
+    // 1. 32-interval partition conservation (past legacy 16-interval cap)
+    let ins: [|ip|::HalfOpenInterval; 2] = [
+        |ip|::HalfOpenInterval { start: 0u64, end: 160u64 },
+        |ip|::HalfOpenInterval { start: 160u64, end: 320u64 }
+    ];
+    mutable outs: [|ip|::HalfOpenInterval; 32];
+    fill_partition_32(@mutable outs[..], 0u64);
+    assert_true(|entrypoints|::content_intervals_partition_conserved_slice(@ins[..], @outs[..]));
+
+    // Negative twin: gap at slot 31 fails conservation
+    outs[31u64].start = 311u64;
+    assert_true(!|entrypoints|::content_intervals_partition_conserved_slice(@ins[..], @outs[..]));
+
+    // 2. 80-entry BoundsOrderHeader + non-power-of-two prime 191 buckets (past legacy 64/128 cap)
+    mutable hdr: |ip|::BoundsOrderHeader = |entrypoints|::content_intervals_bounds_order_header_new();
+    mutable entries: [|ip|::TermOrderPair; 90];
+    mutable slots: [u32; 191];
+    mutable mutuals: [|ip|::TermOrderPair; 16];
+    |entrypoints|::content_intervals_bounds_order_clear_slots(@mutable slots[..]);
+
+    fill_bounds_orders_slice_loop(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 0u64, 16u64);
+    assert_true(!hdr.promoted && hdr.entry_count == 16u64 && hdr.mutual_count == 0u64);
+    fill_bounds_orders_slice_loop(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 16u64, 80u64);
+    assert_true(hdr.promoted && hdr.entry_count == 80u64 && hdr.mutual_count == 0u64);
+
+    // Reverse entry at index 79 creates mutual pair
+    assert_true(|entrypoints|::content_intervals_bounds_order_record_slice(
+        @mutable hdr,
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable mutuals[..],
+        280u64,
+        80u64
+    ));
+    assert_true(!|entrypoints|::content_intervals_bounds_order_record_slice(
+        @mutable hdr,
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable mutuals[..],
+        280u64,
+        80u64
+    ));
+    assert_true(hdr.mutual_count == 1u64);
+    assert_true(|entrypoints|::content_intervals_bounds_order_contains_slice(hdr, @entries[..], @slots[..], |ip|::TermOrderPair { lower: 80u64, upper: 280u64 }));
+    assert_true(|entrypoints|::content_intervals_bounds_order_contains_slice(hdr, @entries[..], @slots[..], |ip|::TermOrderPair { lower: 280u64, upper: 80u64 }));
+    assert_true(!|entrypoints|::content_intervals_bounds_order_contains_slice(
+        hdr,
+        @entries[..],
+        @slots[..],
+        |ip|::TermOrderPair { lower: 999u64, upper: 1000u64 }
+    ));
+
+    // Negative twin: promotion with undersized slot buffer fails closed without corrupting entry_count
+    mutable small_hdr: |ip|::BoundsOrderHeader = |entrypoints|::content_intervals_bounds_order_header_new();
+    mutable small_entries: [|ip|::TermOrderPair; 20];
+    mutable tiny_slots: [u32; 8];
+    fill_bounds_orders_slice_loop(@mutable small_hdr, @mutable small_entries[..], @mutable tiny_slots[..], @mutable mutuals[..], 0u64, 16u64);
+    assert_true(!|entrypoints|::content_intervals_bounds_order_record_slice(
+        @mutable small_hdr,
+        @mutable small_entries[..],
+        @mutable tiny_slots[..],
+        @mutable mutuals[..],
+        500u64,
+        600u64
+    ));
+    assert_true(!small_hdr.promoted && small_hdr.entry_count == 16u64);
+
+    // 3. 80-node CSR quotient reachability (past legacy 16-node / 8-stack cap)
+    mutable qnodes: [|qor|::QuotientTypeNodeSpan; 80];
+    mutable qchildren: [u64; 82];
+    init_quotient_chain_80(@mutable qnodes[..], @mutable qchildren[..], 0u64);
+    mutable worklist: [u64; 80];
+    mutable seen: [u8; 80];
+    assert_true(|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[..], @mutable seen[..]));
+
+    // Plain cyclic 80-node graph without quotient carrier returns false
+    qnodes[79u64] = |qor|::QuotientTypeNodeSpan {
+        exists: true,
+        has_quotient_carrier: false,
+        shape_kind: 2u64,
+        child_start: 81u64,
+        child_len: 1u64
+    };
+    qchildren[81u64] = 1u64;
+    assert_true(!|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[..], @mutable seen[..]));
+
+    // Negative twins: undersized scratch or out-of-range child ID fail closed (true)
+    assert_true(|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[0u64..40u64], @mutable seen[..]));
+    qchildren[81u64] = 81u64;
+    assert_true(|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[..], @mutable seen[..]));
+}
