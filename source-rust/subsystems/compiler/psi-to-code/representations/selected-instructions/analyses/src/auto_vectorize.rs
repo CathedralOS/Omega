@@ -1,8 +1,10 @@
 //! Proof-driven auto-vectorization (v1) for canonical counted scalar loops.
 //!
 //! Transforms plain unit-stride elementwise scalar loops over disjoint slices
-//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into a 16-byte SIMD main loop
-//! followed by the original scalar tail. NEON can share one byte offset
+//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into 16-byte vectors followed by
+//! the original scalar tail. On NEON, independent integer maps can issue
+//! two or four vectors per iteration before the one-vector cleanup loop.
+//! NEON can share one byte offset
 //! across all vector accesses. Entry guards and scalar cleanup always use
 //! element indices. A narrowing word-to-halfword map instead indexes
 //! full groups from zero. Its two bases absorb the starting element and
@@ -40,6 +42,8 @@ use semantic_vocabulary::{
     IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType,
 };
 use terminal_psi::StructuralAccess;
+
+mod unroll;
 
 /// Dense bitset indexed by `VirtualRegisterId`.
 struct VregSet(Vec<bool>);
@@ -2392,6 +2396,40 @@ fn match_base_plus_index(
     try_pair(lhs, rhs).or_else(|| try_pair(rhs, lhs))
 }
 
+fn alloc_inst(next_id: &mut u32) -> SelectedInstructionId {
+    let id = SelectedInstructionId(*next_id);
+    *next_id = next_id.saturating_add(1);
+    id
+}
+
+fn push_vreg(
+    function: &mut SelectedFunction,
+    class: RegisterClassId,
+    scalar_type: ScalarType,
+    instruction: SelectedInstructionId,
+    operand: u16,
+) -> Result<VirtualRegisterId, VectorizationError> {
+    let id = VirtualRegisterId(
+        function
+            .virtual_registers
+            .len()
+            .try_into()
+            .map_err(|_| VectorizationError::MalformedLoop)?,
+    );
+    function.virtual_registers.push(VirtualRegister {
+        id,
+        scalar_type,
+        class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    Ok(id)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn transform_loop(
     function: &mut SelectedFunction,
@@ -2422,38 +2460,6 @@ fn transform_loop(
         IntegerType::new(IntegerSign::Unsigned, 128)
             .map_err(|_| VectorizationError::MalformedLoop)?,
     );
-
-    let alloc_inst = |next_id: &mut u32| -> SelectedInstructionId {
-        let id = SelectedInstructionId(*next_id);
-        *next_id = next_id.saturating_add(1);
-        id
-    };
-    let push_vreg = |function: &mut SelectedFunction,
-                     class: RegisterClassId,
-                     scalar_type: ScalarType,
-                     instruction: SelectedInstructionId,
-                     operand: u16|
-     -> Result<VirtualRegisterId, VectorizationError> {
-        let id = VirtualRegisterId(
-            function
-                .virtual_registers
-                .len()
-                .try_into()
-                .map_err(|_| VectorizationError::MalformedLoop)?,
-        );
-        function.virtual_registers.push(VirtualRegister {
-            id,
-            scalar_type,
-            class,
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction,
-                operand,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        });
-        Ok(id)
-    };
 
     let op_cont_edge = |target_block: SelectedBlockId| SelectedSuccessor {
         block: target_block,
@@ -3328,11 +3334,23 @@ fn transform_loop(
                     constraints.keys.jump,
                     &[],
                     catalog,
-                    op_prov,
+                    op_prov.clone(),
                 )?,
                 successor: op_cont_edge(scalar_header_id),
             },
         });
+        unroll::GroupLoop {
+            candidate: lp,
+            bases: &base_ptr_map,
+            dag_vregs: &dag_vregs,
+            place_index,
+            counter,
+            cutoff: backedge_cutoff,
+            preheader: vec_preheader_id,
+            tail: vec_body_id,
+            exit: vector_exit,
+        }
+        .prepend(function, constraints, catalog, next_inst_id, op_prov)?;
     }
 
     Ok(())
@@ -3394,7 +3412,7 @@ mod tests {
     use terminal_psi::{StructuralMultiplicity, StructuralParameterDeclaration};
 
     #[derive(Clone, Copy)]
-    enum TestLoopKind {
+    pub(super) enum TestLoopKind {
         U8Add,
         I16Add,
         I32Mul,
@@ -3445,7 +3463,7 @@ mod tests {
         }
     }
 
-    fn build_loop_fixture(
+    pub(super) fn build_loop_fixture(
         target: NativeTarget,
         kind: TestLoopKind,
     ) -> (

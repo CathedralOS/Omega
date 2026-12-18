@@ -1,8 +1,8 @@
 /*
   Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
 
-  For each canonical e-class in topological order, we compute the optimal
-  encoded cost and pressure-adjusted latency across equivalent e-nodes.
+  AArch64 vector alternatives compete on the greater of critical path and
+  issue demand, plus a spill estimate. Other alternatives keep size first.
   Shared subgraphs can change the result, so compare complete schedules too.
 
   - Sethi-Ullman (Ershov) register-need recurrence:
@@ -18,7 +18,7 @@
 
   - Register-pressure-aware objective (tracked independently for GPR and Vec128
     register files):
-      `total_cost = cycle_cost
+      `total_cost = execution_cost
                   + max(0, gpr_regs_needed - target_reg_budget) * spill_penalty_per_reg
                   + max(0, vec_regs_needed - target_vec_reg_budget) * vec_spill_penalty_per_reg`
 
@@ -37,28 +37,15 @@
       register allocation.
 */
 
+pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
+use selected_instruction_analyses::simd_cost::RegisterBudget;
 use target::Architecture;
 
 mod bounded;
+mod simd;
+pub(super) use simd::placed_score;
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
-
-/// Calibrated latency (in CPU cycles) and reciprocal throughput (in quarter-cycles:
-/// `1` = 0.25 cyc/op = 4 ops/cyc, `2` = 0.50 cyc/op = 2 ops/cyc, `4` = 1.0 cyc/op).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OpCost {
-    pub(crate) latency: u32,
-    pub(crate) recip_throughput_q4: u16,
-}
-
-impl OpCost {
-    pub(crate) const fn new(latency: u32, recip_throughput_q4: u16) -> Self {
-        Self {
-            latency,
-            recip_throughput_q4,
-        }
-    }
-}
 
 /// Calibrated per-ISA instruction latency, reciprocal-throughput, and register
 /// file budget table for bottom-up Sethi-Ullman DP extraction.
@@ -121,10 +108,10 @@ impl IsaCostTable {
     ///   - `simd_fp_fma` (`fmla.4s`): 3.28 cyc lat / 0.48 cyc rcp-tput (`3/2 q4`)
     ///   - L1D stack spill+reload round-trip: 6.22 cyc (`gpr_spill = 6`, `vec_spill = 7`)
     pub(crate) const AARCH64_M4_NEOVERSE: Self = Self {
-        gpr_reg_budget: 24,
-        vec_reg_budget: 24,
-        gpr_spill_penalty_per_reg: 6,
-        vec_spill_penalty_per_reg: 7,
+        gpr_reg_budget: RegisterBudget::M4.gpr,
+        vec_reg_budget: RegisterBudget::M4.vector,
+        gpr_spill_penalty_per_reg: RegisterBudget::M4.gpr_spill_cycles,
+        vec_spill_penalty_per_reg: RegisterBudget::M4.vector_spill_cycles,
         alu: OpCost::new(1, 1),
         shift_bitwise: OpCost::new(1, 1),
         shifted_alu: OpCost::new(1, 2),
@@ -134,9 +121,9 @@ impl IsaCostTable {
         msub: OpCost::new(3, 2),
         select: OpCost::new(1, 2),
         vec_zero: OpCost::new(1, 1),
-        vec_int_alu: OpCost::new(2, 1),
-        vec_int_mul: OpCost::new(3, 2),
-        vec_int_fma: OpCost::new(3, 2),
+        vec_int_alu: OpCost::M4_VECTOR_ALU,
+        vec_int_mul: OpCost::M4_VECTOR_MUL,
+        vec_int_fma: OpCost::M4_VECTOR_MLA,
         vec_fp_alu: OpCost::new(2, 2),
         vec_fp_mul: OpCost::new(3, 2),
         vec_fp_fma: OpCost::new(3, 2),
@@ -240,6 +227,15 @@ pub(crate) struct TargetCostModel {
 }
 
 impl TargetCostModel {
+    fn register_budget(&self) -> RegisterBudget {
+        RegisterBudget {
+            gpr: self.target_reg_budget,
+            vector: self.target_vec_reg_budget,
+            gpr_spill_cycles: self.spill_penalty_per_reg,
+            vector_spill_cycles: self.vec_spill_penalty_per_reg,
+        }
+    }
+
     pub(crate) const fn for_architecture(arch: Architecture) -> Self {
         let table = IsaCostTable::for_architecture(arch);
         Self {
@@ -351,6 +347,18 @@ impl TargetCostModel {
             Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => 1,
         }
     }
+}
+
+/// Lexicographic schedule order. A zero first component preserves the
+/// existing encoded-size objective outside AArch64 SIMD.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ForestScore {
+    bottleneck_q4: u32,
+    bytes: u64,
+    penalized_cycles: u64,
+    cycles: u64,
+    throughput_q4: u64,
+    exact_losses: u64,
 }
 
 /// Optimal DP solution for a single canonical e-class.
@@ -589,7 +597,13 @@ impl DpExtraction {
                 })
         }) {
             if let Some(report) = route {
-                *report = Ok(Some(1));
+                *report = if simd::vector_roots(eg, &tree, model, roots) {
+                    // Tree DP optimized the bottleneck, so it cannot certify
+                    // a minimum byte count even for a single producer tree.
+                    Err("simd_bottleneck")
+                } else {
+                    Ok(Some(1))
+                };
             }
             return Some(tree);
         }
@@ -706,13 +720,12 @@ impl DpExtraction {
                 }
             }
         }
-        // Compare the actual reachable schedules, including the existing
-        // latency and pressure tie breakers. The certificate covers only
-        // additive bytes. Keep the prior plan on a complete tie or refusal.
+        // Bounded extraction certifies additive bytes only. Its witness
+        // competes on the same terms as the other complete schedules.
         if let (Some(report), Some(exact)) = (route, exact) {
             match exact {
                 Err(reason) => *report = Err(reason),
-                Ok(plan) if plan.bytes > score.0 => *report = Err("reconstruction"),
+                Ok(plan) if plan.bytes > score.bytes => *report = Err("reconstruction"),
                 Ok(plan) => {
                     *report = Ok(Some(plan.width));
                     if !plan
@@ -736,13 +749,15 @@ impl DpExtraction {
                         );
                         let actual =
                             candidate.forest_score(eg, model, roots, &prices, &preserves_exact);
-                        if actual.0 != plan.bytes {
+                        if actual.bytes != plan.bytes {
                             *report = Err("reconstruction");
                         } else if actual < score {
                             super::graph_event(format_args!("exact improved"));
                             winner = candidate;
+                        } else if plan.bytes < score.bytes {
+                            *report = Err("simd_bottleneck");
                         }
-                    } else if plan.bytes != score.0 {
+                    } else if plan.bytes != score.bytes {
                         *report = Err("reconstruction");
                     }
                 }
@@ -760,13 +775,14 @@ impl DpExtraction {
         roots: &[EClassId],
         prices: &[u32],
         preserves_exact: &impl Fn(EClassId, ENode) -> bool,
-    ) -> (u64, u64, u64, u64, u64) {
+    ) -> ForestScore {
         let mut bytes = 0u64;
         let mut cycles = 0u64;
         let mut throughput = 0u64;
         let mut spill = 0u32;
         let mut exact_losses = 0u64;
-        for class in self.schedule_roots(eg, roots) {
+        let schedule = self.schedule_roots(eg, roots);
+        for &class in &schedule {
             let cost = self.costs[class.0 as usize].expect("scheduled class has a selected node");
             if !prices.is_empty() {
                 bytes += u64::from(prices[cost.best_node.0 as usize]);
@@ -780,13 +796,14 @@ impl DpExtraction {
             throughput += u64::from(op.recip_throughput_q4);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
-        (
+        ForestScore {
+            bottleneck_q4: simd::graph_score(eg, self, model, &schedule, roots),
             bytes,
-            cycles + u64::from(spill),
+            penalized_cycles: cycles + u64::from(spill),
             cycles,
-            throughput,
+            throughput_q4: throughput,
             exact_losses,
-        )
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -802,7 +819,7 @@ impl DpExtraction {
     ) -> Self {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
-            type Rank = (u64, u8, u32, u32, u32, u16, u8, u8);
+            type Rank = (u32, u64, u8, u32, u32, u32, u16, u8, u8);
             let mut best: Option<(Rank, ClassCost)> = None;
             let alternatives = match selected.get(class.0 as usize) {
                 Some(Some(wanted)) => std::slice::from_ref(wanted),
@@ -840,6 +857,8 @@ impl DpExtraction {
                     u64::from(prices[nid.0 as usize])
                 };
                 let op_cost = model.node_cost(node);
+                let vector =
+                    model.arch == Architecture::Aarch64 && node.reg_class() == RegFileClass::Vec128;
                 let mut cycle_cost = op_cost.latency;
                 let mut literal_reads = 0u8;
                 let mut throughput_q4 = u32::from(op_cost.recip_throughput_q4);
@@ -860,7 +879,12 @@ impl DpExtraction {
                         .copied()
                         .unwrap_or(false)
                     {
-                        cycle_cost = cycle_cost.saturating_add(cc.cycle_cost);
+                        cycle_cost = if vector {
+                            // Sibling producer chains can execute concurrently.
+                            cycle_cost.max(op_cost.latency.saturating_add(cc.cycle_cost))
+                        } else {
+                            cycle_cost.saturating_add(cc.cycle_cost)
+                        };
                         subtree_bytes = subtree_bytes.saturating_add(cc.subtree_bytes);
                     }
                     // A shared value may be ready, but producing it still takes
@@ -883,13 +907,18 @@ impl DpExtraction {
                         (max_child_gpr, vec, vec)
                     }
                 };
-                let gpr_excess = gpr_regs_needed.saturating_sub(model.target_reg_budget);
-                let vec_excess = vec_regs_needed.saturating_sub(model.target_vec_reg_budget);
-                let spill_penalty = u32::from(gpr_excess)
-                    .saturating_mul(model.spill_penalty_per_reg)
-                    .saturating_add(
-                        u32::from(vec_excess).saturating_mul(model.vec_spill_penalty_per_reg),
-                    );
+                let budget = model.register_budget();
+                let spill_penalty = budget.spill_cycles(gpr_regs_needed, vec_regs_needed);
+                let bottleneck_q4 = if vector {
+                    budget.bottleneck_q4(
+                        cycle_cost.saturating_mul(4),
+                        throughput_q4,
+                        gpr_regs_needed,
+                        vec_regs_needed,
+                    )
+                } else {
+                    0
+                };
                 let total_cost = cycle_cost.saturating_add(spill_penalty);
                 let exact_penalty = u8::from(!preserves_exact(class, node));
                 let tie_rank = node_tie_rank(node);
@@ -907,6 +936,7 @@ impl DpExtraction {
                 // An equally short immediate need not keep a constant's
                 // external home live across an overlapping output copy.
                 let key = (
+                    bottleneck_q4,
                     subtree_bytes,
                     literal_reads,
                     total_cost,

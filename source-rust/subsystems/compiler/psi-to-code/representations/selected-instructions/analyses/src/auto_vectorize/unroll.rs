@@ -1,0 +1,584 @@
+//! Select a steady-state cover of independent vector iterations. The scalar
+//! matcher has already proved unit stride, exclusive output and no carried
+//! arithmetic. Only the byte counter recurs. The original one-vector body
+//! remains the cleanup loop, including for nonzero starts.
+//!
+//! One state covers one vector. At each doubling, compare two repeats of
+//! the best smaller body with a single wider body, using either individual
+//! Q transfers or pairs. A pair saves a decode slot but still transfers two
+//! Q registers. The same register budget and spill prices govern SIMD DAG
+//! extraction in the selected rewrite stage.
+
+use super::*;
+use crate::simd_cost::{OpCost, RegisterBudget};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layout {
+    vectors: u32,
+    paired: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Demand {
+    loads: u32,
+    arithmetic: u32,
+    arithmetic_q4: u32,
+    broadcasts: u16,
+    peak_vectors: u16,
+    live_gprs: u16,
+    register_cutoff: bool,
+}
+
+impl Demand {
+    fn for_loop(group: &GroupLoop<'_>) -> Option<Self> {
+        let candidate = group.candidate;
+        if !matches!(candidate.domain, ElementDomain::Int { elem_size: 2 | 4 }) {
+            return None;
+        }
+        // Last uses, not total DAG size, determine simultaneous results.
+        // The emitter visits every copy of a node before its consumers.
+        let mut last_use = vec![0; candidate.dag.len()];
+        let mut demand = Self {
+            loads: 0,
+            arithmetic: 0,
+            arithmetic_q4: 0,
+            broadcasts: 0,
+            peak_vectors: 0,
+            // Count distinct bases, the byte counter, single-vector step,
+            // and any original bound or materialized single-vector cutoff.
+            live_gprs: u16::try_from(group.bases.entries.len()).ok()?.checked_add(
+                2 + u16::from(matches!(candidate.limit, LoopLimit::Register(_)))
+                    + u16::from(matches!(group.cutoff, LoopLimit::Register(_))),
+            )?,
+            register_cutoff: matches!(group.cutoff, LoopLimit::Register(_)),
+        };
+        for (position, node) in candidate.dag.iter().enumerate() {
+            match *node {
+                VecDagNode::Load { .. } => {
+                    demand.loads += 1;
+                }
+                VecDagNode::Broadcast(source) => {
+                    demand.broadcasts = demand.broadcasts.saturating_add(1);
+                    if matches!(source, UniformInteger::Register(_)) {
+                        demand.live_gprs = demand.live_gprs.saturating_add(1);
+                    }
+                }
+                VecDagNode::Binary { op, lhs, rhs } => {
+                    last_use[lhs] = position;
+                    last_use[rhs] = position;
+                    let cost = match op {
+                        VectorBinaryOp::MulI16x8 | VectorBinaryOp::MulI32x4 => {
+                            OpCost::M4_VECTOR_MUL
+                        }
+                        VectorBinaryOp::AddI16x8
+                        | VectorBinaryOp::AddU32x4
+                        | VectorBinaryOp::SubI16x8
+                        | VectorBinaryOp::SubI32x4
+                        | VectorBinaryOp::BitAndU8x16
+                        | VectorBinaryOp::BitOrU8x16
+                        | VectorBinaryOp::BitAndU32x4
+                        | VectorBinaryOp::BitOrU32x4
+                        | VectorBinaryOp::BitXorU32x4 => OpCost::M4_VECTOR_ALU,
+                        _ => return None,
+                    };
+                    demand.arithmetic += 1;
+                    demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
+                }
+                _ => return None,
+            }
+        }
+        if demand.arithmetic == 0 || demand.loads == 0 {
+            return None;
+        }
+        last_use[candidate.store_root] = candidate.dag.len();
+        let mut live = 0u16;
+        for (position, node) in candidate.dag.iter().enumerate() {
+            if matches!(node, VecDagNode::Broadcast(_)) {
+                continue;
+            }
+            if let VecDagNode::Binary { lhs, rhs, .. } = *node {
+                for input in [Some(lhs), (lhs != rhs).then_some(rhs)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if last_use[input] == position
+                        && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+                    {
+                        live -= 1;
+                    }
+                }
+            }
+            if last_use[position] > position {
+                live = live.checked_add(1)?;
+            }
+            demand.peak_vectors = demand.peak_vectors.max(live);
+        }
+        Some(demand)
+    }
+
+    fn cost(self, layout: Layout) -> Score {
+        let width = layout.vectors;
+        let loads = self.loads * width;
+        let transfers = loads + width;
+        let addresses = if width == 1 { 0 } else { self.loads + 1 };
+        let memory_instructions = transfers / if layout.paired { 2 } else { 1 };
+        let instructions = memory_instructions + self.arithmetic * width + addresses + 3;
+        // M4 P-core, quarter cycles. Up to three loads, two stores,
+        // four combined 16-byte transfers, ten decoded operations per cycle.
+        // The integer add recurs once per group. Independent load-to-store
+        // chains overlap across groups and pay throughput, not serial latency.
+        let pressure_q4 = (loads * 4)
+            .div_ceil(3)
+            .max(width * 2)
+            .max(transfers)
+            .max(self.arithmetic_q4 * width)
+            .max((instructions * 4).div_ceil(10));
+        // Grouped accesses share one address scratch. A register cutoff
+        // also needs a second, group-sized limit across the backedge.
+        let gprs = self.live_gprs.saturating_add(if width > 1 {
+            1 + u16::from(self.register_cutoff)
+        } else {
+            0
+        });
+        let vectors = self
+            .peak_vectors
+            .saturating_mul(width as u16)
+            .saturating_add(self.broadcasts);
+        Score {
+            cycles_q4: RegisterBudget::M4.bottleneck_q4(4, pressure_q4, gprs, vectors),
+            instructions,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Score {
+    cycles_q4: u32,
+    instructions: u32,
+}
+
+impl Score {
+    fn twice(self) -> Self {
+        Self {
+            cycles_q4: self.cycles_q4 * 2,
+            instructions: self.instructions * 2,
+        }
+    }
+}
+
+fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
+    let mut best = Layout {
+        vectors: 1,
+        paired: false,
+    };
+    let mut cost = demand.cost(best);
+    for vectors in [2, 4] {
+        if max_vectors < u64::from(vectors) {
+            break;
+        }
+        cost = cost.twice();
+        for paired in [false, true] {
+            if paired && !pairs {
+                continue;
+            }
+            let candidate = Layout { vectors, paired };
+            let score = demand.cost(candidate);
+            if score < cost {
+                cost = score;
+                best = candidate;
+            }
+        }
+    }
+    best
+}
+
+pub(super) struct GroupLoop<'a> {
+    pub(super) candidate: &'a VectorizableLoop,
+    pub(super) bases: &'a SmallMap<BasePointerSource, VirtualRegisterId>,
+    pub(super) dag_vregs: &'a [VirtualRegisterId],
+    pub(super) place_index: &'a MemoryPlaceIndex,
+    pub(super) counter: VirtualRegisterId,
+    pub(super) cutoff: LoopLimit,
+    pub(super) preheader: SelectedBlockId,
+    pub(super) tail: SelectedBlockId,
+    pub(super) exit: SelectedBlockId,
+}
+
+struct Emitter<'a> {
+    function: &'a mut SelectedFunction,
+    constraints: &'a SelectedSelectionConstraints,
+    catalog: &'a PreparedRegisterConstraintCatalog,
+    next_id: &'a mut u32,
+    provenance: SelectedInstructionProvenance,
+}
+
+impl Emitter<'_> {
+    fn scratch(
+        &mut self,
+        like: VirtualRegisterId,
+        operand: u16,
+    ) -> Result<VirtualRegisterId, VectorizationError> {
+        let template = &self.function.virtual_registers[like.0 as usize];
+        push_vreg(
+            self.function,
+            template.class,
+            template.scalar_type,
+            SelectedInstructionId(*self.next_id),
+            operand,
+        )
+    }
+
+    fn instruction(
+        &mut self,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        operands: &[VirtualRegisterId],
+    ) -> Result<SelectedInstruction, VectorizationError> {
+        build_inst(
+            alloc_inst(self.next_id),
+            kind,
+            key,
+            operands,
+            self.catalog,
+            self.provenance.clone(),
+        )
+    }
+
+    fn compare(
+        &mut self,
+        index: VirtualRegisterId,
+        limit: LoopLimit,
+    ) -> Result<SelectedInstruction, VectorizationError> {
+        match limit {
+            LoopLimit::Register(bound) => self.instruction(
+                SelectedInstructionKind::CompareI64,
+                self.constraints.keys.compare_i64,
+                &[index, bound],
+            ),
+            LoopLimit::Constant(value) => self.instruction(
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(value.into()),
+                },
+                self.constraints.keys.compare_i64_immediate,
+                &[index],
+            ),
+        }
+    }
+}
+
+impl GroupLoop<'_> {
+    pub(super) fn prepend(
+        self,
+        function: &mut SelectedFunction,
+        constraints: &SelectedSelectionConstraints,
+        catalog: &PreparedRegisterConstraintCatalog,
+        next_id: &mut u32,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), VectorizationError> {
+        let Some(demand) = Demand::for_loop(&self) else {
+            return Ok(());
+        };
+        let keys = &constraints.keys;
+        let pairs = [keys.packed_load128_pair, keys.packed_store128_pair]
+            .into_iter()
+            .all(|key| {
+                key.and_then(|key| catalog.constraint(key))
+                    .is_some_and(|row| row.operands.len() == 3)
+            });
+        let max_vectors = match self.candidate.limit {
+            LoopLimit::Constant(end) => end / self.candidate.domain.vector_lanes(),
+            LoopLimit::Register(_) => u64::MAX,
+        };
+        let layout = select(demand, max_vectors, pairs);
+        #[cfg(test)]
+        eprintln!(
+            "NEON {:?} {demand:?} => {layout:?} {:?}",
+            self.candidate.limit,
+            demand.cost(layout)
+        );
+        if layout.vectors == 1 {
+            return Ok(());
+        }
+
+        let guard = SelectedBlockId(
+            function
+                .blocks
+                .len()
+                .try_into()
+                .map_err(|_| VectorizationError::MalformedLoop)?,
+        );
+        let main = SelectedBlockId(guard.0 + 1);
+        let cleanup = SelectedBlockId(guard.0 + 2);
+        let preheader = function
+            .block_mut(self.preheader)
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let origin = preheader.origin;
+        let SelectedTerminator::Jump { successor, .. } = &mut preheader.terminator else {
+            return Err(VectorizationError::MalformedLoop);
+        };
+        successor.block = guard;
+        let continuation = successor.clone();
+        let edge = |block| SelectedSuccessor {
+            block,
+            ..continuation.clone()
+        };
+        let mut emit = Emitter {
+            function,
+            constraints,
+            catalog,
+            next_id,
+            provenance,
+        };
+        let mut instructions = Vec::new();
+        let extra = u64::from(layout.vectors - 1) * 16;
+        // cutoff = (end - lanes + 1) * element_bytes. Entry already
+        // proved counter < cutoff. For short runtime ranges the wider
+        // cutoff may wrap, so test the *remaining distance* first. Only
+        // the passing edge can ever use the subtracted cutoff.
+        let (group_cutoff, terminator) = match self.cutoff {
+            LoopLimit::Constant(bound) => {
+                let cutoff = LoopLimit::Constant(
+                    bound
+                        .checked_sub(extra)
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                );
+                instructions.push(emit.compare(self.counter, cutoff)?);
+                (
+                    cutoff,
+                    SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                        instruction: emit.instruction(
+                            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                            keys.conditional_branch,
+                            &[],
+                        )?,
+                        when_not_less: edge(self.tail),
+                        when_less: edge(main),
+                    },
+                )
+            }
+            LoopLimit::Register(bound) => {
+                let cutoff = emit.scratch(bound, 1)?;
+                instructions.push(emit.instruction(
+                    SelectedInstructionKind::WrappingSubtractI64Immediate {
+                        immediate: IntegerValue::Unsigned(extra.into()),
+                    },
+                    keys.subtract_i64_immediate,
+                    &[bound, cutoff],
+                )?);
+                let remaining = emit.scratch(bound, 2)?;
+                instructions.push(emit.instruction(
+                    SelectedInstructionKind::WrappingSubtractI64,
+                    keys.subtract_i64,
+                    &[bound, self.counter, remaining],
+                )?);
+                instructions.push(emit.compare(remaining, LoopLimit::Constant(extra + 1))?);
+                (
+                    LoopLimit::Register(cutoff),
+                    SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: emit.instruction(
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            &[],
+                        )?,
+                        when_less: edge(self.tail),
+                        when_not_less: edge(main),
+                    },
+                )
+            }
+        };
+        emit.function.blocks.push(SelectedBlock {
+            id: guard,
+            origin,
+            instructions,
+            terminator,
+        });
+        let mut body = self.body(&mut emit, layout)?;
+        let next = emit.scratch(self.counter, 1)?;
+        body.push(emit.instruction(
+            SelectedInstructionKind::WrappingAddI64Immediate {
+                offset: layout.vectors as i32 * 16,
+            },
+            keys.add_i64_immediate,
+            &[self.counter, next],
+        )?);
+        body.push(emit.instruction(
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[next, self.counter],
+        )?);
+        body.push(emit.compare(self.counter, group_cutoff)?);
+        let branch = emit.instruction(
+            SelectedInstructionKind::ConditionalBranchU64LessThan,
+            keys.conditional_branch,
+            &[],
+        )?;
+        emit.function.blocks.push(SelectedBlock {
+            id: main,
+            origin,
+            instructions: body,
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch,
+                when_less: edge(main),
+                when_not_less: edge(cleanup),
+            },
+        });
+        let compare = emit.compare(self.counter, self.cutoff)?;
+        let branch = emit.instruction(
+            SelectedInstructionKind::ConditionalBranchU64LessThan,
+            keys.conditional_branch,
+            &[],
+        )?;
+        emit.function.blocks.push(SelectedBlock {
+            id: cleanup,
+            origin,
+            instructions: vec![compare],
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch,
+                when_less: edge(self.tail),
+                when_not_less: edge(self.exit),
+            },
+        });
+        Ok(())
+    }
+
+    fn body(
+        &self,
+        emit: &mut Emitter<'_>,
+        layout: Layout,
+    ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
+        let width = layout.vectors as usize;
+        let mut body = Vec::new();
+        let mut results: Vec<[VirtualRegisterId; 4]> = Vec::with_capacity(self.candidate.dag.len());
+        for (position, node) in self.candidate.dag.iter().enumerate() {
+            let mut values = [self.dag_vregs[position]; 4];
+            match *node {
+                VecDagNode::Broadcast(_) => {}
+                VecDagNode::Load {
+                    base,
+                    place,
+                    instruction,
+                } => {
+                    self.transfer(
+                        emit,
+                        &mut body,
+                        layout,
+                        (base, place, instruction),
+                        &mut values[..width],
+                        false,
+                    )?;
+                }
+                VecDagNode::Binary { op, lhs, rhs } => {
+                    let (kind, key) = op
+                        .kind_and_key(emit.constraints)
+                        .ok_or(VectorizationError::MalformedLoop)?;
+                    for (copy, value) in values[..width].iter_mut().enumerate() {
+                        *value = emit.scratch(*value, 2)?;
+                        body.push(emit.instruction(
+                            kind,
+                            key,
+                            &[results[lhs][copy], results[rhs][copy], *value],
+                        )?);
+                    }
+                }
+                _ => return Err(VectorizationError::MalformedLoop),
+            }
+            results.push(values);
+        }
+        let output = (
+            self.candidate.dst_base,
+            self.candidate.dst_place,
+            self.candidate.store_instruction,
+        );
+        self.transfer(
+            emit,
+            &mut body,
+            layout,
+            output,
+            &mut results[self.candidate.store_root][..width],
+            true,
+        )?;
+        Ok(body)
+    }
+
+    fn transfer(
+        &self,
+        emit: &mut Emitter<'_>,
+        body: &mut Vec<SelectedInstruction>,
+        layout: Layout,
+        (base, place, original): (BasePointerSource, PlaceId, SelectedInstructionId),
+        values: &mut [VirtualRegisterId],
+        store: bool,
+    ) -> Result<(), VectorizationError> {
+        let keys = &emit.constraints.keys;
+        let base_register = *self
+            .bases
+            .get(&base)
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let address = emit.scratch(self.counter, 2)?;
+        body.push(emit.instruction(
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[base_register, self.counter, address],
+        )?);
+        let count = if layout.paired { 2 } else { 1 };
+        let displacement = self
+            .place_index
+            .access(emit.function, original)
+            .map_or(0, |access| access.byte_offset);
+        for (chunk, registers) in values.chunks_exact_mut(count).enumerate() {
+            let byte_offset = (chunk * count * 16) as u32;
+            let (kind, key) = match (store, layout.paired) {
+                (false, false) => (
+                    SelectedInstructionKind::PackedLoad128 { byte_offset },
+                    keys.packed_load_128,
+                ),
+                (true, false) => (
+                    SelectedInstructionKind::PackedStore128 { byte_offset },
+                    keys.packed_store_128,
+                ),
+                (false, true) => (
+                    SelectedInstructionKind::PackedLoad128Pair { byte_offset },
+                    keys.packed_load128_pair,
+                ),
+                (true, true) => (
+                    SelectedInstructionKind::PackedStore128Pair {
+                        byte_offset,
+                        streaming: false,
+                    },
+                    keys.packed_store128_pair,
+                ),
+            };
+            let mut operands = [address; 3];
+            for (position, register) in registers.iter_mut().enumerate() {
+                if !store {
+                    *register = emit.scratch(*register, position as u16 + 1)?;
+                }
+                operands[position + 1] = *register;
+            }
+            let instruction = emit.instruction(
+                kind,
+                key.ok_or(VectorizationError::MalformedLoop)?,
+                &operands[..=count],
+            )?;
+            emit.function.memory_accesses.push(SelectedMemoryAccess {
+                instruction: instruction.id,
+                origin: SelectedMemoryAccessOrigin::Operation(self.candidate.owner_op),
+                place,
+                byte_offset: displacement
+                    .checked_add(byte_offset)
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                byte_count: count as u32 * 16,
+                role: if store {
+                    SelectedMemoryAccessRole::WritePlace
+                } else {
+                    SelectedMemoryAccessRole::ReadPlace
+                },
+            });
+            body.push(instruction);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
