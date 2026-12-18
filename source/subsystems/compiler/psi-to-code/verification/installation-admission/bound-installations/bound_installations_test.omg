@@ -6,6 +6,14 @@ public trait BoundInstallationsTests {
         crashes? Trap;
 }
 
+public data BoundInstallationsTestFn = machine() crashes? Trap;
+
+public machine run_bound_installations_test<const Test: BoundInstallationsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

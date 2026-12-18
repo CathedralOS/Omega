@@ -6,6 +6,15 @@ public trait SelectedExpressionsTests {
         reaches none;
 }
 
+public data SelectedExpressionsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_selected_expressions_test<const Test: SelectedExpressionsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "native_binding_admission" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
-    _ = builder.tests.group::<|test|::NativeBindingsTests::run>();
+    _ = builder.tests.group::<|test|::NativeBindingsTests::run, |test|::run_native_bindings_test>();
 }

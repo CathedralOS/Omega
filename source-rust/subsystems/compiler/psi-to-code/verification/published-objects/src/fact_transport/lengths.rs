@@ -53,7 +53,7 @@ pub(super) fn collect<'parameter>(
     if lengths.is_empty() {
         return;
     }
-    lengths.sort_unstable();
+    super::sort_if_needed(&mut lengths);
     let descriptor = std::cell::OnceCell::new();
     for block in &function.blocks {
         if block.id == entry.id {

@@ -5,6 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "published_object_verification" };
-    _ = builder.tests.group::<|test|::PublishedObjectsTests::run>();
-    _ = builder.tests.group::<|ovtest|::ObjVerifyTests::run>();
+    _ = builder.tests.group::<|test|::PublishedObjectsTests::run, |test|::run_published_objects_test>();
+    _ = builder.tests.group::<|ovtest|::ObjVerifyTests::run, |ovtest|::run_obj_verify_test>();
 }

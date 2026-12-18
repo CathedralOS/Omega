@@ -7,6 +7,14 @@ public trait RuntimePublicationTests {
         crashes? Trap;
 }
 
+public data RuntimePublicationTestFn = machine() crashes? Trap;
+
+public machine run_runtime_publication_test<const Test: RuntimePublicationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

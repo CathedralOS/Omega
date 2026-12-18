@@ -697,9 +697,9 @@ public machine graph_precedes_slice(
                         _ -> {
                             let a: InstrPos = positions[ai];
                             let b: InstrPos = positions[bi];
-                            match a.block_idx >= b_n || b.block_idx >= b_n {
-                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
-                                _ -> {
+                            match a.block_idx < b_n && b.block_idx < b_n {
+                                false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                                true -> {
                                     let both_reach: bool = dom_tin[a.block_idx] != 0u64 && dom_tin[b.block_idx] != 0u64;
                                     match !both_reach {
                                         true -> PrecedesResult { status: SCS_OK, value: 0u64 },
@@ -795,9 +795,9 @@ public machine graph_precedes(
                                 _ -> {
                                     let a: InstrPos = graph.positions[ai];
                                     let b: InstrPos = graph.positions[bi];
-                                    match a.block_idx >= b_n || b.block_idx >= b_n {
-                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                        _ -> {
+                                    match a.block_idx < b_n && b.block_idx < b_n {
+                                        false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                        true -> {
                                             let both_reach: bool = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
                                             match !both_reach {
                                                 true -> PrecedesResult { status: SCS_OK, value: 0 },

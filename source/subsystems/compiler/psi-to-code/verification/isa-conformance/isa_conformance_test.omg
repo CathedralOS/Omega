@@ -9,6 +9,14 @@ public trait IsaConformanceTests {
         crashes? Trap;
 }
 
+public data IsaConformanceTestFn = machine() crashes? Trap;
+
+public machine run_isa_conformance_test<const Test: IsaConformanceTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )
