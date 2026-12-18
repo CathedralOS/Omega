@@ -8,12 +8,9 @@ version.workspace = true
 path = "typed_trees.rs"
 
 [dependencies]
-access-vocabulary = { path = "../../../psi/access/policies" }
-schema-reflection = { path = "../../../psi/types/reflection" }
 application-identity = { path = "../../../psi/identities/applications" }
 numeric-literals = { path = "../../../foundation/numeric-literals" }
 source-provenance = { path = "../../../foundation/source-provenance" }
-source-admission = { path = "../source-files/custody" }
 source-text = { path = "../../../../../foundation/source-text" }
 bignum = { path = "../../../../../foundation/bignum" }
 wire = { path = "../../../../../foundation/wire" }
