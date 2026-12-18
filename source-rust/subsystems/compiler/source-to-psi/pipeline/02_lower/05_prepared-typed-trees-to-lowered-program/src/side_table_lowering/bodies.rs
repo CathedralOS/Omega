@@ -677,7 +677,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     state_index: usize,
     pub(super) machine_id: MachineId,
     active_spec: Option<SpecId>,
-    spec_type_args: &'a [u32],
+    pub(super) spec_type_args: &'a [u32],
     pub(super) scope: &'a mut SlotScope,
     evidence: super::indexed::EvidenceScope,
     has_result: bool,

@@ -5,6 +5,9 @@ use super::{
     SideTableProviderSelectionIdentity, native_binding_declarations, provider_declarations,
     retained_application,
 };
+use crate::declaration_selection::product_operands::{
+    ProductArrayLength, ProductOperandType, ProductStaticOperandGraph,
+};
 use crate::declaration_selection::{
     BuildOperation, BuildSelectionOrigin, CapturedNativeIntent, NativeBindingFormation,
     ProductDeclarationOperand,
@@ -15,8 +18,9 @@ use retained_product_selections::CapturedNativeDeclaration;
 use source_admission::RetainedDeclaration;
 use source_provenance::DependencyScope;
 use source_text::{SourceId, SourceSpan};
-use symbols::SymbolKind;
-use syntax_trees::item::Item;
+use symbols::{BuiltinTypeAtom, SymbolKind};
+use syntax_trees::item::{Item, TypeParameter, TypeParameterKind};
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 fn invalid(reason: impl Into<String>) -> Vec<Diagnostic> {
     vec![
@@ -166,7 +170,15 @@ impl PackageHandoffDeclarations {
                 result.deferred_services.push((operand.path.clone(), key));
             }
         }
-        let provider_operand = |operand: &ProductDeclarationOperand, subject: bool| {
+        let provider_operand = |operand: &ProductDeclarationOperand,
+                                subject: bool|
+         -> Result<
+            (
+                SideTableProviderSelectionIdentity,
+                Option<(ProductStaticOperandGraph, String)>,
+            ),
+            Vec<Diagnostic>,
+        > {
             let (target, name) = lookup(operand)?;
             let mut candidates = syntax
                 .root_item_handles()
@@ -186,21 +198,54 @@ impl PackageHandoffDeclarations {
                         && target.is_none_or(|expected| id == expected)
                         && files.source_is_selected(id)
                         && files.get(id)?.dependency_scope == scope)
-                        .then(|| resolved.item_symbol(dense, handle))
+                        .then(|| {
+                            resolved
+                                .item_symbol(dense, handle)
+                                .map(|symbol| (handle, symbol))
+                        })
                         .flatten()
                 });
-            match (candidates.next(), candidates.next()) {
-                (Some(symbol), None) if operand.application.is_none() => {
-                    Ok(SideTableProviderSelectionIdentity {
-                        symbol,
-                        path: operand.path.clone(),
-                    })
+            let (handle, symbol) = match (candidates.next(), candidates.next()) {
+                (Some(found), None) => found,
+                _ => {
+                    return Err(invalid(format!(
+                        "{} requires one named Product declaration",
+                        operand.path
+                    )));
                 }
-                _ => Err(invalid(format!(
-                    "{} requires one named Product declaration",
-                    operand.path
-                ))),
-            }
+            };
+            let application = if let Some(graph) = &operand.application {
+                let author_source = authors
+                    .file_at(operand.source_span)
+                    .and_then(rejoin)
+                    .ok_or_else(|| {
+                        invalid(format!("missing selection author for {}", operand.path))
+                    })?;
+                let captured = capture_applied_provider_operand(
+                    syntax,
+                    dense,
+                    resolved,
+                    files,
+                    authors,
+                    scope,
+                    handle,
+                    &name,
+                    &operand.path,
+                    author_source,
+                    graph,
+                    &rejoin,
+                )?;
+                Some(captured)
+            } else {
+                None
+            };
+            Ok((
+                SideTableProviderSelectionIdentity {
+                    symbol,
+                    path: operand.path.clone(),
+                },
+                application,
+            ))
         };
         for (ordinal, event) in policy.executed.iter().enumerate() {
             if event.request.operation != BuildOperation::ProviderSelection {
@@ -222,16 +267,19 @@ impl PackageHandoffDeclarations {
                 Some(ordinal as u64),
             )
             .map_err(invalid)?;
+            let (slot_identity, slot_application) = provider_operand(slot, true)?;
+            let (provider_identity, provider_application) =
+                provider_operand(implementation, false)?;
             let choice = provider_declarations::form_provider_selection_from_side_tables(
                 syntax,
                 dense,
                 resolved,
                 files,
                 scope,
-                provider_operand(slot, true)?,
-                None,
-                provider_operand(implementation, false)?,
-                None,
+                slot_identity,
+                slot_application.as_ref().map(|(_, id)| id.as_str()),
+                provider_identity,
+                provider_application.as_ref().map(|(_, id)| id.as_str()),
                 event.target,
                 event
                     .composition
@@ -247,8 +295,8 @@ impl PackageHandoffDeclarations {
                     files,
                     scope,
                     &choice.selection,
-                    None,
-                    None,
+                    slot_application,
+                    provider_application,
                     choice.composition_mode,
                     origin,
                 )
@@ -320,5 +368,797 @@ impl PackageHandoffDeclarations {
             });
         }
         Ok(result)
+    }
+}
+
+fn qualified_declaration_identity(
+    files: &SourceMap,
+    declaration_span: SourceSpan,
+    name: &str,
+) -> Result<String, Vec<Diagnostic>> {
+    let file = files
+        .get(declaration_span.source_id)
+        .ok_or_else(|| invalid(format!("missing declaration source for `{name}`")))?;
+    let filename = file
+        .logical_filename()
+        .map_err(|_| invalid(format!("missing logical filename for `{name}`")))?;
+    let qualified = format!("{filename}::{name}");
+    Ok(match file.package_identity {
+        Some(package) => {
+            application_identity::type_identity::package_declaration_identity(package, &qualified)
+        }
+        None => qualified,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_product_type_declaration(
+    syntax: &SyntaxTrees,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    author_source: SourceId,
+    authored_path: &str,
+    expected_type_arguments: usize,
+    expected_lifetimes: usize,
+) -> Result<(SourceSpan, String), Vec<Diagnostic>> {
+    let (target, name) = if authored_path.starts_with('|') {
+        super::ProductNames {
+            sources: files,
+            resolved,
+        }
+        .resolve(author_source, authored_path)
+        .map(|(source, resolved_name)| (source, resolved_name.to_owned()))
+        .map_err(invalid)?
+    } else {
+        (None, authored_path.to_owned())
+    };
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let (identifier, lifetime_count, type_param_count) = match syntax.root_item(handle) {
+                Item::Data(definition) => (
+                    &definition.name,
+                    definition.lifetime_parameters.len(),
+                    definition.type_parameters.len(),
+                ),
+                Item::TypeAlias(definition) => (
+                    &definition.name,
+                    definition.lifetime_parameters.len(),
+                    definition.type_parameters.len(),
+                ),
+                Item::Trait(definition) => (
+                    &definition.name,
+                    definition.lifetime_parameters.len(),
+                    definition.type_parameters.len(),
+                ),
+                Item::Domain(definition) => (&definition.name, 0, definition.type_parameters.len()),
+                _ => return None,
+            };
+            let span = identifier.source_span();
+            let file = files.get(span.source_id)?;
+            (identifier.as_str(syntax) == name
+                && target.is_none_or(|expected| span.source_id == expected)
+                && files.source_is_selected(span.source_id)
+                && file.dependency_scope == scope)
+                .then_some((span, lifetime_count, type_param_count))
+        });
+    let (span, lifetime_count, type_param_count) = match (matches.next(), matches.next()) {
+        (Some(found), None) => found,
+        _ => {
+            return Err(invalid(format!(
+                "applied provider type argument `{authored_path}` must name one visible Product type declaration"
+            )));
+        }
+    };
+    if lifetime_count != expected_lifetimes || type_param_count != expected_type_arguments {
+        return Err(invalid(format!(
+            "applied provider type argument `{authored_path}` has mismatched static arity"
+        )));
+    }
+    let identity = qualified_declaration_identity(files, span, &name)?;
+    Ok((span, identity))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_operand_type(
+    syntax: &SyntaxTrees,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    author_source: SourceId,
+    graph: &mut ProductStaticOperandGraph,
+    type_handle: arena::Handle<ProductOperandType>,
+    allow_const: bool,
+    depth: usize,
+) -> Result<String, Vec<Diagnostic>> {
+    if depth > 32 {
+        return Err(invalid(
+            "applied provider type argument exceeds nesting limit",
+        ));
+    }
+    let node = graph
+        .types
+        .try_get(type_handle)
+        .cloned()
+        .ok_or_else(|| invalid("applied provider type argument is missing"))?;
+    match node {
+        ProductOperandType::CanonicalConst(value) => {
+            if !allow_const {
+                return Err(invalid(
+                    "applied provider type parameter cannot receive a const value",
+                ));
+            }
+            Ok(format!("const({}:{})", value.type_name, value.encoding))
+        }
+        ProductOperandType::Unit => Ok("()".to_owned()),
+        ProductOperandType::Named(name_handle) => {
+            let name_text = graph
+                .names
+                .try_get(name_handle)
+                .ok_or_else(|| invalid("applied provider type name is missing"))?
+                .text
+                .clone();
+            if BuiltinTypeAtom::is_builtin_type_spelling(&name_text) {
+                return Ok(name_text);
+            }
+            let (decl_span, identity) = resolve_product_type_declaration(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                &name_text,
+                0,
+                0,
+            )?;
+            graph.names.get_mut(name_handle).declaration = Some(decl_span);
+            Ok(identity)
+        }
+        ProductOperandType::Generic {
+            name: name_handle,
+            lifetimes,
+            arguments,
+        } => {
+            let name_text = graph
+                .names
+                .try_get(name_handle)
+                .ok_or_else(|| invalid("applied provider generic type name is missing"))?
+                .text
+                .clone();
+            let lifetime_names: Vec<String> = graph
+                .names
+                .span(lifetimes)
+                .ok_or_else(|| invalid("applied provider generic lifetimes are missing"))?
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect();
+            let arg_handles: Vec<_> = graph
+                .type_arguments
+                .span(arguments)
+                .ok_or_else(|| invalid("applied provider generic arguments are missing"))?
+                .to_vec();
+            let (decl_span, base_identity) = resolve_product_type_declaration(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                &name_text,
+                arg_handles.len(),
+                lifetime_names.len(),
+            )?;
+            graph.names.get_mut(name_handle).declaration = Some(decl_span);
+            let mut formatted_parts = lifetime_names;
+            for arg_handle in arg_handles {
+                formatted_parts.push(capture_operand_type(
+                    syntax,
+                    resolved,
+                    files,
+                    scope,
+                    author_source,
+                    graph,
+                    arg_handle,
+                    true,
+                    depth + 1,
+                )?);
+            }
+            Ok(format!("{base_identity}<{}>", formatted_parts.join(", ")))
+        }
+        ProductOperandType::Array { element, length } => {
+            let element_identity = capture_operand_type(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                graph,
+                element,
+                false,
+                depth + 1,
+            )?;
+            let ProductArrayLength::Literal(count) = length else {
+                return Err(invalid(
+                    "applied provider array type argument requires a resolved constant length",
+                ));
+            };
+            Ok(format!("[{element_identity}; {count}]"))
+        }
+        ProductOperandType::Slice(element) => {
+            let element_identity = capture_operand_type(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                graph,
+                element,
+                false,
+                depth + 1,
+            )?;
+            Ok(format!("[{element_identity}]"))
+        }
+        ProductOperandType::Reference {
+            referee,
+            access,
+            lifetime,
+        } => {
+            let referee_identity = capture_operand_type(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                graph,
+                referee,
+                false,
+                depth + 1,
+            )?;
+            let lifetime_prefix = match lifetime {
+                Some(handle) => {
+                    let text = graph
+                        .names
+                        .try_get(handle)
+                        .ok_or_else(|| invalid("applied provider reference lifetime is missing"))?
+                        .text
+                        .as_str();
+                    format!("{text} ")
+                }
+                None => String::new(),
+            };
+            let access_prefix = match access {
+                language_core::ReferenceAccess::Shared => "@",
+                language_core::ReferenceAccess::Mutable => "@mutable ",
+                language_core::ReferenceAccess::WriteOnly => "@write ",
+            };
+            Ok(format!(
+                "{access_prefix}{lifetime_prefix}{referee_identity}"
+            ))
+        }
+        ProductOperandType::Invalid
+        | ProductOperandType::Constrained { .. }
+        | ProductOperandType::Dynamic { .. }
+        | ProductOperandType::ConstExpression(_) => Err(invalid(
+            "applied provider static argument uses an unsupported or unclosed type form",
+        )),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_applied_provider_operand(
+    syntax: &SyntaxTrees,
+    _dense: &DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    authors: &SourceMap,
+    scope: DependencyScope,
+    declaration_handle: syntax_trees::item::ItemHandle,
+    declaration_name: &str,
+    authored_path: &str,
+    author_source: SourceId,
+    graph: &ProductStaticOperandGraph,
+    rejoin: &impl Fn(&source_admission::SourceFile) -> Option<SourceId>,
+) -> Result<(ProductStaticOperandGraph, String), Vec<Diagnostic>> {
+    let (declaration_span, lifetime_parameters, type_parameters): (
+        SourceSpan,
+        &[syntax_trees::identifier::Identifier],
+        &[TypeParameter],
+    ) = match syntax.root_item(declaration_handle) {
+        Item::Trait(definition) => (
+            definition.name.source_span(),
+            &definition.lifetime_parameters,
+            syntax.items.type_parameters(definition.type_parameters),
+        ),
+        Item::Machine(machine) => (
+            machine.name.source_span(),
+            &machine.lifetime_parameters,
+            syntax.items.type_parameters(machine.type_parameters),
+        ),
+        Item::Conformance(record) => {
+            let alias = record.alias.as_ref().ok_or_else(|| {
+                invalid(format!(
+                    "{authored_path} requires one named Product declaration"
+                ))
+            })?;
+            (
+                alias.source_span(),
+                &record.lifetime_parameters,
+                syntax.items.type_parameters(record.type_parameters),
+            )
+        }
+        _ => {
+            return Err(invalid(format!(
+                "{authored_path} requires one named Product declaration"
+            )));
+        }
+    };
+    if lifetime_parameters.is_empty() && type_parameters.is_empty() {
+        return Err(invalid(format!(
+            "{authored_path} takes no static arguments"
+        )));
+    }
+    let mut captured_graph = graph.clone();
+    let mut missing_source = false;
+    captured_graph.remap_source_spans(|span| {
+        let Some(rejoined_id) = authors.file_at(span).and_then(rejoin) else {
+            missing_source = true;
+            return span;
+        };
+        SourceSpan::new(rejoined_id, span.span)
+    });
+    if missing_source {
+        return Err(invalid(format!(
+            "applied provider selection `{authored_path}` lost its authored source file"
+        )));
+    }
+    let root_handle = captured_graph.root;
+    let application_handle = captured_graph
+        .operands
+        .try_get(root_handle)
+        .ok_or_else(|| {
+            invalid(format!(
+                "applied provider `{authored_path}` lost its root operand"
+            ))
+        })?
+        .application;
+    let application = captured_graph
+        .applications
+        .try_get(application_handle)
+        .cloned()
+        .ok_or_else(|| {
+            invalid(format!(
+                "applied provider `{authored_path}` lost its static application"
+            ))
+        })?;
+    if application.member.is_valid() {
+        return Err(invalid(format!(
+            "applied provider `{authored_path}` cannot select a member"
+        )));
+    }
+    let lifetime_names: Vec<String> = captured_graph
+        .names
+        .span(application.lifetimes)
+        .ok_or_else(|| {
+            invalid(format!(
+                "applied provider `{authored_path}` lost its lifetime arguments"
+            ))
+        })?
+        .iter()
+        .map(|entry| entry.text.clone())
+        .collect();
+    let argument_handles: Vec<_> = captured_graph
+        .static_arguments
+        .span(application.arguments)
+        .ok_or_else(|| {
+            invalid(format!(
+                "applied provider `{authored_path}` lost its static arguments"
+            ))
+        })?
+        .to_vec();
+    if lifetime_names.len() != lifetime_parameters.len()
+        || argument_handles.len() != type_parameters.len()
+    {
+        return Err(vec![
+            Diagnostic::error(format!(
+                "provider selection `{authored_path}` static application arity does not match declaration"
+            ))
+            .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch),
+        ]);
+    }
+    captured_graph.operands.get_mut(root_handle).declaration = Some(declaration_span);
+    let mut formatted_parts = lifetime_names;
+    for (&arg_handle, parameter) in argument_handles.iter().zip(type_parameters.iter()) {
+        let arg_operand = captured_graph
+            .operands
+            .try_get(arg_handle)
+            .cloned()
+            .ok_or_else(|| invalid("applied provider static argument is missing"))?;
+        match &parameter.kind {
+            TypeParameterKind::Const { .. } => {
+                if arg_operand.structural_type.is_valid() {
+                    let Some(ProductOperandType::CanonicalConst(value)) =
+                        captured_graph.types.try_get(arg_operand.structural_type)
+                    else {
+                        return Err(invalid(format!(
+                            "const parameter in `{authored_path}` requires an evaluated constant value"
+                        )));
+                    };
+                    formatted_parts.push(format!("const({}:{})", value.type_name, value.encoding));
+                } else if let Some(integer) = &arg_operand.integer {
+                    formatted_parts.push(format!("const(integer:{integer:?})"));
+                } else {
+                    return Err(invalid(format!(
+                        "const parameter in `{authored_path}` requires an evaluated constant value"
+                    )));
+                }
+            }
+            TypeParameterKind::Type => {
+                if arg_operand.structural_type.is_valid() {
+                    let formatted = capture_operand_type(
+                        syntax,
+                        resolved,
+                        files,
+                        scope,
+                        author_source,
+                        &mut captured_graph,
+                        arg_operand.structural_type,
+                        false,
+                        0,
+                    )?;
+                    formatted_parts.push(formatted);
+                } else {
+                    return Err(invalid(format!(
+                        "type parameter in `{authored_path}` requires a closed type argument"
+                    )));
+                }
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "applied provider `{authored_path}` uses an unsupported static parameter kind"
+                )));
+            }
+        }
+    }
+    let base_identity = qualified_declaration_identity(files, declaration_span, declaration_name)?;
+    let full_identity = format!("{base_identity}<{}>", formatted_parts.join(", "));
+    Ok((captured_graph, full_identity))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declaration_selection::product_operands::{
+        ProductArrayLength, ProductOperandName, ProductOperandType, ProductStaticApplication,
+        ProductStaticOperand, ProductStaticOperandGraph,
+    };
+    use application_identity::const_value::CanonicalConstValue;
+    use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
+    use source_text::Span;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn test_source_map() -> (SourceMap, SourceId, SourceId) {
+        let provider_source = "public boundary trait Reading<const Tag: u64> {
+    machine total() -> u64 reaches none;
+}
+public boundary trait Plain {
+    machine total() -> u64 reaches none;
+}
+FirstReading<T, const Tag: u64> satisfies Reading<Tag> {
+    machine total() -> u64 { 1100u64 }
+}
+data Holder<T> { value: T; }
+";
+        let build_source = "use main/provider.omg;
+machine build() {}
+";
+        let provider_id = SourceId(0);
+        let build_id = SourceId(1);
+        let provider_file = SourceFile {
+            source_id: provider_id,
+            origin: SourceOrigin::User,
+            resolution_stratum: SourceResolutionStratum::Base,
+            dependency_scope: DependencyScope::Product,
+            package_identity: None,
+            path: PathBuf::from("main/provider.omg"),
+            package_root: PathBuf::from("."),
+            source: Arc::from(provider_source),
+        };
+        let build_file = SourceFile {
+            source_id: build_id,
+            origin: SourceOrigin::User,
+            resolution_stratum: SourceResolutionStratum::Base,
+            dependency_scope: DependencyScope::Build,
+            package_identity: None,
+            path: PathBuf::from("build.omg"),
+            package_root: PathBuf::from("."),
+            source: Arc::from(build_source),
+        };
+        let map = SourceMap::from_files(vec![provider_file, build_file]);
+        (map, provider_id, build_id)
+    }
+
+    fn const_u64_operand(
+        graph: &mut ProductStaticOperandGraph,
+        value: u64,
+    ) -> arena::Handle<ProductStaticOperand> {
+        let spelling = value.to_string();
+        let encoding = format!("integer3:u64{}:{spelling}", spelling.len());
+        let ty = graph.types.insert(ProductOperandType::CanonicalConst(
+            CanonicalConstValue::new("u64", encoding, spelling),
+        ));
+        graph.operands.insert(ProductStaticOperand {
+            structural_type: ty,
+            ..Default::default()
+        })
+    }
+
+    fn named_type_operand(
+        graph: &mut ProductStaticOperandGraph,
+        name: &str,
+        span: SourceSpan,
+    ) -> arena::Handle<ProductStaticOperand> {
+        let name_handle = graph.names.insert(ProductOperandName {
+            text: name.to_owned(),
+            source_span: span,
+            ..Default::default()
+        });
+        let ty = graph.types.insert(ProductOperandType::Named(name_handle));
+        graph.operands.insert(ProductStaticOperand {
+            structural_type: ty,
+            ..Default::default()
+        })
+    }
+
+    fn holder_array_operand(
+        graph: &mut ProductStaticOperandGraph,
+        span: SourceSpan,
+    ) -> arena::Handle<ProductStaticOperand> {
+        let u64_name = graph.names.insert(ProductOperandName {
+            text: "u64".to_owned(),
+            source_span: span,
+            ..Default::default()
+        });
+        let u64_ty = graph.types.insert(ProductOperandType::Named(u64_name));
+        let holder_name = graph.names.insert(ProductOperandName {
+            text: "Holder".to_owned(),
+            source_span: span,
+            ..Default::default()
+        });
+        let holder_args = graph.type_arguments.insert_many([u64_ty]);
+        let holder_ty = graph.types.insert(ProductOperandType::Generic {
+            name: holder_name,
+            lifetimes: arena::HandleSpan::default(),
+            arguments: holder_args,
+        });
+        let array_ty = graph.types.insert(ProductOperandType::Array {
+            element: holder_ty,
+            length: ProductArrayLength::Literal(2),
+        });
+        graph.operands.insert(ProductStaticOperand {
+            structural_type: array_ty,
+            ..Default::default()
+        })
+    }
+
+    fn root_graph(
+        root_name: &str,
+        span: SourceSpan,
+        build_args: impl FnOnce(
+            &mut ProductStaticOperandGraph,
+        ) -> Vec<arena::Handle<ProductStaticOperand>>,
+    ) -> ProductStaticOperandGraph {
+        let mut graph = ProductStaticOperandGraph::default();
+        let path = graph.names.insert_many([ProductOperandName {
+            text: root_name.to_owned(),
+            source_span: span,
+            ..Default::default()
+        }]);
+        let args = build_args(&mut graph);
+        let app = graph.applications.insert(ProductStaticApplication {
+            lifetimes: arena::HandleSpan::default(),
+            arguments: graph.static_arguments.insert_many(args),
+            member: arena::Handle::default(),
+        });
+        graph.root = graph.operands.insert(ProductStaticOperand {
+            path,
+            application: app,
+            ..Default::default()
+        });
+        graph
+    }
+
+    #[test]
+    fn applied_provider_operands_capture_valid_and_refuse_mismatches() {
+        let (files, provider_id, build_id) = test_source_map();
+        let parsed = crate::ParsedStageSources::parse(
+            Arc::new(files.clone()),
+            vec![provider_id, build_id],
+            vec![],
+        )
+        .expect("test sources parse");
+        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
+            Arc::unwrap_or_clone(parsed.syntax.trees),
+        );
+        request.sources = Some(Arc::new(files.clone()));
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);
+        assert!(indexed.is_ok(), "test sources resolve");
+        let syntax = &indexed.ast;
+        let dense = &indexed.dense_index;
+        let resolved = &indexed.side_table;
+        let find_handle = |name: &str| {
+            syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find(|&handle| match syntax.root_item(handle) {
+                    Item::Trait(def) => def.name.as_str(syntax) == name,
+                    Item::Conformance(conf) => conf
+                        .alias
+                        .as_ref()
+                        .is_some_and(|a| a.as_str(syntax) == name),
+                    _ => false,
+                })
+                .expect("item exists")
+        };
+        let reading_handle = find_handle("Reading");
+        let plain_handle = find_handle("Plain");
+        let first_reading_handle = find_handle("FirstReading");
+        let build_span = SourceSpan::new(build_id, Span::new(0, 1));
+        let rejoin = |original: &SourceFile| Some(original.source_id);
+
+        // Positive 1: Reading<17u64>
+        let reading_graph = root_graph("Reading", build_span, |graph| {
+            vec![const_u64_operand(graph, 17)]
+        });
+        let (captured_reading, reading_id) = capture_applied_provider_operand(
+            syntax,
+            dense,
+            resolved,
+            &files,
+            &files,
+            DependencyScope::Product,
+            reading_handle,
+            "Reading",
+            "Reading",
+            build_id,
+            &reading_graph,
+            &rejoin,
+        )
+        .expect("Reading<17> captures cleanly");
+        assert!(reading_id.contains("Reading<const(u64:"));
+        assert!(
+            captured_reading
+                .operands
+                .get(captured_reading.root)
+                .declaration
+                .is_some()
+        );
+
+        // Positive 2: FirstReading<[Holder<u64>; 2], 17u64>
+        let provider_graph = root_graph("FirstReading", build_span, |graph| {
+            vec![
+                holder_array_operand(graph, build_span),
+                const_u64_operand(graph, 17),
+            ]
+        });
+        let (captured_provider, provider_id) = capture_applied_provider_operand(
+            syntax,
+            dense,
+            resolved,
+            &files,
+            &files,
+            DependencyScope::Product,
+            first_reading_handle,
+            "FirstReading",
+            "FirstReading",
+            build_id,
+            &provider_graph,
+            &rejoin,
+        )
+        .expect("FirstReading<[Holder<u64>; 2], 17> captures cleanly");
+        assert!(provider_id.contains("FirstReading<["));
+        assert!(provider_id.contains("Holder<u64>; 2]"));
+        assert!(
+            captured_provider
+                .names
+                .iter()
+                .any(|(_, entry)| entry.text == "Holder" && entry.declaration.is_some()),
+            "nested user type Holder must retain its declaration anchor"
+        );
+
+        // Negative 1: arity mismatch refused fail-closed
+        let wrong_arity = root_graph("FirstReading", build_span, |graph| {
+            vec![const_u64_operand(graph, 17)]
+        });
+        let err = capture_applied_provider_operand(
+            syntax,
+            dense,
+            resolved,
+            &files,
+            &files,
+            DependencyScope::Product,
+            first_reading_handle,
+            "FirstReading",
+            "FirstReading",
+            build_id,
+            &wrong_arity,
+            &rejoin,
+        )
+        .expect_err("arity mismatch must be refused");
+        assert_eq!(
+            err[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::ProviderApplicationMismatch
+            ))
+        );
+
+        // Negative 2: non-generic declaration given static args refused
+        let non_generic = root_graph("Plain", build_span, |graph| {
+            vec![const_u64_operand(graph, 1)]
+        });
+        assert!(
+            capture_applied_provider_operand(
+                syntax,
+                dense,
+                resolved,
+                &files,
+                &files,
+                DependencyScope::Product,
+                plain_handle,
+                "Plain",
+                "Plain",
+                build_id,
+                &non_generic,
+                &rejoin,
+            )
+            .is_err()
+        );
+
+        // Negative 3: const parameter given non-const type refused
+        let type_for_const = root_graph("Reading", build_span, |graph| {
+            vec![named_type_operand(graph, "u64", build_span)]
+        });
+        assert!(
+            capture_applied_provider_operand(
+                syntax,
+                dense,
+                resolved,
+                &files,
+                &files,
+                DependencyScope::Product,
+                reading_handle,
+                "Reading",
+                "Reading",
+                build_id,
+                &type_for_const,
+                &rejoin,
+            )
+            .is_err()
+        );
+
+        // Negative 4: type parameter given const value refused
+        let const_for_type = root_graph("FirstReading", build_span, |graph| {
+            vec![const_u64_operand(graph, 1), const_u64_operand(graph, 17)]
+        });
+        assert!(
+            capture_applied_provider_operand(
+                syntax,
+                dense,
+                resolved,
+                &files,
+                &files,
+                DependencyScope::Product,
+                first_reading_handle,
+                "FirstReading",
+                "FirstReading",
+                build_id,
+                &const_for_type,
+                &rejoin,
+            )
+            .is_err()
+        );
     }
 }

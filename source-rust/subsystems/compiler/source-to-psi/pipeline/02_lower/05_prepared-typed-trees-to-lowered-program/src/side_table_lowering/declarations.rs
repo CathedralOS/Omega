@@ -823,9 +823,27 @@ fn plan_specialized_provider_conformance_members(
         let Some(conformance_item) = context.item_for_symbol(conformance_symbol) else {
             continue;
         };
+        let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item) else {
+            continue;
+        };
+        let conformance_type_params = context
+            .syntax
+            .items
+            .type_parameters(conformance_def.type_parameters);
+        let conformance_trait_args = context
+            .syntax
+            .type_references
+            .type_reference_handles(conformance_def.trait_arguments);
         let Some(owner) = context.conformance_owner(conformance_item) else {
             continue;
         };
+        let trait_param_count = context
+            .item_for_symbol(owner.raw())
+            .and_then(|item| match context.syntax.items.item(item) {
+                Item::Trait(trait_def) => Some(trait_def.type_parameters.len()),
+                _ => None,
+            })
+            .unwrap_or(0);
         for boundary_spec in &specialized_boundaries {
             if boundary_spec.requirement.owner != owner {
                 continue;
@@ -840,7 +858,7 @@ fn plan_specialized_provider_conformance_members(
                 ) && context.machine_decl(candidate).is_some_and(|decl| {
                     context.boundary_requirement(conformance_item, decl.name.as_str(context.syntax))
                         == Some(boundary_spec.requirement)
-                        && !decl.type_parameters.is_empty()
+                        && (!decl.type_parameters.is_empty() || !conformance_type_params.is_empty())
                 })
             });
             let Some((member_symbol, member_source)) = matching_member else {
@@ -856,18 +874,70 @@ fn plan_specialized_provider_conformance_members(
             if already_planned {
                 continue;
             }
+            let method_param_count = context
+                .machine_decl(member_source)
+                .map_or(0, |decl| decl.type_parameters.len());
+            let (mapped_type_args, mapped_const_overrides) = if conformance_type_params.is_empty() {
+                (
+                    boundary_spec.type_args.clone(),
+                    boundary_spec.const_overrides.clone(),
+                )
+            } else {
+                let conf_param_count = conformance_type_params.len();
+                let mut mapped_types = vec![0u32; conf_param_count + method_param_count];
+                let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
+                for (trait_idx, &arg_ref) in conformance_trait_args.iter().enumerate() {
+                    if let syntax_trees::types::TypeReferenceNode::Named(ident) =
+                        context.syntax.type_references.type_reference(arg_ref)
+                    {
+                        let arg_name = ident.as_str(context.syntax);
+                        if let Some(conf_idx) = conformance_type_params
+                            .iter()
+                            .position(|param| param.name.as_str(context.syntax) == arg_name)
+                        {
+                            if let Some(&raw_ty) = boundary_spec.type_args.get(trait_idx)
+                                && raw_ty != 0
+                            {
+                                mapped_types[conf_idx] = raw_ty;
+                            }
+                            if let Some(&(_, value)) = boundary_spec
+                                .const_overrides
+                                .iter()
+                                .find(|&&(idx, _)| idx == trait_idx)
+                                && !mapped_consts.iter().any(|&(idx, _)| idx == conf_idx)
+                            {
+                                mapped_consts.push((conf_idx, value));
+                            }
+                        }
+                    }
+                }
+                for method_idx in 0..method_param_count {
+                    let src_idx = trait_param_count + method_idx;
+                    let dst_idx = conf_param_count + method_idx;
+                    if let Some(&raw_ty) = boundary_spec.type_args.get(src_idx) {
+                        mapped_types[dst_idx] = raw_ty;
+                    }
+                    if let Some(&(_, value)) = boundary_spec
+                        .const_overrides
+                        .iter()
+                        .find(|&&(idx, _)| idx == src_idx)
+                        && !mapped_consts.iter().any(|&(idx, _)| idx == dst_idx)
+                    {
+                        mapped_consts.push((dst_idx, value));
+                    }
+                }
+                (mapped_types, mapped_consts)
+            };
             let synth_idx = context.synthetic_conformance_specs.len();
             context
                 .synthetic_conformance_specs
                 .push(super::context::SyntheticConformanceSpec {
-                    type_args: boundary_spec.type_args.clone(),
-                    const_overrides: boundary_spec.const_overrides.clone(),
+                    type_args: mapped_type_args,
+                    const_overrides: mapped_const_overrides.clone(),
                     boundary_id: boundary_spec.boundary_id,
                 });
-            let prev_overrides = std::mem::replace(
-                &mut context.active_const_overrides,
-                boundary_spec.const_overrides.clone(),
-            );
+            let prev_overrides =
+                std::mem::replace(&mut context.active_const_overrides, mapped_const_overrides);
             let plan_result = plan_machine_states(
                 context,
                 signatures,
