@@ -2967,18 +2967,16 @@ machine capture_imported_files(
     cursor
 }
 
-// Resolve the array initializer and the applied alias in the caller's body.
-// The type use must point to the supplier's symbol, even with a const expression.
-public machine test_resolve_imported_generic_alias_in_local_type()
-    satisfies ImportedApplicationTests::run
+machine resolve_imported_application(
+    entry: @[u8],
+    supplier: @[u8],
+    pool: @mutable [u8],
+    work: @mutable MultiFileLowerWorkspace
+)
     crashes? Trap
 {
-    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let buffer: |buffers|::Padded<3u64> = [0u8, 0u8, 0u8, 42u8]; transition |helper|::step(|math|::base()) == 8u64 && buffer[3u64] == 42u8 { true -> {}, false -> { crash Trap; } } }";
-    let supplier: @[u8] = "public data Padded<const Count: u64> = [u8; Count + 1u64];";
-    mutable pool: [u8; 2048];
     mutable files: [|custody|::SourceFile; 5];
     _ = capture_imported_files(entry, supplier, @mutable pool[..], @mutable files[..]);
-    mutable work: MultiFileLowerWorkspace;
     let bytes: @[u8] = @pool[..];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     check(|batch|::parse_selected(@files[..], bytes, @all, 17u32, @mutable work.pages[..]) in |batch|::BatchResult::Complete);
@@ -3000,6 +2998,41 @@ public machine test_resolve_imported_generic_alias_in_local_type()
         @mutable work.bindings[..],
         @mutable work.symbols
     ) in |resolve_batch|::ModuleResult::Complete);
+}
+
+public machine test_imported_alias_keeps_the_declared_case_owner()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let a: |buffers|::Chosen<u64> = |buffers|::Chosen::Some { value: 42u64 }; let b: |buffers|::Choice<u64> = a; let c: |buffers|::Chosen<u64> = b; }";
+    let supplier: @[u8] = "public data Choice<T [copy]> [copy] { case Some(value: T); case Empty; } public data Chosen<T [copy]> = Choice<T>;";
+    mutable pool: [u8; 2048];
+    mutable work: MultiFileLowerWorkspace;
+    resolve_imported_application(entry, supplier, @mutable pool[..], @mutable work);
+    check(|type_batch|::type_with_entry(
+        entry,
+        @work.pages[0].parsed.roots,
+        @work.entry_binding,
+        @pool[..],
+        @work.pages[1..],
+        @work.bindings[..],
+        @mutable work.symbols,
+        @mutable work.typed,
+        @mutable work.typed_pages[..]
+    ) in |type_batch|::ModuleResult::Complete);
+}
+
+// Resolve the array initializer and the applied alias in the caller's body.
+// The type use must point to the supplier's symbol, even with a const expression.
+public machine test_resolve_imported_generic_alias_in_local_type()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let buffer: |buffers|::Padded<3u64> = [0u8, 0u8, 0u8, 42u8]; transition |helper|::step(|math|::base()) == 8u64 && buffer[3u64] == 42u8 { true -> {}, false -> { crash Trap; } } }";
+    let supplier: @[u8] = "public data Padded<const Count: u64> = [u8; Count + 1u64];";
+    mutable pool: [u8; 2048];
+    mutable work: MultiFileLowerWorkspace;
+    resolve_imported_application(entry, supplier, @mutable pool[..], @mutable work);
     let alias: u32 = work.bindings[1].root_syms[0];
     check(alias != 0 && refers_to(@work.entry_binding.type_syms[..], alias, 0));
 
