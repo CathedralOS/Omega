@@ -6,6 +6,7 @@
 //   Stage 02 (`01_select/02`: `rewrite_selected_pipeline`)
 //     -> transformed `SelectedInstructionProgram`
 
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {admit_native_pipeline}/admit_pipeline.omg as stage00_admit;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -45,14 +46,16 @@ public machine admit(
 
 public machine run_front_half_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    selections: |selections|::OptimizationSelections,
     abstract_out: @mutable |abstract_ir|::AbstractOperationProgram,
     selected_out: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> FrontHalfPipelineResult {
-    run_first_batch(input, abstract_out, selected_out, input.function_count)
+    run_first_batch(input, selections, abstract_out, selected_out, input.function_count)
 }
 
 public machine run_first_batch(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    selections: |selections|::OptimizationSelections,
     abstract_out: @mutable |abstract_ir|::AbstractOperationProgram,
     selected_out: @mutable |selected_ir|::SelectedInstructionProgram,
     limit: u64
@@ -83,17 +86,18 @@ public machine run_first_batch(
                 published_flag_units: 0u64
             }
         },
-        false -> select_batch(abstract_out, selected_out, 0, limit)
+        false -> select_batch(abstract_out, selections, selected_out, 0, limit)
     }
 }
 
 public machine select_batch(
     abstract_out: @|abstract_ir|::AbstractOperationProgram,
+    selections: |selections|::OptimizationSelections,
     selected_out: @mutable |selected_ir|::SelectedInstructionProgram,
     first: u64,
     limit: u64
 ) -> FrontHalfPipelineResult {
-    let select_status: u32 = |stage01_select|::select_range(abstract_out, selected_out, first, limit);
+    let select_status: u32 = |stage01_select|::select_range(abstract_out, selections, selected_out, first, limit);
     match select_status != |selected_ir|::SELECT_OK {
         true -> {
             selected_out.admitted = false;
@@ -118,7 +122,7 @@ public machine select_batch(
             // Report the size produced by selection. The rewritten program
             // publishes its own live count for allocation.
             let selected_count: u64 = selected_out.instruction_count;
-            let rewrite_status: u32 = |stage02_rewrite|::rewrite_selected_instructions(selected_out);
+            let rewrite_status: u32 = |stage02_rewrite|::rewrite_selected_instructions(selected_out, selections);
             match rewrite_status != |selected_ir|::REWRITE_OK {
                 true -> {
                     selected_out.admitted = false;

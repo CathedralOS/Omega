@@ -5,6 +5,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_front_half_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));

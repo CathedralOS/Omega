@@ -3,6 +3,7 @@
 
 use pack_selected_blocks.omg as pack;
 use rewrite_pipeline.omg as stage02;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
 public data PackOutcome [copy] {
@@ -28,7 +29,8 @@ public machine eliminate_dead_pure_instructions(
 }
 
 public machine rewrite_selected_instructions(
-    program: @mutable |selected_ir|::SelectedInstructionProgram
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    selections: |selections|::OptimizationSelections
 ) -> u32 {
-    |stage02|::rewrite_selected_instructions(program)
+    |stage02|::rewrite_selected_instructions(program, selections)
 }

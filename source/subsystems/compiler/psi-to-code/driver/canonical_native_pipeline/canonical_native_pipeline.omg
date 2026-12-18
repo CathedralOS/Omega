@@ -7,6 +7,7 @@
 // end-to-end with zero heap allocations and fail-closed refusal at every stage.
 // Stack targets consume Stage 00 directly and do not allocate registers.
 use stack.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/publication.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -93,6 +94,7 @@ public machine abi_for_profile(
 machine run_canonical_native_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> CanonicalNativeResult {
@@ -117,6 +119,7 @@ machine run_canonical_native_pipeline(
             let limit: u64 = batch_end(0, input.function_count, selected_profile);
             let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
                 input,
+                selections,
                 @mutable workspace.abstract_program,
                 @mutable workspace.selected_program,
                 limit
@@ -125,6 +128,7 @@ machine run_canonical_native_pipeline(
             mutable result: CanonicalNativeResult = compile_batches(
                 input,
                 selected_profile,
+                selections,
                 workspace,
                 image_output,
                 0,
@@ -159,6 +163,7 @@ machine batch_end(
 machine compile_batches(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8],
     first: u64,
@@ -208,6 +213,7 @@ machine compile_batches(
                         @mutable workspace.emit_workspace.text_bytes[..],
                         @workspace.bound_program,
                         selected_profile,
+                        selections,
                         @mutable workspace.emit_workspace.state,
                         image_output,
                         first,
@@ -218,6 +224,7 @@ machine compile_batches(
                             let next: u64 = batch_end(limit, input.function_count, selected_profile);
                             let batch: |front_half|::FrontHalfPipelineResult = |front_half|::select_batch(
                                 @workspace.abstract_program,
+                                selections,
                                 @mutable workspace.selected_program,
                                 limit,
                                 next
@@ -230,6 +237,7 @@ machine compile_batches(
                                     compile_batches(
                                         input,
                                         selected_profile,
+                                        selections,
                                         workspace,
                                         image_output,
                                         limit,

@@ -19,6 +19,7 @@ use dense_values.omg;
 use value_types.omg;
 use zeroed_record_fields.omg as record_fields;
 use canonical_native_pipeline.omg as driver;
+use {compiler_foundation}/optimization-selections/selections.omg;
 
 public const BRIDGE_STAGE_DECODE: u8 = 10u8;
 public const BRIDGE_ERR_INVALID_PSIART: u32 = 500u32;
@@ -1179,7 +1180,7 @@ machine emit_program(
     let lowered: BlockTranslationStatus = lower_input(selected_profile, program, parameters, operations, arguments, input_program);
     transition lowered.ok {
         false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
-        true -> |driver|::run_canonical_native_pipeline(input_program, selected_profile, pipeline_workspace, image_output)
+        true -> |driver|::run_canonical_native_pipeline(input_program, selected_profile, |selections|::opt_selections_empty(), pipeline_workspace, image_output)
     }
 }
 

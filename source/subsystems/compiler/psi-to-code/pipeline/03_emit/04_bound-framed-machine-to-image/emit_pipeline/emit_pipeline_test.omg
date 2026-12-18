@@ -1,6 +1,8 @@
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
 // (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
@@ -60,13 +62,28 @@ machine require_ok(
     }
 }
 
+machine all_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+}
+
+machine emit_image_with_selections(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    profile: u8,
+    selected: |selections|::OptimizationSelections,
+    workspace: @mutable TestEmitWorkspace,
+    image_output: @mutable [u8]
+) -> |emitter|::EmittedNativeImage {
+    |emitter|::emit_batch(@mutable workspace.text_bytes[..], bound, profile, selected, @mutable workspace.state, image_output, 0, bound.function_count)
+}
+
 machine emit_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     profile: u8,
     workspace: @mutable TestEmitWorkspace,
     image_output: @mutable [u8]
 ) -> |emitter|::EmittedNativeImage {
-    |emitter|::emit_batch(@mutable workspace.text_bytes[..], bound, profile, @mutable workspace.state, image_output, 0, bound.function_count)
+    emit_image_with_selections(bound, profile, all_opt_selections(), workspace, image_output)
 }
 
 machine seed_bound_add_constants(
@@ -143,10 +160,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
     entry.physical_source_digest[31] = 9;
     bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
     bufs.image_output[0] = 77;
+    let all_sel: |selections|::OptimizationSelections = all_opt_selections();
     let first: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         0,
@@ -160,6 +179,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         1,
@@ -172,6 +192,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         0,
@@ -184,6 +205,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         1,
@@ -195,6 +217,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         0,
@@ -206,6 +229,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         1,
@@ -218,6 +242,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         0,
@@ -228,6 +253,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         profile,
+        all_sel,
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         1,
@@ -5358,6 +5384,7 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.workspace.text_bytes[..4096],
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         0,
@@ -5926,6 +5953,7 @@ public machine test_emit_pipeline_entrypoints(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         |target_profile_mod|::PROFILE_NONE,
+        |selections|::opt_selections_empty(),
         @mutable bufs.workspace.state,
         @mutable bufs.image_output[..],
         0u64,
@@ -5946,6 +5974,109 @@ public machine test_emit_pipeline_entrypoints(
     require_ok(!dead_empty || dead_empty);
 }
 
+public machine test_emit_empty_selections_disables_x86_optimizations(
+    bufs: @mutable EmitTestBuffers
+)
+    crashes? Trap
+{
+    // 1. XOR r32, r32 zero materialization is gated on OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION.
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let xor_empty: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let xor_tag: [u8; 1] = [|catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION];
+    let xor_enabled: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::opt_selections_from_tags(@xor_tag[..]).selections,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(xor_empty.admitted && xor_enabled.admitted && xor_empty.text_byte_length > xor_enabled.text_byte_length);
+
+    // 2. Fallthrough jump elision is gated on OPT_X86_ELIDE_FALLTHROUGH_JUMPS, and
+    //    backward rel8 relaxation is gated on OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8.
+    bufs.bound.functions[0].blocks_len = 2u64;
+    bufs.bound.block_count = 2u64;
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64
+    };
+    bufs.bound.blocks[1] = |bound_ir|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64
+    };
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_NOP,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_NOP,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    // Block 1 jumps to fallthrough Block 2; Block 2 jumps backward to Block 1.
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2u64,
+        ..
+    };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 1u64,
+        ..
+    };
+    let jmp_empty: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let elide_tag: [u8; 1] = [|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS];
+    let jmp_elide: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::opt_selections_from_tags(@elide_tag[..]).selections,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let rel8_tag: [u8; 1] = [|catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8];
+    let jmp_rel8: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::opt_selections_from_tags(@rel8_tag[..]).selections,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(jmp_empty.admitted && jmp_elide.admitted && jmp_rel8.admitted);
+    // Eliding the fallthrough JMP saves 5 bytes; relaxing the backward JMP saves 3 bytes (5B -> 2B).
+    require_ok(jmp_empty.text_byte_length >= 5u64 && jmp_empty.text_byte_length - 5u64 == jmp_elide.text_byte_length);
+    require_ok(jmp_empty.text_byte_length >= 3u64 && jmp_empty.text_byte_length - 3u64 == jmp_rel8.text_byte_length);
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_emit_pipeline_cases(
     bufs: @mutable EmitTestBuffers
@@ -5954,6 +6085,7 @@ public machine test_emit_pipeline_cases(
     crashes? Trap
 {
     test_jump_patch_crosses_text_page(bufs);
+    run_emit_subtest::<test_emit_empty_selections_disables_x86_optimizations>();
     run_emit_subtest::<test_pending_batches_keep_the_admitted_entry>();
     run_emit_subtest::<test_emit_integer_word_extensions>();
     run_emit_subtest::<test_emit_x86_64_elf_and_pe_images>();

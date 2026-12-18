@@ -1,3 +1,5 @@
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg as fi;
 use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {target_vocabulary}/publication.omg;
@@ -26,6 +28,11 @@ public trait FrontHalfPipelineTests {
         bufs: @mutable FrontHalfTestBufs
     )
         crashes? Trap;
+}
+
+machine all_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
 }
 
 machine require_ok(
@@ -412,6 +419,7 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -429,6 +437,7 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -467,6 +476,7 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity };
     let result: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -480,6 +490,7 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs.input_program.evidence[1].identity = shift.identity;
     let swapped: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -497,6 +508,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -510,6 +522,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -526,6 +539,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     bufs.input_program.operations[0].immediate_magnitude = 4;
     let separate: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -558,6 +572,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -572,6 +587,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -592,6 +608,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
     bufs.input_program.entry_machine_id = 99u64;
     let missing_entry: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -611,6 +628,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let bad_policy: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
                 @bufs.input_program,
+                all_opt_selections(),
                 @mutable bufs.abstract_program,
                 @mutable bufs.selected_program
             );
@@ -626,6 +644,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
     bufs.input_program.functions[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
     let target_mismatch: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -644,6 +663,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     bufs.input_program.operations[5u64].operation_kind = 250u8;
     let bad_op: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -657,6 +677,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     bufs.input_program.operations[5u64].left_value_id = 60u64;
     let bad_vreg: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -669,6 +690,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     bufs.input_program.operations[1u64].register_class = 77u8;
     let bad_reg_class: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -681,6 +703,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     bufs.input_program.operations[3u64].storage_byte_offset = 300u32;
     let bad_offset: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -702,6 +725,7 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
     bufs.input_program.operations[2].arguments.count = 64;
     let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
@@ -712,10 +736,29 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
     bufs.input_program.arguments.count = 65;
     let truncated: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
+        all_opt_selections(),
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
     require_ok(!truncated.admitted && !bufs.selected_program.admitted);
+}
+
+public machine test_front_half_empty_selections_disables_optional_optimizations(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(res.admitted && res.failed_stage == |driver|::FRONT_HALF_STAGE_NONE);
+    require_ok(res.shifted_alu_fusions == 0u64 && res.branch_fusions == 0u64 && res.immediate_folds == 0u64);
+    require_ok(res.strength_reductions == 0u64 && res.address_mode_folds == 0u64 && res.redundant_copies_removed == 0u64);
 }
 
 public machine test_admission_finds_entry_after_first_128_functions(

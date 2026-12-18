@@ -5,14 +5,16 @@ use indirect_results.omg as indirect;
 use record_results.omg as record;
 use saturation.omg as sat;
 use select_pipeline.omg as sp;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
 public machine select_abstract_operations(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
-    |sp|::select_abstract_operations(abstract_program, out_selected)
+    |sp|::select_abstract_operations(abstract_program, selections, out_selected)
 }
 
 public machine record_result_layout(

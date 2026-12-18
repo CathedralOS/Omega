@@ -2528,10 +2528,7 @@ public machine solve_roots_for_bytes(
     model: |cm|::TargetCostModel,
     ws: @mutable BytesSolveWorkspace
 ) -> BytesSolveResult {
-    let exact_enabled: bool = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION) || !|selections|::opt_selections_contains(
-        selected,
-        |catalog|::OPT_SELECTED_PLACEMENT_REVISITING
-    );
+    let exact_enabled: bool = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION);
     let fail: BytesSolveResult = BytesSolveResult {
         ok: false,
         route_kind: ROUTE_NONE,

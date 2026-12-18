@@ -6,6 +6,8 @@
 // (`{image_macho}`) executable image with zero heap allocations.
 
 use x86_flags.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {omega}/language/core/cryptography/sha256.omg;
@@ -142,6 +144,7 @@ const ARM64_OPC_SUB_X_EXT: u32 = 3407872000u32; // 0xCB20_0000 (SUB Xd, Xn, Wm, 
 public const EMIT_BATCH_PENDING: u32 = 410u32;
 
 public data EmitScratch {
+    selections: |selections|::OptimizationSelections;
     pending_functions: u64;
     pending_total: u64;
     pending_profile: u8;
@@ -2115,10 +2118,11 @@ machine append_x86_mov_imm64(
     match text_len > REL32_SPAN {
         true -> text_len,
         false -> {
+            let allow_xor_zero: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION);
             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                 dst,
                 imm,
-                flags_dead && imm == 0u64,
+                flags_dead && allow_xor_zero && imm == 0u64,
                 @mutable workspace.instruction_scratch[..]
             );
             match enc.ok && enc.next_len <= 64u64 {
@@ -2801,10 +2805,14 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
+                    let allow_xor_zero: bool = |selections|::opt_selections_contains(
+                        workspace.selections,
+                        |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION
+                    );
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                         dst,
                         inst.immediate_value,
-                        flags_dead && inst.immediate_value == 0u64,
+                        flags_dead && allow_xor_zero && inst.immediate_value == 0u64,
                         @mutable workspace.instruction_scratch[..]
                     );
                     transition !enc.ok || enc.next_len > 64u64 {
@@ -6072,7 +6080,8 @@ machine emit_x86_jmp_target(
         true -> text_len,
         false -> {
             let target_off: u64 = find_block_text_offset(workspace, emitted_block_count, target_block);
-            match target_off <= text_len && text_len - target_off <= 126u64 {
+            let relax_rel8: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
                 true -> {
                     // Backward short `JMP rel8` (0xEB rel8, 2 bytes instead of 5; no patch entry needed).
                     let delta_back: u64 = (text_len - target_off) + 2u64;
@@ -6108,7 +6117,8 @@ machine emit_x86_jcc_target(
         true -> text_len,
         false -> {
             let target_off: u64 = find_block_text_offset(workspace, emitted_block_count, target_block);
-            match target_off <= text_len && text_len - target_off <= 126u64 {
+            let relax_rel8: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
                 true -> {
                     // Backward short `Jcc rel8` (0x70|cc rel8, 2 bytes instead of 6; no patch entry needed).
                     let short_opc: u8 = 112u8 | (jcc_opcode_0f & 15u8);
@@ -6151,11 +6161,12 @@ machine encode_terminator(
     requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS
 {
     let kind: u8 = term.terminator_kind;
+    let elide_fallthrough: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
     transition {
         kind == |selected_ir|::SEL_TERM_JUMP -> {
             // Fallthrough jump elision: when the jump target is the immediately following block,
             // emit 0 bytes and 0 branch patches.
-            match has_next_block && term.taken_target_block == next_block_id {
+            match elide_fallthrough && has_next_block && term.taken_target_block == next_block_id {
                 true -> EncodeCursor {
                         status: EMIT_OK,
                         site: 0u64,
@@ -6220,8 +6231,8 @@ machine encode_terminator(
                     },
                 false -> {
                     let same_target: bool = term.taken_target_block == term.fallthrough_target_block;
-                    let fallthrough_is_next: bool = has_next_block && term.fallthrough_target_block == next_block_id;
-                    let taken_is_next: bool = has_next_block && term.taken_target_block == next_block_id;
+                    let fallthrough_is_next: bool = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
+                    let taken_is_next: bool = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
                     let emit_cond: u64 = match !fallthrough_is_next && taken_is_next {
                         true -> raw_cond ^ 64u64,
                         false -> raw_cond
@@ -6464,8 +6475,8 @@ machine encode_terminator(
                         false -> raw_cond
                     };
                     let same_target: bool = term.taken_target_block == term.fallthrough_target_block;
-                    let fallthrough_is_next: bool = has_next_block && term.fallthrough_target_block == next_block_id;
-                    let taken_is_next: bool = has_next_block && term.taken_target_block == next_block_id;
+                    let fallthrough_is_next: bool = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
+                    let taken_is_next: bool = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
                     let emit_cond: u64 = match !fallthrough_is_next && taken_is_next {
                         true -> invert_branch_cond_kind(cond_kind),
                         false -> cond_kind
@@ -7045,14 +7056,24 @@ public machine emit_batch(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
     workspace: @mutable EmitScratch,
     image_output: @mutable [u8],
     first: u64,
     total: u64
 ) -> EmittedNativeImage {
     let ready: bool = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
-        && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(bound.entry, workspace.pending_facts) && workspace.pending_length <= text_store.length);
+        && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
+        bound.entry,
+        workspace.pending_facts
+    ) && workspace.pending_length <= text_store.length);
     workspace.pending_functions = 0;
+    match first == 0 {
+        true -> {
+            workspace.selections = selections;
+        },
+        false -> {}
+    };
     transition {
         !ready -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0, selected_profile),
