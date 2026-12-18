@@ -21,7 +21,8 @@ pub(super) struct AsyncMutation {
     /// traversing a non-`Terminates` control cycle or blocking call. Otherwise
     /// `Some(wait_paths)` lists the normalized field paths on `callback_param`
     /// atomically observed inside the callback's blocking cycles/callees.
-    pub blocked_on: Option<Vec<Vec<terminal_psi::StructuralPathSegment>>>,
+    pub blocked_on:
+        Option<crate::borrowed_storage::SegmentPool<terminal_psi::StructuralPathSegment>>,
 }
 
 /// Returns the `(callback_machine, mutations)` pairs spawned by calling
@@ -106,24 +107,27 @@ pub(super) fn async_mutating_callback_fields(
                     if blocked_wait_fields.iter().any(|(p, _)| *p != param_idx) {
                         continue;
                     }
-                    let mut wait_paths: Vec<Vec<terminal_psi::StructuralPathSegment>> =
+                    let mut wait_refs: Vec<&[terminal_psi::StructuralPathSegment]> =
                         blocked_wait_fields
                             .iter()
                             .filter(|(p, _)| *p == param_idx)
-                            .map(|(_, wp)| wp.clone())
+                            .map(|(_, wp)| wp.as_slice())
                             .collect();
-                    if wait_paths.len() > 1 && wait_paths.windows(2).any(|pair| pair[0] >= pair[1])
-                    {
-                        wait_paths.sort();
-                        wait_paths.dedup();
+                    if wait_refs.len() > 1 && wait_refs.windows(2).any(|pair| pair[0] >= pair[1]) {
+                        wait_refs.sort_unstable();
+                        wait_refs.dedup();
                     }
-                    Some(wait_paths)
+                    let mut wait_pool = crate::borrowed_storage::SegmentPool::default();
+                    for wait_path in wait_refs {
+                        let _ = wait_pool.push(wait_path);
+                    }
+                    Some(wait_pool)
                 }
                 // Conditional writes outside an unconditionally entered wait loop
                 // carry an empty wait list so they fail closed unless
                 // `LockOrderSummary::guaranteed_writes` proves every return path
                 // writes the field.
-                ReachState::Conditional => Some(Vec::new()),
+                ReachState::Conditional => Some(crate::borrowed_storage::SegmentPool::default()),
             };
             if let Some(existing) = mutations.iter_mut().find(|m: &&mut AsyncMutation| {
                 m.arg_index == arg_index && m.callback_param == param_idx && m.path == *path
@@ -132,9 +136,12 @@ pub(super) fn async_mutating_callback_fields(
                     (_, None) => existing.blocked_on = None,
                     (None, _) => {}
                     (Some(existing_waits), Some(new_waits)) => {
-                        for w in new_waits {
-                            if !existing_waits.contains(w) {
-                                existing_waits.push(w.clone());
+                        for wait_path in new_waits.iter() {
+                            if !existing_waits
+                                .iter()
+                                .any(|existing_path| existing_path == wait_path)
+                            {
+                                let _ = existing_waits.push(wait_path);
                             }
                         }
                     }

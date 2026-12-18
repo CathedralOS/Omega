@@ -247,7 +247,7 @@ pub(super) fn record_async_worker_mutations(
                     .unwrap_or_else(|| resource.clone());
                 let blocked_on = mutation.blocked_on.as_ref().map(|wait_paths| {
                     let mut waits = Vec::with_capacity(wait_paths.len());
-                    for wp in wait_paths {
+                    for wp in wait_paths.iter() {
                         let wait_res = resource.extended(wp).unwrap_or_else(|| resource.clone());
                         if !waits.contains(&wait_res) {
                             waits.push(wait_res);

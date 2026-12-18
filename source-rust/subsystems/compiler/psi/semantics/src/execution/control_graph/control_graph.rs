@@ -411,7 +411,7 @@ pub fn normal_completion_possible(
 }
 
 struct IndexedSuccessors {
-    outgoing: SuccessorTable,
+    block_ids: Vec<BlockId>,
     entry_index: usize,
     target_offsets: Vec<usize>,
     target_slots: Vec<usize>,
@@ -424,31 +424,40 @@ impl IndexedSuccessors {
     }
 }
 
-fn index_successors_from(
-    entry: BlockId,
-    outgoing: SuccessorTable,
+fn index_machine_successors(
+    machine: &TerminalMachine,
 ) -> Result<IndexedSuccessors, ControlGraphError> {
-    if let Some(pair) = outgoing.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+    let mut sorted_blocks: Vec<(BlockId, usize)> = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(raw_index, block)| (block.id, raw_index))
+        .collect();
+    if sorted_blocks.len() > 1 && !sorted_blocks.is_sorted_by_key(|(id, _)| *id) {
+        sorted_blocks.sort_unstable_by_key(|(id, _)| *id);
+    }
+    if let Some(pair) = sorted_blocks.windows(2).find(|pair| pair[0].0 == pair[1].0) {
         return Err(ControlGraphError::DuplicateBlock(pair[0].0));
     }
-    let entry_index = outgoing
-        .binary_search_by_key(&entry, |(id, _)| *id)
-        .map_err(|_| ControlGraphError::MissingEntry(entry))?;
-    let total_edges: usize = outgoing.iter().map(|(_, edges)| edges.len()).sum();
-    let mut target_offsets = Vec::with_capacity(outgoing.len() + 1);
-    let mut target_slots = Vec::with_capacity(total_edges);
+    let entry_index = sorted_blocks
+        .binary_search_by_key(&machine.entry, |(id, _)| *id)
+        .map_err(|_| ControlGraphError::MissingEntry(machine.entry))?;
+    let mut block_ids = Vec::with_capacity(sorted_blocks.len());
+    let mut target_offsets = Vec::with_capacity(sorted_blocks.len() + 1);
+    let mut target_slots = Vec::with_capacity(sorted_blocks.len());
     target_offsets.push(0);
-    for (_, edges) in &outgoing {
-        for (_, target) in edges {
-            let target_index = outgoing
-                .binary_search_by_key(target, |(id, _)| *id)
-                .map_err(|_| ControlGraphError::UnknownTarget(*target))?;
+    for &(block_id, raw_index) in &sorted_blocks {
+        block_ids.push(block_id);
+        for target in machine.blocks[raw_index].terminator.successor_target_iter() {
+            let target_index = sorted_blocks
+                .binary_search_by_key(&target, |(id, _)| *id)
+                .map_err(|_| ControlGraphError::UnknownTarget(target))?;
             target_slots.push(target_index);
         }
         target_offsets.push(target_slots.len());
     }
     Ok(IndexedSuccessors {
-        outgoing,
+        block_ids,
         entry_index,
         target_offsets,
         target_slots,
@@ -458,8 +467,8 @@ fn index_successors_from(
 fn validate_indexed_control_graph(
     machine: &TerminalMachine,
 ) -> Result<IndexedSuccessors, ControlGraphError> {
-    let indexed = index_successors_from(machine.entry, successors(machine))?;
-    let mut reached = vec![false; indexed.outgoing.len()];
+    let indexed = index_machine_successors(machine)?;
+    let mut reached = vec![false; indexed.block_ids.len()];
     reached[indexed.entry_index] = true;
     let mut pending = vec![indexed.entry_index];
     while let Some(block_index) = pending.pop() {
@@ -472,7 +481,7 @@ fn validate_indexed_control_graph(
     }
     if let Some((index, _)) = reached.iter().enumerate().find(|(_, seen)| !**seen) {
         return Err(ControlGraphError::UnreachableBlock(
-            indexed.outgoing[index].0,
+            indexed.block_ids[index],
         ));
     }
     Ok(indexed)
@@ -518,7 +527,7 @@ fn cyclic_components_from_finished(
     indexed: &IndexedSuccessors,
     finished: Vec<usize>,
 ) -> Vec<Vec<BlockId>> {
-    let count = indexed.outgoing.len();
+    let count = indexed.block_ids.len();
     let mut incoming_offsets = vec![0usize; count + 1];
     for &target_index in &indexed.target_slots {
         incoming_offsets[target_index + 1] += 1;
@@ -549,8 +558,8 @@ fn cyclic_components_from_finished(
         for &pred_index in root_preds {
             if !assigned[pred_index] {
                 assigned[pred_index] = true;
-                let members = component.get_or_insert_with(|| vec![indexed.outgoing[root_index].0]);
-                members.push(indexed.outgoing[pred_index].0);
+                let members = component.get_or_insert_with(|| vec![indexed.block_ids[root_index]]);
+                members.push(indexed.block_ids[pred_index]);
                 pending.push(pred_index);
             }
         }
@@ -561,7 +570,7 @@ fn cyclic_components_from_finished(
                 for &pred_index in preds {
                     if !assigned[pred_index] {
                         assigned[pred_index] = true;
-                        members.push(indexed.outgoing[pred_index].0);
+                        members.push(indexed.block_ids[pred_index]);
                         pending.push(pred_index);
                     }
                 }
@@ -571,7 +580,7 @@ fn cyclic_components_from_finished(
             }
             components.push(members);
         } else if indexed.targets_of(root_index).contains(&root_index) {
-            components.push(vec![indexed.outgoing[root_index].0]);
+            components.push(vec![indexed.block_ids[root_index]]);
         }
     }
     if components.len() > 1 && !components.is_sorted() {
@@ -583,20 +592,20 @@ fn cyclic_components_from_finished(
 pub fn control_cycle_members(
     machine: &TerminalMachine,
 ) -> Result<Vec<Vec<BlockId>>, ControlGraphError> {
-    let indexed = index_successors_from(machine.entry, successors(machine))?;
+    let indexed = index_machine_successors(machine)?;
     let (finished, visit_state, has_back_edge) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,
         &indexed.target_slots,
     );
-    if finished.len() < indexed.outgoing.len()
+    if finished.len() < indexed.block_ids.len()
         && let Some((index, _)) = visit_state
             .iter()
             .enumerate()
             .find(|(_, state)| **state == 0)
     {
         return Err(ControlGraphError::UnreachableBlock(
-            indexed.outgoing[index].0,
+            indexed.block_ids[index],
         ));
     }
     if !has_back_edge {
@@ -610,8 +619,7 @@ pub(crate) fn validate_control_graph(machine: &TerminalMachine) -> Result<(), Co
 }
 
 pub fn reverse_postorder(machine: &TerminalMachine) -> Vec<BlockId> {
-    let indexed =
-        index_successors_from(machine.entry, successors(machine)).expect("validated control graph");
+    let indexed = index_machine_successors(machine).expect("validated control graph");
     let (mut finished, _, _) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,
@@ -620,7 +628,7 @@ pub fn reverse_postorder(machine: &TerminalMachine) -> Vec<BlockId> {
     finished.reverse();
     finished
         .into_iter()
-        .map(|index| indexed.outgoing[index].0)
+        .map(|index| indexed.block_ids[index])
         .collect()
 }
 
@@ -658,17 +666,17 @@ fn dominators_from_finished(
 ) -> DominatorTree {
     ordered_indices.reverse();
     let count = ordered_indices.len();
-    let mut rpo_of_slot = vec![u32::MAX; indexed.outgoing.len()];
+    let mut rpo_of_slot = vec![u32::MAX; indexed.block_ids.len()];
     for (rpo_pos, &slot) in ordered_indices.iter().enumerate() {
         rpo_of_slot[slot] = rpo_pos as u32;
     }
-    // `indexed.outgoing` is already sorted by `BlockId`, so filtering to reached
+    // `indexed.block_ids` is already sorted by `BlockId`, so filtering to reached
     // blocks yields `positions` sorted by `BlockId` without a second sort.
     let mut positions = Vec::with_capacity(count);
-    for (slot, (block_id, _)) in indexed.outgoing.iter().enumerate() {
+    for (slot, &block_id) in indexed.block_ids.iter().enumerate() {
         let rpo_pos = rpo_of_slot[slot];
         if rpo_pos != u32::MAX {
-            positions.push((*block_id, rpo_pos as usize));
+            positions.push((block_id, rpo_pos as usize));
         }
     }
     // Two-pass flat `u32` CSR transpose of reached edges into RPO coordinates.
@@ -710,28 +718,27 @@ fn dominators_from_finished(
 }
 
 pub fn checked_dominators(machine: &TerminalMachine) -> Result<DominatorTree, ControlGraphError> {
-    let indexed = index_successors_from(machine.entry, successors(machine))?;
+    let indexed = index_machine_successors(machine)?;
     let (finished, visit_state, _) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,
         &indexed.target_slots,
     );
-    if finished.len() < indexed.outgoing.len()
+    if finished.len() < indexed.block_ids.len()
         && let Some((index, _)) = visit_state
             .iter()
             .enumerate()
             .find(|(_, state)| **state == 0)
     {
         return Err(ControlGraphError::UnreachableBlock(
-            indexed.outgoing[index].0,
+            indexed.block_ids[index],
         ));
     }
     Ok(dominators_from_finished(&indexed, finished))
 }
 
 pub fn dominators(machine: &TerminalMachine) -> DominatorTree {
-    let indexed =
-        index_successors_from(machine.entry, successors(machine)).expect("validated control graph");
+    let indexed = index_machine_successors(machine).expect("validated control graph");
     let (finished, _, _) = finished_indices_with_cycle_flag(
         indexed.entry_index,
         &indexed.target_offsets,
