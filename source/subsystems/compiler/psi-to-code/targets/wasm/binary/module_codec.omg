@@ -468,6 +468,7 @@ machine simple_op_opcode_cmp_and_alu(
         |am|::OP_I32_NE -> 0x47u16,
         |am|::OP_I32_LT_S -> 0x48u16,
         |am|::OP_I32_LT_U -> 0x49u16,
+        |am|::OP_I32_GT_S -> 0x4Au16,
         |am|::OP_I32_GT_U -> 0x4Bu16,
         |am|::OP_I32_LE_S -> 0x4Cu16,
         |am|::OP_I32_LE_U -> 0x4Du16,
@@ -534,6 +535,66 @@ machine simple_op_opcode_tail(
         |am|::OP_I64_EXTEND_I32_U -> 0xADu16,
         |am|::OP_I32_EXTEND8_S -> 0xC0u16,
         |am|::OP_I32_EXTEND16_S -> 0xC1u16,
+        _ -> simple_op_opcode_float(kind)
+    }
+}
+
+machine simple_op_opcode_float(
+    kind: u8
+) -> u16 {
+    match kind {
+        |am|::OP_F32_EQ -> 0x5Bu16,
+        |am|::OP_F32_NE -> 0x5Cu16,
+        |am|::OP_F32_LT -> 0x5Du16,
+        |am|::OP_F32_GT -> 0x5Eu16,
+        |am|::OP_F32_LE -> 0x5Fu16,
+        |am|::OP_F32_GE -> 0x60u16,
+        |am|::OP_F64_EQ -> 0x61u16,
+        |am|::OP_F64_NE -> 0x62u16,
+        |am|::OP_F64_LT -> 0x63u16,
+        |am|::OP_F64_GT -> 0x64u16,
+        |am|::OP_F64_LE -> 0x65u16,
+        |am|::OP_F64_GE -> 0x66u16,
+        |am|::OP_F32_NEG -> 0x8Cu16,
+        |am|::OP_F32_SQRT -> 0x91u16,
+        |am|::OP_F32_ADD -> 0x92u16,
+        |am|::OP_F32_SUB -> 0x93u16,
+        |am|::OP_F32_MUL -> 0x94u16,
+        |am|::OP_F32_DIV -> 0x95u16,
+        |am|::OP_F64_NEG -> 0x9Au16,
+        |am|::OP_F64_SQRT -> 0x9Fu16,
+        |am|::OP_F64_ADD -> 0xA0u16,
+        |am|::OP_F64_SUB -> 0xA1u16,
+        |am|::OP_F64_MUL -> 0xA2u16,
+        |am|::OP_F64_DIV -> 0xA3u16,
+        _ -> simple_op_opcode_float_conv(kind)
+    }
+}
+
+machine simple_op_opcode_float_conv(
+    kind: u8
+) -> u16 {
+    match kind {
+        |am|::OP_I32_TRUNC_F32_S -> 0xA8u16,
+        |am|::OP_I32_TRUNC_F32_U -> 0xA9u16,
+        |am|::OP_I32_TRUNC_F64_S -> 0xAAu16,
+        |am|::OP_I32_TRUNC_F64_U -> 0xABu16,
+        |am|::OP_I64_TRUNC_F32_S -> 0xAEu16,
+        |am|::OP_I64_TRUNC_F32_U -> 0xAFu16,
+        |am|::OP_I64_TRUNC_F64_S -> 0xB0u16,
+        |am|::OP_I64_TRUNC_F64_U -> 0xB1u16,
+        |am|::OP_F32_CONVERT_I32_S -> 0xB2u16,
+        |am|::OP_F32_CONVERT_I32_U -> 0xB3u16,
+        |am|::OP_F32_CONVERT_I64_S -> 0xB4u16,
+        |am|::OP_F32_CONVERT_I64_U -> 0xB5u16,
+        |am|::OP_F32_DEMOTE_F64 -> 0xB6u16,
+        |am|::OP_F64_CONVERT_I32_S -> 0xB7u16,
+        |am|::OP_F64_CONVERT_I32_U -> 0xB8u16,
+        |am|::OP_F64_CONVERT_I64_S -> 0xB9u16,
+        |am|::OP_F64_CONVERT_I64_U -> 0xBAu16,
+        |am|::OP_F64_PROMOTE_F32 -> 0xBBu16,
+        |am|::OP_I32_REINTERPRET_F32 -> 0xBCu16,
+        |am|::OP_I64_REINTERPRET_F64 -> 0xBDu16,
         _ -> SIMPLE_OP_NONE
     }
 }

@@ -1,0 +1,1481 @@
+// WebAssembly nearest-IEEE-754 scalar float lowering and coroutine worker
+// postorder topological sorting.
+//
+// Mirrors `targets/wasm/src/lower/ops_ext.rs` (`emit_nearest_ieee_float_arithmetic`
+// and `collect_sorted_worker_machines`) 1:1 with zero heap allocation and proved
+// totality, including:
+// - Stack-only 0-local single-range `IsNan`/`IsInfinite`/`IsFinite`/`IsNormal`/`IsSubnormal`
+// - Single-compare unsigned range trapping (`(v + bias) >_u span`) + `LocalTee` for `i8`/`i16`
+// - `LocalTee(abs)` in `Classify`
+// - Single-worker fast path + cycle-safe deterministic postorder DFS for worker machines
+
+use lowering/atomics_and_memory64.omg as am;
+
+public const FLOAT_FMT_F32: u8 = 0u8;
+public const FLOAT_FMT_F64: u8 = 1u8;
+
+// Operations matching `target_vocabulary::IeeeFloatArithmeticOperation`.
+public const FLOAT_OP_ADD: u8 = 1u8;
+public const FLOAT_OP_SUBTRACT: u8 = 2u8;
+public const FLOAT_OP_MULTIPLY: u8 = 3u8;
+public const FLOAT_OP_DIVIDE: u8 = 4u8;
+public const FLOAT_OP_MINIMUM: u8 = 5u8;
+public const FLOAT_OP_MAXIMUM: u8 = 6u8;
+public const FLOAT_OP_NEGATE: u8 = 7u8;
+public const FLOAT_OP_SQUARE_ROOT: u8 = 8u8;
+public const FLOAT_OP_MULTIPLY_THEN_ADD: u8 = 9u8;
+public const FLOAT_OP_CONVERT_FORMAT: u8 = 10u8;
+public const FLOAT_OP_FROM_INTEGER: u8 = 11u8;
+public const FLOAT_OP_TRUNCATE_TO_INTEGER: u8 = 12u8;
+public const FLOAT_OP_COMPARE: u8 = 13u8;
+public const FLOAT_OP_IS_NAN: u8 = 14u8;
+public const FLOAT_OP_IS_INFINITE: u8 = 15u8;
+public const FLOAT_OP_IS_FINITE: u8 = 16u8;
+public const FLOAT_OP_IS_NORMAL: u8 = 17u8;
+public const FLOAT_OP_IS_SUBNORMAL: u8 = 18u8;
+public const FLOAT_OP_CLASSIFY: u8 = 19u8;
+public const FLOAT_OP_UNSUPPORTED: u8 = 255u8;
+
+// Integer carriers matching `target_vocabulary::IeeeFloatIntegerCarrier`.
+public const CARRIER_I8: u8 = 0u8;
+public const CARRIER_I16: u8 = 1u8;
+public const CARRIER_I32: u8 = 2u8;
+public const CARRIER_I64: u8 = 3u8;
+public const CARRIER_U8: u8 = 4u8;
+public const CARRIER_U16: u8 = 5u8;
+public const CARRIER_U32: u8 = 6u8;
+public const CARRIER_U64: u8 = 7u8;
+
+// Truncation domain matching `target_vocabulary::IeeeFloatToIntegerDomain`.
+public const DOMAIN_EXACT: u8 = 0u8;
+public const DOMAIN_SATURATING: u8 = 1u8;
+public const DOMAIN_TRAPPING: u8 = 2u8;
+
+// Comparison predicates matching `semantic_vocabulary::IeeeFloatComparisonOperation`.
+public const FCMP_EQUAL: u8 = 0u8;
+public const FCMP_NOT_EQUAL: u8 = 1u8;
+public const FCMP_LESS: u8 = 2u8;
+public const FCMP_LESS_OR_EQUAL: u8 = 3u8;
+public const FCMP_GREATER: u8 = 4u8;
+public const FCMP_GREATER_OR_EQUAL: u8 = 5u8;
+
+public const MAX_WORKERS: u64 = 64u64;
+
+public data FloatEmitRequest [copy] {
+    operation: u8;
+    format: u8;
+    carrier: u8;
+    domain: u8;
+    cmp: u8;
+    arg_count: u8;
+    arg0_local: u32;
+    arg1_local: u32;
+    arg2_local: u32;
+    has_scalar_result: bool;
+    result_local: u32;
+    has_sret: bool;
+    sret_ptr_local: u32;
+}
+
+public data FloatEmitResult [copy] {
+    ok: bool;
+    op_count: u64;
+    next_local: u32;
+    allocated_locals: u64;
+}
+
+data LocalAlloc [copy] {
+    ok: bool;
+    next_local: u32;
+    allocated: u64;
+}
+
+data AllocOne [copy] {
+    alloc: LocalAlloc;
+    local: u32;
+}
+
+public data WorkerDepEdge [copy] {
+    caller: u64;
+    callee: u64;
+}
+
+public data WorkerSortResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine fail_stream(
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    ensures !result.ok && result.count == s.count
+{
+    |am|::EmitStreamResult { ok: false, count: s.count }
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !s.ok {
+        true -> s,
+        false -> {
+            transition s.count < out_ops.length {
+                false -> fail_stream(s),
+                true -> {
+                    out_ops[s.count] = op;
+                    |am|::EmitStreamResult { ok: true, count: s.count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine alloc_local(
+    out_local_types: @mutable [u8],
+    al: LocalAlloc,
+    val_type: u8
+) -> AllocOne
+    requires al.allocated <= out_local_types.length
+    ensures result.alloc.allocated <= out_local_types.length
+{
+    transition !al.ok || al.allocated >= out_local_types.length || al.next_local == 0xFFFFFFFFu32 {
+        true -> AllocOne {
+                alloc: LocalAlloc {
+                    ok: false,
+                    next_local: al.next_local,
+                    allocated: al.allocated
+                },
+                local: 0u32
+            },
+        false -> {
+            out_local_types[al.allocated] = val_type;
+            AllocOne {
+                alloc: LocalAlloc {
+                    ok: true,
+                    next_local: al.next_local + 1u32,
+                    allocated: al.allocated + 1u64
+                },
+                local: al.next_local
+            }
+        }
+    }
+}
+
+machine wasm_op_misc_fc(
+    subop: u32
+) -> |am|::WasmOp {
+    |am|::WasmOp {
+        kind: |am|::OP_PREFIXED,
+        prefix: |am|::PREFIX_MISC_FC,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: subop,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+machine emit_store_or_drop_scalar(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    req: FloatEmitRequest
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition req.has_scalar_result {
+        true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.result_local)),
+        false -> push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_DROP))
+    }
+}
+
+machine select_binary_float_op(
+    format: u8,
+    operation: u8
+) -> u8 {
+    match format == FLOAT_FMT_F32 {
+        true ->
+            match operation == FLOAT_OP_ADD {
+                true -> |am|::OP_F32_ADD,
+                false ->
+                    match operation == FLOAT_OP_SUBTRACT {
+                        true -> |am|::OP_F32_SUB,
+                        false ->
+                            match operation == FLOAT_OP_MULTIPLY {
+                                true -> |am|::OP_F32_MUL,
+                                false ->
+                                    match operation == FLOAT_OP_DIVIDE {
+                                        true -> |am|::OP_F32_DIV,
+                                        false -> 0u8
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match operation == FLOAT_OP_ADD {
+                true -> |am|::OP_F64_ADD,
+                false ->
+                    match operation == FLOAT_OP_SUBTRACT {
+                        true -> |am|::OP_F64_SUB,
+                        false ->
+                            match operation == FLOAT_OP_MULTIPLY {
+                                true -> |am|::OP_F64_MUL,
+                                false ->
+                                    match operation == FLOAT_OP_DIVIDE {
+                                        true -> |am|::OP_F64_DIV,
+                                        false -> 0u8
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine select_compare_float_op(
+    format: u8,
+    cmp: u8
+) -> u8 {
+    match format == FLOAT_FMT_F32 {
+        true ->
+            match cmp == FCMP_EQUAL {
+                true -> |am|::OP_F32_EQ,
+                false ->
+                    match cmp == FCMP_NOT_EQUAL {
+                        true -> |am|::OP_F32_NE,
+                        false ->
+                            match cmp == FCMP_LESS {
+                                true -> |am|::OP_F32_LT,
+                                false ->
+                                    match cmp == FCMP_LESS_OR_EQUAL {
+                                        true -> |am|::OP_F32_LE,
+                                        false ->
+                                            match cmp == FCMP_GREATER {
+                                                true -> |am|::OP_F32_GT,
+                                                false ->
+                                                    match cmp == FCMP_GREATER_OR_EQUAL {
+                                                        true -> |am|::OP_F32_GE,
+                                                        false -> 0u8
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match cmp == FCMP_EQUAL {
+                true -> |am|::OP_F64_EQ,
+                false ->
+                    match cmp == FCMP_NOT_EQUAL {
+                        true -> |am|::OP_F64_NE,
+                        false ->
+                            match cmp == FCMP_LESS {
+                                true -> |am|::OP_F64_LT,
+                                false ->
+                                    match cmp == FCMP_LESS_OR_EQUAL {
+                                        true -> |am|::OP_F64_LE,
+                                        false ->
+                                            match cmp == FCMP_GREATER {
+                                                true -> |am|::OP_F64_GT,
+                                                false ->
+                                                    match cmp == FCMP_GREATER_OR_EQUAL {
+                                                        true -> |am|::OP_F64_GE,
+                                                        false -> 0u8
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_from_integer(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    req: FloatEmitRequest
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let is_f32: bool = req.format == FLOAT_FMT_F32;
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+    let s2: |am|::EmitStreamResult = match req.carrier == CARRIER_I8 {
+        true -> {
+            let ext: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_EXTEND8_S));
+            let op_k: u8 = match is_f32 {
+                true -> |am|::OP_F32_CONVERT_I32_S,
+                false -> |am|::OP_F64_CONVERT_I32_S
+            };
+            push_op(out_ops, ext, |am|::wasm_op_simple(op_k))
+        },
+        false ->
+            match req.carrier == CARRIER_I16 {
+                true -> {
+                    let ext: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_EXTEND16_S));
+                    let op_k: u8 = match is_f32 {
+                        true -> |am|::OP_F32_CONVERT_I32_S,
+                        false -> |am|::OP_F64_CONVERT_I32_S
+                    };
+                    push_op(out_ops, ext, |am|::wasm_op_simple(op_k))
+                },
+                false ->
+                    match req.carrier == CARRIER_I32 {
+                        true -> {
+                            let op_k: u8 = match is_f32 {
+                                true -> |am|::OP_F32_CONVERT_I32_S,
+                                false -> |am|::OP_F64_CONVERT_I32_S
+                            };
+                            push_op(out_ops, s1, |am|::wasm_op_simple(op_k))
+                        },
+                        false ->
+                            match req.carrier == CARRIER_U8 {
+                                true -> {
+                                    let c1: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0xFFu32));
+                                    let c2: |am|::EmitStreamResult = push_op(out_ops, c1, |am|::wasm_op_simple(|am|::OP_I32_AND));
+                                    let op_k: u8 = match is_f32 {
+                                        true -> |am|::OP_F32_CONVERT_I32_U,
+                                        false -> |am|::OP_F64_CONVERT_I32_U
+                                    };
+                                    push_op(out_ops, c2, |am|::wasm_op_simple(op_k))
+                                },
+                                false ->
+                                    match req.carrier == CARRIER_U16 {
+                                        true -> {
+                                            let c1: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0xFFFFu32));
+                                            let c2: |am|::EmitStreamResult = push_op(out_ops, c1, |am|::wasm_op_simple(|am|::OP_I32_AND));
+                                            let op_k: u8 = match is_f32 {
+                                                true -> |am|::OP_F32_CONVERT_I32_U,
+                                                false -> |am|::OP_F64_CONVERT_I32_U
+                                            };
+                                            push_op(out_ops, c2, |am|::wasm_op_simple(op_k))
+                                        },
+                                        false ->
+                                            match req.carrier == CARRIER_U32 {
+                                                true -> {
+                                                    let op_k: u8 = match is_f32 {
+                                                        true -> |am|::OP_F32_CONVERT_I32_U,
+                                                        false -> |am|::OP_F64_CONVERT_I32_U
+                                                    };
+                                                    push_op(out_ops, s1, |am|::wasm_op_simple(op_k))
+                                                },
+                                                false ->
+                                                    match req.carrier == CARRIER_I64 {
+                                                        true -> {
+                                                            let op_k: u8 = match is_f32 {
+                                                                true -> |am|::OP_F32_CONVERT_I64_S,
+                                                                false -> |am|::OP_F64_CONVERT_I64_S
+                                                            };
+                                                            push_op(out_ops, s1, |am|::wasm_op_simple(op_k))
+                                                        },
+                                                        false ->
+                                                            match req.carrier == CARRIER_U64 {
+                                                                true -> {
+                                                                    let op_k: u8 = match is_f32 {
+                                                                        true -> |am|::OP_F32_CONVERT_I64_U,
+                                                                        false -> |am|::OP_F64_CONVERT_I64_U
+                                                                    };
+                                                                    push_op(out_ops, s1, |am|::wasm_op_simple(op_k))
+                                                                },
+                                                                false -> fail_stream(s1)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    emit_store_or_drop_scalar(out_ops, s2, req)
+}
+
+machine emit_trunc_core_op(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    req: FloatEmitRequest
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let is_f32: bool = req.format == FLOAT_FMT_F32;
+    let is_i64: bool = req.carrier == CARRIER_I64 || req.carrier == CARRIER_U64;
+    let is_signed: bool = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_I32 || req.carrier == CARRIER_I64;
+    transition req.domain == DOMAIN_TRAPPING {
+        true -> {
+            let op_k: u8 = match is_i64 {
+                false ->
+                    match is_f32 {
+                        true ->
+                            match is_signed {
+                                true -> |am|::OP_I32_TRUNC_F32_S,
+                                false -> |am|::OP_I32_TRUNC_F32_U
+                            },
+                        false ->
+                            match is_signed {
+                                true -> |am|::OP_I32_TRUNC_F64_S,
+                                false -> |am|::OP_I32_TRUNC_F64_U
+                            }
+                    },
+                true ->
+                    match is_f32 {
+                        true ->
+                            match is_signed {
+                                true -> |am|::OP_I64_TRUNC_F32_S,
+                                false -> |am|::OP_I64_TRUNC_F32_U
+                            },
+                        false ->
+                            match is_signed {
+                                true -> |am|::OP_I64_TRUNC_F64_S,
+                                false -> |am|::OP_I64_TRUNC_F64_U
+                            }
+                    }
+            };
+            push_op(out_ops, s, |am|::wasm_op_simple(op_k))
+        },
+        false -> {
+            let subop: u32 = match is_i64 {
+                false ->
+                    match is_f32 {
+                        true ->
+                            match is_signed {
+                                true -> |am|::SUBOP_I32_TRUNC_SAT_F32_S,
+                                false -> |am|::SUBOP_I32_TRUNC_SAT_F32_U
+                            },
+                        false ->
+                            match is_signed {
+                                true -> |am|::SUBOP_I32_TRUNC_SAT_F64_S,
+                                false -> |am|::SUBOP_I32_TRUNC_SAT_F64_U
+                            }
+                    },
+                true ->
+                    match is_f32 {
+                        true ->
+                            match is_signed {
+                                true -> |am|::SUBOP_I64_TRUNC_SAT_F32_S,
+                                false -> |am|::SUBOP_I64_TRUNC_SAT_F32_U
+                            },
+                        false ->
+                            match is_signed {
+                                true -> |am|::SUBOP_I64_TRUNC_SAT_F64_S,
+                                false -> |am|::SUBOP_I64_TRUNC_SAT_F64_U
+                            }
+                    }
+            };
+            push_op(out_ops, s, wasm_op_misc_fc(subop))
+        }
+    }
+}
+
+machine emit_trunc_subword_clamp_signed(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    v_loc: u32,
+    min_bits: u32,
+    max_bits: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, v_loc));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, min_bits));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, min_bits));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_simple(|am|::OP_I32_LT_S));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simple(|am|::OP_SELECT_I64));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, v_loc));
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_simple(|am|::OP_I32_GT_S));
+    push_op(out_ops, s13, |am|::wasm_op_simple(|am|::OP_SELECT_I64))
+}
+
+machine emit_trunc_subword_clamp_unsigned(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    v_loc: u32,
+    max_bits: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, v_loc));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_simple(|am|::OP_I32_GT_U));
+    push_op(out_ops, s6, |am|::wasm_op_simple(|am|::OP_SELECT_I64))
+}
+
+machine emit_trunc_subword_trap_signed(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    v_loc: u32,
+    bias: u32,
+    span: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, v_loc));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, bias));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_I32_CONST, span));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I32_GT_U));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_simple(|am|::OP_END));
+    push_op(out_ops, s8, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc))
+}
+
+machine emit_trunc_subword_trap_unsigned(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    v_loc: u32,
+    max_bits: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, v_loc));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_GT_U));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_simple(|am|::OP_END));
+    push_op(out_ops, s6, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc))
+}
+
+machine emit_truncate_to_integer(
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    s: |am|::EmitStreamResult,
+    al: LocalAlloc,
+    req: FloatEmitRequest
+) -> FloatEmitResult
+    requires s.count <= out_ops.length && al.allocated <= out_local_types.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    transition req.carrier > CARRIER_U64 || req.domain > DOMAIN_TRAPPING {
+        true -> FloatEmitResult {
+                ok: false,
+                op_count: s.count,
+                next_local: al.next_local,
+                allocated_locals: al.allocated
+            },
+        false -> {
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+            let s2: |am|::EmitStreamResult = emit_trunc_core_op(out_ops, s1, req);
+            let is_subword: bool = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_U8 || req.carrier == CARRIER_U16;
+            transition !is_subword {
+                true -> {
+                    let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s2, req);
+                    FloatEmitResult {
+                        ok: sf.ok && al.ok,
+                        op_count: sf.count,
+                        next_local: al.next_local,
+                        allocated_locals: al.allocated
+                    }
+                },
+                false -> {
+                    let av: AllocOne = alloc_local(out_local_types, al, |am|::VALTYPE_I32);
+                    let s3: |am|::EmitStreamResult = match req.domain == DOMAIN_TRAPPING {
+                        false ->
+                            match req.carrier == CARRIER_I8 {
+                                true -> emit_trunc_subword_clamp_signed(out_ops, s2, av.local, 0xFFFFFF80u32, 127u32),
+                                false ->
+                                    match req.carrier == CARRIER_I16 {
+                                        true -> emit_trunc_subword_clamp_signed(out_ops, s2, av.local, 0xFFFF8000u32, 32767u32),
+                                        false ->
+                                            match req.carrier == CARRIER_U8 {
+                                                true -> emit_trunc_subword_clamp_unsigned(out_ops, s2, av.local, 255u32),
+                                                false -> emit_trunc_subword_clamp_unsigned(out_ops, s2, av.local, 65535u32)
+                                            }
+                                    }
+                            },
+                        true ->
+                            match req.carrier == CARRIER_I8 {
+                                true -> emit_trunc_subword_trap_signed(out_ops, s2, av.local, 128u32, 255u32),
+                                false ->
+                                    match req.carrier == CARRIER_I16 {
+                                        true -> emit_trunc_subword_trap_signed(out_ops, s2, av.local, 32768u32, 65535u32),
+                                        false ->
+                                            match req.carrier == CARRIER_U8 {
+                                                true -> emit_trunc_subword_trap_unsigned(out_ops, s2, av.local, 255u32),
+                                                false -> emit_trunc_subword_trap_unsigned(out_ops, s2, av.local, 65535u32)
+                                            }
+                                    }
+                            }
+                    };
+                    let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s3, req);
+                    FloatEmitResult {
+                        ok: sf.ok && av.alloc.ok,
+                        op_count: sf.count,
+                        next_local: av.alloc.next_local,
+                        allocated_locals: av.alloc.allocated
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_float_predicate(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    req: FloatEmitRequest
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+    transition req.format == FLOAT_FMT_F32 {
+        true -> {
+            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_REINTERPRET_F32));
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7FFFFFFFu32));
+            let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I32_AND));
+            let s5: |am|::EmitStreamResult = match req.operation == FLOAT_OP_IS_NAN {
+                true -> {
+                    let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7F800000u32));
+                    push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I32_GT_U))
+                },
+                false ->
+                    match req.operation == FLOAT_OP_IS_INFINITE {
+                        true -> {
+                            let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7F800000u32));
+                            push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I32_EQ))
+                        },
+                        false ->
+                            match req.operation == FLOAT_OP_IS_FINITE {
+                                true -> {
+                                    let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7F800000u32));
+                                    push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I32_LT_U))
+                                },
+                                false ->
+                                    match req.operation == FLOAT_OP_IS_NORMAL {
+                                        true -> {
+                                            let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x00800000u32));
+                                            let b: |am|::EmitStreamResult = push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I32_SUB));
+                                            let c: |am|::EmitStreamResult = push_op(out_ops, b, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7F000000u32));
+                                            push_op(out_ops, c, |am|::wasm_op_simple(|am|::OP_I32_LT_U))
+                                        },
+                                        false -> {
+                                            let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_I32_CONST, 1u32));
+                                            let b: |am|::EmitStreamResult = push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I32_SUB));
+                                            let c: |am|::EmitStreamResult = push_op(out_ops, b, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x007FFFFFu32));
+                                            push_op(out_ops, c, |am|::wasm_op_simple(|am|::OP_I32_LT_U))
+                                        }
+                                    }
+                            }
+                    }
+            };
+            emit_store_or_drop_scalar(out_ops, s5, req)
+        },
+        false -> {
+            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_REINTERPRET_F64));
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FFFFFFFFFFFFFFFu64));
+            let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I64_AND));
+            let s5: |am|::EmitStreamResult = match req.operation == FLOAT_OP_IS_NAN {
+                true -> {
+                    let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FF0000000000000u64));
+                    push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I64_GT_U))
+                },
+                false ->
+                    match req.operation == FLOAT_OP_IS_INFINITE {
+                        true -> {
+                            let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FF0000000000000u64));
+                            push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I64_EQ))
+                        },
+                        false ->
+                            match req.operation == FLOAT_OP_IS_FINITE {
+                                true -> {
+                                    let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FF0000000000000u64));
+                                    push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I64_LT_U))
+                                },
+                                false ->
+                                    match req.operation == FLOAT_OP_IS_NORMAL {
+                                        true -> {
+                                            let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x0010000000000000u64));
+                                            let b: |am|::EmitStreamResult = push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I64_SUB));
+                                            let c: |am|::EmitStreamResult = push_op(out_ops, b, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FE0000000000000u64));
+                                            push_op(out_ops, c, |am|::wasm_op_simple(|am|::OP_I64_LT_U))
+                                        },
+                                        false -> {
+                                            let a: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_i64(|am|::OP_I64_CONST, 1u64));
+                                            let b: |am|::EmitStreamResult = push_op(out_ops, a, |am|::wasm_op_simple(|am|::OP_I64_SUB));
+                                            let c: |am|::EmitStreamResult = push_op(out_ops, b, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x000FFFFFFFFFFFFFu64));
+                                            push_op(out_ops, c, |am|::wasm_op_simple(|am|::OP_I64_LT_U))
+                                        }
+                                    }
+                            }
+                    }
+            };
+            emit_store_or_drop_scalar(out_ops, s5, req)
+        }
+    }
+}
+
+machine emit_classify_f32_body(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    bits_loc: u32,
+    abs_loc: u32,
+    neg_loc: u32,
+    tag_loc: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_I32_REINTERPRET_F32));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, bits_loc));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_I32_CONST, 31u32));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I32_SHR_U));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, neg_loc));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, bits_loc));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7FFFFFFFu32));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_simple(|am|::OP_I32_AND));
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, abs_loc));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7F800000u32));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_simple(|am|::OP_I32_GT_U));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+    let s14: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, neg_loc));
+    let s16: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s17: |am|::EmitStreamResult = push_op(out_ops, s16, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, abs_loc));
+    let s18: |am|::EmitStreamResult = push_op(out_ops, s17, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7F800000u32));
+    let s19: |am|::EmitStreamResult = push_op(out_ops, s18, |am|::wasm_op_simple(|am|::OP_I32_EQ));
+    let s20: |am|::EmitStreamResult = push_op(out_ops, s19, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s21: |am|::EmitStreamResult = push_op(out_ops, s20, |am|::wasm_op_u32(|am|::OP_I32_CONST, 1u32));
+    let s22: |am|::EmitStreamResult = push_op(out_ops, s21, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s23: |am|::EmitStreamResult = push_op(out_ops, s22, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, abs_loc));
+    let s24: |am|::EmitStreamResult = push_op(out_ops, s23, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x00800000u32));
+    let s25: |am|::EmitStreamResult = push_op(out_ops, s24, |am|::wasm_op_simple(|am|::OP_I32_GE_U));
+    let s26: |am|::EmitStreamResult = push_op(out_ops, s25, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s27: |am|::EmitStreamResult = push_op(out_ops, s26, |am|::wasm_op_u32(|am|::OP_I32_CONST, 2u32));
+    let s28: |am|::EmitStreamResult = push_op(out_ops, s27, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s29: |am|::EmitStreamResult = push_op(out_ops, s28, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, abs_loc));
+    let s30: |am|::EmitStreamResult = push_op(out_ops, s29, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s31: |am|::EmitStreamResult = push_op(out_ops, s30, |am|::wasm_op_u32(|am|::OP_I32_CONST, 3u32));
+    let s32: |am|::EmitStreamResult = push_op(out_ops, s31, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s33: |am|::EmitStreamResult = push_op(out_ops, s32, |am|::wasm_op_u32(|am|::OP_I32_CONST, 4u32));
+    let s34: |am|::EmitStreamResult = push_op(out_ops, s33, |am|::wasm_op_simple(|am|::OP_END));
+    let s35: |am|::EmitStreamResult = push_op(out_ops, s34, |am|::wasm_op_simple(|am|::OP_END));
+    let s36: |am|::EmitStreamResult = push_op(out_ops, s35, |am|::wasm_op_simple(|am|::OP_END));
+    let s37: |am|::EmitStreamResult = push_op(out_ops, s36, |am|::wasm_op_simple(|am|::OP_END));
+    push_op(out_ops, s37, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, tag_loc))
+}
+
+machine emit_classify_f64_body(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    bits_loc: u32,
+    abs_loc: u32,
+    neg_loc: u32,
+    tag_loc: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_I64_REINTERPRET_F64));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, bits_loc));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_i64(|am|::OP_I64_CONST, 63u64));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I64_SHR_U));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, neg_loc));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, bits_loc));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FFFFFFFFFFFFFFFu64));
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_simple(|am|::OP_I64_AND));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, abs_loc));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FF0000000000000u64));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s14: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+    let s16: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, neg_loc));
+    let s17: |am|::EmitStreamResult = push_op(out_ops, s16, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s18: |am|::EmitStreamResult = push_op(out_ops, s17, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, abs_loc));
+    let s19: |am|::EmitStreamResult = push_op(out_ops, s18, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x7FF0000000000000u64));
+    let s20: |am|::EmitStreamResult = push_op(out_ops, s19, |am|::wasm_op_simple(|am|::OP_I64_EQ));
+    let s21: |am|::EmitStreamResult = push_op(out_ops, s20, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s22: |am|::EmitStreamResult = push_op(out_ops, s21, |am|::wasm_op_u32(|am|::OP_I32_CONST, 1u32));
+    let s23: |am|::EmitStreamResult = push_op(out_ops, s22, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s24: |am|::EmitStreamResult = push_op(out_ops, s23, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, abs_loc));
+    let s25: |am|::EmitStreamResult = push_op(out_ops, s24, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x0010000000000000u64));
+    let s26: |am|::EmitStreamResult = push_op(out_ops, s25, |am|::wasm_op_simple(|am|::OP_I64_GE_U));
+    let s27: |am|::EmitStreamResult = push_op(out_ops, s26, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s28: |am|::EmitStreamResult = push_op(out_ops, s27, |am|::wasm_op_u32(|am|::OP_I32_CONST, 2u32));
+    let s29: |am|::EmitStreamResult = push_op(out_ops, s28, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s30: |am|::EmitStreamResult = push_op(out_ops, s29, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, abs_loc));
+    let s31: |am|::EmitStreamResult = push_op(out_ops, s30, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
+    let s32: |am|::EmitStreamResult = push_op(out_ops, s31, |am|::wasm_op_simple(|am|::OP_I64_NE));
+    let s33: |am|::EmitStreamResult = push_op(out_ops, s32, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32));
+    let s34: |am|::EmitStreamResult = push_op(out_ops, s33, |am|::wasm_op_u32(|am|::OP_I32_CONST, 3u32));
+    let s35: |am|::EmitStreamResult = push_op(out_ops, s34, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s36: |am|::EmitStreamResult = push_op(out_ops, s35, |am|::wasm_op_u32(|am|::OP_I32_CONST, 4u32));
+    let s37: |am|::EmitStreamResult = push_op(out_ops, s36, |am|::wasm_op_simple(|am|::OP_END));
+    let s38: |am|::EmitStreamResult = push_op(out_ops, s37, |am|::wasm_op_simple(|am|::OP_END));
+    let s39: |am|::EmitStreamResult = push_op(out_ops, s38, |am|::wasm_op_simple(|am|::OP_END));
+    let s40: |am|::EmitStreamResult = push_op(out_ops, s39, |am|::wasm_op_simple(|am|::OP_END));
+    push_op(out_ops, s40, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, tag_loc))
+}
+
+machine emit_classify_sret_stores(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    sret_ptr_local: u32,
+    tag_loc: u32,
+    neg_loc: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sret_ptr_local));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, tag_loc));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_mem(|am|::OP_I32_STORE, 2u32, 0u64));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sret_ptr_local));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, neg_loc));
+    push_op(out_ops, s5, |am|::wasm_op_mem(|am|::OP_I32_STORE8, 0u32, 4u64))
+}
+
+machine emit_classify(
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    s: |am|::EmitStreamResult,
+    al: LocalAlloc,
+    req: FloatEmitRequest
+) -> FloatEmitResult
+    requires s.count <= out_ops.length && al.allocated <= out_local_types.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    transition !req.has_sret || req.arg_count < 1u8 {
+        true -> FloatEmitResult {
+                ok: false,
+                op_count: s.count,
+                next_local: al.next_local,
+                allocated_locals: al.allocated
+            },
+        false -> {
+            let a_tag: AllocOne = alloc_local(out_local_types, al, |am|::VALTYPE_I32);
+            let a_neg: AllocOne = alloc_local(out_local_types, a_tag.alloc, |am|::VALTYPE_I32);
+            let int_vt: u8 = match req.format == FLOAT_FMT_F32 {
+                true -> |am|::VALTYPE_I32,
+                false -> |am|::VALTYPE_I64
+            };
+            let a_bits: AllocOne = alloc_local(out_local_types, a_neg.alloc, int_vt);
+            let a_abs: AllocOne = alloc_local(out_local_types, a_bits.alloc, int_vt);
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+            let s2: |am|::EmitStreamResult = match req.format == FLOAT_FMT_F32 {
+                true -> emit_classify_f32_body(out_ops, s1, a_bits.local, a_abs.local, a_neg.local, a_tag.local),
+                false -> emit_classify_f64_body(out_ops, s1, a_bits.local, a_abs.local, a_neg.local, a_tag.local)
+            };
+            let s3: |am|::EmitStreamResult = emit_classify_sret_stores(out_ops, s2, req.sret_ptr_local, a_tag.local, a_neg.local);
+            FloatEmitResult {
+                ok: s3.ok && a_abs.alloc.ok,
+                op_count: s3.count,
+                next_local: a_abs.alloc.next_local,
+                allocated_locals: a_abs.alloc.allocated
+            }
+        }
+    }
+}
+
+public machine emit_nearest_ieee_float_op(
+    req: FloatEmitRequest,
+    start_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_op_cursor: u64,
+    out_local_types: @mutable [u8]
+) -> FloatEmitResult
+    requires start_op_cursor <= out_ops.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
+    let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
+    let fail_res: FloatEmitResult = FloatEmitResult {
+        ok: false,
+        op_count: start_op_cursor,
+        next_local: start_local,
+        allocated_locals: 0u64
+    };
+    transition req.format != FLOAT_FMT_F32 && req.format != FLOAT_FMT_F64 {
+        true -> fail_res,
+        false -> {
+            let is_bin: bool = req.operation == FLOAT_OP_ADD || req.operation == FLOAT_OP_SUBTRACT || req.operation == FLOAT_OP_MULTIPLY || req.operation == FLOAT_OP_DIVIDE;
+            transition is_bin {
+                true -> {
+                    transition req.arg_count < 2u8 {
+                        true -> fail_res,
+                        false -> {
+                            let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+                            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg1_local));
+                            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(select_binary_float_op(req.format, req.operation)));
+                            let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s3, req);
+                            FloatEmitResult {
+                                ok: sf.ok,
+                                op_count: sf.count,
+                                next_local: start_local,
+                                allocated_locals: 0u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition req.operation == FLOAT_OP_MINIMUM || req.operation == FLOAT_OP_MAXIMUM {
+                        true -> {
+                            transition req.arg_count < 2u8 {
+                                true -> fail_res,
+                                false -> {
+                                    let cmp_op: u8 = match req.format == FLOAT_FMT_F32 {
+                                        true ->
+                                            match req.operation == FLOAT_OP_MINIMUM {
+                                                true -> |am|::OP_F32_LT,
+                                                false -> |am|::OP_F32_GT
+                                            },
+                                        false ->
+                                            match req.operation == FLOAT_OP_MINIMUM {
+                                                true -> |am|::OP_F64_LT,
+                                                false -> |am|::OP_F64_GT
+                                            }
+                                    };
+                                    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+                                    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg1_local));
+                                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+                                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg1_local));
+                                    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(cmp_op));
+                                    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_simple(|am|::OP_SELECT_I64));
+                                    let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s6, req);
+                                    FloatEmitResult {
+                                        ok: sf.ok,
+                                        op_count: sf.count,
+                                        next_local: start_local,
+                                        allocated_locals: 0u64
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition req.operation == FLOAT_OP_NEGATE || req.operation == FLOAT_OP_SQUARE_ROOT || req.operation == FLOAT_OP_CONVERT_FORMAT {
+                                true -> {
+                                    transition req.arg_count < 1u8 {
+                                        true -> fail_res,
+                                        false -> {
+                                            let uop: u8 = match req.operation == FLOAT_OP_CONVERT_FORMAT {
+                                                true ->
+                                                    match req.format == FLOAT_FMT_F32 {
+                                                        true -> |am|::OP_F32_DEMOTE_F64,
+                                                        false -> |am|::OP_F64_PROMOTE_F32
+                                                    },
+                                                false ->
+                                                    match req.format == FLOAT_FMT_F32 {
+                                                        true ->
+                                                            match req.operation == FLOAT_OP_NEGATE {
+                                                                true -> |am|::OP_F32_NEG,
+                                                                false -> |am|::OP_F32_SQRT
+                                                            },
+                                                        false ->
+                                                            match req.operation == FLOAT_OP_NEGATE {
+                                                                true -> |am|::OP_F64_NEG,
+                                                                false -> |am|::OP_F64_SQRT
+                                                            }
+                                                    }
+                                            };
+                                            let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+                                            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(uop));
+                                            let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s2, req);
+                                            FloatEmitResult {
+                                                ok: sf.ok,
+                                                op_count: sf.count,
+                                                next_local: start_local,
+                                                allocated_locals: 0u64
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition req.operation == FLOAT_OP_MULTIPLY_THEN_ADD {
+                                        true -> {
+                                            transition req.arg_count < 3u8 {
+                                                true -> fail_res,
+                                                false -> {
+                                                    let mul_op: u8 = match req.format == FLOAT_FMT_F32 {
+                                                        true -> |am|::OP_F32_MUL,
+                                                        false -> |am|::OP_F64_MUL
+                                                    };
+                                                    let add_op: u8 = match req.format == FLOAT_FMT_F32 {
+                                                        true -> |am|::OP_F32_ADD,
+                                                        false -> |am|::OP_F64_ADD
+                                                    };
+                                                    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
+                                                    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg1_local));
+                                                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(mul_op));
+                                                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg2_local));
+                                                    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(add_op));
+                                                    let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s5, req);
+                                                    FloatEmitResult {
+                                                        ok: sf.ok,
+                                                        op_count: sf.count,
+                                                        next_local: start_local,
+                                                        allocated_locals: 0u64
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition req.operation == FLOAT_OP_FROM_INTEGER {
+                                                true -> {
+                                                    transition req.arg_count < 1u8 {
+                                                        true -> fail_res,
+                                                        false -> {
+                                                            let sf: |am|::EmitStreamResult = emit_from_integer(out_ops, s0, req);
+                                                            FloatEmitResult {
+                                                                ok: sf.ok,
+                                                                op_count: sf.count,
+                                                                next_local: start_local,
+                                                                allocated_locals: 0u64
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition req.operation == FLOAT_OP_TRUNCATE_TO_INTEGER {
+                                                        true -> {
+                                                            transition req.arg_count < 1u8 {
+                                                                true -> fail_res,
+                                                                false -> emit_truncate_to_integer(out_ops, out_local_types, s0, al0, req)
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition req.operation == FLOAT_OP_COMPARE {
+                                                                true -> {
+                                                                    let cmp_op: u8 = select_compare_float_op(req.format, req.cmp);
+                                                                    transition req.arg_count < 2u8 || cmp_op == 0u8 {
+                                                                        true -> fail_res,
+                                                                        false -> {
+                                                                            let s1: |am|::EmitStreamResult = push_op(
+                                                                                out_ops,
+                                                                                s0,
+                                                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local)
+                                                                            );
+                                                                            let s2: |am|::EmitStreamResult = push_op(
+                                                                                out_ops,
+                                                                                s1,
+                                                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg1_local)
+                                                                            );
+                                                                            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(cmp_op));
+                                                                            let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s3, req);
+                                                                            FloatEmitResult {
+                                                                                ok: sf.ok,
+                                                                                op_count: sf.count,
+                                                                                next_local: start_local,
+                                                                                allocated_locals: 0u64
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let is_pred: bool = req.operation == FLOAT_OP_IS_NAN || req.operation == FLOAT_OP_IS_INFINITE
+                                                                        || req.operation == FLOAT_OP_IS_FINITE || req.operation == FLOAT_OP_IS_NORMAL
+                                                                        || req.operation == FLOAT_OP_IS_SUBNORMAL;
+                                                                    transition is_pred {
+                                                                        true -> {
+                                                                            transition req.arg_count < 1u8 {
+                                                                                true -> fail_res,
+                                                                                false -> {
+                                                                                    let sf: |am|::EmitStreamResult = emit_float_predicate(out_ops, s0, req);
+                                                                                    FloatEmitResult {
+                                                                                        ok: sf.ok,
+                                                                                        op_count: sf.count,
+                                                                                        next_local: start_local,
+                                                                                        allocated_locals: 0u64
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition req.operation == FLOAT_OP_CLASSIFY {
+                                                                                true -> emit_classify(out_ops, out_local_types, s0, al0, req),
+                                                                                false -> fail_res
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Coroutine worker dependency postorder topological sort
+// Mirrors `collect_sorted_worker_machines` in `ops_ext.rs`.
+// ---------------------------------------------------------------------------
+
+data WorkerLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine find_worker_id(
+    uniq: @[u64],
+    count: u64,
+    target: u64,
+    cursor: u64
+) -> WorkerLookup
+    requires count <= uniq.length && cursor <= count
+    ensures !result.found || result.index < count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> WorkerLookup { found: false, index: 0u64 },
+        true -> {
+            transition uniq[cursor] == target {
+                true -> WorkerLookup { found: true, index: cursor },
+                false -> find_worker_id(uniq, count, target, cursor + 1u64)
+            }
+        }
+    }
+}
+
+data DedupRes [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine dedup_workers_loop(
+    raw: @[u64],
+    raw_count: u64,
+    uniq: @mutable [u64],
+    cursor: u64,
+    uniq_count: u64
+) -> DedupRes
+    requires raw_count <= raw.length && cursor <= raw_count && uniq_count <= uniq.length
+    ensures result.count <= uniq.length
+    terminates by raw_count - cursor
+{
+    transition cursor < raw_count {
+        false -> DedupRes { ok: true, count: uniq_count },
+        true -> {
+            let id: u64 = raw[cursor];
+            let lk: WorkerLookup = find_worker_id(@uniq[..], uniq_count, id, 0u64);
+            transition lk.found {
+                true -> dedup_workers_loop(raw, raw_count, uniq, cursor + 1u64, uniq_count),
+                false -> {
+                    transition uniq_count < uniq.length {
+                        false -> DedupRes { ok: false, count: uniq_count },
+                        true -> {
+                            uniq[uniq_count] = id;
+                            dedup_workers_loop(raw, raw_count, uniq, cursor + 1u64, uniq_count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insertion_shift_u64(
+    arr: @mutable [u64],
+    key: u64,
+    pos: u64
+) -> u64
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos == 0u64 {
+        true -> {
+            arr[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: u64 = arr[pos - 1u64];
+            transition prev > key {
+                true -> {
+                    arr[pos] = prev;
+                    insertion_shift_u64(arr, key, pos - 1u64)
+                },
+                false -> {
+                    arr[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_asc(
+    arr: @mutable [u64],
+    count: u64,
+    cursor: u64
+) -> u64
+    requires count <= arr.length && cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> count,
+        true -> {
+            let key: u64 = arr[cursor];
+            let _pos: u64 = insertion_shift_u64(arr, key, cursor);
+            sort_u64_asc(arr, count, cursor + 1u64)
+        }
+    }
+}
+
+// Find the next unvisited (state == 0) child index >= start_child for worker `caller_idx`.
+machine find_next_unvisited_child(
+    uniq: @[u64],
+    n: u64,
+    edges: @[WorkerDepEdge],
+    edge_count: u64,
+    state: @[u8],
+    caller_id: u64,
+    caller_idx: u64,
+    child_idx: u64
+) -> WorkerLookup
+    requires n <= uniq.length && n <= state.length && edge_count <= edges.length && child_idx <= n
+    ensures !result.found || result.index < n
+    terminates by n - child_idx
+{
+    transition child_idx < n {
+        false -> WorkerLookup { found: false, index: 0u64 },
+        true -> {
+            let is_cand: bool = child_idx != caller_idx && state [child_idx] == 0u8 && has_dep_edge(edges, edge_count, caller_id, uniq[child_idx], 0u64);
+            transition is_cand {
+                true -> WorkerLookup { found: true, index: child_idx },
+                false -> find_next_unvisited_child(uniq, n, edges, edge_count, state, caller_id, caller_idx, child_idx + 1u64)
+            }
+        }
+    }
+
+    machine has_dep_edge(
+        es: @[WorkerDepEdge],
+        ec: u64,
+        c_id: u64,
+        t_id: u64,
+        e_idx: u64
+    ) -> bool
+        requires ec <= es.length && e_idx <= ec
+        terminates by ec - e_idx
+    {
+        transition e_idx < ec {
+            false -> false,
+            true -> {
+                let e: WorkerDepEdge = es[e_idx];
+                transition e.caller == c_id && e.callee == t_id {
+                    true -> true,
+                    false -> has_dep_edge(es, ec, c_id, t_id, e_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Iterative postorder DFS from `root_idx`. Each step either pushes a newly discovered
+// unvisited node (marking it visiting, at most `n` pushes total) or pops a completed
+// node (marking it visited, at most `n` pops total), so `budget` strictly decreases.
+machine dfs_postorder_from_root(
+    uniq: @[u64],
+    n: u64,
+    edges: @[WorkerDepEdge],
+    edge_count: u64,
+    state: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_next_child: @mutable [u64],
+    out_ordered: @mutable [u64],
+    top: u64,
+    out_count: u64,
+    budget: u64
+) -> u64
+    requires n <= uniq.length && n <= state.length && n <= stack_node.length && n <= stack_next_child.length
+    requires edge_count <= edges.length && top <= n && out_count <= out_ordered.length
+    ensures result <= out_ordered.length
+    terminates by budget
+{
+    transition top == 0u64 || budget == 0u64 {
+        true -> out_count,
+        false -> {
+            let cur_pos: u64 = top - 1u64;
+            let u: u64 = stack_node[cur_pos];
+            let next_c: u64 = stack_next_child[cur_pos];
+            transition u < n && next_c <= n {
+                false -> out_count,
+                true -> {
+                    let lk: WorkerLookup = find_next_unvisited_child(uniq, n, edges, edge_count, @state [..], uniq[u], u, next_c);
+                    transition lk.found {
+                        true -> {
+                            stack_next_child[cur_pos] = lk.index + 1u64;
+                            transition top < n {
+                                false -> out_count,
+                                true -> {
+                                    state [lk.index] = 1u8;
+                                    stack_node[top] = lk.index;
+                                    stack_next_child[top] = 0u64;
+                                    dfs_postorder_from_root(
+                                        uniq,
+                                        n,
+                                        edges,
+                                        edge_count,
+                                        state,
+                                        stack_node,
+                                        stack_next_child,
+                                        out_ordered,
+                                        top + 1u64,
+                                        out_count,
+                                        budget - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            state [u] = 2u8;
+                            let next_out: u64 = match out_count < out_ordered.length {
+                                true -> {
+                                    out_ordered[out_count] = uniq[u];
+                                    out_count + 1u64
+                                },
+                                false -> out_count
+                            };
+                            dfs_postorder_from_root(
+                                uniq,
+                                n,
+                                edges,
+                                edge_count,
+                                state,
+                                stack_node,
+                                stack_next_child,
+                                out_ordered,
+                                cur_pos,
+                                next_out,
+                                budget - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dfs_all_roots_loop(
+    uniq: @[u64],
+    n: u64,
+    edges: @[WorkerDepEdge],
+    edge_count: u64,
+    state: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_next_child: @mutable [u64],
+    out_ordered: @mutable [u64],
+    root_idx: u64,
+    out_count: u64
+) -> u64
+    requires n <= MAX_WORKERS && n <= uniq.length && n <= state.length && n <= stack_node.length && n <= stack_next_child.length
+    requires edge_count <= edges.length && root_idx <= n && out_count <= out_ordered.length
+    ensures result <= out_ordered.length
+    terminates by n - root_idx
+{
+    transition root_idx < n {
+        false -> out_count,
+        true -> {
+            transition state [root_idx] != 0u8 {
+                true -> dfs_all_roots_loop(uniq, n, edges, edge_count, state, stack_node, stack_next_child, out_ordered, root_idx + 1u64, out_count),
+                false -> {
+                    state [root_idx] = 1u8;
+                    stack_node[0u64] = root_idx;
+                    stack_next_child[0u64] = 0u64;
+                    let next_out: u64 = dfs_postorder_from_root(
+                        uniq,
+                        n,
+                        edges,
+                        edge_count,
+                        state,
+                        stack_node,
+                        stack_next_child,
+                        out_ordered,
+                        1u64,
+                        out_count,
+                        2u64 * n + 1u64
+                    );
+                    dfs_all_roots_loop(uniq, n, edges, edge_count, state, stack_node, stack_next_child, out_ordered, root_idx + 1u64, next_out)
+                }
+            }
+        }
+    }
+}
+
+public machine sort_worker_machines_postorder(
+    raw_worker_ids: @[u64],
+    raw_count: u64,
+    edges: @[WorkerDepEdge],
+    edge_count: u64,
+    out_ordered: @mutable [u64]
+) -> WorkerSortResult
+    requires raw_count <= raw_worker_ids.length && edge_count <= edges.length
+    ensures result.count <= out_ordered.length
+{
+    transition raw_count == 0u64 {
+        true -> WorkerSortResult { ok: true, count: 0u64 },
+        false -> {
+            mutable uniq: [u64; 64] = zero_value::<[u64; 64]>();
+            let dedup: DedupRes = dedup_workers_loop(raw_worker_ids, raw_count, @mutable uniq[..], 0u64, 0u64);
+            let n: u64 = dedup.count;
+            transition !dedup.ok || n > out_ordered.length {
+                true -> WorkerSortResult { ok: false, count: 0u64 },
+                false -> {
+                    // Single-worker fast path: skip sorting and DFS graph traversal.
+                    transition n == 1u64 {
+                        true -> {
+                            out_ordered[0u64] = uniq[0u64];
+                            WorkerSortResult { ok: true, count: 1u64 }
+                        },
+                        false -> {
+                            let _sorted: u64 = sort_u64_asc(@mutable uniq[..], n, 0u64);
+                            mutable state: [u8; 64] = zero_value::<[u8; 64]>();
+                            mutable stack_node: [u64; 64] = zero_value::<[u64; 64]>();
+                            mutable stack_next_child: [u64; 64] = zero_value::<[u64; 64]>();
+                            let produced: u64 = dfs_all_roots_loop(
+                                @uniq[..],
+                                n,
+                                edges,
+                                edge_count,
+                                @mutable state [..],
+                                @mutable stack_node[..],
+                                @mutable stack_next_child[..],
+                                out_ordered,
+                                0u64,
+                                0u64
+                            );
+                            WorkerSortResult { ok: produced == n, count: produced }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

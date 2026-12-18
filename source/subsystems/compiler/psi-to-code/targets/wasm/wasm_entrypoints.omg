@@ -22,6 +22,7 @@ use lowering/cfg_stackifier.omg as cfgst;
 use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
+use lowering/ops_float_and_workers.omg as ofw;
 use lowering/peephole.omg as peep;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
@@ -620,4 +621,30 @@ public machine wasm_recognize_counted_loop(
     ensures result.node_count <= out_nodes.length
 {
     |vrec|::recognize_counted_loop(inp, header_params, header_param_count, prefix_ops, prefix_count, tail_ops, tail_count, out_nodes)
+}
+
+public machine wasm_emit_nearest_ieee_float_op(
+    req: |ofw|::FloatEmitRequest,
+    start_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_op_cursor: u64,
+    out_local_types: @mutable [u8]
+) -> |ofw|::FloatEmitResult
+    requires start_op_cursor <= out_ops.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    |ofw|::emit_nearest_ieee_float_op(req, start_local, out_ops, start_op_cursor, out_local_types)
+}
+
+public machine wasm_sort_worker_machines_postorder(
+    raw_worker_ids: @[u64],
+    raw_count: u64,
+    edges: @[|ofw|::WorkerDepEdge],
+    edge_count: u64,
+    out_ordered: @mutable [u64]
+) -> |ofw|::WorkerSortResult
+    requires raw_count <= raw_worker_ids.length && edge_count <= edges.length
+    ensures result.count <= out_ordered.length
+{
+    |ofw|::sort_worker_machines_postorder(raw_worker_ids, raw_count, edges, edge_count, out_ordered)
 }
