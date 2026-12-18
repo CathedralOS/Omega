@@ -138,3 +138,77 @@ public machine ss_retained_index_csr_view_is_retained(
 ) -> bool {
     |ss_rr|::retained_index_csr_view_is_retained(regions, root_segments, projections, next_in_bucket, buckets, state, place_identity, place_segments)
 }
+
+public machine ss_region_selected_suffix_slice(
+    region_kind: u64,
+    root_identity: u64,
+    root_segments: @[|ss_rr|::PathSegment],
+    window_start: u64,
+    window_end: u64,
+    proj: @[|ss_rr|::OriginProjection],
+    place_identity: u64,
+    place_segments: @[|ss_rr|::PathSegment]
+) -> |ss_rr|::SuffixMatch {
+    |ss_rr|::region_selected_suffix_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments)
+}
+
+public machine ss_region_retains_reference_slice(
+    region_kind: u64,
+    root_identity: u64,
+    root_segments: @[|ss_rr|::PathSegment],
+    window_start: u64,
+    window_end: u64,
+    proj: @[|ss_rr|::OriginProjection],
+    place_identity: u64,
+    place_segments: @[|ss_rr|::PathSegment]
+) -> bool {
+    |ss_rr|::region_retains_reference_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments)
+}
+
+public machine ss_region_retains_view_slice(
+    region_kind: u64,
+    root_identity: u64,
+    root_segments: @[|ss_rr|::PathSegment],
+    window_start: u64,
+    window_end: u64,
+    proj: @[|ss_rr|::OriginProjection],
+    place_identity: u64,
+    place_segments: @[|ss_rr|::PathSegment]
+) -> bool {
+    |ss_rr|::region_retains_view_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments)
+}
+
+public machine ss_retained_region_eq_slice(
+    a_kind: u64,
+    a_identity: u64,
+    a_root: @[|ss_rr|::PathSegment],
+    a_window_start: u64,
+    a_window_end: u64,
+    a_proj: @[|ss_rr|::OriginProjection],
+    b_kind: u64,
+    b_identity: u64,
+    b_root: @[|ss_rr|::PathSegment],
+    b_window_start: u64,
+    b_window_end: u64,
+    b_proj: @[|ss_rr|::OriginProjection]
+) -> bool {
+    |ss_rr|::retained_region_eq_slice(
+        a_kind,
+        a_identity,
+        a_root,
+        a_window_start,
+        a_window_end,
+        a_proj,
+        b_kind,
+        b_identity,
+        b_root,
+        b_window_start,
+        b_window_end,
+        b_proj
+    )
+}
+
+public machine ss_retained_index_csr_empty(
+) -> |ss_rr|::RetainedIndexCsrState {
+    |ss_rr|::retained_index_csr_empty()
+}
