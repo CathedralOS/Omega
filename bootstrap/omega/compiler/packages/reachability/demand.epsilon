@@ -343,58 +343,32 @@ machine OmegaScalarCompiler::parse_build_queue(@mutable self, source: @[u8], pre
 // transitive `use` closure. Unreferenced files in dependency packages stay out.
 machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8]) -> OmegaUnitPreflight {
     let count: i32 = self.parser.sources.unit_count;
-    let subject: i32 = self.parser.sources.units[self.entry_unit].package;
     self.reset_demand(source);
-    transition true { true -> subject_unit(0, count, subject) }
-    machine subject_unit(index: i32, count: i32, subject: i32) {
+    transition true { true -> subject_unit(0, count) }
+    // Use the same package boundary for file roots and declaration roots.
+    machine subject_unit(index: i32, count: i32) {
         transition index < count {
-            true -> check_subject(index, count, subject)
+            true -> check_subject(index, count)
             _ -> build_obligations(count)
         }
     }
-    machine check_subject(index: i32, count: i32, subject: i32) {
-        transition self.parser.sources.units[index].package == subject {
-            true -> add_subject(index, count, subject)
-            _ -> subject_unit(index + 1, count, subject)
+    machine check_subject(index: i32, count: i32) {
+        transition self.is_subject_unit(index) {
+            1 -> add_subject(index, count)
+            _ -> subject_unit(index + 1, count)
         }
     }
-    machine add_subject(index: i32, count: i32, subject: i32) {
+    machine add_subject(index: i32, count: i32) {
         self.enqueue_demanded_unit(index, count);
-        transition true { true -> subject_unit(index + 1, count, subject) }
+        transition true { true -> subject_unit(index + 1, count) }
     }
     machine build_obligations(count: i32) {
         self.enqueue_demanded_span(self.build.entry_definition, count);
         self.enqueue_demanded_span(self.build.slot_definition, count);
         self.enqueue_demanded_span(self.build.provider_definition, count);
         self.enqueue_demanded_span(self.build.primitive_definition, count);
-        transition self.dependency_reach.active {
-            1 -> ceiling_site(0, count)
-            _ -> finish(count)
-        }
-    }
-    machine ceiling_site(index: i32, count: i32) {
-        transition index < self.dependency_reach.service_count {
-            true -> add_ceiling(index, count)
-            _ -> formations(0, count)
-        }
-    }
-    machine add_ceiling(index: i32, count: i32) {
-        transition self.dependency_reach.sites[index] {
-            GroundServiceReference::Checked{coordinate} -> checked(index, count, coordinate)
-            GroundServiceReference::Deferred{formation} -> ceiling_site(index + 1, count)
-            GroundServiceReference::Unexecuted -> ceiling_site(index + 1, count)
-        }
-    }
-    machine checked(index: i32, count: i32, coordinate: i32) {
-        self.enqueue_demanded_unit(self.parser.sources.unit_at(coordinate), count);
-        transition true { true -> ceiling_site(index + 1, count) }
-    }
-    machine formations(index: i32, count: i32) {
-        transition index < self.dependency_reach.formation_count { true -> demand_formation(index, count) _ -> finish(count) }
-    }
-    machine demand_formation(index: i32, count: i32) {
-        self.enqueue_demanded_unit(self.dependency_reach.formations[index].unit, count);
-        transition true { true -> formations(index + 1, count) }
+        self.enqueue_product_service_files(count);
+        transition true { true -> finish(count) }
     }
     machine finish(count: i32) {
         let preflight: OmegaUnitPreflight = self.expand_demanded_units(source, count);

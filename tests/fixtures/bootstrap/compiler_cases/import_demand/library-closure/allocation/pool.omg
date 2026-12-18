@@ -1,0 +1,2 @@
+use {omega}/language/core/value.omg;
+public machine size() -> u8 { |value|::SIZE }
