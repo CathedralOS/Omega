@@ -3446,7 +3446,8 @@ pub(super) fn register_boundary_trait_method(
         None
     };
     let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
-    let invokes = Ceiling::Authored(context.lower_service_invokes(invokes_span));
+    let entries = context.authored_invocations(invokes_span, state_sig.parameters)?;
+    let invokes = Ceiling::Authored(entries.services);
     let mut signature = Signature {
         operational: OperationalCeilings {
             suspension: Some(suspends),
@@ -3531,6 +3532,11 @@ pub(super) fn register_boundary_trait_method(
     );
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
+        boundary.envelope.invocations = entries
+            .parameters
+            .into_iter()
+            .map(crate::publication::reach::SourceInvocation::Parameter)
+            .collect();
         boundary.result_lifetime_inputs = lifetime_inputs;
         if type_args.is_empty() && request.is_none() && description.is_none() {
             let signature = context.syntax.items.state_signature(sig_handle);

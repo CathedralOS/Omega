@@ -7214,7 +7214,7 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
 fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_surface() {
     use syntax_trees::item::{StateSignature, TraitDefinition};
 
-    let build_case = |declare_invokes: bool| {
+    let build_case = |declare_invokes: bool, callback: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
 
         let leaf_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
@@ -7241,8 +7241,21 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         let invoke_slot = syntax
             .type_references
             .append_type_reference_handle(invoke_ref);
+        let callback_type = make_named_type(&mut syntax, "Callback");
+        let callback_param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("selected", 5),
+                type_reference: callback_type,
+                ..Default::default()
+            });
+        let parameters = push_params(&mut syntax, &[callback_param]);
+        let callback_ref = make_named_type(&mut syntax, "selected");
+        syntax
+            .type_references
+            .append_type_reference_handle(callback_ref);
         let invokes_span = if declare_invokes {
-            HandleSpan::from_parts(invoke_slot, 1)
+            HandleSpan::from_parts(invoke_slot, if callback { 2 } else { 1 })
         } else {
             HandleSpan::empty()
         };
@@ -7250,6 +7263,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
             name: make_ident("observe_target", 10),
             service_reaches: HandleSpan::from_parts(reach_slot, 1),
             invokes: invokes_span,
+            parameters,
             ..Default::default()
         });
         let observe_sig_slot = syntax.items.append_state_signature_handle(observe_sig);
@@ -7283,7 +7297,12 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
             ..Default::default()
         }));
 
-        let (dense_index, mut resolved, typed, mut prepared) = build_side_tables(&syntax, 16);
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let callable = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(callback_type).unwrap(),
+            callable,
+        );
         let leaf_sym = SymbolId::new(1).unwrap();
         let outer_sym = SymbolId::new(2).unwrap();
         let entry_sym = SymbolId::new(3).unwrap();
@@ -7337,7 +7356,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
                     requirement_name: "SelectedObserveTarget::observe_target",
                     candidate_machine,
                     boundary_id: Some(boundary_id),
-                    parameter_types: &[],
+                    parameter_types: &["Callback"],
                     result_type: None,
                 }],
             }],
@@ -7348,7 +7367,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
 
     // Positive: authored `invokes SelectedBodyCheck` flows to boundary_machines,
     // boundary_envelopes, StaticCallableEnvelope, and ServiceMethod.
-    let (positive, boundary_id) = build_case(true);
+    let (positive, boundary_id) = build_case(true, false);
     let boundary = positive
         .module
         .boundary_machine(boundary_id)
@@ -7387,8 +7406,32 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         )]
     );
 
+    let (mixed, mixed_id) = build_case(true, true);
+    let expected = [
+        terminal_psi::TerminalCallableInvocation::Parameter(0),
+        terminal_psi::TerminalCallableInvocation::Service(invoked_service),
+    ];
+    assert_eq!(
+        mixed
+            .module
+            .execution
+            .callables
+            .boundary_envelope(mixed_id)
+            .unwrap()
+            .invocations,
+        expected
+    );
+    assert_eq!(mixed.static_conformances[0].envelope.invocations, expected);
+    assert_eq!(
+        mixed.module.interfaces.service_schemas[0].surface.methods[0].synchronous_invocations,
+        [
+            service_surface::ServiceSynchronousInvocation::Parameter(0),
+            service_surface::ServiceSynchronousInvocation::Service("SelectedBodyCheck".to_owned()),
+        ]
+    );
+
     // Negative twin: omitted `invokes` leaves synchronous invocation ceilings empty.
-    let (negative, neg_boundary_id) = build_case(false);
+    let (negative, neg_boundary_id) = build_case(false, false);
     let neg_boundary = negative
         .module
         .boundary_machine(neg_boundary_id)
@@ -7407,6 +7450,51 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
             .synchronous_invocations
             .is_empty()
     );
+}
+
+#[test]
+fn invoked_parameters_count_runtime_arguments_and_reject_erased_names() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let mut handles = Vec::new();
+    for (name, relevance) in [
+        ("proof", language_core::BindingRelevance::Erased),
+        ("value", language_core::BindingRelevance::Relevant),
+        ("selected", language_core::BindingRelevance::Relevant),
+    ] {
+        let type_reference = make_named_type(&mut syntax, "Callback");
+        handles.push(
+            syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: make_ident(name, 1),
+                    type_reference,
+                    relevance,
+                    ..Default::default()
+                }),
+        );
+    }
+    let parameters = push_params(&mut syntax, &handles);
+    let entries = ["selected", "proof", "missing"].map(|name| {
+        let reference = make_named_type(&mut syntax, name);
+        HandleSpan::from_parts(
+            syntax
+                .type_references
+                .append_type_reference_handle(reference),
+            1,
+        )
+    });
+    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 8);
+    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let [selected, erased, unknown] = entries;
+    assert_eq!(
+        context
+            .authored_invocations(selected, parameters)
+            .unwrap()
+            .parameters,
+        [1]
+    );
+    assert!(context.authored_invocations(erased, parameters).is_none());
+    assert!(context.authored_invocations(unknown, parameters).is_none());
 }
 
 #[test]

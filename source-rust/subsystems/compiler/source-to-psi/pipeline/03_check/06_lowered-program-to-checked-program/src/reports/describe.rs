@@ -233,10 +233,26 @@ pub(crate) fn unproved(
                             "cannot prove requires clause {} of the called machine `{callee}`",
                             u64::from(clause) + 1
                         ),
-                        (None, _) => format!(
-                            "cannot prove requires clause {} of the called machine",
-                            u64::from(clause) + 1
-                        ),
+                        (None, _) => {
+                            let authored = tables.invocations.get(invocation).and_then(|row| {
+                                let Callee::Selected { callable } = row.callee else {
+                                    return None;
+                                };
+                                let ScalarType::Callable(contract) =
+                                    tables.values.get(callable)?.scalar_type
+                                else {
+                                    return None;
+                                };
+                                *elaboration
+                                    .callable_requires_origins
+                                    .get(contract)?
+                                    .get(clause as usize)?
+                            });
+                            format!(
+                                "cannot prove requires clause {} of the called machine",
+                                authored.unwrap_or(clause as usize) + 1
+                            )
+                        }
                     }
                 }
             }

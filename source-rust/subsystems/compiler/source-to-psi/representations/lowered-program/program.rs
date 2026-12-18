@@ -464,6 +464,9 @@ pub struct Elaboration {
     )>,
     /// Diagnostic names for each machine's constructs (empty under `lower_bodies`).
     pub names: crate::CheckingRows<MachineId, MachineNames>,
+    /// Diagnostic-only source clause indices for each callable's canonical requirements.
+    pub callable_requires_origins:
+        IdTable<semantic_vocabulary::CallableContractId, Vec<Option<usize>>>,
     /// Authored application lowered by each semantic domain.
     pub domain_sources: IdTable<DomainSemanticId, DomainSource>,
     /// Source span of the `Calling<Policy>` relationship for each published

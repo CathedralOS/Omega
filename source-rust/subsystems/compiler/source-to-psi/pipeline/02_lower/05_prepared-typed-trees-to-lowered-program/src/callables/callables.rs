@@ -34,6 +34,7 @@ pub(crate) struct CallableContract {
     pub identity: String,
     pub requirement: Option<String>,
     pub signature: Signature,
+    pub requires_origins: Vec<Option<usize>>,
     pub envelope: crate::publication::reach::SourceEnvelope,
 }
 

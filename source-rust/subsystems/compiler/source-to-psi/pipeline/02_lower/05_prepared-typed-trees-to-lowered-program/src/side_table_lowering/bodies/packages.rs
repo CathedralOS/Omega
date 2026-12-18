@@ -215,14 +215,13 @@ impl BodyLowerer<'_, '_> {
                 )?)
             }
             ValueType::Scalar(ScalarType::Callable(contract), qualification) => {
-                let mut signature = self
+                let original = self
                     .context
                     .callables
                     .contracts
                     .get(contract)
-                    .ok_or_else(invalid)?
-                    .signature
-                    .clone();
+                    .ok_or_else(invalid)?;
+                let mut signature = original.signature.clone();
                 let mut changed = false;
                 for parameter in &mut signature.parameters {
                     if let ValueType::Record(formal, ..) = parameter
@@ -238,6 +237,7 @@ impl BodyLowerer<'_, '_> {
                 let selected = self.context.intern_callable_contract(
                     format!("opening#{}:{slot}:{contract:?}", self.machine_id.get()),
                     signature,
+                    original.requires_origins.clone(),
                 );
                 ValueType::Scalar(ScalarType::Callable(selected), qualification)
             }

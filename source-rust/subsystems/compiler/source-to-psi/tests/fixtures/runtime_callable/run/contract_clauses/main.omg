@@ -1,0 +1,25 @@
+data Operation = machine(left: u64, right: u64) -> u64 reaches none requires left >= 60u64 && left <= 60u64 requires right >= 40u64 && right <= 40u64;
+
+machine sum(
+    left: u64,
+    right: u64
+) -> u64
+    requires left >= 60u64 && left <= 60u64
+    requires right >= 40u64 && right <= 40u64
+{
+    left + right
+}
+
+machine apply(
+    selected: Operation
+) -> u64
+    invokes selected
+{
+    let alias: Operation = selected;
+    alias(60u64, 40u64)
+}
+
+machine main(
+) -> bool {
+    apply(sum) == 100u64
+}
