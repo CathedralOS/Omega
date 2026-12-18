@@ -268,6 +268,7 @@ public data Place [copy] {
     record_element: u64;
     fields_per_element: u64;
     extent: u64;
+    element_storage: u64;
     element: |places|::ScalarTypeWire;
     explicit_elements: bool;
     argument_start: u64;
@@ -802,6 +803,7 @@ machine read_storage(
                 }
             }
         },
+        records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> shared_bytes(bytes, @records[index]) && describe_view(locals, place),
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
             let anonymous: bool = records[index].header.declaration_identity == 0;
@@ -822,6 +824,7 @@ machine read_storage(
                     )
                 },
                 _ -> {
+                    place.element_storage = element;
                     place.element = scalar_carrier(bytes, records, element, anonymous);
                     place.element.tag != 0
                 }
@@ -1568,7 +1571,19 @@ public machine finish_reference(
     returning: bool
 ) -> bool {
     transition {
-        place == 0 || place > locals.slots.length || place != locals.open_reference || !owns_root(locals, place) -> false,
+        place == 0 || place > locals.slots.length || place != locals.open_reference -> false,
+        locals.slots[place - 1].byte_view -> {
+            transition returning || !locals.slots[place - 1].live || locals.slots[place - 1].origin == 0 {
+                true -> false,
+                false -> {
+                    locals.open_reference = 0;
+                    consume(locals, place);
+                    locals.slots[place - 1].live = false;
+                    true
+                }
+            }
+        },
+        !owns_root(locals, place) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
