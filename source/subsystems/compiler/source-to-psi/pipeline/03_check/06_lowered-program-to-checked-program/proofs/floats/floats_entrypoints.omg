@@ -63,3 +63,68 @@ public machine cmp_negated(
 ) -> u8 {
     |ieee_float_order|::cmp_negated(kind)
 }
+
+public machine build_meaning_csr_from_incidence(
+    subject_count: u64,
+    eq_count: u64,
+    pair_count: u64,
+    pairs: @[|float_meaning|::IncidencePair],
+    is_literal_subject: @[bool],
+    subj_eq_offsets: @mutable [u64],
+    subj_cursors: @mutable [u64],
+    subj_eqs: @mutable [u64],
+    eq_subj_offsets: @mutable [u64],
+    eq_cursors: @mutable [u64],
+    eq_subjects: @mutable [u64]
+) -> u64
+    requires pair_count <= pairs.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count < subj_eq_offsets.length
+    requires subject_count <= subj_cursors.length
+    requires eq_count < eq_subj_offsets.length
+    requires eq_count <= eq_cursors.length
+{
+    |float_meaning|::build_meaning_csr_from_incidence(
+        subject_count,
+        eq_count,
+        pair_count,
+        pairs,
+        is_literal_subject,
+        subj_eq_offsets,
+        subj_cursors,
+        subj_eqs,
+        eq_subj_offsets,
+        eq_cursors,
+        eq_subjects
+    )
+}
+
+public machine build_order_csr_from_edges(
+    term_count: u64,
+    edge_count: u64,
+    raw_edges: @[|ieee_float_order|::OrderEdge],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    csr_edges: @mutable [|ieee_float_order|::OrderEdge]
+) -> u64
+    requires edge_count <= raw_edges.length
+    requires term_count < edge_offsets.length
+    requires term_count <= write_cursors.length
+{
+    |ieee_float_order|::build_order_csr_from_edges(term_count, edge_count, raw_edges, edge_offsets, write_cursors, csr_edges)
+}
+
+public machine prove_order_from_csr(
+    start_term: u64,
+    target_term: u64,
+    want_strict: bool,
+    term_count: u64,
+    edge_offsets: @[u64],
+    csr_edges: @[|ieee_float_order|::OrderEdge],
+    seen: @mutable [bool],
+    reached: @mutable [|ieee_float_order|::BfsNode]
+) -> |ieee_float_order|::ChainResult
+    requires term_count < edge_offsets.length
+{
+    |ieee_float_order|::prove_order_from_csr(start_term, target_term, want_strict, term_count, edge_offsets, csr_edges, seen, reached)
+}
