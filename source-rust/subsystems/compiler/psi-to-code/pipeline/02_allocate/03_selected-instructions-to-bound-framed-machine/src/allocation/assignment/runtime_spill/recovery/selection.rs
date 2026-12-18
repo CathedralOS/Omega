@@ -71,8 +71,14 @@ impl<'ranges> FailedDomain<'ranges> {
         leader: VirtualRegisterId,
     ) -> Self {
         let members = index.components.members(leader);
+        let failed_unit_mask = index.component_unit_mask(leader);
         if let [member] = members.as_slice() {
-            let neighbors = index.register_neighbors(ranges, *member);
+            let raw_neighbors = index.register_neighbors(ranges, *member);
+            let neighbors: Vec<VirtualRegisterId> = raw_neighbors
+                .iter()
+                .copied()
+                .filter(|&neighbor| index.units_overlap_mask(neighbor, failed_unit_mask))
+                .collect();
             let split = neighbors.partition_point(|&r| r < *member);
             let mut direct_pressure = Vec::with_capacity(neighbors.len() + 1);
             for &r in &neighbors[..split] {
@@ -171,6 +177,9 @@ impl<'ranges> FailedDomain<'ranges> {
                     direct_counts[m_idx] += 1;
                 }
                 for &other in index.register_neighbors(ranges, member).iter() {
+                    if !index.units_overlap_mask(other, failed_unit_mask) {
+                        continue;
+                    }
                     let o_idx = other.0 as usize;
                     let leader = index.components.leader(other);
                     let l_idx = leader.0 as usize;
@@ -208,10 +217,10 @@ impl<'ranges> FailedDomain<'ranges> {
                     .collect();
                 (pressure, direct_pressure)
             } else {
-                Self::collect_multi_member_pressures(&members, ranges, index)
+                Self::collect_multi_member_pressures(&members, failed_unit_mask, ranges, index)
             }
         } else {
-            Self::collect_multi_member_pressures(&members, ranges, index)
+            Self::collect_multi_member_pressures(&members, failed_unit_mask, ranges, index)
         };
         Self {
             function,
@@ -228,6 +237,7 @@ impl<'ranges> FailedDomain<'ranges> {
 
     fn collect_multi_member_pressures(
         members: &[VirtualRegisterId],
+        failed_unit_mask: u128,
         ranges: &FunctionLiveRanges,
         index: &BatchFunctionIndex,
     ) -> (
@@ -239,6 +249,9 @@ impl<'ranges> FailedDomain<'ranges> {
         for &member in members {
             direct_covered.push((member, member));
             for &other in index.register_neighbors(ranges, member).iter() {
+                if !index.units_overlap_mask(other, failed_unit_mask) {
+                    continue;
+                }
                 covered.push((index.components.leader(other), member));
                 direct_covered.push((other, member));
             }
@@ -362,6 +375,7 @@ impl<'ranges> FailedDomain<'ranges> {
                     .is_ok()
         };
         if let Some(index) = self.index {
+            let victim_unit_mask = index.component_unit_mask(victim);
             if !components.has_multiple_members(component) {
                 let neighbors = index.register_neighbors(self.ranges, component);
                 if neighbors
@@ -382,7 +396,8 @@ impl<'ranges> FailedDomain<'ranges> {
                             }
                             let leader = components.leader(reg);
                             leader != component
-                                && (neighbors.binary_search(&leader).is_err()
+                                && (!index.units_overlap_mask(reg, victim_unit_mask)
+                                    || neighbors.binary_search(&leader).is_err()
                                     || interferes_with_failed(leader))
                         }
                         _ => false,
@@ -435,7 +450,8 @@ impl<'ranges> FailedDomain<'ranges> {
                             let leader = components.leader(reg);
                             let idx = leader.0 as usize;
                             let is_relieved = idx < reg_count
-                                && (relieved_bits[idx >> 6] & (1u64 << (idx & 63))) != 0;
+                                && (relieved_bits[idx >> 6] & (1u64 << (idx & 63))) != 0
+                                && index.units_overlap_mask(reg, victim_unit_mask);
                             leader != component && (!is_relieved || interferes_with_failed(leader))
                         }
                         _ => false,
@@ -465,7 +481,8 @@ impl<'ranges> FailedDomain<'ranges> {
                     }
                     let leader = components.leader(reg);
                     leader != component
-                        && (relieved.binary_search(&leader).is_err()
+                        && (!index.units_overlap_mask(reg, victim_unit_mask)
+                            || relieved.binary_search(&leader).is_err()
                             || interferes_with_failed(leader))
                 }
                 _ => false,

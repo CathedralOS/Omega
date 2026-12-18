@@ -1203,3 +1203,196 @@ fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_regi
         );
     }
 }
+
+#[test]
+fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class_pending() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_environment::baseline_target_register_environment;
+    use register_homes::{
+        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
+    };
+    use register_model::RegisterViewId;
+    use selected_instructions::{
+        LiveRangeFragment, LiveRangePoint, SelectedBlockId, VirtualInterference, VirtualLiveRange,
+    };
+    use target::NativeTarget;
+
+    let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+    let physical = env.physical();
+    let model = physical.model();
+
+    let find_view = |name: &str| -> RegisterViewId {
+        model
+            .views
+            .iter()
+            .find(|view| view.name == name)
+            .unwrap_or_else(|| panic!("missing AArch64 view `{name}`"))
+            .id
+    };
+    let x0 = find_view("x0");
+    let x19 = find_view("x19");
+    let x20 = find_view("x20");
+    let w19 = find_view("w19");
+    let q0 = find_view("q0");
+    let q1 = find_view("q1");
+    let d0 = find_view("d0");
+
+    let gpr_class = model.views[usize::from(x19.0)].class;
+    let vec_class = model.views[usize::from(q0.0)].class;
+    let f64_class = model.views[usize::from(d0.0)].class;
+
+    let make_range = |id: u32, class: RegisterClassId, end: u32| VirtualLiveRange {
+        virtual_register: VirtualRegisterId(id),
+        class,
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(end),
+        }],
+        occurrences: Vec::new(),
+        fixed_constraints: Vec::new(),
+        edge_connectors: Vec::new(),
+    };
+
+    // v0: failed callee-saved GPR (`x19`, `x20`)
+    // v1: short-lived VECTOR128 (`q0`, `q1`) interfering with v0 (disjoint units)
+    // v2: call-argument GPR pinned to `x0` interfering with v0 (disjoint units)
+    // v3: interfering callee-saved GPR (`x19`, `x20`)
+    // v4: interfering 32-bit GPR (`w19`, shares physical unit with `x19`)
+    // v5: interfering FLOAT64 (`d0`, shares physical unit with `q0`, disjoint from GPR)
+    let ranges = FunctionLiveRanges {
+        machine: MachineId::new(1).unwrap(),
+        block_domains: Vec::new(),
+        virtual_registers: vec![
+            make_range(0, gpr_class, 20),
+            make_range(1, vec_class, 6),
+            make_range(2, gpr_class, 6),
+            make_range(3, gpr_class, 20),
+            make_range(4, gpr_class, 16),
+            make_range(5, f64_class, 12),
+        ],
+        architectural_units: Vec::new(),
+        interference: vec![
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(2),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(3),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(4),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(5),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(3),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(5),
+            },
+        ]
+        .into(),
+        tied_pairs: Vec::new(),
+        edge_transfers: Vec::new(),
+        copy_affinities: Vec::new(),
+        consecutive_tuples: Vec::new(),
+        early_clobbers: Vec::new(),
+    };
+
+    let make_legality = |id: u32, class: RegisterClassId, mut views: Vec<RegisterViewId>| {
+        views.sort_unstable();
+        VirtualRegisterAllocationLegality {
+            virtual_register: VirtualRegisterId(id),
+            class,
+            spans: vec![VirtualLegalitySpan {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(20),
+                candidates: views.into(),
+            }],
+            early_clobber_points: Vec::new(),
+            entry_transitions: Vec::new(),
+        }
+    };
+    let legality = FunctionAllocationLegality {
+        machine: MachineId::new(1).unwrap(),
+        virtual_registers: vec![
+            make_legality(0, gpr_class, vec![x19, x20]),
+            make_legality(1, vec_class, vec![q0, q1]),
+            make_legality(2, gpr_class, vec![x0]),
+            make_legality(3, gpr_class, vec![x19, x20]),
+            make_legality(4, gpr_class, vec![w19]),
+            make_legality(5, f64_class, vec![d0]),
+        ],
+    };
+
+    let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
+        &ranges,
+        None,
+        Some(&legality),
+        Some(physical),
+        None,
+        None,
+    );
+
+    // Positive: callee-saved GPR failure excludes VECTOR128 (v1), pinned x0 (v2),
+    // and FLOAT64 (v5), while retaining overlapping GPR64 (v3) and GPR32 (v4).
+    let gpr_domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let gpr_direct: Vec<VirtualRegisterId> =
+        gpr_domain.direct_pressure.iter().map(|&(r, _)| r).collect();
+    assert_eq!(
+        gpr_direct,
+        vec![
+            VirtualRegisterId(0),
+            VirtualRegisterId(3),
+            VirtualRegisterId(4),
+        ]
+    );
+
+    // Even when VECTOR128 (v1) and pinned x0 (v2) are in the roster, GPR spill
+    // selection must never pick them.
+    let roster = FunctionRoster::new(
+        0,
+        vec![
+            (0, VirtualRegisterId(1)),
+            (0, VirtualRegisterId(2)),
+            (0, VirtualRegisterId(3)),
+            (0, VirtualRegisterId(5)),
+        ],
+    );
+    let gpr_failure = crate::allocation::RegisterHomeError::NoCompatibleHome {
+        function: 0,
+        register: 0,
+    };
+    assert_eq!(
+        select_roster_candidate(&gpr_failure, &roster, Some(&gpr_domain)),
+        Some((0, VirtualRegisterId(3)))
+    );
+
+    // Spilling a GPR (v3) that live-range-overlaps a pending VECTOR128 failure (v1)
+    // must NOT drop the pending VECTOR128 failure as relieved.
+    let mut pending = vec![crate::allocation::RegisterHomeError::NoCompatibleHome {
+        function: 0,
+        register: 1,
+    }];
+    gpr_domain.retain_unrelieved(VirtualRegisterId(3), &mut pending);
+    assert_eq!(pending.len(), 1);
+
+    // Counterpart: a VECTOR128 failure (v1) excludes GPRs (v0, v3) and includes
+    // overlapping FLOAT64 (v5, shares V0 unit with q0).
+    let vec_domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let vec_direct: Vec<VirtualRegisterId> =
+        vec_domain.direct_pressure.iter().map(|&(r, _)| r).collect();
+    assert_eq!(vec_direct, vec![VirtualRegisterId(1), VirtualRegisterId(5)]);
+}

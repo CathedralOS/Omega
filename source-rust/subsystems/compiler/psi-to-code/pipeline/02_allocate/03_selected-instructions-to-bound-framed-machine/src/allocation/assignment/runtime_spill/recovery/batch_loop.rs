@@ -543,7 +543,17 @@ fn recover_over_unsealed(
             }
             let func_body = selected.plan().functions.get(func_idx);
             batch_indices[func_idx] =
-                Some(BatchFunctionIndex::with_function(func_ranges, func_body));
+                Some(BatchFunctionIndex::with_function_legality_depths_and_focus(
+                    func_ranges,
+                    func_body,
+                    current_facts
+                        .legality_functions()
+                        .get(func_idx)
+                        .map(|legality| legality.as_ref()),
+                    Some(environment.physical()),
+                    None,
+                    None,
+                ));
         }
         let domain =
             FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
