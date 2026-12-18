@@ -802,10 +802,41 @@ public machine test_trapping_forms(
         @mutable bufs.buf_a[..]
     );
     assert_true(tc2.ok && tc2.next_len == 4u64);
+    let tc3: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
+        |sfs|::TRAP_OP_CONVERT_SIGNED,
+        |sfs|::CARRIER_U64,
+        1u8,
+        3u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tc3.ok && tc3.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 0u64) == 3069706305u32 && word_at(@bufs.buf_a[0u64..12u64], 4u64) == |sfe|::BRK_0);
+    let tc4: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
+        |sfs|::TRAP_OP_CONVERT_UNSIGNED,
+        |sfs|::CARRIER_I64,
+        1u8,
+        3u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tc4.ok && tc4.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 0u64) == 3069706305u32);
     let ta64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_ADD, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(ta64.ok && ta64.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 8u64) == |sfe|::BRK_0);
     let tm64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_MUL, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
-    assert_true(tm64.ok && tm64.next_len == 20u64 && word_at(@bufs.buf_a[0u64..20u64], 0u64) == 2613148675u32 && word_at(@bufs.buf_a[0u64..20u64], 4u64) == 2600565762u32);
+    assert_true(tm64.ok && tm64.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == 2613148675u32 && word_at(@bufs.buf_a[0u64..16u64], 4u64) == 2600565762u32
+        && word_at(@bufs.buf_a[0u64..16u64], 8u64) == |sfe|::word_cbz(3u8, 2i64) && word_at(@bufs.buf_a[0u64..16u64], 12u64) == |sfe|::BRK_0);
+    let tmi64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
+        |sfs|::TRAP_OP_MUL,
+        |sfs|::CARRIER_I64,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tmi64.ok && tmi64.next_len == 20u64);
     let tr64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_REM, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(tr64.ok && tr64.next_len == 32u64);
     let ts64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_SHL, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
