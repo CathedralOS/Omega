@@ -36,6 +36,7 @@ public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
 public const ARCH_ALPHA: u8 = 4u8;
+public const ARCH_RISCV64: u8 = 5u8;
 
 public const OBJ_ELF: u8 = 0u8;
 public const OBJ_MACHO: u8 = 1u8;
@@ -51,6 +52,7 @@ public const ABI_DARWIN_AAPCS64: u8 = 3u8;
 public const ABI_WASM_CORE: u8 = 4u8;
 public const ABI_WASM_CANONICAL: u8 = 5u8;
 public const ABI_ALPHA: u8 = 6u8;
+public const ABI_RISCV_LP64D: u8 = 7u8;
 public const ABI_INVALID: u8 = 255u8;
 
 public data TargetPlatformResult [copy] {
@@ -78,6 +80,11 @@ public machine target_platform(
         bytes_eq(name, "linux_arm64") -> TargetPlatformResult {
                 found: true,
                 architecture: ARCH_AARCH64,
+                object_format: OBJ_ELF
+            },
+        bytes_eq(name, "linux_riscv64") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_RISCV64,
                 object_format: OBJ_ELF
             },
         bytes_eq(name, "macos_x86_64") -> TargetPlatformResult {
@@ -135,6 +142,8 @@ public machine calling_convention_for_target(
     transition {
         architecture == ARCH_ALPHA && format == OBJ_ALPHA_TAPE -> ABI_ALPHA,
         architecture == ARCH_ALPHA || format == OBJ_ALPHA_TAPE -> ABI_INVALID,
+        architecture == ARCH_RISCV64 && format == OBJ_ELF -> ABI_RISCV_LP64D,
+        architecture == ARCH_RISCV64 -> ABI_INVALID,
         architecture == ARCH_X86_64 && format == OBJ_COFF -> ABI_MICROSOFT_X64,
         architecture == ARCH_X86_64 && (format == OBJ_ELF || format == OBJ_MACHO) -> ABI_SYSTEMV_AMD64,
         architecture == ARCH_AARCH64 && (format == OBJ_ELF || format == OBJ_COFF) -> ABI_AAPCS64,
@@ -151,6 +160,8 @@ public const REG_CLASS_X86_XMM: u8 = 2u8;
 public const REG_CLASS_AARCH64_X: u8 = 3u8;
 public const REG_CLASS_AARCH64_V: u8 = 4u8;
 public const REG_CLASS_ALPHA: u8 = 5u8;
+public const REG_CLASS_RISCV_X: u8 = 6u8;
+public const REG_CLASS_RISCV_F: u8 = 7u8;
 
 public data MachineRegister [copy] {
     wire_class: u8;
@@ -197,6 +208,22 @@ public machine reg_alpha(
     MachineRegister { wire_class: REG_CLASS_ALPHA, index: index }
 }
 
+public machine reg_riscv_x(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_RISCV_X, index: index }
+}
+
+public machine reg_riscv_f(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_RISCV_F, index: index }
+}
+
 public machine reg_codec_index(
     reg: MachineRegister
 ) -> u8
@@ -208,6 +235,8 @@ public machine reg_codec_index(
         reg.wire_class == REG_CLASS_X86_XMM -> (32u8 + (reg.index & 15u8)),
         reg.wire_class == REG_CLASS_AARCH64_X -> (64u8 + (reg.index & 31u8)),
         reg.wire_class == REG_CLASS_AARCH64_V -> (128u8 + (reg.index & 31u8)),
+        reg.wire_class == REG_CLASS_RISCV_X -> (160u8 + (reg.index & 31u8)),
+        reg.wire_class == REG_CLASS_RISCV_F -> (192u8 + (reg.index & 31u8)),
         _ -> 0u8
     }
 }
@@ -219,6 +248,7 @@ public machine reg_architecture(
 {
     transition {
         reg.wire_class == REG_CLASS_ALPHA -> ARCH_ALPHA,
+        reg.wire_class == REG_CLASS_RISCV_X || reg.wire_class == REG_CLASS_RISCV_F -> ARCH_RISCV64,
         reg.wire_class == REG_CLASS_X86_GPR || reg.wire_class == REG_CLASS_X86_XMM -> ARCH_X86_64,
         _ -> ARCH_AARCH64
     }
@@ -231,7 +261,7 @@ public machine abi_integer_result_register_count(
 {
     transition {
         abi == ABI_MICROSOFT_X64 || abi == ABI_ALPHA -> 1u64,
-        abi == ABI_SYSTEMV_AMD64 || abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 -> 2u64,
+        abi == ABI_SYSTEMV_AMD64 || abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 || abi == ABI_RISCV_LP64D -> 2u64,
         _ -> 0u64
     }
 }
@@ -245,6 +275,8 @@ public machine abi_integer_result_register_at(
 {
     transition {
         abi == ABI_ALPHA -> reg_alpha(0u8),
+        abi == ABI_RISCV_LP64D && slot == 0u64 -> reg_riscv_x(10u8),
+        abi == ABI_RISCV_LP64D -> reg_riscv_x(11u8),
         abi == ABI_MICROSOFT_X64 -> reg_x86_gpr(0u8), // RAX
         abi == ABI_SYSTEMV_AMD64 && slot == 0u64 -> reg_x86_gpr(0u8), // RAX
         abi == ABI_SYSTEMV_AMD64 -> reg_x86_gpr(2u8), // RDX
