@@ -1826,3 +1826,1656 @@ public machine relocate_access_run_plan(
         }
     }
 }
+
+// --- Unbounded slice run plan operations ---
+
+public data SplitRunSliceResult [copy] {
+    status: u8;
+    left: RunDescriptor;
+    right: RunDescriptor;
+}
+
+public data MergeRunSliceResult [copy] {
+    status: u8;
+    merged: RunDescriptor;
+}
+
+public data ZeroedRunInitSliceResult [copy] {
+    status: u8;
+    descriptor: RunDescriptor;
+    backing_header: |backing|::BackingHeader;
+}
+
+public data RetireByteRunSliceResult [copy] {
+    status: u8;
+    has_binding: bool;
+    cleaned_binding: |storage|::ProviderStorageBinding;
+}
+
+public data RelocateRunSliceResult [copy] {
+    status: u8;
+    rejection_kind: u8;
+    vacated_source_binding: |storage|::ProviderStorageBinding;
+    relocated_destination_binding: |storage|::ProviderStorageBinding;
+    destination_backing_header: |backing|::BackingHeader;
+}
+
+machine find_free_run_slot_slice_loop(
+    residents: @[ResidentRunSlot],
+    slot_index: u64
+) -> FreeSlotLookup
+    requires slot_index <= residents.length
+    terminates by residents.length - slot_index
+{
+    transition (slot_index == residents.length) {
+        true -> FreeSlotLookup { found: false, slot_index: 0u64 },
+        false -> {
+            let slot: ResidentRunSlot = residents[slot_index];
+            transition (slot.kind == RUN_RESIDENT_EMPTY) {
+                true -> FreeSlotLookup { found: true, slot_index: slot_index },
+                false -> find_free_run_slot_slice_loop(residents, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_free_run_slot_with_virtual_free_loop(
+    residents: @[ResidentRunSlot],
+    virtual_free_slot: u64,
+    slot_index: u64
+) -> FreeSlotLookup
+    requires slot_index <= residents.length
+    terminates by residents.length - slot_index
+{
+    transition (slot_index == residents.length) {
+        true -> FreeSlotLookup { found: false, slot_index: 0u64 },
+        false -> {
+            let slot: ResidentRunSlot = residents[slot_index];
+            transition (slot_index == virtual_free_slot || slot.kind == RUN_RESIDENT_EMPTY) {
+                true -> FreeSlotLookup { found: true, slot_index: slot_index },
+                false -> find_free_run_slot_with_virtual_free_loop(residents, virtual_free_slot, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_free_run_slot_with_two_virtual_free_loop(
+    residents: @[ResidentRunSlot],
+    first_virtual_free_slot: u64,
+    second_virtual_free_slot: u64,
+    slot_index: u64
+) -> FreeSlotLookup
+    requires slot_index <= residents.length
+    terminates by residents.length - slot_index
+{
+    transition (slot_index == residents.length) {
+        true -> FreeSlotLookup { found: false, slot_index: 0u64 },
+        false -> {
+            let slot: ResidentRunSlot = residents[slot_index];
+            transition (slot_index == first_virtual_free_slot || slot_index == second_virtual_free_slot || slot.kind == RUN_RESIDENT_EMPTY) {
+                true -> FreeSlotLookup { found: true, slot_index: slot_index },
+                false -> find_free_run_slot_with_two_virtual_free_loop(residents, first_virtual_free_slot, second_virtual_free_slot, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine run_binding_is_live_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @[ResidentRunSlot],
+    binding: |storage|::ProviderStorageBinding
+) -> bool {
+    let allocation_slot: u64 = binding.allocation_slot;
+    let window_offset: u64 = binding.offset;
+    let window_length: u64 = binding.length;
+    transition (allocation_slot >= allocations.length || window_offset > U64_MAX_RUN - window_length) {
+        true -> false,
+        false -> {
+            let allocation: |storage|::AllocationSlotMeta = allocations[allocation_slot];
+            let extent_base: u64 = allocation.extent_base;
+            let extent_length: u64 = allocation.extent_length;
+            transition (!allocation.live || window_offset + window_length > extent_length || extent_base > U64_MAX_RUN - window_offset) {
+                true -> false,
+                false -> {
+                    transition (!binding.has_resident) {
+                        true -> true,
+                        false -> {
+                            let resident_slot: u64 = binding.resident_slot;
+                            transition (resident_slot >= residents.length) {
+                                true -> false,
+                                false -> {
+                                    let resident: ResidentRunSlot = residents[resident_slot];
+                                    resident.kind != RUN_RESIDENT_EMPTY && resident.window_alloc_slot == allocation_slot && resident.window_offset == window_offset
+                                        && resident.window_length == window_length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine require_complete_run_resident_slice(
+    residents: @[ResidentRunSlot],
+    binding: |storage|::ProviderStorageBinding
+) -> u8 {
+    transition (!binding.has_resident) {
+        true -> RUN_OK,
+        false -> {
+            transition (binding.resident_slot < residents.length) {
+                false -> RUN_ERR_MALFORMED,
+                true -> {
+                    let slot: ResidentRunSlot = residents[binding.resident_slot];
+                    transition (slot.kind == RUN_RESIDENT_EMPTY) {
+                        true -> RUN_ERR_MALFORMED,
+                        false -> {
+                            transition (slot.kind == RUN_RESIDENT_LIVE && slot.has_vacancies) {
+                                true -> RUN_ERR_CONTENT_MISMATCH,
+                                false -> RUN_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine domain_slice_is_subset_loop(
+    subset: @[u64],
+    subset_count: u64,
+    superset: @[u64],
+    superset_count: u64,
+    domain_index: u64
+) -> bool
+    requires subset_count <= subset.length
+    requires superset_count <= superset.length
+    requires domain_index <= subset_count
+    terminates by subset_count - domain_index
+{
+    transition (domain_index == subset_count) {
+        true -> true,
+        false -> {
+            let domain_id: u64 = subset[domain_index];
+            transition (|life|::domain_slice_contains(superset, superset_count, domain_id)) {
+                false -> false,
+                true -> domain_slice_is_subset_loop(subset, subset_count, superset, superset_count, domain_index + 1u64)
+            }
+        }
+    }
+}
+
+machine domain_slice_is_subset(
+    subset: @[u64],
+    subset_count: u64,
+    superset: @[u64],
+    superset_count: u64
+) -> bool
+    requires subset_count <= subset.length
+    requires superset_count <= superset.length
+{
+    domain_slice_is_subset_loop(subset, subset_count, superset, superset_count, 0u64)
+}
+
+machine bytes_all_zero_slice_loop(
+    backing_bytes: @[u8],
+    byte_limit: u64,
+    start_offset: u64,
+    length: u64,
+    byte_index: u64
+) -> bool
+    requires byte_limit <= backing_bytes.length
+    requires start_offset <= byte_limit
+    requires length <= byte_limit - start_offset
+    requires byte_index <= length
+    terminates by length - byte_index
+{
+    transition (byte_index == length) {
+        true -> true,
+        false -> {
+            transition (backing_bytes[start_offset + byte_index] != 0u8) {
+                true -> false,
+                false -> bytes_all_zero_slice_loop(backing_bytes, byte_limit, start_offset, length, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `empty_run.rs::release_empty_run` over unbounded domain slices.
+public machine release_empty_run_plan_slice(
+    request: EmptyRunReleaseRequest,
+    backing_domains: @[u64],
+    backing_domain_count: u64,
+    result_domains: @[u64],
+    result_domain_count: u64
+) -> u8
+    requires backing_domain_count <= backing_domains.length
+    requires result_domain_count <= result_domains.length
+{
+    transition (request.has_live_loan || !request.requirements_satisfied) {
+        true -> RUN_ERR_CLAIM_TRANSFER,
+        false -> {
+            transition (request.descriptor.count != 0u64 || request.descriptor.length != 0u64) {
+                true -> RUN_ERR_CONTENT_MISMATCH,
+                false -> {
+                    transition (request.descriptor.has_binding && request.descriptor.binding.has_resident) {
+                        true -> RUN_ERR_CONTENT_MISMATCH,
+                        false -> {
+                            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
+                                && request.result_has_single_root_claim && domain_slice_is_subset(
+                                backing_domains,
+                                backing_domain_count,
+                                result_domains,
+                                result_domain_count
+                            );
+                            transition (!claims_ok) {
+                                true -> RUN_ERR_CLAIM_TRANSFER,
+                                false -> RUN_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_split_slice(
+    status: u8
+) -> SplitRunSliceResult {
+    SplitRunSliceResult {
+        status: status,
+        left: empty_run_descriptor(),
+        right: empty_run_descriptor()
+    }
+}
+
+machine split_interior_resident_slot_slice(
+    residents: @mutable [ResidentRunSlot],
+    binding: |storage|::ProviderStorageBinding,
+    left_window: |storage|::ProviderStorageBinding,
+    right_window: |storage|::ProviderStorageBinding,
+    total_count: u64,
+    cut: u64,
+    left_base: u64,
+    right_base: u64
+) -> SplitRunSliceResult {
+    transition (binding.resident_slot < residents.length) {
+        false -> fail_split_slice(RUN_ERR_MALFORMED),
+        true -> {
+            let old_slot: ResidentRunSlot = residents[binding.resident_slot];
+            transition (old_slot.kind == RUN_RESIDENT_EMPTY) {
+                true -> fail_split_slice(RUN_ERR_MALFORMED),
+                false -> {
+                    transition (old_slot.element_count != total_count || cut > old_slot.element_count) {
+                        true -> fail_split_slice(RUN_ERR_CONTENT_MISMATCH),
+                        false -> {
+                            let left_lookup: FreeSlotLookup = find_free_run_slot_with_virtual_free_loop(@residents[..], binding.resident_slot, 0u64);
+                            transition (!left_lookup.found) {
+                                true -> fail_split_slice(RUN_ERR_CAPACITY),
+                                false -> {
+                                    transition (left_lookup.slot_index < residents.length) {
+                                        false -> fail_split_slice(RUN_ERR_CAPACITY),
+                                        true -> {
+                                            let right_start: u64 = left_lookup.slot_index + 1u64;
+                                            let right_lookup: FreeSlotLookup = find_free_run_slot_with_virtual_free_loop(
+                                                @residents[..],
+                                                binding.resident_slot,
+                                                right_start
+                                            );
+                                            transition (!right_lookup.found) {
+                                                true -> fail_split_slice(RUN_ERR_CAPACITY),
+                                                false -> {
+                                                    transition (right_lookup.slot_index < residents.length) {
+                                                        false -> fail_split_slice(RUN_ERR_CAPACITY),
+                                                        true -> {
+                                                            let right_count: u64 = total_count - cut;
+                                                            let left_slot_value: ResidentRunSlot = ResidentRunSlot {
+                                                                kind: old_slot.kind,
+                                                                window_alloc_slot: left_window.allocation_slot,
+                                                                window_offset: left_window.offset,
+                                                                window_length: left_window.length,
+                                                                element_count: cut,
+                                                                has_vacancies: false,
+                                                                has_claims: old_slot.has_claims,
+                                                                has_affine: old_slot.has_affine,
+                                                                initialized_by: old_slot.initialized_by,
+                                                                compatibility_tag: old_slot.compatibility_tag
+                                                            };
+                                                            let right_slot_value: ResidentRunSlot = ResidentRunSlot {
+                                                                kind: old_slot.kind,
+                                                                window_alloc_slot: right_window.allocation_slot,
+                                                                window_offset: right_window.offset,
+                                                                window_length: right_window.length,
+                                                                element_count: right_count,
+                                                                has_vacancies: false,
+                                                                has_claims: old_slot.has_claims,
+                                                                has_affine: old_slot.has_affine,
+                                                                initialized_by: old_slot.initialized_by,
+                                                                compatibility_tag: old_slot.compatibility_tag
+                                                            };
+                                                            residents[binding.resident_slot] = empty_resident_run_slot();
+                                                            residents[left_lookup.slot_index] = left_slot_value;
+                                                            residents[right_lookup.slot_index] = right_slot_value;
+                                                            let left_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                allocation_slot: left_window.allocation_slot,
+                                                                offset: left_window.offset,
+                                                                length: left_window.length,
+                                                                has_resident: true,
+                                                                resident_slot: left_lookup.slot_index
+                                                            };
+                                                            let right_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                allocation_slot: right_window.allocation_slot,
+                                                                offset: right_window.offset,
+                                                                length: right_window.length,
+                                                                has_resident: true,
+                                                                resident_slot: right_lookup.slot_index
+                                                            };
+                                                            SplitRunSliceResult {
+                                                                status: RUN_OK,
+                                                                left: RunDescriptor {
+                                                                    base: left_base,
+                                                                    length: left_window.length,
+                                                                    count: cut,
+                                                                    has_binding: true,
+                                                                    binding: left_binding
+                                                                },
+                                                                right: RunDescriptor {
+                                                                    base: right_base,
+                                                                    length: right_window.length,
+                                                                    count: right_count,
+                                                                    has_binding: true,
+                                                                    binding: right_binding
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine split_run_with_geometry_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    request: SplitRunRequest,
+    left_base: u64,
+    right_base: u64,
+    left_length: u64,
+    right_length: u64
+) -> SplitRunSliceResult {
+    let descriptor: RunDescriptor = request.descriptor;
+    let cut: u64 = request.cut;
+    transition (cut <= descriptor.count) {
+        false -> fail_split_slice(RUN_ERR_CONTENT_MISMATCH),
+        true -> {
+            let right_count: u64 = descriptor.count - cut;
+            transition (!descriptor.has_binding) {
+                true ->
+                    SplitRunSliceResult {
+                        status: RUN_OK,
+                        left: RunDescriptor {
+                            base: left_base,
+                            length: left_length,
+                            count: cut,
+                            has_binding: false,
+                            binding: empty_binding()
+                        },
+                        right: RunDescriptor {
+                            base: right_base,
+                            length: right_length,
+                            count: right_count,
+                            has_binding: false,
+                            binding: empty_binding()
+                        }
+                    },
+                false -> {
+                    let binding: |storage|::ProviderStorageBinding = descriptor.binding;
+                    transition (!run_binding_is_live_slice(allocations, @residents[..], binding) || binding.length != descriptor.length) {
+                        true -> fail_split_slice(RUN_ERR_CONTENT_MISMATCH),
+                        false -> {
+                            let complete_status: u8 = require_complete_run_resident_slice(@residents[..], binding);
+                            transition (complete_status != RUN_OK) {
+                                true -> fail_split_slice(complete_status),
+                                false -> {
+                                    let empty_window_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                        allocation_slot: binding.allocation_slot,
+                                        offset: binding.offset,
+                                        length: 0u64,
+                                        has_resident: false,
+                                        resident_slot: 0u64
+                                    };
+                                    transition (descriptor.count == 0u64) {
+                                        true ->
+                                            SplitRunSliceResult {
+                                                status: RUN_OK,
+                                                left: RunDescriptor {
+                                                    base: left_base,
+                                                    length: 0u64,
+                                                    count: 0u64,
+                                                    has_binding: true,
+                                                    binding: empty_window_binding
+                                                },
+                                                right: RunDescriptor {
+                                                    base: right_base,
+                                                    length: 0u64,
+                                                    count: 0u64,
+                                                    has_binding: true,
+                                                    binding: empty_window_binding
+                                                }
+                                            },
+                                        false -> {
+                                            transition (cut == 0u64) {
+                                                true ->
+                                                    SplitRunSliceResult {
+                                                        status: RUN_OK,
+                                                        left: RunDescriptor {
+                                                            base: left_base,
+                                                            length: 0u64,
+                                                            count: 0u64,
+                                                            has_binding: true,
+                                                            binding: empty_window_binding
+                                                        },
+                                                        right: RunDescriptor {
+                                                            base: right_base,
+                                                            length: right_length,
+                                                            count: right_count,
+                                                            has_binding: true,
+                                                            binding: binding
+                                                        }
+                                                    },
+                                                false -> {
+                                                    transition (cut == descriptor.count) {
+                                                        true ->
+                                                            SplitRunSliceResult {
+                                                                status: RUN_OK,
+                                                                left: RunDescriptor {
+                                                                    base: left_base,
+                                                                    length: left_length,
+                                                                    count: cut,
+                                                                    has_binding: true,
+                                                                    binding: binding
+                                                                },
+                                                                right: RunDescriptor {
+                                                                    base: right_base,
+                                                                    length: 0u64,
+                                                                    count: 0u64,
+                                                                    has_binding: true,
+                                                                    binding: empty_window_binding
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            transition (right_length != 0u64 && binding.offset > U64_MAX_RUN - left_length) {
+                                                                true -> fail_split_slice(RUN_ERR_MALFORMED),
+                                                                false -> {
+                                                                    let right_offset: u64 = match (right_length == 0u64) {
+                                                                        true -> binding.offset,
+                                                                        false -> binding.offset + left_length
+                                                                    };
+                                                                    let left_window: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                        allocation_slot: binding.allocation_slot,
+                                                                        offset: binding.offset,
+                                                                        length: left_length,
+                                                                        has_resident: false,
+                                                                        resident_slot: 0u64
+                                                                    };
+                                                                    let right_window: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                        allocation_slot: binding.allocation_slot,
+                                                                        offset: right_offset,
+                                                                        length: right_length,
+                                                                        has_resident: false,
+                                                                        resident_slot: 0u64
+                                                                    };
+                                                                    transition (!binding.has_resident) {
+                                                                        true ->
+                                                                            SplitRunSliceResult {
+                                                                                status: RUN_OK,
+                                                                                left: RunDescriptor {
+                                                                                    base: left_base,
+                                                                                    length: left_length,
+                                                                                    count: cut,
+                                                                                    has_binding: true,
+                                                                                    binding: left_window
+                                                                                },
+                                                                                right: RunDescriptor {
+                                                                                    base: right_base,
+                                                                                    length: right_length,
+                                                                                    count: right_count,
+                                                                                    has_binding: true,
+                                                                                    binding: right_window
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            split_interior_resident_slot_slice(
+                                                                                residents,
+                                                                                binding,
+                                                                                left_window,
+                                                                                right_window,
+                                                                                descriptor.count,
+                                                                                cut,
+                                                                                left_base,
+                                                                                right_base
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `empty_run.rs::split_run` over unbounded allocation and resident slices.
+public machine split_run_plan_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    request: SplitRunRequest
+) -> SplitRunSliceResult {
+    transition (request.has_live_loan || !request.requirements_satisfied) {
+        true -> fail_split_slice(RUN_ERR_CLAIM_TRANSFER),
+        false -> {
+            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count;
+            transition (!claims_ok) {
+                true -> fail_split_slice(RUN_ERR_CLAIM_TRANSFER),
+                false -> {
+                    let descriptor: RunDescriptor = request.descriptor;
+                    transition (request.cut > descriptor.count) {
+                        true -> fail_split_slice(RUN_ERR_CONTENT_MISMATCH),
+                        false -> {
+                            transition (descriptor.count == 0u64) {
+                                true -> {
+                                    transition (descriptor.length != 0u64) {
+                                        true -> fail_split_slice(RUN_ERR_CONTENT_MISMATCH),
+                                        false -> split_run_with_geometry_slice(allocations, residents, request, descriptor.base, descriptor.base, 0u64, 0u64)
+                                    }
+                                },
+                                false -> {
+                                    transition (descriptor.length % descriptor.count != 0u64) {
+                                        true -> fail_split_slice(RUN_ERR_CONTENT_MISMATCH),
+                                        false -> {
+                                            let stride: u64 = descriptor.length / descriptor.count;
+                                            let left_mul: CheckedU64 = checked_mul_u64(stride, request.cut);
+                                            transition (!left_mul.ok) {
+                                                true -> fail_split_slice(RUN_ERR_MALFORMED),
+                                                false -> {
+                                                    let left_length: u64 = left_mul.value;
+                                                    transition (left_length > descriptor.length) {
+                                                        true -> fail_split_slice(RUN_ERR_MALFORMED),
+                                                        false -> {
+                                                            let right_length: u64 = descriptor.length - left_length;
+                                                            transition (right_length != 0u64 && descriptor.base > U64_MAX_RUN - left_length) {
+                                                                true -> fail_split_slice(RUN_ERR_MALFORMED),
+                                                                false -> {
+                                                                    let right_base: u64 = match (right_length == 0u64) {
+                                                                        true -> descriptor.base,
+                                                                        false -> descriptor.base + left_length
+                                                                    };
+                                                                    split_run_with_geometry_slice(
+                                                                        allocations,
+                                                                        residents,
+                                                                        request,
+                                                                        descriptor.base,
+                                                                        right_base,
+                                                                        left_length,
+                                                                        right_length
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_merge_slice(
+    status: u8
+) -> MergeRunSliceResult {
+    MergeRunSliceResult { status: status, merged: empty_run_descriptor() }
+}
+
+machine merge_resident_slots_slice(
+    residents: @mutable [ResidentRunSlot],
+    left_binding: |storage|::ProviderStorageBinding,
+    right_binding: |storage|::ProviderStorageBinding,
+    merged_window: |storage|::ProviderStorageBinding,
+    merged_base: u64,
+    total_count: u64
+) -> MergeRunSliceResult {
+    transition (left_binding.resident_slot < residents.length) {
+        false -> fail_merge_slice(RUN_ERR_MALFORMED),
+        true -> {
+            transition (right_binding.resident_slot < residents.length) {
+                false -> fail_merge_slice(RUN_ERR_MALFORMED),
+                true -> {
+                    transition (left_binding.resident_slot == right_binding.resident_slot) {
+                        true -> fail_merge_slice(RUN_ERR_MALFORMED),
+                        false -> {
+                            let left_slot: ResidentRunSlot = residents[left_binding.resident_slot];
+                            let right_slot: ResidentRunSlot = residents[right_binding.resident_slot];
+                            transition (left_slot.kind == RUN_RESIDENT_EMPTY || left_slot.kind != right_slot.kind) {
+                                true -> fail_merge_slice(RUN_ERR_MALFORMED),
+                                false -> {
+                                    transition (left_slot.kind == RUN_RESIDENT_LIVE && left_slot.initialized_by != right_slot.initialized_by) {
+                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                        false -> {
+                                            transition (left_slot.element_count <= U64_MAX_RUN - right_slot.element_count) {
+                                                false -> fail_merge_slice(RUN_ERR_MALFORMED),
+                                                true -> {
+                                                    let slot_lookup: FreeSlotLookup = find_free_run_slot_with_two_virtual_free_loop(
+                                                        @residents[..],
+                                                        left_binding.resident_slot,
+                                                        right_binding.resident_slot,
+                                                        0u64
+                                                    );
+                                                    transition (!slot_lookup.found) {
+                                                        true -> fail_merge_slice(RUN_ERR_CAPACITY),
+                                                        false -> {
+                                                            transition (slot_lookup.slot_index < residents.length) {
+                                                                false -> fail_merge_slice(RUN_ERR_CAPACITY),
+                                                                true -> {
+                                                                    let combined_slot: ResidentRunSlot = ResidentRunSlot {
+                                                                        kind: left_slot.kind,
+                                                                        window_alloc_slot: merged_window.allocation_slot,
+                                                                        window_offset: merged_window.offset,
+                                                                        window_length: merged_window.length,
+                                                                        element_count: left_slot.element_count + right_slot.element_count,
+                                                                        has_vacancies: false,
+                                                                        has_claims: left_slot.has_claims || right_slot.has_claims,
+                                                                        has_affine: left_slot.has_affine || right_slot.has_affine,
+                                                                        initialized_by: left_slot.initialized_by,
+                                                                        compatibility_tag: left_slot.compatibility_tag
+                                                                    };
+                                                                    residents[left_binding.resident_slot] = empty_resident_run_slot();
+                                                                    residents[right_binding.resident_slot] = empty_resident_run_slot();
+                                                                    residents[slot_lookup.slot_index] = combined_slot;
+                                                                    let merged_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                        allocation_slot: merged_window.allocation_slot,
+                                                                        offset: merged_window.offset,
+                                                                        length: merged_window.length,
+                                                                        has_resident: true,
+                                                                        resident_slot: slot_lookup.slot_index
+                                                                    };
+                                                                    MergeRunSliceResult {
+                                                                        status: RUN_OK,
+                                                                        merged: RunDescriptor {
+                                                                            base: merged_base,
+                                                                            length: merged_window.length,
+                                                                            count: total_count,
+                                                                            has_binding: true,
+                                                                            binding: merged_binding
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_both_bindings_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    left: RunDescriptor,
+    right: RunDescriptor,
+    merged_base: u64,
+    total_length: u64,
+    total_count: u64
+) -> MergeRunSliceResult {
+    let left_binding: |storage|::ProviderStorageBinding = left.binding;
+    let right_binding: |storage|::ProviderStorageBinding = right.binding;
+    let live_ok: bool = run_binding_is_live_slice(allocations, @residents[..], left_binding) && run_binding_is_live_slice(
+        allocations,
+        @residents[..],
+        right_binding
+    ) && left_binding.length == left.length && right_binding.length == right.length;
+    transition (!live_ok) {
+        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+        false -> {
+            let left_complete: u8 = require_complete_run_resident_slice(@residents[..], left_binding);
+            transition (left_complete != RUN_OK) {
+                true -> fail_merge_slice(left_complete),
+                false -> {
+                    let right_complete: u8 = require_complete_run_resident_slice(@residents[..], right_binding);
+                    transition (right_complete != RUN_OK) {
+                        true -> fail_merge_slice(right_complete),
+                        false -> {
+                            transition (left.count == 0u64 && right.count == 0u64) {
+                                true -> {
+                                    let chosen_binding: |storage|::ProviderStorageBinding = match (left.length == 0u64) {
+                                        true -> right_binding,
+                                        false -> left_binding
+                                    };
+                                    MergeRunSliceResult {
+                                        status: RUN_OK,
+                                        merged: RunDescriptor {
+                                            base: merged_base,
+                                            length: total_length,
+                                            count: total_count,
+                                            has_binding: true,
+                                            binding: chosen_binding
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (left.count == 0u64) {
+                                        true ->
+                                            MergeRunSliceResult {
+                                                status: RUN_OK,
+                                                merged: RunDescriptor {
+                                                    base: merged_base,
+                                                    length: total_length,
+                                                    count: total_count,
+                                                    has_binding: true,
+                                                    binding: right_binding
+                                                }
+                                            },
+                                        false -> {
+                                            transition (right.count == 0u64) {
+                                                true ->
+                                                    MergeRunSliceResult {
+                                                        status: RUN_OK,
+                                                        merged: RunDescriptor {
+                                                            base: merged_base,
+                                                            length: total_length,
+                                                            count: total_count,
+                                                            has_binding: true,
+                                                            binding: left_binding
+                                                        }
+                                                    },
+                                                false -> {
+                                                    transition (left_binding.allocation_slot != right_binding.allocation_slot) {
+                                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                        false -> {
+                                                            let both_nonzero: bool = left_binding.length != 0u64 && right_binding.length != 0u64;
+                                                            let offset_overflow: bool = both_nonzero && left_binding.offset > U64_MAX_RUN - left_binding.length;
+                                                            transition (offset_overflow) {
+                                                                true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                false -> {
+                                                                    let offset_mismatch: bool = both_nonzero && (left_binding.offset + left_binding.length != right_binding.offset);
+                                                                    transition (offset_mismatch) {
+                                                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                        false -> {
+                                                                            let merged_offset: u64 = match (left_binding.length == 0u64) {
+                                                                                true -> right_binding.offset,
+                                                                                false -> left_binding.offset
+                                                                            };
+                                                                            let merged_window: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                                allocation_slot: left_binding.allocation_slot,
+                                                                                offset: merged_offset,
+                                                                                length: total_length,
+                                                                                has_resident: false,
+                                                                                resident_slot: 0u64
+                                                                            };
+                                                                            transition (left_binding.has_resident && right_binding.has_resident) {
+                                                                                true ->
+                                                                                    merge_resident_slots_slice(
+                                                                                        residents,
+                                                                                        left_binding,
+                                                                                        right_binding,
+                                                                                        merged_window,
+                                                                                        merged_base,
+                                                                                        total_count
+                                                                                    ),
+                                                                                false -> {
+                                                                                    transition (left_binding.has_resident || right_binding.has_resident) {
+                                                                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                                        false ->
+                                                                                            MergeRunSliceResult {
+                                                                                                status: RUN_OK,
+                                                                                                merged: RunDescriptor {
+                                                                                                    base: merged_base,
+                                                                                                    length: total_length,
+                                                                                                    count: total_count,
+                                                                                                    has_binding: true,
+                                                                                                    binding: merged_window
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `empty_run.rs::merge_run` over unbounded allocation and resident slices.
+public machine merge_run_plan_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    request: MergeRunRequest
+) -> MergeRunSliceResult {
+    transition (request.left_has_live_loan || request.right_has_live_loan || !request.requirements_satisfied) {
+        true -> fail_merge_slice(RUN_ERR_CLAIM_TRANSFER),
+        false -> {
+            let left: RunDescriptor = request.left;
+            let right: RunDescriptor = request.right;
+            transition (left.count <= U64_MAX_RUN - right.count) {
+                false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                true -> {
+                    transition (left.length <= U64_MAX_RUN - right.length) {
+                        false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                        true -> {
+                            let total_count: u64 = left.count + right.count;
+                            let total_length: u64 = left.length + right.length;
+                            let both_nonzero: bool = left.length != 0u64 && right.length != 0u64;
+                            let base_overflow: bool = both_nonzero && left.base > U64_MAX_RUN - left.length;
+                            transition (base_overflow) {
+                                true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                false -> {
+                                    let base_mismatch: bool = both_nonzero && (left.base + left.length != right.base);
+                                    transition (base_mismatch) {
+                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                        false -> {
+                                            transition (request.left_claim_count <= U64_MAX_RUN - request.right_claim_count) {
+                                                false -> fail_merge_slice(RUN_ERR_CLAIM_TRANSFER),
+                                                true -> {
+                                                    let expected_receipts: u64 = request.left_claim_count + request.right_claim_count;
+                                                    let claims_ok: bool = request.left_claim_count > 0u64 && request.left_claims_match_storage_field
+                                                        && request.right_claim_count > 0u64 && request.right_claims_match_storage_field && request.receipt_count == expected_receipts;
+                                                    transition (!claims_ok) {
+                                                        true -> fail_merge_slice(RUN_ERR_CLAIM_TRANSFER),
+                                                        false -> {
+                                                            let merged_base: u64 = match (left.length == 0u64) {
+                                                                true -> right.base,
+                                                                false -> left.base
+                                                            };
+                                                            transition (left.has_binding && right.has_binding) {
+                                                                true ->
+                                                                    merge_both_bindings_slice(
+                                                                        allocations,
+                                                                        residents,
+                                                                        left,
+                                                                        right,
+                                                                        merged_base,
+                                                                        total_length,
+                                                                        total_count
+                                                                    ),
+                                                                false -> {
+                                                                    transition (left.has_binding && !right.has_binding) {
+                                                                        true -> {
+                                                                            transition (right.count == 0u64 && right.length == 0u64) {
+                                                                                false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                                true ->
+                                                                                    MergeRunSliceResult {
+                                                                                        status: RUN_OK,
+                                                                                        merged: RunDescriptor {
+                                                                                            base: merged_base,
+                                                                                            length: total_length,
+                                                                                            count: total_count,
+                                                                                            has_binding: true,
+                                                                                            binding: left.binding
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition (!left.has_binding && right.has_binding) {
+                                                                                true -> {
+                                                                                    transition (left.count == 0u64 && left.length == 0u64) {
+                                                                                        false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                                        true ->
+                                                                                            MergeRunSliceResult {
+                                                                                                status: RUN_OK,
+                                                                                                merged: RunDescriptor {
+                                                                                                    base: merged_base,
+                                                                                                    length: total_length,
+                                                                                                    count: total_count,
+                                                                                                    has_binding: true,
+                                                                                                    binding: right.binding
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                },
+                                                                                false ->
+                                                                                    MergeRunSliceResult {
+                                                                                        status: RUN_OK,
+                                                                                        merged: RunDescriptor {
+                                                                                            base: merged_base,
+                                                                                            length: total_length,
+                                                                                            count: total_count,
+                                                                                            has_binding: false,
+                                                                                            binding: empty_binding()
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `empty_run.rs::slice_run` over unbounded allocation and resident slices.
+public machine validate_run_slice_plan_slices(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @[ResidentRunSlot],
+    request: RunSliceRequest
+) -> RunSliceResult {
+    let access_matches: bool = match (request.slice_op == SLICE_OP_SHARED) {
+        true -> request.view_access == VIEW_ACCESS_NONE || request.view_access == VIEW_ACCESS_SHARED,
+        false -> request.slice_op == SLICE_OP_MUTABLE && request.view_access == VIEW_ACCESS_MUTABLE
+    };
+    transition (!access_matches) {
+        true -> fail_slice(RUN_ERR_MALFORMED),
+        false -> {
+            transition (!request.element_layout_representable) {
+                true -> fail_slice(RUN_ERR_CONTENT_MISMATCH),
+                false -> {
+                    let descriptor: RunDescriptor = request.descriptor;
+                    let expected_mul: CheckedU64 = checked_mul_u64(descriptor.count, request.element_size);
+                    transition (!expected_mul.ok) {
+                        true -> fail_slice(RUN_ERR_MALFORMED),
+                        false -> {
+                            let expected_length: u64 = expected_mul.value;
+                            transition (descriptor.length < expected_length) {
+                                true -> fail_slice(RUN_ERR_CONTENT_MISMATCH),
+                                false -> {
+                                    transition (request.slice_op == SLICE_OP_SHARED && request.loan_completion_count != 0u64) {
+                                        true -> fail_slice(RUN_ERR_MALFORMED),
+                                        false -> {
+                                            transition (descriptor.has_binding) {
+                                                false -> {
+                                                    transition (descriptor.count == 0u64) {
+                                                        false -> fail_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                        true -> RunSliceResult {
+                                                                status: RUN_OK,
+                                                                is_empty_view: true,
+                                                                byte_offset: 0u64,
+                                                                byte_length: 0u64
+                                                            }
+                                                    }
+                                                },
+                                                true -> {
+                                                    let binding: |storage|::ProviderStorageBinding = descriptor.binding;
+                                                    transition (!run_binding_is_live_slice(allocations, residents, binding) || binding.length != descriptor.length) {
+                                                        true -> fail_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                        false -> {
+                                                            let complete_status: u8 = require_complete_run_resident_slice(residents, binding);
+                                                            transition (complete_status != RUN_OK) {
+                                                                true -> fail_slice(complete_status),
+                                                                false -> {
+                                                                    transition (binding.has_resident && !request.all_regions_stable) {
+                                                                        true -> fail_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                        false -> {
+                                                                            transition (descriptor.count == 0u64) {
+                                                                                true ->
+                                                                                    RunSliceResult {
+                                                                                        status: RUN_OK,
+                                                                                        is_empty_view: true,
+                                                                                        byte_offset: 0u64,
+                                                                                        byte_length: 0u64
+                                                                                    },
+                                                                                false ->
+                                                                                    RunSliceResult {
+                                                                                        status: RUN_OK,
+                                                                                        is_empty_view: false,
+                                                                                        byte_offset: binding.offset,
+                                                                                        byte_length: expected_length
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_zeroed_init_slice(
+    status: u8,
+    backing_header: |backing|::BackingHeader
+) -> ZeroedRunInitSliceResult {
+    ZeroedRunInitSliceResult {
+        status: status,
+        descriptor: empty_run_descriptor(),
+        backing_header: backing_header
+    }
+}
+
+// Mirrors `empty_run.rs::zeroed_run` over unbounded allocation, resident, and backing byte slices.
+public machine initialize_zeroed_run_plan_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    backing_header: |backing|::BackingHeader,
+    backing_bytes: @mutable [u8],
+    request: ZeroedRunInitRequest
+) -> ZeroedRunInitSliceResult {
+    transition (request.has_live_loan || !request.requirements_satisfied || request.receipt_count != request.claim_count) {
+        true -> fail_zeroed_init_slice(RUN_ERR_CLAIM_TRANSFER, backing_header),
+        false -> {
+            let alignment: u64 = match (request.element_alignment == 0u64) {
+                true -> 1u64,
+                false -> request.element_alignment
+            };
+            transition ((alignment & (alignment - 1u64)) != 0u64) {
+                true -> fail_zeroed_init_slice(RUN_ERR_MALFORMED, backing_header),
+                false -> {
+                    let aligned: bool = (request.base & (alignment - 1u64)) == 0u64;
+                    let fits: bool = request.length >= request.element_size && aligned;
+                    let count_value: u64 = match (fits) {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    transition (!request.has_binding) {
+                        true -> {
+                            transition (fits && request.element_size > 0u64) {
+                                true -> fail_zeroed_init_slice(RUN_ERR_CONTENT_MISMATCH, backing_header),
+                                false ->
+                                    ZeroedRunInitSliceResult {
+                                        status: RUN_OK,
+                                        descriptor: RunDescriptor {
+                                            base: request.base,
+                                            length: request.length,
+                                            count: count_value,
+                                            has_binding: false,
+                                            binding: empty_binding()
+                                        },
+                                        backing_header: backing_header
+                                    }
+                            }
+                        },
+                        false -> {
+                            let binding: |storage|::ProviderStorageBinding = request.binding;
+                            let valid_vacant: bool = run_binding_is_live_slice(allocations, @residents[..], binding) && !binding.has_resident
+                                && binding.length == request.length;
+                            transition (!valid_vacant) {
+                                true -> fail_zeroed_init_slice(RUN_ERR_CONTENT_MISMATCH, backing_header),
+                                false -> {
+                                    let needs_plain_resident: bool = fits && !request.is_u8_element;
+                                    let free_slot: FreeSlotLookup = match (needs_plain_resident) {
+                                        true -> find_free_run_slot_slice_loop(@residents[..], 0u64),
+                                        false -> FreeSlotLookup { found: true, slot_index: 0u64 }
+                                    };
+                                    transition (needs_plain_resident && !free_slot.found) {
+                                        true -> fail_zeroed_init_slice(RUN_ERR_CAPACITY, backing_header),
+                                        false -> {
+                                            let zero_outcome: |backing|::BackingHeaderResult = match (fits && request.element_size > 0u64) {
+                                                true -> |backing|::zero_backing_bytes_slice(backing_header, backing_bytes, binding.offset, request.element_size),
+                                                false -> |backing|::BackingHeaderResult { ok: true, header: backing_header }
+                                            };
+                                            transition (!zero_outcome.ok) {
+                                                true -> fail_zeroed_init_slice(RUN_ERR_MALFORMED, backing_header),
+                                                false -> {
+                                                    transition (!needs_plain_resident) {
+                                                        true ->
+                                                            ZeroedRunInitSliceResult {
+                                                                status: RUN_OK,
+                                                                descriptor: RunDescriptor {
+                                                                    base: request.base,
+                                                                    length: request.length,
+                                                                    count: count_value,
+                                                                    has_binding: true,
+                                                                    binding: binding
+                                                                },
+                                                                backing_header: zero_outcome.header
+                                                            },
+                                                        false -> {
+                                                            transition (free_slot.slot_index < residents.length) {
+                                                                false -> fail_zeroed_init_slice(RUN_ERR_CAPACITY, backing_header),
+                                                                true -> {
+                                                                    let plain_slot: ResidentRunSlot = ResidentRunSlot {
+                                                                        kind: RUN_RESIDENT_PLAIN_ELEMENTS,
+                                                                        window_alloc_slot: binding.allocation_slot,
+                                                                        window_offset: binding.offset,
+                                                                        window_length: binding.length,
+                                                                        element_count: 1u64,
+                                                                        has_vacancies: false,
+                                                                        has_claims: false,
+                                                                        has_affine: false,
+                                                                        initialized_by: 0u64,
+                                                                        compatibility_tag: 0u64
+                                                                    };
+                                                                    residents[free_slot.slot_index] = plain_slot;
+                                                                    let final_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                        allocation_slot: binding.allocation_slot,
+                                                                        offset: binding.offset,
+                                                                        length: binding.length,
+                                                                        has_resident: true,
+                                                                        resident_slot: free_slot.slot_index
+                                                                    };
+                                                                    ZeroedRunInitSliceResult {
+                                                                        status: RUN_OK,
+                                                                        descriptor: RunDescriptor {
+                                                                            base: request.base,
+                                                                            length: request.length,
+                                                                            count: count_value,
+                                                                            has_binding: true,
+                                                                            binding: final_binding
+                                                                        },
+                                                                        backing_header: zero_outcome.header
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `empty_run.rs::initialize_byte_run` over unbounded allocation, resident, and backing byte slices.
+public machine initialize_byte_run_plan_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @[ResidentRunSlot],
+    backing_header: |backing|::BackingHeader,
+    backing_bytes: @[u8],
+    request: ByteRunInitRequest
+) -> ByteRunInitResult {
+    transition (request.has_live_loan || !request.requirements_satisfied || request.receipt_count != request.claim_count) {
+        true -> ByteRunInitResult {
+                status: RUN_ERR_CLAIM_TRANSFER,
+                descriptor: empty_run_descriptor()
+            },
+        false -> {
+            transition (!request.has_binding) {
+                true -> {
+                    transition (request.length > 0u64) {
+                        true -> ByteRunInitResult {
+                                status: RUN_ERR_CONTENT_MISMATCH,
+                                descriptor: empty_run_descriptor()
+                            },
+                        false ->
+                            ByteRunInitResult {
+                                status: RUN_OK,
+                                descriptor: RunDescriptor {
+                                    base: request.base,
+                                    length: request.length,
+                                    count: request.length,
+                                    has_binding: false,
+                                    binding: empty_binding()
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let binding: |storage|::ProviderStorageBinding = request.binding;
+                    let valid_vacant: bool = run_binding_is_live_slice(allocations, residents, binding) && !binding.has_resident && binding.length == request.length;
+                    transition (!valid_vacant) {
+                        true -> ByteRunInitResult {
+                                status: RUN_ERR_CONTENT_MISMATCH,
+                                descriptor: empty_run_descriptor()
+                            },
+                        false -> {
+                            transition (backing_header.retired) {
+                                true -> ByteRunInitResult {
+                                        status: RUN_ERR_MALFORMED,
+                                        descriptor: empty_run_descriptor()
+                                    },
+                                false -> {
+                                    let live_length: u64 = backing_header.byte_length;
+                                    transition (live_length <= backing_bytes.length) {
+                                        false -> ByteRunInitResult {
+                                                status: RUN_ERR_MALFORMED,
+                                                descriptor: empty_run_descriptor()
+                                            },
+                                        true -> {
+                                            transition (binding.offset <= live_length) {
+                                                false -> ByteRunInitResult {
+                                                        status: RUN_ERR_MALFORMED,
+                                                        descriptor: empty_run_descriptor()
+                                                    },
+                                                true -> {
+                                                    transition (binding.length <= live_length - binding.offset) {
+                                                        false -> ByteRunInitResult {
+                                                                status: RUN_ERR_MALFORMED,
+                                                                descriptor: empty_run_descriptor()
+                                                            },
+                                                        true -> {
+                                                            transition (!bytes_all_zero_slice_loop(
+                                                                    backing_bytes,
+                                                                    live_length,
+                                                                    binding.offset,
+                                                                    binding.length,
+                                                                    0u64
+                                                                )) {
+                                                                true ->
+                                                                    ByteRunInitResult {
+                                                                        status: RUN_ERR_CONTENT_MISMATCH,
+                                                                        descriptor: empty_run_descriptor()
+                                                                    },
+                                                                false ->
+                                                                    ByteRunInitResult {
+                                                                        status: RUN_OK,
+                                                                        descriptor: RunDescriptor {
+                                                                            base: request.base,
+                                                                            length: request.length,
+                                                                            count: request.length,
+                                                                            has_binding: true,
+                                                                            binding: binding
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_retire_byte_run_slice(
+    status: u8
+) -> RetireByteRunSliceResult {
+    RetireByteRunSliceResult {
+        status: status,
+        has_binding: false,
+        cleaned_binding: empty_binding()
+    }
+}
+
+// Mirrors `empty_run.rs::retire_byte_run` over unbounded allocation, resident, and domain slices.
+public machine retire_byte_run_plan_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    backing_domains: @[u64],
+    backing_domain_count: u64,
+    result_domains: @[u64],
+    result_domain_count: u64,
+    request: RetireByteRunRequest
+) -> RetireByteRunSliceResult
+    requires backing_domain_count <= backing_domains.length
+    requires result_domain_count <= result_domains.length
+{
+    transition (request.retire_op > RETIRE_PLAIN_RUN) {
+        true -> fail_retire_byte_run_slice(RUN_ERR_MALFORMED),
+        false -> {
+            transition (request.has_live_loan || !request.requirements_satisfied) {
+                true -> fail_retire_byte_run_slice(RUN_ERR_CLAIM_TRANSFER),
+                false -> {
+                    let descriptor: RunDescriptor = request.descriptor;
+                    transition (request.retire_op == RETIRE_BYTE_RUN && descriptor.count != descriptor.length) {
+                        true -> fail_retire_byte_run_slice(RUN_ERR_CONTENT_MISMATCH),
+                        false -> {
+                            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
+                                && domain_slice_is_subset(backing_domains, backing_domain_count, result_domains, result_domain_count);
+                            transition (!claims_ok) {
+                                true -> fail_retire_byte_run_slice(RUN_ERR_CLAIM_TRANSFER),
+                                false -> {
+                                    transition (!descriptor.has_binding) {
+                                        true -> RetireByteRunSliceResult {
+                                                status: RUN_OK,
+                                                has_binding: false,
+                                                cleaned_binding: empty_binding()
+                                            },
+                                        false -> {
+                                            let binding: |storage|::ProviderStorageBinding = descriptor.binding;
+                                            transition (!run_binding_is_live_slice(allocations, @residents[..], binding) || binding.length != descriptor.length) {
+                                                true -> fail_retire_byte_run_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                false -> {
+                                                    let cleaned: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                        allocation_slot: binding.allocation_slot,
+                                                        offset: binding.offset,
+                                                        length: binding.length,
+                                                        has_resident: false,
+                                                        resident_slot: 0u64
+                                                    };
+                                                    transition (!binding.has_resident) {
+                                                        true -> RetireByteRunSliceResult { status: RUN_OK, has_binding: true, cleaned_binding: cleaned },
+                                                        false -> {
+                                                            transition (binding.resident_slot < residents.length) {
+                                                                false -> fail_retire_byte_run_slice(RUN_ERR_MALFORMED),
+                                                                true -> {
+                                                                    let slot: ResidentRunSlot = residents[binding.resident_slot];
+                                                                    transition (slot.kind == RUN_RESIDENT_EMPTY) {
+                                                                        true -> fail_retire_byte_run_slice(RUN_ERR_MALFORMED),
+                                                                        false -> {
+                                                                            let blocked: bool = slot.kind == RUN_RESIDENT_LIVE && (slot.has_vacancies
+                                                                                || slot.has_claims || slot.has_affine);
+                                                                            transition (blocked) {
+                                                                                true -> fail_retire_byte_run_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                                false -> {
+                                                                                    residents[binding.resident_slot] = empty_resident_run_slot();
+                                                                                    RetireByteRunSliceResult {
+                                                                                        status: RUN_OK,
+                                                                                        has_binding: true,
+                                                                                        cleaned_binding: cleaned
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_relocate_slice(
+    status: u8,
+    rejection_kind: u8,
+    request: RelocateRunRequest,
+    destination_backing_header: |backing|::BackingHeader
+) -> RelocateRunSliceResult {
+    RelocateRunSliceResult {
+        status: status,
+        rejection_kind: rejection_kind,
+        vacated_source_binding: request.source_binding,
+        relocated_destination_binding: request.destination_binding,
+        destination_backing_header: destination_backing_header
+    }
+}
+
+machine complete_relocation_transfer_slice(
+    residents: @mutable [ResidentRunSlot],
+    source_backing_header: |backing|::BackingHeader,
+    source_backing_bytes: @[u8],
+    destination_backing_header: |backing|::BackingHeader,
+    destination_backing_bytes: @mutable [u8],
+    request: RelocateRunRequest
+) -> RelocateRunSliceResult {
+    let source_binding: |storage|::ProviderStorageBinding = request.source_binding;
+    let destination_binding: |storage|::ProviderStorageBinding = request.destination_binding;
+    transition (source_binding.length != destination_binding.length) {
+        true -> fail_relocate_slice(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
+        false -> {
+            transition (source_binding.has_resident && source_binding.resident_slot >= residents.length) {
+                true -> fail_relocate_slice(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
+                false -> {
+                    let copy_outcome: |backing|::BackingHeaderResult = |backing|::copy_backing_bytes_between(
+                        source_backing_header,
+                        source_backing_bytes,
+                        source_binding.offset,
+                        destination_backing_header,
+                        destination_backing_bytes,
+                        destination_binding.offset,
+                        source_binding.length
+                    );
+                    transition (!copy_outcome.ok) {
+                        true -> fail_relocate_slice(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
+                        false -> {
+                            let vacated_source: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                allocation_slot: source_binding.allocation_slot,
+                                offset: source_binding.offset,
+                                length: source_binding.length,
+                                has_resident: false,
+                                resident_slot: 0u64
+                            };
+                            let relocated_destination: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                allocation_slot: destination_binding.allocation_slot,
+                                offset: destination_binding.offset,
+                                length: destination_binding.length,
+                                has_resident: source_binding.has_resident,
+                                resident_slot: source_binding.resident_slot
+                            };
+                            transition (!source_binding.has_resident) {
+                                true ->
+                                    RelocateRunSliceResult {
+                                        status: RUN_OK,
+                                        rejection_kind: 0u8,
+                                        vacated_source_binding: vacated_source,
+                                        relocated_destination_binding: relocated_destination,
+                                        destination_backing_header: copy_outcome.header
+                                    },
+                                false -> {
+                                    let old_slot: ResidentRunSlot = residents[source_binding.resident_slot];
+                                    let moved_slot: ResidentRunSlot = ResidentRunSlot {
+                                        kind: old_slot.kind,
+                                        window_alloc_slot: destination_binding.allocation_slot,
+                                        window_offset: destination_binding.offset,
+                                        window_length: destination_binding.length,
+                                        element_count: old_slot.element_count,
+                                        has_vacancies: old_slot.has_vacancies,
+                                        has_claims: old_slot.has_claims,
+                                        has_affine: old_slot.has_affine,
+                                        initialized_by: old_slot.initialized_by,
+                                        compatibility_tag: request.new_compatibility_tag
+                                    };
+                                    residents[source_binding.resident_slot] = moved_slot;
+                                    RelocateRunSliceResult {
+                                        status: RUN_OK,
+                                        rejection_kind: 0u8,
+                                        vacated_source_binding: vacated_source,
+                                        relocated_destination_binding: relocated_destination,
+                                        destination_backing_header: copy_outcome.header
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_relocation_overlap_and_claims_slice(
+    residents: @mutable [ResidentRunSlot],
+    source_backing_header: |backing|::BackingHeader,
+    source_backing_bytes: @[u8],
+    destination_backing_header: |backing|::BackingHeader,
+    destination_backing_bytes: @mutable [u8],
+    request: RelocateRunRequest
+) -> RelocateRunSliceResult {
+    let source_binding: |storage|::ProviderStorageBinding = request.source_binding;
+    let destination_binding: |storage|::ProviderStorageBinding = request.destination_binding;
+    transition (source_binding.offset <= U64_MAX_RUN - source_binding.length) {
+        false -> fail_relocate_slice(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
+        true -> {
+            transition (destination_binding.offset <= U64_MAX_RUN - destination_binding.length) {
+                false -> fail_relocate_slice(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
+                true -> {
+                    let source_end: u64 = source_binding.offset + source_binding.length;
+                    let destination_end: u64 = destination_binding.offset + destination_binding.length;
+                    let overlaps_same_allocation: bool = source_binding.allocation_slot == destination_binding.allocation_slot && source_binding.offset < destination_end
+                        && destination_binding.offset < source_end;
+                    transition (overlaps_same_allocation) {
+                        true -> fail_relocate_slice(RUN_STATUS_REJECTED, |life|::REJECTION_INCOMPATIBLE_SUPPLY, request, destination_backing_header),
+                        false -> {
+                            transition (!request.selected_resources_valid || !request.admitted_resources_valid) {
+                                true -> fail_relocate_slice(RUN_STATUS_REJECTED, |life|::REJECTION_INCOMPATIBLE_SUPPLY, request, destination_backing_header),
+                                false -> {
+                                    transition (request.source_claim_count <= U64_MAX_RUN - request.destination_claim_count) {
+                                        false -> fail_relocate_slice(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
+                                        true -> {
+                                            let expected_receipts: u64 = request.source_claim_count + request.destination_claim_count;
+                                            let claims_ok: bool = request.source_claim_count > 0u64 && request.source_claims_match_expected && request.destination_claim_count > 0u64
+                                                && request.destination_claims_match_expected && request.receipt_count == expected_receipts;
+                                            transition (!claims_ok) {
+                                                true -> fail_relocate_slice(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
+                                                false ->
+                                                    complete_relocation_transfer_slice(
+                                                        residents,
+                                                        source_backing_header,
+                                                        source_backing_bytes,
+                                                        destination_backing_header,
+                                                        destination_backing_bytes,
+                                                        request
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `relocation.rs::relocate_access_run` over unbounded allocation, resident, domain, and backing byte slices.
+public machine relocate_access_run_plan_slice(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [ResidentRunSlot],
+    owner_domains: @[u64],
+    owner_domain_count: u64,
+    source_backing_header: |backing|::BackingHeader,
+    source_backing_bytes: @[u8],
+    destination_backing_header: |backing|::BackingHeader,
+    destination_backing_bytes: @mutable [u8],
+    request: RelocateRunRequest
+) -> RelocateRunSliceResult
+    requires owner_domain_count <= owner_domains.length
+{
+    transition (!|life|::domain_slice_contains(owner_domains, owner_domain_count, request.live_domain)) {
+        true -> fail_relocate_slice(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
+        false -> {
+            let source_binding: |storage|::ProviderStorageBinding = request.source_binding;
+            let destination_binding: |storage|::ProviderStorageBinding = request.destination_binding;
+            let count_matches_custody: bool = (request.count == 0u64) == !source_binding.has_resident;
+            transition (!count_matches_custody || destination_binding.has_resident) {
+                true -> fail_relocate_slice(RUN_ERR_CONTENT_MISMATCH, 0u8, request, destination_backing_header),
+                false -> {
+                    transition (!run_binding_is_live_slice(allocations, @residents[..], source_binding) || !run_binding_is_live_slice(
+                            allocations,
+                            @residents[..],
+                            destination_binding
+                        )) {
+                        true -> fail_relocate_slice(RUN_ERR_CONTENT_MISMATCH, 0u8, request, destination_backing_header),
+                        false -> {
+                            transition (request.count == 0u64) {
+                                true ->
+                                    check_relocation_overlap_and_claims_slice(
+                                        residents,
+                                        source_backing_header,
+                                        source_backing_bytes,
+                                        destination_backing_header,
+                                        destination_backing_bytes,
+                                        request
+                                    ),
+                                false -> {
+                                    let complete_status: u8 = require_complete_run_resident_slice(@residents[..], source_binding);
+                                    transition (complete_status != RUN_OK) {
+                                        true -> fail_relocate_slice(complete_status, 0u8, request, destination_backing_header),
+                                        false -> {
+                                            transition (source_binding.resident_slot < residents.length) {
+                                                false -> fail_relocate_slice(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
+                                                true -> {
+                                                    let slot: ResidentRunSlot = residents[source_binding.resident_slot];
+                                                    transition (slot.element_count != request.count || !request.plan_matches) {
+                                                        true -> fail_relocate_slice(RUN_ERR_CONTENT_MISMATCH, 0u8, request, destination_backing_header),
+                                                        false ->
+                                                            check_relocation_overlap_and_claims_slice(
+                                                                residents,
+                                                                source_backing_header,
+                                                                source_backing_bytes,
+                                                                destination_backing_header,
+                                                                destination_backing_bytes,
+                                                                request
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
