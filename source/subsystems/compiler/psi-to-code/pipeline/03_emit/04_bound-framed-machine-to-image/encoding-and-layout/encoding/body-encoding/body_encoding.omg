@@ -470,3 +470,61 @@ public machine intern_validated_row_parts(
             }
     }
 }
+
+// Exact-arithmetic 64-bit mixing hash over all fields of `EncodedFootprintKey`.
+public machine hash_footprint_key(
+    key: EncodedFootprintKey
+) -> u64 {
+    let counts: u64 = ((key.read_count as u64) | ((key.write_count as u64) << 8u64)) & 0xffffu64;
+    let reads01: u64 = (key.read0 as u64) | ((key.read1 as u64) << 32u64);
+    let read2_w0: u64 = (key.read2 as u64) | ((key.write0 as u64) << 32u64);
+    let w1_counts: u64 = (key.write1 as u64) | (counts << 32u64);
+    let r_clob: u64 = ((key.implicit_clobbers_mask & 0x01ffffffffffffffu64) << 7u64) | (key.implicit_clobbers_mask >> 57u64);
+    let r_reads01: u64 = ((reads01 & 0x0007ffffffffffffu64) << 13u64) | (reads01 >> 51u64);
+    let r_read2_w0: u64 = ((read2_w0 & 0x00000007ffffffffu64) << 29u64) | (read2_w0 >> 35u64);
+    let r_w1_counts: u64 = ((w1_counts & 0x00000000001fffffu64) << 43u64) | (w1_counts >> 21u64);
+    let h: u64 = key.declared_effects_hash ^ key.implicit_defs_mask ^ r_clob ^ r_reads01 ^ r_read2_w0 ^ r_w1_counts;
+    h ^ (h >> 33u64) ^ ((h & 0x00007fffffffffffu64) << 17u64)
+}
+
+// Dense SoA hash-filtered footprint lookup: scans the compact `@[u64]` `hashes`
+// column first and only loads the wide `EncodedFootprintKey` entry on hash hit.
+// Returns `count` when absent.
+public machine find_interned_footprint_by_hash(
+    hashes: @[u64],
+    table: @[EncodedFootprintKey],
+    count: u64,
+    key: EncodedFootprintKey,
+    key_hash: u64
+) -> u64
+    requires count <= hashes.length && count <= table.length
+    ensures result <= count
+{
+    scan_hashes(hashes, table, count, key, key_hash, 0u64)
+
+    machine scan_hashes(
+        h: @[u64],
+        t: @[EncodedFootprintKey],
+        limit: u64,
+        target: EncodedFootprintKey,
+        target_hash: u64,
+        idx: u64
+    ) -> u64
+        requires limit <= h.length && limit <= t.length && idx <= limit
+        ensures result <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> limit,
+            true ->
+                match h[idx] == target_hash {
+                    false -> scan_hashes(h, t, limit, target, target_hash, idx + 1u64),
+                    true ->
+                        match footprint_key_eq(t[idx], target) {
+                            true -> idx,
+                            false -> scan_hashes(h, t, limit, target, target_hash, idx + 1u64)
+                        }
+                }
+        }
+    }
+}

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "body_encoding" };
-    _ = builder.tests.group::<|test|::BodyEncodingTests::run>();
+    _ = builder.tests.group::<|test|::BodyEncodingTests::run, |test|::run_body_encoding_test>();
 }

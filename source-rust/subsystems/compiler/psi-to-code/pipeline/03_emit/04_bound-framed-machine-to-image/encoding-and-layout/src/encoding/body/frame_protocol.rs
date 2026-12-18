@@ -35,38 +35,49 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
         };
         Ok::<_, TargetFrameProtocolEncodingError>((machine, encoded))
     };
-    let encoded_functions = if worker_budget::current_workers() > 1 && planned.len() >= 2 {
+    let (functions, bytes, steps) = if worker_budget::current_workers() > 1 && planned.len() >= 2 {
         use worker_budget::prelude::*;
-        planned
+        let encoded_functions = planned
             .par_iter()
             .map(|function| encode_one(function.machine(), function.recipe()))
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        planned
+            .collect::<Result<Vec<_>, _>>()?;
+        let total_bytes: usize = encoded_functions
             .iter()
-            .map(|function| encode_one(function.machine(), function.recipe()))
-            .collect::<Result<Vec<_>, _>>()?
+            .map(|(_, encoded)| encoded.prologue.len() + encoded.epilogue.len())
+            .sum();
+        let total_steps: usize = encoded_functions
+            .iter()
+            .map(|(_, encoded)| encoded.prologue_steps.len() + encoded.epilogue_steps.len())
+            .sum();
+        let mut bytes = Vec::with_capacity(total_bytes);
+        let mut steps = Vec::with_capacity(total_steps);
+        let mut functions = Vec::with_capacity(encoded_functions.len());
+        for (machine, encoded) in encoded_functions {
+            functions.push(FunctionTargetFrameProtocolEncoding {
+                machine,
+                prologue: append(&mut bytes, &encoded.prologue)?,
+                epilogue: append(&mut bytes, &encoded.epilogue)?,
+                prologue_steps: append_steps(&mut steps, &encoded.prologue_steps)?,
+                epilogue_steps: append_steps(&mut steps, &encoded.epilogue_steps)?,
+            });
+        }
+        (functions, bytes, steps)
+    } else {
+        let mut bytes = Vec::with_capacity(planned.len().saturating_mul(16));
+        let mut steps = Vec::with_capacity(planned.len().saturating_mul(4));
+        let mut functions = Vec::with_capacity(planned.len());
+        for function in planned {
+            let (machine, encoded) = encode_one(function.machine(), function.recipe())?;
+            functions.push(FunctionTargetFrameProtocolEncoding {
+                machine,
+                prologue: append(&mut bytes, &encoded.prologue)?,
+                epilogue: append(&mut bytes, &encoded.epilogue)?,
+                prologue_steps: append_steps(&mut steps, &encoded.prologue_steps)?,
+                epilogue_steps: append_steps(&mut steps, &encoded.epilogue_steps)?,
+            });
+        }
+        (functions, bytes, steps)
     };
-    let total_bytes: usize = encoded_functions
-        .iter()
-        .map(|(_, encoded)| encoded.prologue.len() + encoded.epilogue.len())
-        .sum();
-    let total_steps: usize = encoded_functions
-        .iter()
-        .map(|(_, encoded)| encoded.prologue_steps.len() + encoded.epilogue_steps.len())
-        .sum();
-    let mut bytes = Vec::with_capacity(total_bytes);
-    let mut steps = Vec::with_capacity(total_steps);
-    let mut functions = Vec::with_capacity(encoded_functions.len());
-    for (machine, encoded) in encoded_functions {
-        functions.push(FunctionTargetFrameProtocolEncoding {
-            machine,
-            prologue: append(&mut bytes, &encoded.prologue)?,
-            epilogue: append(&mut bytes, &encoded.epilogue)?,
-            prologue_steps: append_steps(&mut steps, &encoded.prologue_steps)?,
-            epilogue_steps: append_steps(&mut steps, &encoded.epilogue_steps)?,
-        });
-    }
     let plan = TargetFrameProtocolEncodingPlan {
         frame_layout: prepared.frame_layout(),
         register_environment: prepared.register_environment(),

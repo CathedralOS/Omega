@@ -5,14 +5,21 @@ public trait BodyEncodingTests {
         crashes? Trap;
 }
 
+public data BodyEncodingTestFn = machine() crashes? Trap;
+
+public machine run_body_encoding_test<const Test: BodyEncodingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -206,4 +213,59 @@ public machine test_zero_alloc_footprint_intern_and_contract_validation()
         @mutable fp_table[..]
     );
     assert_true(e_sz.error == |be|::BE_ERR_SIZE_MISMATCH);
+}
+
+public machine test_dense_soa_hashed_footprint_lookup()
+    satisfies BodyEncodingTests::run
+    crashes? Trap
+{
+    let k0: |be|::EncodedFootprintKey = |be|::EncodedFootprintKey {
+        read_count: 1u8,
+        read0: 10u32,
+        read1: 0u32,
+        read2: 0u32,
+        write_count: 1u8,
+        write0: 20u32,
+        write1: 0u32,
+        implicit_defs_mask: 0u64,
+        implicit_clobbers_mask: 0u64,
+        declared_effects_hash: 0x1111u64
+    };
+    let k1: |be|::EncodedFootprintKey = |be|::EncodedFootprintKey {
+        read_count: 2u8,
+        read0: 10u32,
+        read1: 30u32,
+        read2: 0u32,
+        write_count: 1u8,
+        write0: 40u32,
+        write1: 0u32,
+        implicit_defs_mask: 1u64,
+        implicit_clobbers_mask: 2u64,
+        declared_effects_hash: 0x2222u64
+    };
+    let k2: |be|::EncodedFootprintKey = |be|::EncodedFootprintKey {
+        read_count: 0u8,
+        read0: 0u32,
+        read1: 0u32,
+        read2: 0u32,
+        write_count: 0u8,
+        write0: 0u32,
+        write1: 0u32,
+        implicit_defs_mask: 0u64,
+        implicit_clobbers_mask: 0u64,
+        declared_effects_hash: 0x3333u64
+    };
+    let h0: u64 = |be|::hash_footprint_key(k0);
+    let h1: u64 = |be|::hash_footprint_key(k1);
+    let h2: u64 = |be|::hash_footprint_key(k2);
+    assert_true(h0 != h1 && h1 != h2 && h0 != h2);
+
+    // Inject a synthetic hash collision at slot 0 with k1's hash so lookup must
+    // verify full key equality and continue to slot 1.
+    let table: [|be|::EncodedFootprintKey; 3] = [k0, k1, k2];
+    let hashes: [u64; 3] = [h1, h1, h2];
+    assert_true(|be|::find_interned_footprint_by_hash(@hashes[..], @table[..], 3u64, k1, h1) == 1u64);
+    assert_true(|be|::find_interned_footprint_by_hash(@hashes[..], @table[..], 3u64, k2, h2) == 2u64);
+    assert_true(|be|::find_interned_footprint_by_hash(@hashes[..], @table[..], 3u64, k0, h0) == 3u64);
+    assert_true(|be|::find_interned_footprint_by_hash(@hashes[..], @table[..], 3u64, k0, h1) == 0u64);
 }
