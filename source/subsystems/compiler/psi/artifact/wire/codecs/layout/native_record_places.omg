@@ -32,6 +32,24 @@ machine plain_storage(
     declaration && h.shape.shape_tag == tag && h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(row)
 }
 
+// A byte sequence can own storage or describe a borrow. Only the latter
+// has this calling convention. The access belongs to the type as well
+// as the parameter, so check both before reserving native inputs.
+machine shared_bytes(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow
+) -> bool {
+    let start: u64 = row.header.shape.offset;
+    transition {
+        !plain_storage(row, |types|::TAG_BYTE_SEQUENCE, row.header.declaration_identity == 0) || start >= row.payload_end || row.payload_end > bytes.length ->
+            false,
+        _ -> {
+            let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(@bytes[..row.payload_end], start);
+            carrier.code == |fields|::OK && carrier.offset == row.payload_end && carrier.value.tag == |fields|::TAG_CARRIER_BORROWED_VIEW && carrier.value.access == |fields|::TAG_ACCESS_SHARED_BORROW
+        }
+    }
+}
+
 // Preserve exact scalar identity, including signedness, before any native
 // register widening. Address carriers and restricted storage stay excluded.
 machine local_scalar(
@@ -144,6 +162,12 @@ machine inventory_rows(
                 false -> false
             }
         },
+        !selected && records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
+            transition shared_bytes(bytes, @records[index]) {
+                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                false -> false
+            }
+        },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
             let element: u64 = storage_index(records, row.target_type, 0);
@@ -233,6 +257,7 @@ public data Place [copy] {
     first: u64;
     count: u64;
     primitive: bool;
+    byte_view: bool;
     // A reference has its own affine identity. Its scalar layout describes
     // the referent, with access fixed by the storage declaration.
     referent: u64;
@@ -387,6 +412,39 @@ public machine declarations(
     }
 }
 
+// The two components travel together through ordinary input spans.
+// Neither component is a named field or a standalone scalar place.
+machine describe_view(
+    locals: @mutable Locals,
+    home: @mutable Place
+) -> bool {
+    let first: u64 = locals.total;
+    let second: u64 = first +| 1;
+    transition {
+        first >= locals.scalars.length || second >= locals.scalars.length || first >= locals.first_member.length || second >= locals.first_member.length ->
+            false,
+        _ -> {
+            locals.first_member[first] = locals.members.length;
+            locals.first_member[second] = locals.members.length;
+            locals.scalars[first] = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_ADDRESS,
+                width_bits: 64,
+                ..
+            };
+            locals.scalars[second] = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 64,
+                ..
+            };
+            home.byte_view = true;
+            locals.total = second + 1;
+            true
+        }
+    }
+}
+
 machine read_parameter_layout(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -397,6 +455,8 @@ machine read_parameter_layout(
 ) -> bool {
     transition {
         row >= records.length -> false,
+        records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE ->
+            parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
             parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && read_storage(
                 bytes,
@@ -560,7 +620,7 @@ machine record_layout(
         remaining == 0 || remaining > locals.slots.length -> Place { .. },
         _ -> {
             let prior: Place = locals.slots[remaining - 1];
-            transition prior.storage == storage && prior.count != 0 && prior.case_count == 0 && prior.extent == 0 {
+            transition prior.storage == storage && !prior.byte_view && prior.count != 0 && prior.case_count == 0 && prior.extent == 0 {
                 true ->
                     Place {
                         storage: storage,

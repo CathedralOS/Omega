@@ -1375,7 +1375,7 @@ public machine read_scalar_projection(
     mutable projection: |places|::StructuralPathList;
     transition {
         !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
-        |local_records|::is_write_only(locals, place) -> false,
+        locals.slots[place - 1].byte_view || |local_records|::is_write_only(locals, place) -> false,
         |places|::decode_structural_path(@mutable reader, bytes, @mutable projection) != |err|::CODEC_OK -> false,
         store || locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
@@ -1481,9 +1481,10 @@ public machine read_scalar_projection(
     }
 }
 
-// The declared extent is invariant. Keep the scalar array source until
-// the enclosing machine checks dominance, even when the extent is zero.
-public machine read_fixed_array_length(
+// Keep the array source for dominance checking even at zero extent.
+// A borrowed byte count is the second native input of its descriptor.
+// Only this operation can select it, never a user field projection.
+public machine read_collection_length(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
@@ -1492,15 +1493,23 @@ public machine read_fixed_array_length(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable source: |operands|::StructuralArgument;
     transition {
-        op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
+        !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
         |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) != |err|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_SHARED_BORROW || source.path.len != 0 -> false,
         source.place == 0 || source.place > locals.count || source.place > locals.slots.length -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[source.place - 1];
-            transition !home.live || (home.element.tag == 0 && home.record_element == 0) {
-                true -> false,
-                false -> {
+            transition {
+                !home.live -> false,
+                op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH && home.byte_view && home.count == 2 -> {
+                    pos.offset = reader.offset;
+                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    op.left = source.place;
+                    op.constant = 1;
+                    true
+                },
+                op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.element.tag == 0 && home.record_element == 0) -> false,
+                _ -> {
                     pos.offset = reader.offset;
                     op.kind = INTEGER_CONSTANT;
                     op.left = match home.element.tag != 0 {
@@ -1782,7 +1791,7 @@ machine read_operands(
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
         locals.closed && (case_constructor(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
-        op.kind == |structural|::OP_FIXED_ARRAY_LENGTH -> read_fixed_array_length(bytes, pos, op, locals),
+        op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH -> read_collection_length(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
             locals.ordered = true;

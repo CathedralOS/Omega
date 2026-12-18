@@ -519,6 +519,49 @@ machine single_header(
     bytes[27] = shape;
 }
 
+public machine test_shared_byte_parameter_layout_and_access()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 47];
+    single_header(@mutable bytes[..], 4);
+    bytes[23] = 1; // descriptor cleanup
+    bytes[28] = 1; // borrowed view
+    bytes[29] = 2; // shared
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.next == 30);
+    mutable layouts: [|layout|::NativeLayoutRecordRow; 0];
+    require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+
+    bytes[30] = 1; // one parameter, ordinal zero
+    bytes[34] = 1;
+    bytes[42] = 1;
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 30 };
+    mutable parameters: [|inputs|::Input; 1];
+    parameters[0] = |inputs|::Input { storage: 1, place: 1, access: 2, multiplicity: 1, .. };
+    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals, @mutable parameters[..]) && pos.offset == bytes.length);
+    require_true(locals.slots[0].byte_view && !locals.slots[0].primitive && parameters[0].count == 2 && locals.parameter_fields == 2);
+    require_true(locals.scalars[0].sub_tag == 3 && locals.scalars[0].width_bits == 64);
+    require_true(locals.scalars[1].sub_tag == 2 && locals.scalars[1].width_bits == 64);
+    mutable empty: |homes|::FieldPath;
+    require_true(|homes|::field_position(@locals, 1, @empty, 1, false) == locals.scalars.length);
+
+    pos.offset = 30;
+    parameters[0].access = 1;
+    require_true(!|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals, @mutable parameters[..]));
+    bytes[29] = 3;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    bytes[29] = 2;
+    bytes[28] = 2;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    bytes[28] = 1;
+    rows[0].payload_end = 31;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+}
+
 public machine test_structural_custody_flags()
     satisfies StructuralCatalogTests::run
     crashes? Trap
