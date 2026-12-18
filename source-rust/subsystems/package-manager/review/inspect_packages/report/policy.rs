@@ -421,7 +421,12 @@ pub(super) fn native_execution(
                         selector.table.declaration_position,
                         selector.field.name.escape_ascii()
                     )?,
-                    _ => writeln!(output, "other")?,
+                    review_evidence::record::PackagePolicyProviderBinding::CompilerIntrinsic {
+                        ..
+                    }
+                    | review_evidence::record::PackagePolicyProviderBinding::CheckedAdapter {
+                        ..
+                    } => writeln!(output, "other")?,
                 }
             }
         }

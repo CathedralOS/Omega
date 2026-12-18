@@ -96,7 +96,10 @@ impl Names<'_> {
                 selector.table.declaration_position,
                 selector.field.name.escape_ascii()
             )?,
-            _ => return output.fail("unrecognized native binding in checked package policy"),
+            PackagePolicyProviderBinding::CompilerIntrinsic { .. }
+            | PackagePolicyProviderBinding::CheckedAdapter { .. } => {
+                return output.fail("unrecognized native binding in checked package policy");
+            }
         }
         let Some(producer) = native.producer() else {
             return output.fail("native binding is missing its evaluated Build producer");

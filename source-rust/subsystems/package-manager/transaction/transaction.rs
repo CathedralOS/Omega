@@ -999,9 +999,10 @@ impl PackageCommandError {
     }
 
     pub fn compilation_failure(&self) -> Option<&CompileFailure> {
-        match &self.cause {
-            PackageCommandCause::Compilation(failure) => Some(failure),
-            _ => None,
+        if let PackageCommandCause::Compilation(failure) = &self.cause {
+            Some(failure)
+        } else {
+            None
         }
     }
 }
@@ -1021,12 +1022,13 @@ impl From<CompileResolvedPackageReviewsError> for PackageCommandError {
 
 impl PackageCommandError {
     fn from_package_change(error: crate::review::PackageChangeError) -> Self {
-        let accounting = match &error {
-            crate::review::PackageChangeError::Compilation(error) => error
+        let accounting = if let crate::review::PackageChangeError::Compilation(error) = &error {
+            error
                 .source_completion_accounting()
                 .cloned()
-                .unwrap_or_default(),
-            _ => Default::default(),
+                .unwrap_or_default()
+        } else {
+            Default::default()
         };
         Self {
             cause: PackageCommandCause::Change(Box::new(error)),
@@ -1091,11 +1093,14 @@ impl PackageCommandError {
 }
 impl std::error::Error for PackageCommandError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match &self.cause {
-            PackageCommandCause::Review(error) => Some(error.as_ref()),
-            PackageCommandCause::Change(error) => Some(error.as_ref()),
-            PackageCommandCause::Preparation(error) => Some(error.as_ref()),
-            _ => None,
+        if let PackageCommandCause::Review(error) = &self.cause {
+            Some(error.as_ref())
+        } else if let PackageCommandCause::Change(error) = &self.cause {
+            Some(error.as_ref())
+        } else if let PackageCommandCause::Preparation(error) = &self.cause {
+            Some(error.as_ref())
+        } else {
+            None
         }
     }
 }

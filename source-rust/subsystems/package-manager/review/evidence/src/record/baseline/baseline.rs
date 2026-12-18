@@ -393,7 +393,10 @@ impl PackagePolicyNativeBinding {
     pub fn locator(&self) -> Option<&crate::record::PackageReviewForeignLocator> {
         match &self.binding {
             PackagePolicyProviderBinding::Import { locator, .. } => Some(locator),
-            _ => None,
+            PackagePolicyProviderBinding::FunctionField { .. }
+            | PackagePolicyProviderBinding::Syscall { .. }
+            | PackagePolicyProviderBinding::CompilerIntrinsic { .. }
+            | PackagePolicyProviderBinding::CheckedAdapter { .. } => None,
         }
     }
 
@@ -418,7 +421,11 @@ impl PackagePolicyNativeBinding {
                 evaluated: Some(evaluated),
                 ..
             } => Some(&evaluated.producer),
-            _ => None,
+            PackagePolicyProviderBinding::Syscall {
+                evaluated: None, ..
+            }
+            | PackagePolicyProviderBinding::CompilerIntrinsic { .. }
+            | PackagePolicyProviderBinding::CheckedAdapter { .. } => None,
         }
     }
     pub(crate) fn validate(

@@ -44,20 +44,20 @@ fn registered_uses(
         &semantic_vocabulary::dependency_reach::DependencyReach,
     ),
 > {
-    activation
-        .requests()
-        .iter()
-        .filter_map(move |issued| match issued.request() {
-            BuildRequest::Dependency {
-                purpose: registered,
-                alias,
-                max_reach,
-                ..
-            } if *registered == purpose => {
-                Some((alias.as_ref().map(|alias| alias.as_str()), max_reach))
-            }
-            _ => None,
-        })
+    activation.requests().iter().filter_map(move |issued| {
+        if let BuildRequest::Dependency {
+            purpose: registered,
+            alias,
+            max_reach,
+            ..
+        } = issued.request()
+            && *registered == purpose
+        {
+            Some((alias.as_ref().map(|alias| alias.as_str()), max_reach))
+        } else {
+            None
+        }
+    })
 }
 
 impl SourceServices<'_, '_, '_> {
@@ -79,16 +79,21 @@ impl SourceServices<'_, '_, '_> {
             };
         let (backing, alias) = issued
             .iter()
-            .filter_map(|issued| match issued.request() {
-                BuildRequest::Dependency {
+            .filter_map(|issued| {
+                if let BuildRequest::Dependency {
                     purpose: registered,
                     alias,
                     ..
-                } if *registered == purpose => Some((
-                    issued.dependency_backing(),
-                    alias.as_ref().map(|name| name.as_str()),
-                )),
-                _ => None,
+                } = issued.request()
+                    && *registered == purpose
+                {
+                    Some((
+                        issued.dependency_backing(),
+                        alias.as_ref().map(|name| name.as_str()),
+                    ))
+                } else {
+                    None
+                }
             })
             .nth(ordinal)
             .ok_or_else(|| refused("Build dependency has no issued registration"))?;
@@ -495,12 +500,15 @@ impl SourceHost<'_, '_> {
                     settled = settled.into_restored_bundled();
                 }
                 if self.active_bundled_children.has_active_frame() {
-                    let child_name = match child.root_request() {
-                        crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {
+                    let child_name =
+                        if let crate::resolution::graph::PackageRootSourceRequest::Bundled {
+                            name,
+                        } = child.root_request()
+                        {
                             name.as_str().to_owned()
-                        }
-                        _ => declared.package_name().to_owned(),
-                    };
+                        } else {
+                            declared.package_name().to_owned()
+                        };
                     self.active_bundled_children.merge_into_top_frame(
                         &transitive_children,
                         super::bundled_store::StoredBundledChild {

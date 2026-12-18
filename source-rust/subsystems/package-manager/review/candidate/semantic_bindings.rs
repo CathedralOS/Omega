@@ -171,28 +171,29 @@ pub(super) fn candidate_semantic_binding_inputs(
             let mut binding = candidate.binding().clone();
             let role = binding.role();
             if is_root_product {
-                if matches!(
-                    role,
-                    AcceptedSemanticBindingRole::FilesystemHostService
-                        | AcceptedSemanticBindingRole::TimeHostService
-                ) {
-                    let mut permission_identities =
-                        terminal_psi::TerminalIdentityTableBuilder::default();
-                    let settled_permission_rows = match role {
-                        AcceptedSemanticBindingRole::FilesystemHostService => {
+                let mut permission_identities =
+                    terminal_psi::TerminalIdentityTableBuilder::default();
+                let host_permission_rows =
+                    if role == AcceptedSemanticBindingRole::FilesystemHostService {
+                        Some(
                             filesystem_host_permission_rows(
                                 candidate.service_schema(),
                                 &mut permission_identities,
                             )
-                            .ok()
-                        }
-                        AcceptedSemanticBindingRole::TimeHostService => time_host_permission_rows(
-                            candidate.service_schema(),
-                            &mut permission_identities,
+                            .ok(),
                         )
-                        .ok(),
-                        _ => None,
+                    } else if role == AcceptedSemanticBindingRole::TimeHostService {
+                        Some(
+                            time_host_permission_rows(
+                                candidate.service_schema(),
+                                &mut permission_identities,
+                            )
+                            .ok(),
+                        )
+                    } else {
+                        None
                     };
+                if let Some(settled_permission_rows) = host_permission_rows {
                     let permissions = settled_permission_rows.ok_or_else(|| {
                         CompileResolvedPackageReviewsError::new(crate::review::CompileResolvedPackageReviewCause::InvalidCandidateSemanticBinding {
                             consumer: review.key().clone(),

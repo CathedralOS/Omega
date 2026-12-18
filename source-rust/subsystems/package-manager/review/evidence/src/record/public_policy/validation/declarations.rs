@@ -156,7 +156,9 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                         LifetimeMember::Field(name) | LifetimeMember::Case(name) => {
                             !name.is_empty()
                         }
-                        _ => true,
+                        LifetimeMember::AllElements
+                        | LifetimeMember::Referent
+                        | LifetimeMember::FixedIndex(_) => true,
                     })
                 };
                 for path in &lifetime.results {

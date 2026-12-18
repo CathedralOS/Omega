@@ -1039,9 +1039,12 @@ fn open_products_with(
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
     let snapshot = root_inputs.snapshot;
     let alongside = !matches!(purpose, OpenPurpose::Product);
-    let batch = match purpose {
-        OpenPurpose::Check(_, Some(batch)) if offline => Some(batch),
-        _ => None,
+    let batch = if let OpenPurpose::Check(_, Some(batch)) = purpose
+        && offline
+    {
+        Some(batch)
+    } else {
+        None
     };
     use crate::operations::begin_local_project_preparation;
     use package_compilation::build_execution::BuildSnapshotCapture;
@@ -1068,16 +1071,18 @@ fn open_products_with(
     let root = input.path();
     let staged = !matches!(input, ProjectInput::File(_));
     let preparation = open_timings
-        .record_result(OPEN_PREPARE, || match purpose {
-            OpenPurpose::Member(source, ..) => {
+        .record_result(OPEN_PREPARE, || {
+            if let OpenPurpose::Member(source, ..) = purpose {
                 crate::operations::LocalProjectPreparation::for_unlocked_member(
                     source, profiles, offline,
                 )
+            } else if staged {
+                crate::operations::LocalProjectPreparation::for_staged_entry(
+                    root, profiles, offline,
+                )
+            } else {
+                begin_local_project_preparation(root, profiles, offline)
             }
-            _ if staged => crate::operations::LocalProjectPreparation::for_staged_entry(
-                root, profiles, offline,
-            ),
-            _ => begin_local_project_preparation(root, profiles, offline),
         })
         .map_err(|e| error(e.into()))?;
     let mut session = PackageBuildSession::create(&build_directory.join("package-manager"))
@@ -1156,9 +1161,10 @@ fn open_products_with(
         } else {
             preparation.entry_path()
         };
-        let libraries = match input {
-            ProjectInput::WithBuildLibraries { libraries, .. } => libraries,
-            _ => &[],
+        let libraries = if let ProjectInput::WithBuildLibraries { libraries, .. } = input {
+            libraries
+        } else {
+            &[]
         };
         let executed = open_timings.record_result(OPEN_EXECUTE_BUILD, || {
             host.execute(&entry, &acquired, snapshot, None, libraries)

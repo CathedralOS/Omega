@@ -113,9 +113,12 @@ impl<E: fmt::Display> fmt::Display for PackageSourceClosureResolutionError<E> {
                     "resolved package source closure failed {} graph validation check(s)",
                     errors.len()
                 )?;
-                if let Some(cycle) = errors.iter().find_map(|error| match error {
-                    PackageClosureValidationError::DependencyCycle { cycle } => Some(cycle),
-                    _ => None,
+                if let Some(cycle) = errors.iter().find_map(|error| {
+                    if let PackageClosureValidationError::DependencyCycle { cycle } = error {
+                        Some(cycle)
+                    } else {
+                        None
+                    }
                 }) {
                     formatter.write_str("; dependency cycle: ")?;
                     for (position, package) in cycle.iter().take(16).enumerate() {

@@ -154,7 +154,13 @@ impl PackagePolicySelectedProviders {
                             evaluated: Some(bound),
                             ..
                         } if &bound.producer == producer => {}
-                        _ => {
+                        crate::record::PackagePolicyProviderBinding::FunctionField { .. }
+                        | crate::record::PackagePolicyProviderBinding::Import { .. }
+                        | crate::record::PackagePolicyProviderBinding::Syscall { .. }
+                        | crate::record::PackagePolicyProviderBinding::CompilerIntrinsic {
+                            ..
+                        }
+                        | crate::record::PackagePolicyProviderBinding::CheckedAdapter { .. } => {
                             return Err(
                                 "native Build row has a different binding producer or mechanism",
                             );

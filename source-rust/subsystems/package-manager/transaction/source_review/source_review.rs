@@ -99,7 +99,10 @@ fn append_package_source_review(
             }
             document.push_str(text);
         }
-        outcome => {
+        outcome @ (SourceReviewPatchOutcome::CustodyError
+        | SourceReviewPatchOutcome::KeyMismatch
+        | SourceReviewPatchOutcome::ResourceLimit
+        | SourceReviewPatchOutcome::Rendered { .. }) => {
             let reason = match outcome {
                 SourceReviewPatchOutcome::CustodyError => "source custody could not be verified",
                 SourceReviewPatchOutcome::KeyMismatch => "package keys differ",

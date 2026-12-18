@@ -176,9 +176,12 @@ fn push_snapshot_entry<'source>(
 ) -> Result<(), PackageSourcePatchError> {
     *metadata_bytes = metadata_bytes
         .checked_add(relative_path.len())
-        .and_then(|total| match &kind {
-            SnapshotEntryKind::Symlink { target_bytes } => total.checked_add(target_bytes.len()),
-            _ => Some(total),
+        .and_then(|total| {
+            if let SnapshotEntryKind::Symlink { target_bytes } = &kind {
+                total.checked_add(target_bytes.len())
+            } else {
+                Some(total)
+            }
         })
         .ok_or(PackageSourcePatchError::SourceMetadataExceeded {
             side,

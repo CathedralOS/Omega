@@ -79,9 +79,12 @@ pub(super) fn check_subjects<'a>(
     let selected = inputs
         .snapshot
         .as_ref()
-        .and_then(|request| match request.capture() {
-            BuildSnapshotCapture::Scoped(selected) => Some(selected.clone()),
-            _ => None,
+        .and_then(|request| {
+            if let BuildSnapshotCapture::Scoped(selected) = request.capture() {
+                Some(selected.clone())
+            } else {
+                None
+            }
         })
         .unwrap_or_else(build_consent::source_acquisition::SourceCaptureRequest::entire_tree);
     let opened = open_products_with(
@@ -186,8 +189,8 @@ pub(super) fn check_subjects<'a>(
                 super::RootBuildInputs::default(),
                 OpenPurpose::Member(acquired, &members, write_log),
             )
-            .and_then(|opened| match opened {
-                OpenedRoot::Product(product, Some(name)) => {
+            .and_then(|opened| {
+                if let OpenedRoot::Product(product, Some(name)) = opened {
                     if names.last().is_none_or(|(last_name, _)| *last_name < name) {
                         names.push((name, member.clone()));
                         Ok(product)
@@ -215,16 +218,17 @@ pub(super) fn check_subjects<'a>(
                             }
                         }
                     }
+                } else {
+                    Err(vec![
+                        Diagnostic::error(format!(
+                            "workspace member `{}` must return a named package or application",
+                            member.as_str()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        ),
+                    ])
                 }
-                _ => Err(vec![
-                    Diagnostic::error(format!(
-                        "workspace member `{}` must return a named package or application",
-                        member.as_str()
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                    ),
-                ]),
             });
             CheckSubject { entry, products }
         })
