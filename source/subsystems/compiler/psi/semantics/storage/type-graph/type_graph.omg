@@ -31,12 +31,21 @@ public machine bit_u64(
     }
 }
 
+public machine bitset_words_needed(
+    count: u64
+) -> u64 {
+    match count == 0u64 {
+        true -> 0u64,
+        _ -> ((count - 1u64) / 64u64) + 1u64
+    }
+}
+
 /// Validates that `row_ids[0..num_types]` is strictly ascending and non-zero.
 public machine validate_sorted_unique_ids(
     row_ids: @[u64],
     num_types: u64
 ) -> GraphCheckResult
-    requires num_types <= MAX_TYPES && num_types <= row_ids.length
+    requires num_types <= row_ids.length
 {
     match num_types == 0u64 {
         true -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 },
@@ -56,7 +65,7 @@ public machine validate_sorted_unique_ids(
         num_types: u64,
         i: u64
     ) -> GraphCheckResult
-        requires num_types <= MAX_TYPES && num_types <= row_ids.length && i >= 1u64 && i <= num_types
+        requires num_types <= row_ids.length && i >= 1u64 && i <= num_types
         terminates by num_types - i
     {
         transition i < num_types {
@@ -73,19 +82,16 @@ public machine validate_sorted_unique_ids(
     }
 }
 
-/// Looks up `id` in strictly sorted `row_ids[0..num_types]`, using an O(1)
-/// dense-slot fast path before falling back to binary search.
-/// Returns `MAX_TYPES` when not found or when `row_ids` is not strictly ascending and non-zero.
-public machine find_row(
+machine find_row_validated(
     row_ids: @[u64],
     num_types: u64,
     id: u64
 ) -> u64
-    requires num_types <= MAX_TYPES && num_types <= row_ids.length
-    ensures result <= MAX_TYPES
+    requires num_types <= row_ids.length
+    ensures result <= num_types
 {
-    match id >= 1u64 && validate_sorted_unique_ids(row_ids, num_types).status == GRAPH_OK {
-        false -> MAX_TYPES,
+    match id >= 1u64 {
+        false -> num_types,
         _ -> {
             let slot: u64 = id - 1u64;
             match slot < num_types {
@@ -106,18 +112,18 @@ public machine find_row(
         lo: u64,
         hi: u64
     ) -> u64
-        requires num_types <= MAX_TYPES && num_types <= row_ids.length && lo <= hi && hi <= num_types
-        ensures result <= MAX_TYPES
+        requires num_types <= row_ids.length && lo <= hi && hi <= num_types
+        ensures result <= num_types
         terminates by hi - lo
     {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match lo <= mid && mid < hi {
-                    false -> MAX_TYPES,
+                    false -> num_types,
                     _ ->
                         match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                            false -> MAX_TYPES,
+                            false -> num_types,
                             _ -> {
                                 let v: u64 = row_ids[mid];
                                 match v == target {
@@ -132,8 +138,43 @@ public machine find_row(
                         }
                 }
             },
-            _ -> MAX_TYPES
+            _ -> num_types
         }
+    }
+}
+
+/// Unbounded lookup of `id` in strictly sorted `row_ids[0..num_types]`, using an
+/// O(1) dense-slot fast path before falling back to binary search.
+/// Returns `num_types` when not found or when `row_ids` is not strictly ascending and non-zero.
+public machine find_row_unbounded(
+    row_ids: @[u64],
+    num_types: u64,
+    id: u64
+) -> u64
+    requires num_types <= row_ids.length
+    ensures result <= num_types
+{
+    match validate_sorted_unique_ids(row_ids, num_types).status == GRAPH_OK {
+        false -> num_types,
+        _ -> find_row_validated(row_ids, num_types, id)
+    }
+}
+
+/// Looks up `id` in strictly sorted `row_ids[0..num_types]`, using an O(1)
+/// dense-slot fast path before falling back to binary search.
+/// Returns `MAX_TYPES` when not found or when `row_ids` is not strictly ascending and non-zero.
+public machine find_row(
+    row_ids: @[u64],
+    num_types: u64,
+    id: u64
+) -> u64
+    requires num_types <= MAX_TYPES && num_types <= row_ids.length
+    ensures result <= MAX_TYPES
+{
+    let found: u64 = find_row_unbounded(row_ids, num_types, id);
+    match found < num_types {
+        true -> found,
+        _ -> MAX_TYPES
     }
 }
 
@@ -141,31 +182,67 @@ const UNSEEN: u8 = 0u8;
 const ACTIVE: u8 = 1u8;
 const COMPLETE: u8 = 2u8;
 
-data TypeVisit [copy] {
+public data TypeVisit [copy] {
     parent: u64;
     cursor: u64;
     state: u8;
 }
 
-/// Check owned children in declaration order. Each active row keeps its
-/// next edge and a one-based parent handle. A root has no parent.
-public machine validate_acyclic(
+machine clear_visits(
+    visits: @mutable [TypeVisit],
+    count: u64,
+    idx: u64
+)
+    requires count <= visits.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            visits[idx] = TypeVisit { .. };
+            clear_visits(visits, count, idx + 1u64)
+        }
+    }
+}
+
+machine clear_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded slice-backed cycle check over owned children in declaration order
+/// using caller-owned `visits_scratch` (`>= num_types`). Fails closed with
+/// `GRAPH_ERR_INVALID_SPAN` if input or scratch slices are undersized.
+public machine validate_acyclic_with_scratch(
     row_ids: @[u64],
     num_types: u64,
     child_offsets: @[u64],
-    child_ids: @[u64]
-) -> GraphCheckResult
-    requires num_types <= MAX_TYPES
-        && num_types <= row_ids.length
-        && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types
-{
-    let id_check: GraphCheckResult = validate_sorted_unique_ids(row_ids, num_types);
-    match id_check.status == GRAPH_OK {
-        false -> id_check,
-        true -> {
-            mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
-            walk_roots(row_ids, num_types, child_offsets, child_ids, @mutable visits[..], 0u64)
+    child_ids: @[u64],
+    visits_scratch: @mutable [TypeVisit]
+) -> GraphCheckResult {
+    match num_types > row_ids.length || num_types >= child_offsets.length || num_types > visits_scratch.length || child_ids.length > 18446744073709551615u64 - num_types {
+        true -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: 0u64 },
+        false -> {
+            let id_check: GraphCheckResult = validate_sorted_unique_ids(row_ids, num_types);
+            match id_check.status == GRAPH_OK {
+                false -> id_check,
+                true -> {
+                    clear_visits(visits_scratch, num_types, 0u64);
+                    walk_roots(row_ids, num_types, child_offsets, child_ids, visits_scratch, 0u64)
+                }
+            }
         }
     }
 
@@ -177,8 +254,7 @@ public machine validate_acyclic(
         visits: @mutable [TypeVisit],
         root: u64
     ) -> GraphCheckResult
-        requires num_types <= MAX_TYPES
-            && num_types <= row_ids.length
+        requires num_types <= row_ids.length
             && num_types < offsets.length
             && num_types <= visits.length
             && root <= num_types
@@ -210,6 +286,23 @@ public machine validate_acyclic(
     }
 }
 
+/// Check owned children in declaration order. Each active row keeps its
+/// next edge and a one-based parent handle. A root has no parent.
+public machine validate_acyclic(
+    row_ids: @[u64],
+    num_types: u64,
+    child_offsets: @[u64],
+    child_ids: @[u64]
+) -> GraphCheckResult
+    requires num_types <= MAX_TYPES
+        && num_types <= row_ids.length
+        && num_types < child_offsets.length
+        && child_ids.length <= 18446744073709551615u64 - num_types
+{
+    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+    validate_acyclic_with_scratch(row_ids, num_types, child_offsets, child_ids, @mutable visits[..])
+}
+
 // Validation reads fields in declaration order and rejects active children.
 // Reachability follows the previous last-in-first-out order and visits a
 // cyclic component once. Both walks resume a parent through its row handle.
@@ -223,7 +316,7 @@ machine walk_owned_children(
     remaining: u64,
     check_cycles: bool
 ) -> GraphCheckResult
-    requires num_types <= MAX_TYPES && num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
+    requires num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
     terminates by remaining
 {
     transition {
@@ -254,7 +347,7 @@ machine walk_owned_children(
                 position >= children.length -> invalid,
                 _ -> {
                     let child: u64 = children[position];
-                    let child_row: u64 = find_row(row_ids, num_types, child);
+                    let child_row: u64 = find_row_validated(row_ids, num_types, child);
                     visits[row].cursor = match check_cycles {
                         true -> position + 1u64,
                         false -> position
@@ -278,6 +371,118 @@ machine walk_owned_children(
     }
 }
 
+/// Unbounded slice-backed owned-storage reachability over `row_ids[0..num_types]`,
+/// writing reached declaration bits into caller-owned `out_reached_bits`
+/// (`>= bitset_words_needed(num_types)`) using `visits_scratch` (`>= num_types`).
+/// Fails closed with `GRAPH_ERR_INVALID_SPAN` if input or scratch slices are undersized.
+public machine storage_reachable_from_with_scratch(
+    row_ids: @[u64],
+    num_types: u64,
+    child_offsets: @[u64],
+    child_ids: @[u64],
+    roots: @[u64],
+    visits_scratch: @mutable [TypeVisit],
+    out_reached_bits: @mutable [u64]
+) -> GraphCheckResult {
+    let words_needed: u64 = bitset_words_needed(num_types);
+    match num_types > row_ids.length || num_types >= child_offsets.length || num_types > visits_scratch.length || words_needed > out_reached_bits.length
+            || child_ids.length > 18446744073709551615u64 - num_types {
+        true -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: 0u64 },
+        false -> {
+            clear_u64_prefix(out_reached_bits, words_needed, 0u64);
+            let id_check: GraphCheckResult = validate_sorted_unique_ids(row_ids, num_types);
+            match id_check.status == GRAPH_OK {
+                false -> id_check,
+                true -> {
+                    clear_visits(visits_scratch, num_types, 0u64);
+                    visit_roots(row_ids, num_types, child_offsets, child_ids, roots, roots.length, visits_scratch, out_reached_bits)
+                }
+            }
+        }
+    }
+
+    machine write_reached_bits(
+        visits: @[TypeVisit],
+        num_types: u64,
+        out_bits: @mutable [u64],
+        row: u64
+    )
+        requires num_types <= visits.length && row <= num_types
+        terminates by num_types - row
+    {
+        transition row < num_types {
+            false -> {},
+            true -> {
+                match visits[row].state == COMPLETE {
+                    true -> {
+                        let w: u64 = row / 64u64;
+                        let b: u64 = row % 64u64;
+                        match w < out_bits.length {
+                            true -> {
+                                out_bits[w] = out_bits[w] | (1u64 << b);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                write_reached_bits(visits, num_types, out_bits, row + 1u64)
+            }
+        }
+    }
+
+    machine visit_roots(
+        row_ids: @[u64],
+        num_types: u64,
+        offsets: @[u64],
+        children: @[u64],
+        roots: @[u64],
+        remaining: u64,
+        visits: @mutable [TypeVisit],
+        out_bits: @mutable [u64]
+    ) -> GraphCheckResult
+        requires num_types <= row_ids.length
+            && num_types < offsets.length
+            && num_types <= visits.length
+            && remaining <= roots.length
+            && children.length <= 18446744073709551615u64 - num_types
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {
+                write_reached_bits(@visits[..], num_types, out_bits, 0u64);
+                GraphCheckResult { .. }
+            },
+            false -> {
+                let position: u64 = remaining - 1u64;
+                let identity: u64 = roots[position];
+                let root: u64 = find_row_validated(row_ids, num_types, identity);
+                transition {
+                    root >= num_types -> GraphCheckResult { status: GRAPH_ERR_MISSING, offending_id: identity },
+                    visits[root].state == COMPLETE -> visit_roots(row_ids, num_types, offsets, children, roots, position, visits, out_bits),
+                    _ -> {
+                        visits[root] = TypeVisit { cursor: offsets[root + 1u64], state: ACTIVE, .. };
+                        let result: GraphCheckResult = walk_owned_children(
+                            row_ids,
+                            num_types,
+                            offsets,
+                            children,
+                            visits,
+                            root + 1u64,
+                            children.length + num_types,
+                            false
+                        );
+                        transition result.status == GRAPH_OK {
+                            true -> visit_roots(row_ids, num_types, offsets, children, roots, position, visits, out_bits),
+                            false -> result
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Return a bit per reached declaration, or the first error in reverse
 /// root and child order. Roots never occupy slots in the traversal table.
 public machine storage_reachable_from(
@@ -292,86 +497,23 @@ public machine storage_reachable_from(
         && num_types < child_offsets.length
         && child_ids.length <= 18446744073709551615u64 - num_types
 {
-    let id_check: GraphCheckResult = validate_sorted_unique_ids(row_ids, num_types);
-    match id_check.status == GRAPH_OK {
+    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+    mutable out_bits: [u64; 1];
+    let res: GraphCheckResult = storage_reachable_from_with_scratch(
+        row_ids,
+        num_types,
+        child_offsets,
+        child_ids,
+        roots,
+        @mutable visits[..],
+        @mutable out_bits[..]
+    );
+    match res.status == GRAPH_OK {
+        true -> ReachResult { status: GRAPH_OK, offending_id: 0u64, mask: out_bits[0u64] },
         false -> ReachResult {
-                status: id_check.status,
-                offending_id: id_check.offending_id,
+                status: res.status,
+                offending_id: res.offending_id,
                 mask: 0u64
-            },
-        true -> {
-            mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
-            visit_roots(row_ids, num_types, child_offsets, child_ids, roots, roots.length, @mutable visits[..])
-        }
-    }
-
-    machine visit_roots(
-        row_ids: @[u64],
-        num_types: u64,
-        offsets: @[u64],
-        children: @[u64],
-        roots: @[u64],
-        remaining: u64,
-        visits: @mutable [TypeVisit]
-    ) -> ReachResult
-        requires num_types <= MAX_TYPES
-            && num_types <= row_ids.length
-            && num_types < offsets.length
-            && num_types <= visits.length
-            && remaining <= roots.length
-            && children.length <= 18446744073709551615u64 - num_types
-        terminates by remaining
-    {
-        transition remaining == 0u64 {
-            true -> ReachResult { mask: reached_mask(visits, num_types, 0u64), .. },
-            false -> {
-                let position: u64 = remaining - 1u64;
-                let identity: u64 = roots[position];
-                let root: u64 = find_row(row_ids, num_types, identity);
-                transition {
-                    root >= num_types -> ReachResult { status: GRAPH_ERR_MISSING, offending_id: identity, .. },
-                    visits[root].state == COMPLETE -> visit_roots(row_ids, num_types, offsets, children, roots, position, visits),
-                    _ -> {
-                        visits[root] = TypeVisit { cursor: offsets[root + 1u64], state: ACTIVE, .. };
-                        let result: GraphCheckResult = walk_owned_children(
-                            row_ids,
-                            num_types,
-                            offsets,
-                            children,
-                            visits,
-                            root + 1u64,
-                            children.length + num_types,
-                            false
-                        );
-                        transition result.status == GRAPH_OK {
-                            true -> visit_roots(row_ids, num_types, offsets, children, roots, position, visits),
-                            false -> ReachResult { status: result.status, offending_id: result.offending_id, .. }
-                        }
-                    }
-                }
             }
-        }
-    }
-
-    machine reached_mask(
-        visits: @[TypeVisit],
-        remaining: u64,
-        mask: u64
-    ) -> u64
-        requires remaining <= visits.length
-        terminates by remaining
-    {
-        transition remaining == 0u64 {
-            true -> mask,
-            false -> {
-                let row: u64 = remaining - 1u64;
-                let next: u64 = match visits[row].
-                state == COMPLETE {
-                    true -> mask | bit_u64(row), false -> mask
-                }
-                ;
-                reached_mask(visits, row, next)
-            }
-        }
     }
 }
