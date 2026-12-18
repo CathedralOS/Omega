@@ -99,6 +99,33 @@ public machine rm_sort_dedup_u16(
     |rv|::sort_dedup_u16(vals, len)
 }
 
+public machine rm_u16_slice_is_strictly_sorted(
+    vals: @[u16]
+) -> bool {
+    |rv|::u16_slice_is_strictly_sorted(vals)
+}
+
+public machine rm_u16_slice_contains_sorted(
+    vals: @[u16],
+    target: u16
+) -> bool {
+    |rv|::u16_slice_contains_sorted(vals, target)
+}
+
+public machine rm_u16_slice_contains_linear(
+    vals: @[u16],
+    target: u16
+) -> bool {
+    |rv|::u16_slice_contains_linear(vals, target)
+}
+
+public machine rm_u16_slices_eq(
+    a: @[u16],
+    b: @[u16]
+) -> bool {
+    |rv|::u16_slices_eq(a, b)
+}
+
 public machine rm_view_footprints_overlap(
     a: |rv|::RegisterView,
     b: |rv|::RegisterView,
