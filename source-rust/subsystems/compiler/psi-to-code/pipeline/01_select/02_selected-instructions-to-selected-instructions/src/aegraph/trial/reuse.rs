@@ -40,17 +40,27 @@ impl GraphReuse {
     pub(super) fn prepare(&mut self, sites: &[String]) {
         // Recompute the entire machine for every named decision. A single
         // machine may occur in several bodies or graph passes.
-        let excluded: Vec<u64> = sites
+        let mut excluded: Vec<u64> = sites
             .iter()
             .filter_map(|site| {
                 site.split_once('.')
                     .and_then(|(machine, _)| machine.parse::<u64>().ok())
             })
             .collect();
-        self.rows
-            .retain(|row| !excluded.contains(&row.input.machine.get()));
-        self.rows
-            .sort_unstable_by_key(|row| row.input.machine.get());
+        if !excluded.is_empty() {
+            if excluded.len() > 1 {
+                if !excluded.is_sorted() {
+                    excluded.sort_unstable();
+                }
+                excluded.dedup();
+            }
+            self.rows
+                .retain(|row| excluded.binary_search(&row.input.machine.get()).is_err());
+        }
+        if !self.rows.is_sorted_by_key(|row| row.input.machine.get()) {
+            self.rows
+                .sort_unstable_by_key(|row| row.input.machine.get());
+        }
     }
 
     pub(super) fn report(&self) {
@@ -106,6 +116,12 @@ pub(crate) fn optimize(
     let Some(capture) = &trial.capture else {
         return run(function);
     };
+    if !capture
+        .lock()
+        .is_ok_and(|cache| cache.rows.len() < MAX_SNAPSHOTS)
+    {
+        return run(function);
+    }
     let input = function.clone();
     let changed = run(function);
     if let Ok(mut cache) = capture.lock()
@@ -236,5 +252,49 @@ mod tests {
                     ));
                 }
             });
+    }
+
+    #[test]
+    fn prepare_deduplicates_exclusions_and_preserves_sorted_reuse_rows() {
+        let target = target::NativeTarget::linux_x64();
+        let model = TargetCostModel::for_architecture(target.architecture);
+        let mut cache = GraphReuse::default();
+        for machine in [9u64, 3, 5, 3] {
+            let (mut input, environment, keys, class) =
+                build_single_block_fn(target, 1, 0, Vec::new(), VirtualRegisterId(0));
+            input.machine = semantic_vocabulary::MachineId::new(machine).unwrap();
+            cache.rows.push(Snapshot {
+                output: input.clone(),
+                input,
+                environment,
+                keys,
+                class,
+                model,
+                ranges: None,
+                changed: false,
+            });
+        }
+
+        // Duplicate and unsorted site exclusions remove only matching machines and sort rows.
+        cache.prepare(&[
+            "5.0.0.1.7".to_string(),
+            "99.0.0.1.7".to_string(),
+            "5.1.0.2.9".to_string(),
+            "malformed".to_string(),
+        ]);
+        let machines: Vec<u64> = cache
+            .rows
+            .iter()
+            .map(|row| row.input.machine.get())
+            .collect();
+        assert_eq!(machines, vec![3, 3, 9]);
+        assert_eq!(cache.candidates(3).count(), 2);
+        assert_eq!(cache.candidates(5).count(), 0);
+        assert_eq!(cache.candidates(9).count(), 1);
+
+        // Subsequent prepare with no exclusions keeps the sorted rows intact.
+        cache.prepare(&[]);
+        assert_eq!(cache.candidates(3).count(), 2);
+        assert_eq!(cache.candidates(9).count(), 1);
     }
 }

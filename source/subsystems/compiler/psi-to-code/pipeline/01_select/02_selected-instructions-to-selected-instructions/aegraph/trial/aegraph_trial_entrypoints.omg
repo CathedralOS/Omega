@@ -1,8 +1,9 @@
 // Canonical facade entrypoints for the selected-instructions aegraph trial package.
-// Wires all 4 sibling modules (chain, context, screen, trial).
+// Wires all 5 sibling modules (chain, context, reuse, screen, trial).
 
 use chain.omg as ch;
 use context.omg as ctx;
+use reuse.omg as ru;
 use screen.omg as sc;
 use trial.omg as tr;
 
@@ -35,4 +36,41 @@ public machine aegraph_trial_site_coord_eq(
     right: |tr|::SiteCoord
 ) -> bool {
     |tr|::site_coord_eq(left, right)
+}
+
+public machine aegraph_trial_reuse_prepare_into(
+    rows: @mutable [|ru|::ReuseSnapshot],
+    row_count: u64,
+    excluded_machines: @mutable [u64],
+    excluded_len: u64
+) -> u64
+    requires row_count <= rows.length && excluded_len <= excluded_machines.length
+    ensures result <= row_count
+{
+    |ru|::reuse_prepare_into(rows, row_count, excluded_machines, excluded_len)
+}
+
+public machine aegraph_trial_reuse_lookup(
+    rows: @[|ru|::ReuseSnapshot],
+    row_count: u64,
+    query: |ru|::ReuseSnapshotKey,
+    counters: @mutable |ru|::ReuseCounters
+) -> |ru|::ReuseLookupResult
+    requires row_count <= rows.length
+{
+    |ru|::reuse_lookup(rows, row_count, query, counters)
+}
+
+public machine aegraph_trial_reuse_capture_into(
+    rows: @mutable [|ru|::ReuseSnapshot],
+    row_count: u64,
+    capacity_cap: u64,
+    key: |ru|::ReuseSnapshotKey,
+    output_sig: u64,
+    changed: bool
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= rows.length
+{
+    |ru|::reuse_capture_into(rows, row_count, capacity_cap, key, output_sig, changed)
 }
