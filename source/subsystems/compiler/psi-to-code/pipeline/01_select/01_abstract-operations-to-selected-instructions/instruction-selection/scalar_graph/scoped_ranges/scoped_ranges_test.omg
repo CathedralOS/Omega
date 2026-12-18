@@ -1412,3 +1412,230 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     );
     require_true(!legacy_res.has_selected_value_ranges && legacy_res.register_range_count == 0u64);
 }
+
+public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // 1. Out-of-order + monotonic tail + duplicate-intersect upsert_refinement over 32 entries.
+    mutable entries: [|sr|::RefinementEntry; 32];
+    let n1: u64 = insert_32_scrambled_refinements(@mutable entries[..], 0u64, 0u64);
+    require_true(n1 == 32u64);
+    // Tighten entry 15 (mid) and entry 31 (tail fast path) and verify strictly sorted order.
+    let n2: u64 = |srep|::upsert_refinement(@mutable entries[..], n1, 15u32, |sr|::ClosedInterval { min_value: 5i64, max_value: 25i64 });
+    let n3: u64 = |srep|::upsert_refinement(@mutable entries[..], n2, 31u32, |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 });
+    require_true(n3 == 32u64);
+    require_true(verify_sorted_32_refinements(@entries[..], 0u64));
+    require_true(entries[15u64].interval.min_value == 5i64 && entries[15u64].interval.max_value == 25i64);
+    require_true(entries[31u64].interval.min_value == 10i64 && entries[31u64].interval.max_value == 20i64);
+
+    // 2. Binary min-heap RpoPassWorklist over 64 blocks pushed in scrambled order
+    //    (half via schedule_rpo_worklist_block, half via advance_rpo_worklist_pass) with duplicates.
+    mutable rpo_pos: [u64; 65];
+    init_rpo_positions(@mutable rpo_pos[..], 0u64);
+    rpo_pos[64u64] = |sr|::NO_RPO_POSITION;
+    mutable current_pass: [u64; 64];
+    mutable in_current: [bool; 64];
+    mutable next_pass: [u64; 64];
+    mutable in_next: [bool; 64];
+    clear_64_bools(@mutable in_current[..], 0u64);
+    clear_64_bools(@mutable in_next[..], 0u64);
+
+    // Schedule even blocks into next_pass (cur_rpo_pos = 63 => all <= 63 go to next_pass).
+    let c_next: |sr|::RpoWorklistCounts = push_32_even_to_next(
+        @rpo_pos[..],
+        @mutable current_pass[..],
+        @mutable in_current[..],
+        @mutable next_pass[..],
+        @mutable in_next[..],
+        0u64,
+        |sr|::RpoWorklistCounts { current_len: 0u64, next_len: 0u64 }
+    );
+    require_true(c_next.current_len == 0u64 && c_next.next_len == 32u64);
+
+    // Advance pass: promotes all 32 even blocks into the binary min-heap.
+    let c_adv: |sr|::RpoWorklistCounts = |srep|::advance_rpo_worklist_pass(
+        @mutable current_pass[..],
+        @mutable in_current[..],
+        @next_pass[..],
+        @mutable in_next[..],
+        c_next
+    );
+    require_true(c_adv.current_len == 32u64 && c_adv.next_len == 0u64);
+
+    // Schedule odd blocks directly into current_pass (cur_rpo_pos = 0 => all odd >= 1 go to current_pass)
+    // plus duplicate even block 2 and unreachable block 64.
+    let c_all: |sr|::RpoWorklistCounts = push_32_odd_to_current(
+        @rpo_pos[..],
+        @mutable current_pass[..],
+        @mutable in_current[..],
+        @mutable next_pass[..],
+        @mutable in_next[..],
+        0u64,
+        c_adv
+    );
+    let c_dup: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(
+        2u64,
+        0u64,
+        @rpo_pos[..],
+        true,
+        @mutable current_pass[..],
+        @mutable in_current[..],
+        @mutable next_pass[..],
+        @mutable in_next[..],
+        c_all
+    );
+    let c_unreach: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(
+        64u64,
+        0u64,
+        @rpo_pos[..],
+        true,
+        @mutable current_pass[..],
+        @mutable in_current[..],
+        @mutable next_pass[..],
+        @mutable in_next[..],
+        c_dup
+    );
+    require_true(c_unreach.current_len == 64u64 && c_unreach.next_len == 0u64);
+
+    // Drain all 64 entries from the binary min-heap and verify exact strictly ascending 0..63 order.
+    require_true(drain_64_ascending(@mutable current_pass[..], @mutable in_current[..], 64u64, 0u64));
+
+    machine insert_32_scrambled_refinements(
+        entries: @mutable [|sr|::RefinementEntry],
+        count: u64,
+        step: u64
+    ) -> u64
+        requires entries.length == 32u64 && count <= entries.length && step <= 32u64
+        ensures result <= entries.length
+        terminates by 32u64 - step
+    {
+        transition step < 32u64 {
+            false -> count,
+            true -> {
+                let vid: u32 = (((step * 11u64) + 7u64) % 32u64) as u32;
+                let next_count: u64 = |srep|::upsert_refinement(entries, count, vid, |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 });
+                insert_32_scrambled_refinements(entries, next_count, step + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_32_refinements(
+        entries: @[|sr|::RefinementEntry],
+        i: u64
+    ) -> bool
+        requires entries.length == 32u64 && i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> true,
+            true ->
+                match entries[i].value_id == (i as u32) {
+                    false -> false,
+                    true -> verify_sorted_32_refinements(entries, i + 1u64)
+                }
+        }
+    }
+
+    machine init_rpo_positions(
+        pos: @mutable [u64],
+        i: u64
+    )
+        requires pos.length == 65u64 && i <= 64u64
+        terminates by 64u64 - i
+    {
+        transition i < 64u64 {
+            false -> {},
+            true -> {
+                pos[i] = i;
+                init_rpo_positions(pos, i + 1u64)
+            }
+        }
+    }
+
+    machine clear_64_bools(
+        flags: @mutable [bool],
+        i: u64
+    )
+        requires flags.length == 64u64 && i <= 64u64
+        terminates by 64u64 - i
+    {
+        transition i < 64u64 {
+            false -> {},
+            true -> {
+                flags[i] = false;
+                clear_64_bools(flags, i + 1u64)
+            }
+        }
+    }
+
+    machine push_32_even_to_next(
+        rpo_pos: @[u64],
+        cur: @mutable [u64],
+        in_cur: @mutable [bool],
+        nxt: @mutable [u64],
+        in_nxt: @mutable [bool],
+        k: u64,
+        counts: |sr|::RpoWorklistCounts
+    ) -> |sr|::RpoWorklistCounts
+        requires counts.current_len <= cur.length && counts.next_len <= nxt.length && k <= 32u64
+        ensures result.current_len <= cur.length && result.next_len <= nxt.length
+        terminates by 32u64 - k
+    {
+        transition k < 32u64 {
+            false -> counts,
+            true -> {
+                let blk: u64 = (((31u64 - k) * 9u64) % 32u64) * 2u64;
+                let updated: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(blk, 63u64, rpo_pos, false, cur, in_cur, nxt, in_nxt, counts);
+                push_32_even_to_next(rpo_pos, cur, in_cur, nxt, in_nxt, k + 1u64, updated)
+            }
+        }
+    }
+
+    machine push_32_odd_to_current(
+        rpo_pos: @[u64],
+        cur: @mutable [u64],
+        in_cur: @mutable [bool],
+        nxt: @mutable [u64],
+        in_nxt: @mutable [bool],
+        k: u64,
+        counts: |sr|::RpoWorklistCounts
+    ) -> |sr|::RpoWorklistCounts
+        requires counts.current_len <= cur.length && counts.next_len <= nxt.length && k <= 32u64
+        ensures result.current_len <= cur.length && result.next_len <= nxt.length
+        terminates by 32u64 - k
+    {
+        transition k < 32u64 {
+            false -> counts,
+            true -> {
+                let blk: u64 = ((((31u64 - k) * 7u64) % 32u64) * 2u64) + 1u64;
+                let updated: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(blk, 0u64, rpo_pos, true, cur, in_cur, nxt, in_nxt, counts);
+                push_32_odd_to_current(rpo_pos, cur, in_cur, nxt, in_nxt, k + 1u64, updated)
+            }
+        }
+    }
+
+    machine drain_64_ascending(
+        cur: @mutable [u64],
+        in_cur: @mutable [bool],
+        cur_len: u64,
+        expected: u64
+    ) -> bool
+        requires cur.length == 64u64 && cur_len <= cur.length && expected <= 64u64
+        terminates by 64u64 - expected
+    {
+        transition expected < 64u64 {
+            false -> {
+                let empty_pop: |sr|::RpoPopOutcome = |srep|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);
+                !empty_pop.present && cur_len == 0u64
+            },
+            true -> {
+                let popped: |sr|::RpoPopOutcome = |srep|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);
+                match popped.present && popped.rpo_pos == expected {
+                    false -> false,
+                    true -> drain_64_ascending(cur, in_cur, popped.current_len, expected + 1u64)
+                }
+            }
+        }
+    }
+}

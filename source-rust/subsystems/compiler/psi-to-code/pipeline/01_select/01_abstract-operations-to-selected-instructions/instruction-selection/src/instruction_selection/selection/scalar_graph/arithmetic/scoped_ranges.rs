@@ -428,9 +428,9 @@ impl ScopedValueRanges {
             };
             incoming_offsets[block_pos + 1] = sum;
         }
-        // Scatter incoming edges `(pred_block, flat_edge_index)` in RPO predecessor order.
+        // Scatter incoming edges `(pred_block, flat_edge_index)` in RPO predecessor order
+        // using `incoming_offsets[target_idx]` as write cursors, then shift right to restore bounds.
         let mut incoming_edges: Vec<(u32, u32)> = vec![(0, 0); total_edges];
-        let mut incoming_write = incoming_offsets[..num_blocks].to_vec();
         for &b_u32 in &rpo {
             let b_idx = b_u32 as usize;
             let edge_start = outgoing_offsets[b_idx] as usize;
@@ -438,11 +438,13 @@ impl ScopedValueRanges {
             for (offset, edge) in outgoing_edges[edge_start..edge_end].iter().enumerate() {
                 let flat_edge = (edge_start + offset) as u32;
                 let target_idx = edge.target as usize;
-                let slot = incoming_write[target_idx];
+                let slot = incoming_offsets[target_idx];
                 incoming_edges[slot as usize] = (b_u32, flat_edge);
-                incoming_write[target_idx] = slot + 1;
+                incoming_offsets[target_idx] = slot + 1;
             }
         }
+        incoming_offsets.copy_within(0..num_blocks, 1);
+        incoming_offsets[0] = 0;
 
         let order_decisions = relations::ComparisonFacts {
             machine: source.machine,
@@ -1225,7 +1227,7 @@ impl SlotUserBlocks {
         if slot_count == 0 {
             return Self::default();
         }
-        let mut write_cursor = vec![0u32; slot_count];
+        let mut offsets = vec![0u32; slot_count + 1];
         let mut last_seen_block = vec![u32::MAX; slot_count];
         for &block_u32 in rpo {
             let mut record_read = |value: ValueId| {
@@ -1233,7 +1235,7 @@ impl SlotUserBlocks {
                     && last_seen_block[slot] != block_u32
                 {
                     last_seen_block[slot] = block_u32;
-                    write_cursor[slot] += 1;
+                    offsets[slot + 1] += 1;
                 }
             };
             visit_block_value_reads(
@@ -1247,18 +1249,13 @@ impl SlotUserBlocks {
             );
         }
 
-        let mut offsets = Vec::with_capacity(slot_count + 1);
-        let mut total = 0u32;
-        offsets.push(0);
-        for slot in &mut write_cursor {
-            let count = *slot;
-            *slot = total;
-            let Some(next) = total.checked_add(count) else {
+        for slot in 0..slot_count {
+            let Some(next) = offsets[slot + 1].checked_add(offsets[slot]) else {
                 return Self::default();
             };
-            total = next;
-            offsets.push(total);
+            offsets[slot + 1] = next;
         }
+        let total = offsets[slot_count];
 
         let mut blocks = vec![0u32; total as usize];
         last_seen_block.fill(u32::MAX);
@@ -1268,9 +1265,9 @@ impl SlotUserBlocks {
                     && last_seen_block[slot] != block_u32
                 {
                     last_seen_block[slot] = block_u32;
-                    let position = write_cursor[slot];
+                    let position = offsets[slot];
                     blocks[position as usize] = block_u32;
-                    write_cursor[slot] = position + 1;
+                    offsets[slot] = position + 1;
                 }
             };
             visit_block_value_reads(
@@ -1283,6 +1280,8 @@ impl SlotUserBlocks {
                 &mut record_read,
             );
         }
+        offsets.copy_within(0..slot_count, 1);
+        offsets[0] = 0;
 
         Self { offsets, blocks }
     }
@@ -2084,5 +2083,24 @@ mod worklist_tests {
         assert_eq!(worklist.pop_current(), Some(1));
         assert_eq!(worklist.pop_current(), None);
         assert!(!worklist.advance_pass());
+    }
+
+    #[test]
+    fn upsert_refinement_preserves_sorted_order_and_intersects_duplicates() {
+        let mut refined = Vec::new();
+        let v = |id: u64| ValueId::new(id).unwrap();
+        upsert_refinement(&mut refined, v(10), ValueRange { min: 0, max: 100 });
+        upsert_refinement(&mut refined, v(20), ValueRange { min: 5, max: 50 });
+        upsert_refinement(&mut refined, v(20), ValueRange { min: 10, max: 40 });
+        upsert_refinement(&mut refined, v(5), ValueRange { min: 1, max: 9 });
+        upsert_refinement(&mut refined, v(10), ValueRange { min: 20, max: 80 });
+        assert_eq!(
+            refined,
+            vec![
+                (v(5), ValueRange { min: 1, max: 9 }),
+                (v(10), ValueRange { min: 20, max: 80 }),
+                (v(20), ValueRange { min: 10, max: 40 }),
+            ]
+        );
     }
 }

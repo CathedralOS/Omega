@@ -318,7 +318,8 @@ public machine join_phi_parameter_range(
     }
 }
 
-// Mirrors `upsert_refinement` on a sorted slice of `RefinementEntry`.
+// Mirrors `upsert_refinement` on a sorted slice of `RefinementEntry` using an O(1)
+// tail append/intersect fast path and O(log N) binary search lower bound.
 // Returns the updated length (`<= entries.length`).
 public machine upsert_refinement(
     entries: @mutable [RefinementEntry],
@@ -331,7 +332,123 @@ public machine upsert_refinement(
 {
     match new_interval.min_value > new_interval.max_value {
         true -> entry_count,
-        false -> find_and_upsert(entries, entry_count, value_id, new_interval, 0u64)
+        false -> {
+            transition entry_count == 0u64 {
+                true -> {
+                    transition entries.length > 0u64 {
+                        false -> 0u64,
+                        true -> {
+                            entries[0u64] = RefinementEntry { value_id: value_id, interval: new_interval };
+                            1u64
+                        }
+                    }
+                },
+                false -> {
+                    let last_idx: u64 = entry_count - 1u64;
+                    let last_entry: RefinementEntry = entries[last_idx];
+                    match last_entry.value_id < value_id {
+                        true -> {
+                            transition entry_count < entries.length {
+                                false -> entry_count,
+                                true -> {
+                                    entries[entry_count] = RefinementEntry { value_id: value_id, interval: new_interval };
+                                    entry_count + 1u64
+                                }
+                            }
+                        },
+                        false ->
+                            match last_entry.value_id == value_id {
+                                true -> {
+                                    let tight: OptionalInterval = range_intersect(last_entry.interval, new_interval);
+                                    match tight.present {
+                                        true -> {
+                                            entries[last_idx] = RefinementEntry { value_id: value_id, interval: tight.interval };
+                                        },
+                                        false -> {}
+                                    };
+                                    entry_count
+                                },
+                                false -> {
+                                    let pos: u64 = lower_bound_refinement(@entries[..], entry_count, value_id, 0u64, entry_count);
+                                    transition pos < entry_count {
+                                        false -> {
+                                            transition entry_count < entries.length {
+                                                false -> entry_count,
+                                                true -> {
+                                                    entries[entry_count] = RefinementEntry { value_id: value_id, interval: new_interval };
+                                                    entry_count + 1u64
+                                                }
+                                            }
+                                        },
+                                        true -> {
+                                            let cur: RefinementEntry = entries[pos];
+                                            match cur.value_id == value_id {
+                                                true -> {
+                                                    let tight: OptionalInterval = range_intersect(cur.interval, new_interval);
+                                                    match tight.present {
+                                                        true -> {
+                                                            entries[pos] = RefinementEntry { value_id: value_id, interval: tight.interval };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    entry_count
+                                                },
+                                                false -> {
+                                                    transition entry_count < entries.length {
+                                                        false -> entry_count,
+                                                        true -> {
+                                                            shift_right(entries, entry_count, pos);
+                                                            entries[pos] = RefinementEntry { value_id: value_id, interval: new_interval };
+                                                            entry_count + 1u64
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound_refinement(
+        entries: @[RefinementEntry],
+        entry_count: u64,
+        target_value_id: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+        ensures result <= entry_count
+        terminates by span_length
+    {
+        transition span_length == 0u64 {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length && half_span <= entry_count - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        match entries[mid_index].value_id < target_value_id {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                let step: u64 = half_span + 1u64;
+                                let remaining: u64 = span_length - step;
+                                match next_low <= entry_count && remaining <= entry_count - next_low {
+                                    true -> lower_bound_refinement(entries, entry_count, target_value_id, next_low, remaining),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound_refinement(entries, entry_count, target_value_id, low_index, half_span)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine shift_right(
@@ -348,59 +465,6 @@ public machine upsert_refinement(
                 let prev_index: u64 = write_index - 1u64;
                 entries[write_index] = entries[prev_index];
                 shift_right(entries, prev_index, stop_index)
-            }
-        }
-    }
-
-    machine find_and_upsert(
-        entries: @mutable [RefinementEntry],
-        entry_count: u64,
-        value_id: u32,
-        new_interval: ClosedInterval,
-        scan_index: u64
-    ) -> u64
-        requires entry_count <= entries.length && scan_index <= entry_count
-        ensures result <= entries.length
-        terminates by entry_count - scan_index
-    {
-        transition scan_index < entry_count {
-            false -> {
-                transition entry_count < entries.length {
-                    false -> entry_count,
-                    true -> {
-                        entries[entry_count] = RefinementEntry { value_id: value_id, interval: new_interval };
-                        entry_count + 1u64
-                    }
-                }
-            },
-            true -> {
-                let cur: RefinementEntry = entries[scan_index];
-                match cur.value_id == value_id {
-                    true -> {
-                        let tight: OptionalInterval = range_intersect(cur.interval, new_interval);
-                        match tight.present {
-                            true -> {
-                                entries[scan_index] = RefinementEntry { value_id: value_id, interval: tight.interval };
-                            },
-                            false -> {}
-                        };
-                        entry_count
-                    },
-                    false ->
-                        match cur.value_id > value_id {
-                            true -> {
-                                transition entry_count < entries.length {
-                                    false -> entry_count,
-                                    true -> {
-                                        shift_right(entries, entry_count, scan_index);
-                                        entries[scan_index] = RefinementEntry { value_id: value_id, interval: new_interval };
-                                        entry_count + 1u64
-                                    }
-                                }
-                            },
-                            false -> find_and_upsert(entries, entry_count, value_id, new_interval, scan_index + 1u64)
-                        }
-                }
             }
         }
     }
@@ -431,21 +495,47 @@ public machine apply_guard_refinements(
         entries: @[RefinementEntry],
         entry_count: u64,
         value_id: u32,
-        scan_index: u64
+        low_index: u64,
+        span_length: u64
     ) -> OptionalInterval
-        requires entry_count <= entries.length && scan_index <= entry_count
-        terminates by entry_count - scan_index
+        requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+        terminates by span_length
     {
-        transition scan_index < entry_count {
-            false -> OptionalInterval {
+        transition span_length == 0u64 {
+            true -> OptionalInterval {
                     present: false,
                     interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
                 },
-            true -> {
-                let entry: RefinementEntry = entries[scan_index];
-                match entry.value_id == value_id {
-                    true -> OptionalInterval { present: true, interval: entry.interval },
-                    false -> lookup_refined(entries, entry_count, value_id, scan_index + 1u64)
+            false -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length && half_span <= entry_count - low_index {
+                    false -> OptionalInterval {
+                            present: false,
+                            interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                        },
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let entry: RefinementEntry = entries[mid_index];
+                        match entry.value_id == value_id {
+                            true -> OptionalInterval { present: true, interval: entry.interval },
+                            false ->
+                                match entry.value_id < value_id {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let step: u64 = half_span + 1u64;
+                                        let remaining: u64 = span_length - step;
+                                        match next_low <= entry_count && remaining <= entry_count - next_low {
+                                            true -> lookup_refined(entries, entry_count, value_id, next_low, remaining),
+                                            false -> OptionalInterval {
+                                                    present: false,
+                                                    interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                                                }
+                                        }
+                                    },
+                                    false -> lookup_refined(entries, entry_count, value_id, low_index, half_span)
+                                }
+                        }
+                    }
                 }
             }
         }
@@ -459,7 +549,7 @@ public machine apply_guard_refinements(
     ) -> OptionalInterval
         requires refined_count <= refined.length
     {
-        let from_ref: OptionalInterval = lookup_refined(refined, refined_count, value_id, 0u64);
+        let from_ref: OptionalInterval = lookup_refined(refined, refined_count, value_id, 0u64, refined_count);
         match from_ref.present {
             true -> from_ref,
             false -> {
@@ -1201,6 +1291,7 @@ public machine replace_inline_refinement_slot(
 }
 
 public const NO_RPO_POSITION: u64 = 18446744073709551615u64;
+const SR_HEAP_MAX_ROOT: u64 = 4611686018427387903u64;
 
 public data RpoWorklistCounts [copy] {
     current_len: u64;
@@ -1213,9 +1304,84 @@ public data RpoPopOutcome [copy] {
     current_len: u64;
 }
 
+machine min_heap_sift_up_u64(
+    heap: @mutable [u64],
+    child: u64,
+    fuel: u64
+)
+    requires child < heap.length
+    terminates by fuel
+{
+    transition fuel == 0u64 || child == 0u64 {
+        true -> {},
+        false -> {
+            let parent: u64 = (child - 1u64) / 2u64;
+            let child_val: u64 = heap[child];
+            let parent_val: u64 = heap[parent];
+            match child_val < parent_val {
+                false -> {},
+                true -> {
+                    heap[child] = parent_val;
+                    heap[parent] = child_val;
+                    min_heap_sift_up_u64(heap, parent, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine min_heap_sift_down_u64(
+    heap: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= heap.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> {},
+        false ->
+            match root <= SR_HEAP_MAX_ROOT {
+                false -> {},
+                true -> {
+                    let doubled: u64 = root + root;
+                    let left: u64 = doubled + 1u64;
+                    transition left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let smallest_after_left: u64 = match heap[left] < heap[root] {
+                                true -> left,
+                                false -> root
+                            };
+                            let smallest: u64 = match right < heap_len {
+                                false -> smallest_after_left,
+                                true ->
+                                    match heap[right] < heap[smallest_after_left] {
+                                        true -> right,
+                                        false -> smallest_after_left
+                                    }
+                            };
+                            match smallest == root {
+                                true -> {},
+                                false -> {
+                                    let tmp: u64 = heap[root];
+                                    heap[root] = heap[smallest];
+                                    heap[smallest] = tmp;
+                                    min_heap_sift_down_u64(heap, heap_len, smallest, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 // Mirrors `scoped_ranges.rs::RpoPassWorklist::schedule_block`:
-// routes targets strictly after `cur_rpo_pos` into `current_pass` when active
-// and back-edges (`<= cur_rpo_pos`) into `next_pass`, deduplicated by flags.
+// routes targets strictly after `cur_rpo_pos` into binary min-heap `current_pass`
+// when active and back-edges (`<= cur_rpo_pos`) into `next_pass`, deduplicated by flags.
 public machine schedule_rpo_worklist_block(
     block_index: u64,
     cur_rpo_pos: u64,
@@ -1249,6 +1415,7 @@ public machine schedule_rpo_worklist_block(
                                         false -> {
                                             in_current_pass[target_pos] = true;
                                             current_pass[counts.current_len] = target_pos;
+                                            min_heap_sift_up_u64(current_pass, counts.current_len, 64u64);
                                             RpoWorklistCounts {
                                                 current_len: counts.current_len + 1u64,
                                                 next_len: counts.next_len
@@ -1434,6 +1601,7 @@ public machine advance_rpo_worklist_pass(
                             false -> {
                                 in_current_pass[rpo_pos] = true;
                                 current_pass[cur_len] = rpo_pos;
+                                min_heap_sift_up_u64(current_pass, cur_len, 64u64);
                                 cur_len + 1u64
                             }
                         }
@@ -1444,7 +1612,7 @@ public machine advance_rpo_worklist_pass(
     }
 }
 
-// Mirrors `RpoPassWorklist::pop_current`: removes and returns the minimum `rpo_pos`.
+// Mirrors `RpoPassWorklist::pop_current`: O(log N) binary min-heap pop returning the minimum `rpo_pos`.
 public machine pop_min_rpo_worklist_block(
     current_pass: @mutable [u64],
     in_current_pass: @mutable [bool],
@@ -1453,13 +1621,18 @@ public machine pop_min_rpo_worklist_block(
     requires current_len <= current_pass.length
     ensures result.current_len <= current_pass.length
 {
-    match current_len == 0u64 {
+    transition current_len == 0u64 {
         true -> RpoPopOutcome { present: false, rpo_pos: 0u64, current_len: 0u64 },
         false -> {
-            let best_idx: u64 = find_min_index(@current_pass[..], current_len, 1u64, 0u64, current_pass[0u64]);
-            let best_pos: u64 = current_pass[best_idx];
+            let best_pos: u64 = current_pass[0u64];
             let last_idx: u64 = current_len - 1u64;
-            current_pass[best_idx] = current_pass[last_idx];
+            match last_idx > 0u64 {
+                true -> {
+                    current_pass[0u64] = current_pass[last_idx];
+                    min_heap_sift_down_u64(current_pass, last_idx, 0u64, 64u64);
+                },
+                false -> {}
+            };
             match best_pos < in_current_pass.length {
                 true -> {
                     in_current_pass[best_pos] = false;
@@ -1467,32 +1640,6 @@ public machine pop_min_rpo_worklist_block(
                 false -> {}
             };
             RpoPopOutcome { present: true, rpo_pos: best_pos, current_len: last_idx }
-        }
-    }
-
-    machine find_min_index(
-        entries: @[u64],
-        entry_len: u64,
-        scan_index: u64,
-        best_index: u64,
-        best_val: u64
-    ) -> u64
-        requires entry_len <= entries.length
-        requires entry_len > 0u64
-        requires scan_index <= entry_len
-        requires best_index < entry_len
-        ensures result < entry_len
-        terminates by entry_len - scan_index
-    {
-        match scan_index < entry_len {
-            false -> best_index,
-            true -> {
-                let candidate: u64 = entries[scan_index];
-                match candidate < best_val {
-                    true -> find_min_index(entries, entry_len, scan_index + 1u64, scan_index, candidate),
-                    false -> find_min_index(entries, entry_len, scan_index + 1u64, best_index, best_val)
-                }
-            }
         }
     }
 }

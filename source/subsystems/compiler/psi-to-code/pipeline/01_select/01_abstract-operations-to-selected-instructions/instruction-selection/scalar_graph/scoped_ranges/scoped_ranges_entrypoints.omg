@@ -25,6 +25,73 @@ public machine range_intersect(
     |sr|::range_intersect(first, second)
 }
 
+public machine upsert_refinement(
+    entries: @mutable [|sr|::RefinementEntry],
+    entry_count: u64,
+    value_id: u32,
+    new_interval: |sr|::ClosedInterval
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    |sr|::upsert_refinement(entries, entry_count, value_id, new_interval)
+}
+
+public machine schedule_rpo_worklist_block(
+    block_index: u64,
+    cur_rpo_pos: u64,
+    rpo_position: @[u64],
+    current_pass_active: bool,
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    next_pass: @mutable [u64],
+    in_next_pass: @mutable [bool],
+    counts: |sr|::RpoWorklistCounts
+) -> |sr|::RpoWorklistCounts
+    requires counts.current_len <= current_pass.length
+    requires counts.next_len <= next_pass.length
+    ensures result.current_len <= current_pass.length
+    ensures result.next_len <= next_pass.length
+{
+    |sr|::schedule_rpo_worklist_block(
+        block_index,
+        cur_rpo_pos,
+        rpo_position,
+        current_pass_active,
+        current_pass,
+        in_current_pass,
+        next_pass,
+        in_next_pass,
+        counts
+    )
+}
+
+public machine advance_rpo_worklist_pass(
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    next_pass: @[u64],
+    in_next_pass: @mutable [bool],
+    counts: |sr|::RpoWorklistCounts
+) -> |sr|::RpoWorklistCounts
+    requires counts.current_len <= current_pass.length
+    requires counts.next_len <= next_pass.length
+    ensures result.current_len <= current_pass.length
+    ensures result.next_len <= next_pass.length
+{
+    |sr|::advance_rpo_worklist_pass(current_pass, in_current_pass, next_pass, in_next_pass, counts)
+}
+
+public machine pop_min_rpo_worklist_block(
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    current_len: u64
+) -> |sr|::RpoPopOutcome
+    requires current_len <= current_pass.length
+    ensures result.current_len <= current_pass.length
+{
+    |sr|::pop_min_rpo_worklist_block(current_pass, in_current_pass, current_len)
+}
+
 public machine compute_cfg_rpo_and_loop_headers(
     succ_spans: @[|sr|::CfgSuccSpan],
     succ_pool: @[u32],
