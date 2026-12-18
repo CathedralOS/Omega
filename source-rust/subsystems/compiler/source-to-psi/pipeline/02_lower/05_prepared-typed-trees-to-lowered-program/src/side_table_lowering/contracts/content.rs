@@ -98,6 +98,36 @@ fn natural(
     }
 }
 
+fn carrier_types_match(
+    context: &SideTableContext<'_>,
+    carrier: syntax_trees::types::TypeReferenceHandle,
+    target: syntax_trees::types::TypeReferenceHandle,
+) -> bool {
+    let (Some(carrier_ty), Some(target_ty)) = (
+        context.type_reference_type(carrier),
+        context.type_reference_type(target),
+    ) else {
+        return false;
+    };
+    if carrier_ty == target_ty {
+        return true;
+    }
+    let (Some(carrier_row), Some(target_row)) = (
+        context.typed.type_pool.row(carrier_ty),
+        context.typed.type_pool.row(target_ty),
+    ) else {
+        return false;
+    };
+    carrier_row.data_first == target_row.data_first
+        && matches!(
+            (carrier_row.kind, target_row.kind),
+            (TypeKind::GenericInstance, TypeKind::Data)
+                | (TypeKind::Data, TypeKind::GenericInstance)
+        )
+        && (carrier_row.kind != TypeKind::GenericInstance || carrier_row.data_third == 0)
+        && (target_row.kind != TypeKind::GenericInstance || target_row.data_third == 0)
+}
+
 fn read_projection(
     context: &SideTableContext<'_>,
     machine: &Machine,
@@ -188,7 +218,7 @@ fn read_projection(
     else {
         return None;
     };
-    if context.type_reference_type(*carrier)? != context.type_reference_type(domain.target_type)?
+    if !carrier_types_match(context, *carrier, domain.target_type)
         || context.type_reference_type(*output)?
             != context.type_reference_type(state.return_type)?
     {

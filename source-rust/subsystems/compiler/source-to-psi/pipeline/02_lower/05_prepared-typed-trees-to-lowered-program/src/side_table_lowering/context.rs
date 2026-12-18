@@ -5208,6 +5208,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine: MachineId,
         arguments: &[u32],
+        spec_type_args: &[u32],
     ) -> Checked<StructuralMultiplicity> {
         let unknown = || {
             refuse(
@@ -5229,7 +5230,7 @@ impl<'a> SideTableContext<'a> {
                 | language_core::ReferenceAccess::WriteOnly => StructuralMultiplicity::Affine,
             });
         }
-        match self.lower_type(machine, value, &[])? {
+        match self.lower_type(machine, value, spec_type_args)? {
             Some(ValueType::Scalar(..)) => Ok(StructuralMultiplicity::Unrestricted),
             Some(ValueType::Record(record, ..)) => self
                 .records
@@ -5248,6 +5249,7 @@ impl<'a> SideTableContext<'a> {
         owner_symbol: u32,
         definition: &DataDefinition,
         type_args: &[u32],
+        spec_type_args: &[u32],
     ) -> Checked<StructuralTypeId> {
         let base_name = format!("{}@{owner_symbol}", definition.name.as_str(self.syntax));
         let multiplicity = if self
@@ -5256,7 +5258,7 @@ impl<'a> SideTableContext<'a> {
             .iter()
             .any(|symbol| symbol.raw() == owner_symbol)
         {
-            self.layout_storage_multiplicity(machine_id, type_args)?
+            self.layout_storage_multiplicity(machine_id, type_args, spec_type_args)?
         } else {
             source_multiplicity(definition.properties.multiplicity)
         };
@@ -5283,7 +5285,7 @@ impl<'a> SideTableContext<'a> {
             && let &[value_raw, policy_raw] = type_args
             && let Some(value_ty) = TypeId::new(value_raw)
             && let Some(ValueType::Record(schema_record_id, _, _)) =
-                self.lower_type(machine_id, value_ty, &[])?
+                self.lower_type(machine_id, value_ty, spec_type_args)?
             && let (Some(schema_record), Some(schema_meta)) = (
                 self.records.get(schema_record_id).cloned(),
                 self.record_metadata_for(schema_record_id).cloned(),
@@ -5594,8 +5596,13 @@ impl<'a> SideTableContext<'a> {
         }
         self.active_layouts.push((owner_symbol, canonical_args));
         let result: Checked<_> = (|| {
-            let record_id =
-                self.declare_data_record(machine_id, owner_symbol, definition, type_args)?;
+            let record_id = self.declare_data_record(
+                machine_id,
+                owner_symbol,
+                definition,
+                type_args,
+                spec_type_args,
+            )?;
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, record_id);
             }

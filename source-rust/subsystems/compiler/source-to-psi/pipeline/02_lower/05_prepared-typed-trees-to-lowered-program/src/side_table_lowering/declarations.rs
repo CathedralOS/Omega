@@ -952,7 +952,8 @@ fn lower_monomorphic_data_topological(
         }
     }
 
-    let record_id = context.declare_data_record(bootstrap_machine, symbol_id, definition, &[])?;
+    let record_id =
+        context.declare_data_record(bootstrap_machine, symbol_id, definition, &[], &[])?;
     context.bind_symbol_record(symbol_id, record_id);
     visiting.pop();
     lowered.push((symbol_id, item_handle));

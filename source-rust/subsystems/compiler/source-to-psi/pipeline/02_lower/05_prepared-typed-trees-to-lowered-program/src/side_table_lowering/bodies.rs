@@ -1597,7 +1597,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             (ExpressionNode::StructLiteral(_), ValueType::Record(dst_rec, _, _)) => {
-                if let ExpressionKind::Record { fields, .. } = &expr.kind
+                if let ExpressionKind::Record {
+                    mutable_omission,
+                    fields,
+                    ..
+                } = &expr.kind
                     && let Some(ValueType::Record(src_rec, _, _)) = expr.result
                     && src_rec != dst_rec
                     && let (Some(src_record), Some(dst_record)) = (
@@ -1606,7 +1610,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                     && self.context.specializes_literal(src_rec, dst_rec)
                     && src_record.fields().len() == dst_record.fields().len()
-                    && dst_record.fields().len() == fields.len()
+                    && (dst_record.fields().len() == fields.len() || mutable_omission.is_some())
                     && fields.iter().all(|(field_index, field_expr)| {
                         dst_record
                             .fields()

@@ -593,6 +593,26 @@ impl<'input> SideTableTyper<'input> {
         let _ = self.typed.bind_symbol_type(slot as u32, type_id);
     }
 
+    fn unwrap_layout_storage_value_type(&self, ty: TypeId) -> Option<TypeId> {
+        let row = self.typed.type_pool.row(ty)?;
+        if row.kind != TypeKind::GenericInstance {
+            return None;
+        }
+        if !self
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .any(|symbol| symbol.raw() == row.data_first)
+        {
+            return None;
+        }
+        let args = self
+            .typed
+            .type_pool
+            .arguments_slice(row.data_second, row.data_third);
+        TypeId::new(*args.first()?)
+    }
+
     fn symbol_type(&self, symbol: SymbolId) -> Option<TypeId> {
         self.typed.symbol_type(symbol.zero_based_index() as u32)
     }
@@ -7499,11 +7519,17 @@ impl<'input> SideTableTyper<'input> {
                     self.lower_type_reference(struct_literal.application_type, span)
                 } else if let Some(owner_sym) = variant_owner_symbol {
                     expected_type
-                        .filter(|&exp| {
-                            self.typed.type_pool.row(exp).is_some_and(|row| {
-                                matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                                    && row.data_first == owner_sym
-                            })
+                        .and_then(|exp| {
+                            let candidate =
+                                self.unwrap_layout_storage_value_type(exp).unwrap_or(exp);
+                            self.typed
+                                .type_pool
+                                .row(candidate)
+                                .is_some_and(|row| {
+                                    matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                                        && row.data_first == owner_sym
+                                })
+                                .then_some(candidate)
                         })
                         .or_else(|| {
                             self.infer_locator_literal(owner_sym, variant_name?, struct_literal)
@@ -7511,11 +7537,17 @@ impl<'input> SideTableTyper<'input> {
                         .or_else(|| Some(self.typed.type_pool.intern_data(owner_sym)))
                 } else if let Some(symbol) = constructor {
                     expected_type
-                        .filter(|&exp| {
-                            self.typed.type_pool.row(exp).is_some_and(|row| {
-                                row.kind == TypeKind::GenericInstance
-                                    && row.data_first == symbol.raw()
-                            })
+                        .and_then(|exp| {
+                            let candidate =
+                                self.unwrap_layout_storage_value_type(exp).unwrap_or(exp);
+                            self.typed
+                                .type_pool
+                                .row(candidate)
+                                .is_some_and(|row| {
+                                    row.kind == TypeKind::GenericInstance
+                                        && row.data_first == symbol.raw()
+                                })
+                                .then_some(candidate)
                         })
                         .or_else(|| self.symbol_type(symbol))
                         .or_else(|| Some(self.typed.type_pool.intern_data(symbol.raw())))
