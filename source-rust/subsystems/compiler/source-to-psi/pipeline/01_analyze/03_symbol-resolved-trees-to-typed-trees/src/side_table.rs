@@ -10284,7 +10284,7 @@ impl<'input> SideTableTyper<'input> {
                     && let Some(actual_arg_ty) = TypeId::new(arg_raw)
                 {
                     infer_generic_bindings(
-                        &self.typed.type_pool,
+                        &mut self.typed.type_pool,
                         &self.generic_params,
                         owner,
                         formal_const_ty,
@@ -10464,7 +10464,7 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(actual_ty) = self.type_expression(argument_handle, expected_literal) {
                     if let (Some(owner), Some(formal_ty)) = (generic_owner, raw_formal) {
                         infer_generic_bindings(
-                            &self.typed.type_pool,
+                            &mut self.typed.type_pool,
                             &self.generic_params,
                             owner,
                             formal_ty,

@@ -3977,3 +3977,45 @@ fn boundary_retained_custody_and_escaping_local_borrow_twins() {
         bad_escape.refusal_messages
     );
 }
+
+#[test]
+fn explicit_borrow_adds_reference_layer_across_shared_and_mutable() {
+    let source = "
+        data Cell { value: i32; }
+        data Message<'storage> { body: @'storage Cell; }
+        machine store(target: @mutable Cell, value: i32) {
+            target.value = value;
+        }
+        machine exercise() {
+            mutable original: Cell = Cell { value: 17 };
+            mutable message: Message = Message { body: @original };
+            store(@mutable message.body, 41);
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.refusal_messages.iter().any(|message| {
+            message
+                .contains("this explicit borrow adds a reference layer beyond the destination type")
+        }),
+        "expected explicit borrow layer diagnostic, got {:?}",
+        typed.refusal_messages
+    );
+}
+
+#[test]
+fn infers_const_array_extent_generic_parameter_from_fixed_array_argument() {
+    let source = "
+        machine measure<const N: u64>(bytes: @[u8; N]) -> u64 { N }
+        machine main() -> u64 {
+            let items: [u8; 2] = [1u8, 2u8];
+            measure(@items)
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "const array extent inference should succeed, got {:?}",
+        typed.refusal_messages
+    );
+}

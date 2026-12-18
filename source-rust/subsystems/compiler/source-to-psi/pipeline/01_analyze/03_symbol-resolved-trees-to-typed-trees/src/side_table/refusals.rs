@@ -238,8 +238,14 @@ impl SideTableTyper<'_> {
                 && parameter.kind == TypeKind::Reference
                 && argument.kind == TypeKind::Reference
             {
-                if TypeId::new(argument.data_first) == Some(expected) {
-                    return "this borrow adds a reference layer beyond the destination type (TypeMismatch)".into();
+                if TypeId::new(argument.data_first).is_some_and(|inner| {
+                    inner == expected
+                        || pool.row(inner).is_some_and(|row| {
+                            row.kind == TypeKind::Reference
+                                && row.data_first == parameter.data_first
+                        })
+                }) {
+                    return "this explicit borrow adds a reference layer beyond the destination type (TypeMismatch)".into();
                 }
                 if pool.kind(expected_carrier) == Some(TypeKind::Slice)
                     && pool.kind(found_carrier) == Some(TypeKind::Array)

@@ -1361,6 +1361,127 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    fn reject_local_borrow_escape(
+        &self,
+        target: &Expression,
+        dest_ty: ValueType,
+        value: &Expression,
+    ) -> Checked<()> {
+        fn root_slot(expr: &Expression) -> Option<usize> {
+            match &expr.kind {
+                ExpressionKind::Slot(slot) => Some(*slot),
+                ExpressionKind::Field { base, .. }
+                | ExpressionKind::Payload { base, .. }
+                | ExpressionKind::Index { base, .. }
+                | ExpressionKind::ByteElement { base, .. }
+                | ExpressionKind::Referent(base) => root_slot(base),
+                _ => None,
+            }
+        }
+        fn borrowed_source_slot(expr: &Expression) -> Option<usize> {
+            match &expr.kind {
+                ExpressionKind::Borrow { place, .. } => root_slot(place),
+                ExpressionKind::CollectionView { base, .. }
+                | ExpressionKind::CollectionSubslice { base, .. } => root_slot(base),
+                _ => None,
+            }
+        }
+        fn find_qualified_name(
+            syntax: &syntax_trees::SyntaxTrees,
+            machine: &syntax_trees::item::Machine,
+            target_span: source_text::SourceSpan,
+            prefix: &str,
+        ) -> Option<String> {
+            let name = machine.name.as_str(syntax);
+            let full = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}::{name}")
+            };
+            if machine.name.source_span() == target_span {
+                return Some(full);
+            }
+            for nested in machine.nested_machines.handles() {
+                if let syntax_trees::declarations::Item::Machine(child) = syntax.items.item(nested)
+                    && let Some(found) = find_qualified_name(syntax, child, target_span, &full)
+                {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let Some(target_slot) = root_slot(target) else {
+            return Ok(());
+        };
+        // Only assignments into a caller-owned formal parameter can escape the call.
+        if target_slot >= self.names.formals.len() {
+            return Ok(());
+        }
+        let dest_carries_borrow = matches!(
+            dest_ty,
+            ValueType::Record(record_id, _, _)
+                if self.context.records.get(record_id).is_some_and(|record| matches!(
+                    record.shape,
+                    StorageShape::Reference { .. }
+                        | StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        )
+                ))
+        );
+        if !dest_carries_borrow {
+            return Ok(());
+        }
+        let Some(source_slot) = borrowed_source_slot(value) else {
+            return Ok(());
+        };
+        if source_slot < self.names.formals.len() || self.scope.is_borrowed(source_slot) {
+            return Ok(());
+        }
+        let source_is_ref_carrier = matches!(
+            self.scope.slots.get(source_slot),
+            Some(ValueType::Record(record_id, _, _))
+                if self.context.records.get(*record_id).is_some_and(|record| matches!(
+                    record.shape,
+                    StorageShape::Reference { .. }
+                        | StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        )
+                ))
+        );
+        if source_is_ref_carrier {
+            return Ok(());
+        }
+        let local_name = self
+            .scope
+            .name_slots
+            .iter()
+            .rev()
+            .find_map(|(name, slot)| (*slot == source_slot).then_some(name.as_str()))
+            .filter(|name| !name.is_empty())
+            .unwrap_or("local");
+        let body_owner = self
+            .names
+            .declared
+            .and_then(|target_span| {
+                self.context.syntax.roots.items.iter().find_map(|&handle| {
+                    let syntax_trees::declarations::Item::Machine(root_machine) =
+                        self.context.syntax.items.item(handle)
+                    else {
+                        return None;
+                    };
+                    find_qualified_name(self.context.syntax, root_machine, target_span, "")
+                })
+            })
+            .unwrap_or_else(|| self.names.machine.clone());
+        Err(crate::reject(
+            self.machine_id,
+            value.source,
+            format!(
+                "the place it is assigned to requires one of the machine's declared lifetimes. Storage for `{local_name}` does not outlive the call, so local storage cannot establish that promise while reading the body of `{body_owner}`"
+            ),
+        ))
+    }
+
     fn coerce_reference_field_value(
         &mut self,
         value: &mut Expression,
@@ -2834,7 +2955,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         value_type = ValueType::Scalar(carrier, declared);
                         self.scope.slots[slot] = value_type;
                     }
-                    if !is_ref && init_expr.result != Some(value_type) {
+                    if !is_ref
+                        && init_expr.result != Some(value_type)
+                        && !self.coerce_accessor_read(&mut init_expr, value_type)?
+                    {
                         self.coerce_literal_expression(
                             local.initial_value,
                             &mut init_expr,
@@ -2992,6 +3116,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let target_expr = self.lower_expression(assignment.target)?;
                 let mut value = self.lower_expression(assignment.value)?;
+                if let Some(accessor_stmt) = self.accessor_write_statement(
+                    target_expr.clone(),
+                    value.clone(),
+                    self.origin_for_expression(assignment.target),
+                )? {
+                    out.push(accessor_stmt);
+                    return Ok(());
+                }
                 if let Some(dest_ty) = target_expr.result {
                     let value_source = self.origin_for_expression(assignment.value);
                     if !self.coerce_reference_field_value(&mut value, dest_ty, value_source)
@@ -2999,6 +3131,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
                     }
+                    self.reject_local_borrow_escape(&target_expr, dest_ty, &value)?;
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
                     if matches!(
@@ -6062,6 +6195,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         },
                     }
                 } else if !local_callable
+                    && let Some(boundary_id) =
+                        self.try_lower_generic_boundary_call(handle, &call)?
+                {
+                    CallTarget::Boundary {
+                        boundary: boundary_id,
+                        installed_interrupt: None,
+                    }
+                } else if !local_callable
                     && let Some(machine_id) =
                         self.resolve_enclosing_static_callback_param(handle, call.callee)
                 {
@@ -8759,6 +8900,104 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             slot.and_then(|slot| self.scope.slot_type(slot)),
             Some(ValueType::Scalar(ScalarType::Callable(_), _))
         )
+    }
+
+    fn try_lower_generic_boundary_call(
+        &mut self,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+    ) -> Checked<Option<semantic_vocabulary::BoundaryMachineId>> {
+        let symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, handle)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.context
+                            .effective_expression_symbol(self.active_spec, call.callee)
+                    })
+                    .flatten()
+            });
+        let Some(symbol) = symbol else {
+            return Ok(None);
+        };
+        let Some(item_handle) = self.context.item_for_symbol(symbol.raw()) else {
+            return Ok(None);
+        };
+        let syntax_trees::declarations::Item::Machine(machine_decl) =
+            self.context.syntax.items.item(item_handle)
+        else {
+            return Ok(None);
+        };
+        if !machine_decl.boundary || machine_decl.type_parameters.is_empty() {
+            return Ok(None);
+        }
+        let caller_tparams: Vec<&str> = match self.source {
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            } => match self.context.syntax.items.item(conformance_item) {
+                syntax_trees::declarations::Item::Conformance(conf) => self
+                    .context
+                    .syntax
+                    .items
+                    .type_parameters(conf.type_parameters)
+                    .iter()
+                    .map(|tp| tp.name.as_str(self.context.syntax))
+                    .collect(),
+                _ => Vec::new(),
+            },
+            _ => self
+                .context
+                .machine_decl(self.source)
+                .map(|decl| {
+                    let span = self.context.effective_machine_type_parameters(decl);
+                    self.context
+                        .syntax
+                        .items
+                        .type_parameters(span)
+                        .iter()
+                        .map(|tp| tp.name.as_str(self.context.syntax))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        let mut resolved_args = Vec::with_capacity(call.machine_arguments.len());
+        for arg in call.machine_arguments.iter() {
+            if let [single] = arg.path.as_ref()
+                && arg.application.is_none()
+                && let Some(pos) = caller_tparams
+                    .iter()
+                    .position(|&name| name == single.as_str(self.context.syntax))
+                && let Some(&concrete) = self.spec_type_args.get(pos)
+            {
+                resolved_args.push(concrete);
+            } else if arg.type_reference.is_valid()
+                && let Some(ty) = self.context.type_reference_type(arg.type_reference)
+            {
+                resolved_args.push(ty.raw());
+            } else {
+                return Ok(None);
+            }
+        }
+        if resolved_args.len()
+            != self
+                .context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters)
+                .len()
+        {
+            return Ok(None);
+        }
+        let boundary = super::declarations::register_specialized_boundary_machine(
+            self.context,
+            self.machine_id,
+            symbol.raw(),
+            machine_decl,
+            &resolved_args,
+        )?;
+        Ok(Some(boundary))
     }
 
     fn resolve_enclosing_static_callback_param(

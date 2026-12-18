@@ -5038,6 +5038,7 @@ fn close_specializations(
                                             syntax,
                                             dense_index,
                                             typed,
+                                            prepared,
                                             callee,
                                             param_index,
                                             arg_handles,
@@ -5169,6 +5170,8 @@ fn close_specializations(
                         let provider_spec_args: Option<Vec<u32>> =
                             if provider_template.generic_param_count == call_type_args.len() {
                                 Some(call_type_args.clone())
+                            } else if provider_template.generic_param_count == 0 {
+                                Some(Vec::new())
                             } else if provider_conf_param_count > 0
                                 && provider_template.generic_param_count
                                     == provider_conf_param_count + call_type_args.len()
@@ -5828,6 +5831,7 @@ fn infer_generic_argument_from_call(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
     callee_machine: &Machine,
     param_index: usize,
     arg_handles: &[ExpressionHandle],
@@ -5855,6 +5859,7 @@ fn infer_generic_argument_from_call(
         if let Some(inferred) = unify_type_param_from_reference(
             syntax,
             typed,
+            prepared,
             target_param_name,
             formal.type_reference,
             actual_type_id,
@@ -5871,6 +5876,7 @@ fn infer_generic_argument_from_call(
     infer_generic_argument_from_requires_equations(
         syntax,
         typed,
+        prepared,
         callee_machine,
         target_param_name,
         inferred_call_args,
@@ -5894,6 +5900,7 @@ fn named_const_index(
 fn infer_generic_argument_from_requires_equations(
     syntax: &SyntaxTrees,
     typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
     callee_machine: &Machine,
     target_param_name: &str,
     inferred_call_args: &[u32],
@@ -5956,6 +5963,7 @@ fn infer_generic_argument_from_requires_equations(
             if let Some(inferred) = unify_type_param_from_reference(
                 syntax,
                 typed,
+                prepared,
                 target_param_name,
                 *type_ref,
                 bound_type_id,
@@ -5972,6 +5980,7 @@ fn infer_generic_argument_from_requires_equations(
 fn unify_type_param_from_reference(
     syntax: &SyntaxTrees,
     typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
     target_param_name: &str,
     type_reference: TypeReferenceHandle,
     actual_type_id: u32,
@@ -6000,6 +6009,7 @@ fn unify_type_param_from_reference(
                 return unify_type_param_from_reference(
                     syntax,
                     typed,
+                    prepared,
                     target_param_name,
                     *referee,
                     row.data_first,
@@ -6013,6 +6023,7 @@ fn unify_type_param_from_reference(
                 return unify_type_param_from_reference(
                     syntax,
                     typed,
+                    prepared,
                     target_param_name,
                     *element_type,
                     row.data_first,
@@ -6027,6 +6038,7 @@ fn unify_type_param_from_reference(
                 return unify_type_param_from_reference(
                     syntax,
                     typed,
+                    prepared,
                     target_param_name,
                     *element_type,
                     row.data_first,
@@ -6041,6 +6053,7 @@ fn unify_type_param_from_reference(
                 return unify_type_param_from_reference(
                     syntax,
                     typed,
+                    prepared,
                     target_param_name,
                     *element_type,
                     inner_row.data_first,
@@ -6060,6 +6073,7 @@ fn unify_type_param_from_reference(
             if let Some(found) = unify_type_param_from_reference(
                 syntax,
                 typed,
+                prepared,
                 target_param_name,
                 *element_type,
                 row.data_first,
@@ -6081,7 +6095,8 @@ fn unify_type_param_from_reference(
                 && let Some(actual_tid) = TypeId::new(actual_type_id)
                 && let FixedArrayExtent::Literal(extent) = typed.type_pool.array_extent(actual_tid)
             {
-                return Some((extent as u32).max(1));
+                let const_id = prepared.push_const_value(PreparedConstValue::Uint(extent));
+                return Some(encode_spec_const_value(const_id));
             }
             None
         }
@@ -6098,6 +6113,7 @@ fn unify_type_param_from_reference(
                 if let Some(found) = unify_type_param_from_reference(
                     syntax,
                     typed,
+                    prepared,
                     target_param_name,
                     arg_ref,
                     actual_arg,
@@ -6122,6 +6138,7 @@ fn unify_type_param_from_reference(
                     if let Some(found) = unify_type_param_from_reference(
                         syntax,
                         typed,
+                        prepared,
                         target_param_name,
                         static_arg.type_reference,
                         actual_arg,
@@ -6145,6 +6162,7 @@ fn unify_type_param_from_reference(
             unify_type_param_from_reference(
                 syntax,
                 typed,
+                prepared,
                 target_param_name,
                 *base_type,
                 unwrapped,
