@@ -1,0 +1,87 @@
+// Static provider conformance from Stage 06. Keep only the source identities
+// that cannot be recovered from the boundary declaration and callable body.
+// See calls/static_contracts/static_contracts.rs and provider_candidate_wire.rs.
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as names;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_publication_records}/published_entry.omg as publication;
+
+// Matches the provider candidate table in the portable module reader.
+public const CAPACITY: u64 = 512;
+
+public data Candidate [copy] {
+    boundary: u64;
+    candidate: u64;
+    source_requirement: |names|::ByteSpan;
+    application: |names|::ByteSpan;
+    provider: |names|::ByteSpan;
+    declaration: |names|::ByteSpan;
+    source_candidate: |names|::ByteSpan;
+}
+
+public data Keys [copy] {
+    requirement: u32;
+    source_requirement: u32;
+    application: u32;
+    provider: u32;
+    declaration: u32;
+    callable: u32;
+    source_candidate: u32;
+}
+
+// Static method applications have identical declaring and receiving
+// applications and no receiving regions. The nominal declaration is an
+// identity index. Boundary and machine IDs have the full wire width.
+public machine write(
+    writer: @mutable |wire|::WireWriter,
+    output: @mutable [u8],
+    row: Candidate,
+    keys: Keys,
+    package: @[u8; 32],
+    parameters: @[|calling|::BoundaryStructuralParamWire],
+    domains: @[|calling|::BoundaryDomainReqWire],
+    ceiling: @[u64]
+) -> bool {
+    let present: bool = |publication|::digest_is_nonzero(package);
+    transition {
+        keys.requirement == 0 || keys.source_requirement == 0 || keys.application == 0 -> false,
+        keys.provider == 0 || keys.declaration == 0 || keys.callable == 0 || keys.source_candidate == 0 -> false,
+        |wire|::write_id(writer, output, row.boundary) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.requirement) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.source_requirement) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.application) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.application) != |codec|::CODEC_OK -> false,
+        |wire|::write_len(writer, output, 0) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.provider) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.declaration) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.callable) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, keys.source_candidate) != |codec|::CODEC_OK -> false,
+        |wire|::write_bool(writer, output, present) != |codec|::CODEC_OK -> false,
+        present && |wire|::write_bytes(writer, output, @package[..]) != |codec|::CODEC_OK -> false,
+        |wire|::write_id(writer, output, row.candidate) != |codec|::CODEC_OK -> false,
+        |calling|::write_structural_param_list(writer, output, parameters, |calling|::ParameterRecord::Provider) != |codec|::CODEC_OK -> false,
+        |wire|::write_len(writer, output, parameters.length) != |codec|::CODEC_OK -> false,
+        !positions(writer, output, parameters.length, 0) -> false,
+        |calling|::write_domain_req_list(writer, output, domains) != |codec|::CODEC_OK -> false,
+        _ -> |wire|::write_ids(writer, output, ceiling) == |codec|::CODEC_OK
+    }
+}
+
+machine positions(
+    writer: @mutable |wire|::WireWriter,
+    output: @mutable [u8],
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> true,
+        index > 4294967295u64 -> false,
+        |wire|::write_u32(writer, output, index as u32) != |codec|::CODEC_OK -> false,
+        |wire|::write_u32(writer, output, index as u32) != |codec|::CODEC_OK -> false,
+        _ -> positions(writer, output, count, index + 1)
+    }
+}

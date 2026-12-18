@@ -5370,7 +5370,7 @@ machine encode_boundary_signature(
         false -> s1
     };
     let s3: u8 = match s2 == |codec|::CODEC_OK {
-        true -> write_structural_param_list(writer, buffer, structural_parameters),
+        true -> write_structural_param_list(writer, buffer, structural_parameters, ParameterRecord::Boundary),
         false -> s2
     };
     let s4: u8 = match s3 == |codec|::CODEC_OK {
@@ -5509,14 +5509,23 @@ machine write_scalar_type_list(
     }
 }
 
-machine write_structural_param_list(
+// The boundary declaration includes the local place and its domain list.
+// Static provider signatures carry only the shared structural type, access
+// and qualifications. Their required domains follow the positional map.
+public data ParameterRecord [copy] {
+    case Boundary;
+    case Provider;
+}
+
+public machine write_structural_param_list(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    params: @[BoundaryStructuralParamWire]
+    params: @[BoundaryStructuralParamWire],
+    record: ParameterRecord
 ) -> u8 {
     let s0: u8 = |wire|::write_len(writer, buffer, params.length);
     match s0 == |codec|::CODEC_OK {
-        true -> loop_params(writer, buffer, params, 0u64),
+        true -> loop_params(writer, buffer, params, record, 0u64),
         false -> s0
     }
 
@@ -5524,6 +5533,7 @@ machine write_structural_param_list(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         params: @[BoundaryStructuralParamWire],
+        record: ParameterRecord,
         idx: u64
     ) -> u8
         requires idx <= params.length
@@ -5532,9 +5542,9 @@ machine write_structural_param_list(
         match idx == params.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let st: u8 = write_one_structural_param(writer, buffer, params[idx], idx);
+                let st: u8 = write_one_structural_param(writer, buffer, params[idx], record, idx);
                 match st == |codec|::CODEC_OK {
-                    true -> loop_params(writer, buffer, params, idx + 1u64),
+                    true -> loop_params(writer, buffer, params, record, idx + 1u64),
                     false -> st
                 }
             }
@@ -5545,6 +5555,7 @@ machine write_structural_param_list(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         param: BoundaryStructuralParamWire,
+        record: ParameterRecord,
         expected_pos: u64
     ) -> u8 {
         transition {
@@ -5552,7 +5563,10 @@ machine write_structural_param_list(
             |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_INVALID_TAG,
             |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_INVALID_TAG,
             _ -> {
-                let s0: u8 = |wire|::write_id(writer, buffer, param.place_id);
+                let s0: u8 = match record {
+                    ParameterRecord::Boundary -> |wire|::write_id(writer, buffer, param.place_id),
+                    ParameterRecord::Provider -> |codec|::CODEC_OK
+                };
                 let s1: u8 = match s0 == |codec|::CODEC_OK {
                     true -> |wire|::write_u32(writer, buffer, param.position),
                     false -> s0
@@ -5570,7 +5584,15 @@ machine write_structural_param_list(
                     false -> s3
                 };
                 match s4 == |codec|::CODEC_OK {
-                    true -> write_zero_u32_count(writer, buffer, 3u64),
+                    true ->
+                        write_zero_u32_count(
+                            writer,
+                            buffer,
+                            match record {
+                                ParameterRecord::Boundary -> 3u64,
+                                ParameterRecord::Provider -> 2u64
+                            }
+                        ),
                     false -> s4
                 }
             }
@@ -5620,7 +5642,7 @@ machine write_call_result_wire(
     }
 }
 
-machine write_domain_req_list(
+public machine write_domain_req_list(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     requires: @[BoundaryDomainReqWire]
