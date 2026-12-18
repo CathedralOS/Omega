@@ -1,13 +1,13 @@
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
-use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
+use {psi_artifact_codec}/envelope.omg as artifact;
 use publish_canonical_psiart_test.omg as fixtures;
 use publish_canonical_psiart.omg as stage;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checked;
-use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
 public trait StaticCandidateTests {
     machine run(
@@ -49,13 +49,17 @@ machine add_provider(
 
 machine matches(
     bytes: @[u8],
-    start: u64,
-    length: u64,
+    names: @[|prefix|::IdentitySlot],
+    id: u32,
     expected: @[u8]
 ) -> bool {
+    let index: u64 = id as u64;
     transition {
-        start > bytes.length || length > bytes.length - start -> false,
-        _ -> |fixtures|::slices_equal(@bytes[start..start + length], expected)
+        index == 0 || index >= names.length -> false,
+        _ -> {
+            let name: |prefix|::IdentitySlot = names[index];
+            name.start < name.end && name.end <= bytes.length && |fixtures|::slices_equal(@bytes[name.start..name.end], expected)
+        }
     }
 }
 
@@ -99,17 +103,20 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
     |fixtures|::require_semantic_round_trip(bufs, published.result);
     |fixtures|::require_ok(bufs.workspace.input.candidate_count == 1 && bufs.workspace.input.boundary_machine_count == 1);
     |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_candidates[0].boundary == 1 && bufs.workspace.reopen.tables.provider_candidates[0].candidate == 3);
-    let input: @|codec|::CanonicalPublishInput = @bufs.workspace.input;
-    let row: |candidates|::Candidate = input.candidates[0];
-    |fixtures|::require_ok(matches(@input.name_pool[..], row.source_requirement.start, row.source_requirement.len, "Console::read"));
-    |fixtures|::require_ok(matches(@input.name_pool[..], row.source_candidate.start, row.source_candidate.len, "Actual::read"));
-    |fixtures|::require_ok(matches(@input.name_pool[..], row.declaration.start, row.declaration.len, "side_table::provider::Actual"));
-    |fixtures|::require_ok(matches(@input.name_pool[..], row.provider.start, row.provider.len, "Actual"));
-
     |fixtures|::require_ok(|closed|::closed_requires_host_trust(@published.closed_module) && !published.closed_module.prep_ok);
     let written: u64 = published.result.written;
     |fixtures|::require_ok(written > 0 && written <= bufs.out_bytes.length);
     let bytes: @[u8] = @bufs.out_bytes[..written];
+    let envelope: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let length: u64 = envelope.slices.semantic_len;
+    |fixtures|::require_ok(envelope.status == |artifact|::ENV_OK && start <= bytes.length && length <= bytes.length - start);
+    let semantic: @[u8] = @bytes[start..start + length];
+    let names: @[|prefix|::IdentitySlot] = @bufs.workspace.scratch.identity_slots[..];
+    |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].source_requirement_identity, "Console::read"));
+    |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].source_candidate_identity, "Actual::read"));
+    |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].provider_declaration, "side_table::provider::Actual"));
+    |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].provider_identity, "Actual"));
     |fixtures|::require_ok(!|fixtures|::local_admission(bytes, @published.closed_module.identity, published.result.entry_machine_id, 3));
     |fixtures|::require_ok(|report|::reopen_publication_in(
         bytes,

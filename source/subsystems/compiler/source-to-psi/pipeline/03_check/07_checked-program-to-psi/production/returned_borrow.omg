@@ -5,6 +5,12 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use production/field_projection.omg as projection;
 
+public machine writable(
+    access: u8
+) -> bool {
+    access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW
+}
+
 public machine establish(
     program: @|ir|::LoweredProgram,
     value: u32,
@@ -20,7 +26,7 @@ public machine establish(
     transition {
         index >= program.insts.length || param == 0 || param > input.structural_params.length -> 0,
         program.insts[index].op != |ir|::OP_LOAD_LOCAL && program.insts[index].op != |ir|::OP_PARAM -> 0,
-        (expected_access != |tags|::ACCESS_MUTABLE_BORROW && expected_access != |tags|::ACCESS_SHARED_BORROW && expected_access != |tags|::ACCESS_WRITE_ONLY_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
+        (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
             0,
         !matches_parameter(input, source.id, source.access, param) -> 0,
         _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
@@ -43,61 +49,7 @@ public machine establish(
     }
 }
 
-// A returned write destination can be bound once and consumed by a
-// primitive store. Keep the carrier live only across pure scalar operands.
-public machine write_destination(
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
-    slot: u64,
-    remaining: u64
-) -> bool {
-    let next: u64 = slot +| 1;
-    transition {
-        remaining < 3 || slot >= program.insts.length || next >= program.insts.length || next >= program.inst_count as u64 -> false,
-        _ -> {
-            let reference: u32 = program.insts[slot].type_id;
-            let binding: |ir|::LoweredInst = program.insts[next];
-            let local: u64 = binding.arg_a as u64;
-            transition {
-                |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, reference) != |projection|::REF_ACCESS_WRITE_ONLY ->
-                    false,
-                binding.op != |ir|::OP_STORE_LOCAL || binding.type_id != reference || binding.arg_b as u64 != next || binding.imm_u64 != 0 -> false,
-                local == 0 || local > program.locals.length || local > program.local_count as u64 -> false,
-                program.locals[local - 1].is_param || program.locals[local - 1].is_mutable || program.locals[local - 1].type_id != reference -> false,
-                _ -> reaches_store(program, binding.arg_a, |types|::type_data_a(@typed.pool, reference), next + 1, remaining - 2)
-            }
-        }
-    }
-
-    machine reaches_store(
-        program: @|ir|::LoweredProgram,
-        local: u32,
-        referent: u32,
-        slot: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> false,
-            _ -> {
-                let instruction: |ir|::LoweredInst = program.insts[slot];
-                transition {
-                    instruction.op == |ir|::OP_STORE_LOCAL ->
-                        instruction.arg_a == local && instruction.type_id == referent && instruction.arg_b > 0 && instruction.arg_b as u64 <= slot
-                            && instruction.imm_u64 == 0,
-                    instruction.op == |ir|::OP_LOAD_LOCAL && instruction.arg_a == local && instruction.arg_b == 0 && instruction.imm_u64 == 0 ->
-                        reaches_store(program, local, referent, slot + 1, remaining - 1),
-                    instruction.op == |ir|::OP_CONST_INT || instruction.op == |ir|::OP_CONST_UINT || instruction.op == |ir|::OP_CONST_BOOL ->
-                        reaches_store(program, local, referent, slot + 1, remaining - 1),
-                    _ -> false
-                }
-            }
-        }
-    }
-}
-
-// Only the consuming call or read retires a returned loan. Boundary
+// The consuming call, read or store retires the returned loan. Boundary
 // registrations have block scope and keep their original resident source.
 public machine temporary(
     op: u8,
@@ -108,73 +60,110 @@ public machine temporary(
     transition {
         place.resident_source != 0 -> false,
         (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
-        place.access != |tags|::ACCESS_MUTABLE_BORROW && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
         first >= input.path_seg_count || first >= input.path_segs.length -> false,
         _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
     }
 }
 
-// An uninterrupted chain of stores and reloads transfers the same
-// returned carrier. No other use can intervene before the consumer.
+// A returned loan moves between a value and its current binding until a
+// single read, replacement or consuming call ends it. Only scalar literals
+// can intervene without observing the borrowed storage.
 public machine consumer_slot(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     reference: u32,
     next: u64,
     remaining: u64
-) -> u64
-    terminates by remaining
-{
+) -> u64 {
+    let access: u8 = |projection|::borrow_access(|types|::type_data_b(@typed.pool, reference));
     transition {
-        remaining == 0 || next >= program.insts.length || next >= program.inst_count as u64 -> 0,
-        program.insts[next].op == |ir|::OP_DEREF ->
-            match program.insts[next].arg_a as u64 == next && program.insts[next].type_id == |types|::type_data_a(@typed.pool, reference) {
-                true -> next,
-                false -> 0
-            },
-        consumer(typed, program, next) -> next,
-        remaining < 3 || next + 1 >= program.insts.length || next + 1 >= program.inst_count as u64 -> 0,
-        _ -> {
-            let binding: |ir|::LoweredInst = program.insts[next];
-            let reload: |ir|::LoweredInst = program.insts[next + 1];
-            let local: u64 = binding.arg_a as u64;
-            transition {
-                |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE || (|types|::type_data_b(@typed.pool, reference) != |types|::REF_ACCESS_MUTABLE && |types|::type_data_b(@typed.pool, reference) != |types|::REF_ACCESS_SHARED) ->
-                    0,
-                binding.op != |ir|::OP_STORE_LOCAL || binding.type_id != reference || binding.arg_b as u64 != next || binding.imm_u64 != 0 -> 0,
-                local == 0 || local > program.locals.length || local > program.local_count as u64 || program.locals[local - 1].is_param || program.locals[local - 1].type_id != reference ->
-                    0,
-                reload.op != |ir|::OP_LOAD_LOCAL || reload.arg_a != binding.arg_a || reload.type_id != reference || reload.arg_b != 0 || reload.imm_u64 != 0 ->
-                    0,
-                _ -> consumer_slot(typed, program, reference, next + 2, remaining - 2)
+        next == 0 || access == 0 || |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE -> 0,
+        _ -> follow(typed, program, reference, access, next, 0, next, remaining)
+    }
+
+    machine follow(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        reference: u32,
+        access: u8,
+        value: u64,
+        local: u64,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> 0,
+            _ -> {
+                let inst: |ir|::LoweredInst = program.insts[slot];
+                let a: u64 = inst.arg_a as u64;
+                let b: u64 = inst.arg_b as u64;
+                let referent: u32 = |types|::type_data_a(@typed.pool, reference);
+                transition {
+                    inst.op == |ir|::OP_CONST_INT || inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_BOOL || inst.op == |ir|::OP_CONST_INTEGER128 ->
+                        follow(typed, program, reference, access, value, local, slot + 1, remaining - 1),
+                    inst.op == |ir|::OP_CALL || inst.op == |ir|::OP_BOUNDARY_CALL ->
+                        match value != 0 && !structural(typed, inst.type_id) && consumes_once(typed, program, value, slot, b, inst.imm_u64, false) {
+                            true -> slot,
+                            false -> 0
+                        },
+                    inst.op == |ir|::OP_DEREF && access != |tags|::ACCESS_WRITE_ONLY_BORROW && value != 0 && a == value && inst.type_id == referent -> slot,
+                    inst.op != |ir|::OP_STORE_LOCAL && inst.op != |ir|::OP_LOAD_LOCAL -> 0,
+                    a == 0 || a > program.locals.length || a > program.local_count as u64 || program.locals[a - 1].is_param || program.locals[a - 1].type_id != reference || inst.imm_u64 != 0 ->
+                        0,
+                    inst.op == |ir|::OP_LOAD_LOCAL ->
+                        match a == local && value == 0 && b == 0 && inst.type_id == reference {
+                            true -> follow(typed, program, reference, access, slot + 1, local, slot + 1, remaining - 1),
+                            false -> 0
+                        },
+                    inst.type_id == reference && value != 0 && b == value -> follow(typed, program, reference, access, 0, a, slot + 1, remaining - 1),
+                    a == local && !program.locals[a - 1].is_mutable && writable(access) && inst.type_id == referent && b > 0 && b <= slot -> slot,
+                    _ -> 0
+                }
             }
         }
     }
-}
 
-// A direct consumer ends the loan immediately after its call.
-public machine consumer(
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
-    next: u64
-) -> bool {
-    transition {
-        next >= program.insts.length || next >= (program.inst_count as u64) -> false,
-        _ -> {
-            let call: |ir|::LoweredInst = program.insts[next];
-            let first: u64 = call.arg_b as u64;
-            transition {
-                call.op != |ir|::OP_CALL && call.op != |ir|::OP_BOUNDARY_CALL -> false,
-                call.imm_u64 != 1 || first >= program.args.length || first >= (program.arg_count as u64) -> false,
-                |projection|::owned_call_type(@typed.pool, call.type_id) || |types|::type_kind(@typed.pool, call.type_id) == |types|::TY_KIND_REFERENCE -> false,
-                _ -> (program.args[first] as u64) == next
+    machine structural(
+        typed: @|types|::TypedSyntaxSideTable,
+        ty: u32
+    ) -> bool {
+        |projection|::owned_call_type(@typed.pool, ty) || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE
+    }
+
+    // Other scalar arguments can occur on either side of the loan. A
+    // second structural argument would need a separate disjointness proof.
+    machine consumes_once(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        value: u64,
+        slot: u64,
+        start: u64,
+        count: u64,
+        seen: bool
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> seen,
+            start >= program.args.length || start >= program.arg_count as u64 -> false,
+            _ -> {
+                let argument: u64 = program.args[start] as u64;
+                transition {
+                    argument == 0 || argument > slot || argument > program.insts.length -> false,
+                    argument == value && seen -> false,
+                    argument != value && structural(typed, program.insts[argument - 1].type_id) -> false,
+                    _ -> consumes_once(typed, program, value, slot, start + 1, count - 1, seen || argument == value)
+                }
             }
         }
     }
 }
 
 // Stage 06 supplies ranges for scalar reads but does not bind a range to
-// the version written through a returned mutable reference. Withhold those
+// the version written through a returned writable reference. Withhold those
 // witnesses for every possible source of the returned loan. A literal
 // branch can exclude a disjoint argument, including through a forwarding call.
 public machine invalidate_sources(
@@ -209,7 +198,7 @@ public machine invalidate_sources(
                     _ -> {
                         let place: |projection|::Place = places[slot];
                         transition {
-                            place.access == |tags|::ACCESS_MUTABLE_BORROW && (selected == 0 || selected == index + 1) && !invalidate(changed, place.id) -> false,
+                            writable(place.access) && (selected == 0 || selected == index + 1) && !invalidate(changed, place.id) -> false,
                             _ -> mark(program, call, places, changed, selected, index + 1)
                         }
                     }
@@ -232,7 +221,7 @@ public machine invalidate_sources(
 }
 
 // One-based parameter ordinal. Unknown origins conservatively include
-// all mutable arguments. Only unchanged parameters may be forwarded.
+// all writable arguments. Only unchanged parameters may be forwarded.
 machine parameter(
     program: @|ir|::LoweredProgram,
     owner: |ir|::LoweredMachine,

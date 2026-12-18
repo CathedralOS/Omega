@@ -20,6 +20,15 @@ public data Candidate [copy] {
     source_candidate: |names|::ByteSpan;
 }
 
+// Candidate names address the canonical publication name pool. Keep the
+// wire representation inside the artifact writer.
+public machine name(
+    start: u64,
+    length: u64
+) -> |names|::ByteSpan {
+    |names|::ByteSpan { start: start, len: length }
+}
+
 public data Keys [copy] {
     requirement: u32;
     source_requirement: u32;
