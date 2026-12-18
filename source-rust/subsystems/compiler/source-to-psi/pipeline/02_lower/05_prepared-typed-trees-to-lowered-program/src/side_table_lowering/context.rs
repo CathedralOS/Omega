@@ -744,6 +744,8 @@ pub(crate) struct SideTableContext<'a> {
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    /// Resolved generic slots for which Build selected a provider explicitly.
+    pub(super) selected_generic_members: Vec<SymbolId>,
     pub(super) selected_provider_methods: Vec<SelectedProviderMethod>,
     pub(super) qualified_arguments: Vec<(MachineId, usize, ValueType)>,
     /// Flat lookup from `ItemHandle` to lowered `MachineId` (covers nested machines inside
@@ -879,6 +881,7 @@ impl<'a> SideTableContext<'a> {
             call_site_to_boundary: Vec::new(),
             specialized_boundary_methods: Vec::new(),
             synthetic_conformance_specs: Vec::new(),
+            selected_generic_members: Vec::new(),
             selected_provider_methods: Vec::new(),
             active_const_overrides: Vec::new(),
             active_type_parameters: None,

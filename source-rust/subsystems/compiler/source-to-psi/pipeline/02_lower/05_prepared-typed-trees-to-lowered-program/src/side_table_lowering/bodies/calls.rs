@@ -269,22 +269,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let member = resolved
                     .expression_symbol(self.context.dense_index, handle)
                     .or_else(|| resolved.expression_symbol(self.context.dense_index, call.callee));
-                if member.is_some_and(|symbol| {
-                    resolved
-                        .boundary_members
-                        .iter()
-                        .any(|&(_, candidate)| candidate == symbol)
-                }) {
-                    let name = self
-                        .context
-                        .syntax
-                        .expressions
-                        .expression(call.callee)
-                        .display_name(self.context.syntax);
-                    error.detail = format!(
-                        "cannot resolve boundary application `{name}` for provider selection: {}",
-                        error.detail
-                    );
+                if let Some(member) = member
+                    && let Some(&(signature, _)) = resolved.boundary_members.iter().find(|&&(_, candidate)| candidate == member)
+                    && !self.context.syntax.items.state_signature(signature).type_parameters.is_empty()
+                {
+                    let name = self.context.syntax.expressions.expression(call.callee).display_name(self.context.syntax);
+                    error.detail = if self.context.selected_generic_members.contains(&member) {
+                        format!("cannot specialize generic boundary application `{name}` with its selected provider")
+                    } else {
+                        format!("generic boundary application `{name}` has no explicit Build provider selection and no closed implementation")
+                    };
                 }
                 error
             })?;
