@@ -7,7 +7,7 @@
 //    - trailing commas removed immediately before `)`, `]`, or `}`, and
 //    - redundant default `as <stem>` import aliases removed inside `use ...;`.
 
-use format/stream.omg as st;
+use format/stream.omg;
 
 public const VERIFY_OK: u8 = 0;
 public const VERIFY_ERR_RELEX: u8 = 1;
@@ -15,23 +15,23 @@ public const VERIFY_ERR_COMMENTS: u8 = 2;
 public const VERIFY_ERR_TOKENS: u8 = 3;
 
 public machine verify_preserved(
-    orig_src: @[u8],
-    orig_tokens: @[|st|::CodeToken],
-    orig_comments: @[|st|::Comment],
-    orig_meta: |st|::TokenModelMeta,
-    fmt_src: @[u8],
-    new_tokens: @mutable [|st|::CodeToken],
-    new_comments: @mutable [|st|::Comment]
+    orig_source: @[u8],
+    orig_tokens: @[|stream|::CodeToken],
+    orig_comments: @[|stream|::Comment],
+    orig_meta: |stream|::TokenModelMeta,
+    formatted_source: @[u8],
+    new_tokens: @mutable [|stream|::CodeToken],
+    new_comments: @mutable [|stream|::Comment]
 ) -> u8 {
-    let new_meta: |st|::TokenModelMeta = |st|::build_token_model(fmt_src, new_tokens, new_comments);
+    let new_meta: |stream|::TokenModelMeta = |stream|::build_token_model(formatted_source, new_tokens, new_comments);
     transition !new_meta.ok {
         true -> VERIFY_ERR_RELEX,
         _ -> {
-            let cmts_ok: bool = verify_comments(orig_src, orig_comments, orig_meta.comment_count, fmt_src, new_comments, new_meta.comment_count);
+            let cmts_ok: bool = verify_comments(orig_source, orig_comments, orig_meta.comment_count, formatted_source, new_comments, new_meta.comment_count);
             transition !cmts_ok {
                 true -> VERIFY_ERR_COMMENTS,
                 _ ->
-                    match verify_code_tokens(orig_src, orig_tokens, orig_meta.token_count, fmt_src, new_tokens, new_meta.token_count) {
+                    match verify_code_tokens(orig_source, orig_tokens, orig_meta.token_count, formatted_source, new_tokens, new_meta.token_count) {
                         true -> VERIFY_OK,
                         _ -> VERIFY_ERR_TOKENS
                     }
@@ -40,171 +40,219 @@ public machine verify_preserved(
     }
 
     machine verify_comments(
-        orig_src: @[u8],
-        oc: @[|st|::Comment],
-        on: u64,
-        fmt_src: @[u8],
-        nc: @[|st|::Comment],
-        nn: u64
+        orig_source: @[u8],
+        orig_comments: @[|stream|::Comment],
+        orig_token_count: u64,
+        formatted_source: @[u8],
+        formatted_comments: @[|stream|::Comment],
+        formatted_token_count: u64
     ) -> bool {
-        transition on == nn {
-            true -> walk_c(orig_src, oc, fmt_src, nc, on, 0),
+        transition orig_token_count == formatted_token_count {
+            true -> compare_comment_loop(orig_source, orig_comments, formatted_source, formatted_comments, orig_token_count, 0),
             _ -> false
         }
-        machine walk_c(
-            orig_src: @[u8],
-            oc: @[|st|::Comment],
-            fmt_src: @[u8],
-            nc: @[|st|::Comment],
-            n: u64,
-            i: u64
+        machine compare_comment_loop(
+            orig_source: @[u8],
+            orig_comments: @[|stream|::Comment],
+            formatted_source: @[u8],
+            formatted_comments: @[|stream|::Comment],
+            comment_count: u64,
+            comment_index: u64
         ) -> bool
-            requires i <= n
-            terminates by n - i
+            requires comment_index <= comment_count
+            terminates by comment_count - comment_index
         {
-            transition i < n && i < oc.length && i < nc.length {
+            transition comment_index < comment_count && comment_index < orig_comments.length && comment_index < formatted_comments.length {
                 true -> {
-                    let a: |st|::Comment = oc[i];
-                    let b: |st|::Comment = nc[i];
-                    let same: bool = a.kind == b.kind && |st|::spans_eq(orig_src, a.start as u64, a.len as u64, fmt_src, b.start as u64, b.len as u64);
+                    let orig_item: |stream|::Comment = orig_comments[comment_index];
+                    let formatted_item: |stream|::Comment = formatted_comments[comment_index];
+                    let same: bool = orig_item.kind == formatted_item.kind && |stream|::spans_eq(
+                        orig_source,
+                        orig_item.start as u64,
+                        orig_item.len as u64,
+                        formatted_source,
+                        formatted_item.start as u64,
+                        formatted_item.len as u64
+                    );
                     transition same {
-                        true -> walk_c(orig_src, oc, fmt_src, nc, n, i + 1),
+                        true -> compare_comment_loop(orig_source, orig_comments, formatted_source, formatted_comments, comment_count, comment_index + 1),
                         _ -> false
                     }
                 },
-                _ -> (i == n)
+                _ -> (comment_index == comment_count)
             }
         }
     }
 
     machine is_trailing_comma(
-        ot: @[|st|::CodeToken],
-        on: u64,
-        i: u64
+        orig_tokens: @[|stream|::CodeToken],
+        orig_token_count: u64,
+        token_index: u64
     ) -> bool {
-        transition on >= 2 && ot.length >= 2 && i <= on - 2 && i <= ot.length - 2 {
+        transition orig_token_count >= 2 && orig_tokens.length >= 2 && token_index <= orig_token_count - 2 && token_index <= orig_tokens.length - 2 {
             true -> {
-                let nk: u8 = ot[i + 1].kind;
-                ot[i].kind == |st|::FK_COMMA && (nk == |st|::FK_RPAREN || nk == |st|::FK_RBRACKET || nk == |st|::FK_RBRACE)
+                let next_token_kind: u8 = orig_tokens[token_index + 1].kind;
+                orig_tokens[token_index].kind == |stream|::FK_COMMA && (next_token_kind == |stream|::FK_RPAREN || next_token_kind == |stream|::FK_RBRACKET
+                    || next_token_kind == |stream|::FK_RBRACE)
             },
             _ -> false
         }
     }
 
     machine is_redundant_import_alias(
-        orig_src: @[u8],
-        ot: @[|st|::CodeToken],
-        on: u64,
-        as_idx: u64
+        orig_source: @[u8],
+        orig_tokens: @[|stream|::CodeToken],
+        orig_token_count: u64,
+        as_token_index: u64
     ) -> bool {
-        transition as_idx >= 4 && on >= 3 && ot.length >= 3 && as_idx <= on - 3 && as_idx <= ot.length - 3 {
-            true -> chk_ria(orig_src, ot, as_idx),
+        transition as_token_index >= 4 && orig_token_count >= 3 && orig_tokens.length >= 3 && as_token_index <= orig_token_count - 3 && as_token_index <= orig_tokens.length - 3 {
+            true -> check_redundant_alias_tokens(orig_source, orig_tokens, as_token_index),
             _ -> false
         }
-        machine chk_ria(
-            orig_src: @[u8],
-            ot: @[|st|::CodeToken],
-            as_idx: u64
+        machine check_redundant_alias_tokens(
+            orig_source: @[u8],
+            orig_tokens: @[|stream|::CodeToken],
+            as_token_index: u64
         ) -> bool
-            requires as_idx >= 4, ot.length >= 3, as_idx <= ot.length - 3
+            requires as_token_index >= 4, orig_tokens.length >= 3, as_token_index <= orig_tokens.length - 3
         {
-            let s_omg: [u8; 3] = "omg";
-            let ok_local: bool = ot[as_idx].kind == |st|::FK_KW_AS && ot[as_idx + 1].kind == |st|::FK_IDENT && ot[as_idx + 2].kind == |st|::FK_SEMI
-                && ot[as_idx - 1].kind == |st|::FK_IDENT && |st|::span_eq_bytes(orig_src, ot[as_idx - 1].start as u64, ot[as_idx - 1].len as u64, @s_omg[..])
-                && ot[as_idx - 2].kind == |st|::FK_DOT && ot[as_idx - 3].kind == |st|::FK_IDENT && (ot[as_idx - 4].kind == |st|::FK_KW_USE || ot[as_idx - 4].kind == |st|::FK_SLASH)
-                && |st|::spans_eq(
-                orig_src,
-                ot[as_idx - 3].start as u64,
-                ot[as_idx - 3].len as u64,
-                orig_src,
-                ot[as_idx + 1].start as u64,
-                ot[as_idx + 1].len as u64
+            let stem_span: [u8; 3] = "omg";
+            let ok_local: bool = orig_tokens[as_token_index].kind == |stream|::FK_KW_AS && orig_tokens[as_token_index + 1].kind == |stream|::FK_IDENT
+                && orig_tokens[as_token_index + 2].kind == |stream|::FK_SEMI && orig_tokens[as_token_index - 1].kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(
+                orig_source,
+                orig_tokens[as_token_index - 1].start as u64,
+                orig_tokens[as_token_index - 1].len as u64,
+                @stem_span[..]
+            ) && orig_tokens[as_token_index - 2].kind == |stream|::FK_DOT && orig_tokens[as_token_index - 3].kind == |stream|::FK_IDENT && (orig_tokens[as_token_index - 4].kind == |stream|::FK_KW_USE
+                || orig_tokens[as_token_index - 4].kind == |stream|::FK_SLASH) && |stream|::spans_eq(
+                orig_source,
+                orig_tokens[as_token_index - 3].start as u64,
+                orig_tokens[as_token_index - 3].len as u64,
+                orig_source,
+                orig_tokens[as_token_index + 1].start as u64,
+                orig_tokens[as_token_index + 1].len as u64
             );
             transition ok_local {
-                true -> find_use_start(ot, as_idx - 4),
+                true -> find_use_start(orig_tokens, as_token_index - 4),
                 _ -> false
             }
         }
         machine find_use_start(
-            ot: @[|st|::CodeToken],
-            k: u64
+            orig_tokens: @[|stream|::CodeToken],
+            search_index: u64
         ) -> bool
-            requires k < ot.length
-            terminates by k
+            requires search_index < orig_tokens.length
+            terminates by search_index
         {
-            let tk: u8 = ot[k].kind;
+            let token_kind: u8 = orig_tokens[search_index].kind;
             transition {
-                tk == |st|::FK_KW_USE ->
-                    match k == 0 {
+                token_kind == |stream|::FK_KW_USE ->
+                    match search_index == 0 {
                         true -> true,
-                        _ -> chk_prev_sep(ot, k - 1)
+                        _ -> check_previous_separator(orig_tokens, search_index - 1)
                     },
-                k == 0 || tk == |st|::FK_SEMI -> false,
-                _ -> find_use_start(ot, k - 1)
+                search_index == 0 || token_kind == |stream|::FK_SEMI -> false,
+                _ -> find_use_start(orig_tokens, search_index - 1)
             }
         }
-        machine chk_prev_sep(
-            ot: @[|st|::CodeToken],
-            idx: u64
+        machine check_previous_separator(
+            orig_tokens: @[|stream|::CodeToken],
+            token_index: u64
         ) -> bool
-            requires idx < ot.length
+            requires token_index < orig_tokens.length
         {
-            let pk: u8 = ot[idx].kind;
-            pk == |st|::FK_SEMI || pk == |st|::FK_LBRACE || pk == |st|::FK_RBRACE
+            let previous_token_kind: u8 = orig_tokens[token_index].kind;
+            previous_token_kind == |stream|::FK_SEMI || previous_token_kind == |stream|::FK_LBRACE || previous_token_kind == |stream|::FK_RBRACE
         }
     }
 
     machine verify_code_tokens(
-        orig_src: @[u8],
-        ot: @[|st|::CodeToken],
-        on: u64,
-        fmt_src: @[u8],
-        nt: @[|st|::CodeToken],
-        nn: u64
+        orig_source: @[u8],
+        orig_tokens: @[|stream|::CodeToken],
+        orig_token_count: u64,
+        formatted_source: @[u8],
+        formatted_tokens: @[|stream|::CodeToken],
+        formatted_token_count: u64
     ) -> bool {
-        walk_t(orig_src, ot, on, fmt_src, nt, nn, 0, 0)
-        machine walk_t(
-            orig_src: @[u8],
-            ot: @[|st|::CodeToken],
-            on: u64,
-            fmt_src: @[u8],
-            nt: @[|st|::CodeToken],
-            nn: u64,
-            i: u64,
-            j: u64
+        compare_token_loop(orig_source, orig_tokens, orig_token_count, formatted_source, formatted_tokens, formatted_token_count, 0, 0)
+        machine compare_token_loop(
+            orig_source: @[u8],
+            orig_tokens: @[|stream|::CodeToken],
+            orig_token_count: u64,
+            formatted_source: @[u8],
+            formatted_tokens: @[|stream|::CodeToken],
+            formatted_token_count: u64,
+            orig_index: u64,
+            formatted_index: u64
         ) -> bool
-            requires i <= on, j <= nn
-            terminates by on - i
+            requires orig_index <= orig_token_count, formatted_index <= formatted_token_count
+            terminates by orig_token_count - orig_index
         {
-            transition i < on && j < nn && i < ot.length && j < nt.length {
+            transition orig_index < orig_token_count && formatted_index < formatted_token_count && orig_index < orig_tokens.length && formatted_index < formatted_tokens.length {
                 true -> {
-                    let a: |st|::CodeToken = ot[i];
-                    let b: |st|::CodeToken = nt[j];
-                    let same: bool = a.kind == b.kind && |st|::spans_eq(orig_src, a.start as u64, a.len as u64, fmt_src, b.start as u64, b.len as u64);
+                    let orig_item: |stream|::CodeToken = orig_tokens[orig_index];
+                    let formatted_item: |stream|::CodeToken = formatted_tokens[formatted_index];
+                    let same: bool = orig_item.kind == formatted_item.kind && |stream|::spans_eq(
+                        orig_source,
+                        orig_item.start as u64,
+                        orig_item.len as u64,
+                        formatted_source,
+                        formatted_item.start as u64,
+                        formatted_item.len as u64
+                    );
                     transition {
-                        same -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 1, j + 1),
-                        is_trailing_comma(ot, on, i) -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 1, j),
-                        i < 4294967294u64 && i + 2 <= on && is_redundant_import_alias(orig_src, ot, on, i) ->
-                            walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 2, j),
+                        same ->
+                            compare_token_loop(
+                                orig_source,
+                                orig_tokens,
+                                orig_token_count,
+                                formatted_source,
+                                formatted_tokens,
+                                formatted_token_count,
+                                orig_index + 1,
+                                formatted_index + 1
+                            ),
+                        is_trailing_comma(orig_tokens, orig_token_count, orig_index) ->
+                            compare_token_loop(
+                                orig_source,
+                                orig_tokens,
+                                orig_token_count,
+                                formatted_source,
+                                formatted_tokens,
+                                formatted_token_count,
+                                orig_index + 1,
+                                formatted_index
+                            ),
+                        orig_index < 4294967294u64 && orig_index + 2 <= orig_token_count && is_redundant_import_alias(orig_source, orig_tokens, orig_token_count, orig_index) ->
+                            compare_token_loop(
+                                orig_source,
+                                orig_tokens,
+                                orig_token_count,
+                                formatted_source,
+                                formatted_tokens,
+                                formatted_token_count,
+                                orig_index + 2,
+                                formatted_index
+                            ),
                         _ -> false
                     }
                 },
-                _ -> drain_tail(ot, on, i, j, nn)
+                _ -> drain_trailing_commas(orig_tokens, orig_token_count, orig_index, formatted_index, formatted_token_count)
             }
         }
-        machine drain_tail(
-            ot: @[|st|::CodeToken],
-            on: u64,
-            i: u64,
-            j: u64,
-            nn: u64
+        machine drain_trailing_commas(
+            orig_tokens: @[|stream|::CodeToken],
+            orig_token_count: u64,
+            orig_index: u64,
+            formatted_index: u64,
+            formatted_token_count: u64
         ) -> bool
-            requires i <= on
-            terminates by on - i
+            requires orig_index <= orig_token_count
+            terminates by orig_token_count - orig_index
         {
-            transition i < on && is_trailing_comma(ot, on, i) {
-                true -> drain_tail(ot, on, i + 1, j, nn),
-                _ -> (i == on && j == nn)
+            transition orig_index < orig_token_count && is_trailing_comma(orig_tokens, orig_token_count, orig_index) {
+                true -> drain_trailing_commas(orig_tokens, orig_token_count, orig_index + 1, formatted_index, formatted_token_count),
+                _ -> (orig_index == orig_token_count && formatted_index == formatted_token_count)
             }
         }
     }
