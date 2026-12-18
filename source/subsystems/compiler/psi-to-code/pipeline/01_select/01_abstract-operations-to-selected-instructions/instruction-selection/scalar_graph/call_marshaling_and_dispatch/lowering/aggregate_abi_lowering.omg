@@ -5,7 +5,7 @@
 //   - `aggregate_argument.rs` (`emit_aggregate_argument`, `emit_aggregate_transport`)
 // Wired directly to `call_marshaling_and_dispatch.omg` for return routing and slot validation.
 
-use call_marshaling_and_dispatch.omg as cmd;
+use model/call_dispatch_model.omg as cmd;
 
 const INLINE_MAX_BYTES: u64 = 64u64;
 const VECTOR128_MIN_BYTES: u64 = 32u64;

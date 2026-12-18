@@ -11,8 +11,8 @@
 //   - `tail_call.rs`: vreg use counting, pure identity-copy chain stripping,
 //     tail provenance partitioning/relocation, and in-place `TailCall` promotion
 
-use call_marshaling_and_dispatch.omg as cmd;
-use call_arguments.omg as args;
+use model/call_dispatch_model.omg as cmd;
+use lowering/call_arguments.omg as args;
 
 public data CallStatus [copy] {
     case Ok;
