@@ -640,3 +640,90 @@ public machine test_wired_object_file_direct_modules_entrypoints()
     require_true(!|ofe|::check_function_unwind_plan_ranges(oob_plan, 2u64, 1u64, 1u64));
     require_true(!|ofe|::check_function_unwind_plan_frameless(oob_plan, @unwind_steps[..]));
 }
+
+machine fill_bindings_80_scrambled(
+    encoded_digests: @mutable [[u8; 32]],
+    symbol_digests: @mutable [[u8; 32]],
+    func_refs: @mutable [u64],
+    expected_refs: @mutable [u64],
+    cursor_index: u64
+)
+    requires encoded_digests.length >= 80u64
+        && symbol_digests.length >= 80u64
+        && func_refs.length >= 80u64
+        && expected_refs.length >= 80u64
+        && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            let rotated_slot: u64 = (cursor_index * 17u64 + 13u64) % 80u64;
+            mutable enc_d: [u8; 32];
+            enc_d[0u64] = 1u8;
+            enc_d[31u64] = (reverse_slot + 1u64) as u8;
+            encoded_digests[cursor_index] = enc_d;
+
+            mutable sym_d: [u8; 32];
+            sym_d[0u64] = 1u8;
+            sym_d[31u64] = (rotated_slot + 1u64) as u8;
+            symbol_digests[cursor_index] = sym_d;
+
+            func_refs[cursor_index] = 10000u64 + reverse_slot;
+            expected_refs[cursor_index] = 10000u64 + cursor_index;
+            fill_bindings_80_scrambled(encoded_digests, symbol_digests, func_refs, expected_refs, cursor_index + 1u64)
+        }
+    }
+}
+
+public machine test_check_bindings_heapsort_80_imports_and_refs()
+    satisfies ObjectFileTests::run
+    crashes? Trap
+{
+    mutable encoded_digests: [[u8; 32]; 80];
+    mutable symbol_digests: [[u8; 32]; 80];
+    mutable scratch_enc: [[u8; 32]; 80];
+    mutable scratch_sym: [[u8; 32]; 80];
+    mutable func_refs: [u64; 80];
+    mutable expected_refs: [u64; 80];
+    mutable scratch_refs: [u64; 80];
+    fill_bindings_80_scrambled(@mutable encoded_digests[..], @mutable symbol_digests[..], @mutable func_refs[..], @mutable expected_refs[..], 0u64);
+
+    // 1. Reverse-ordered encoded digests + permuted symbol digests + reverse-ordered private refs -> BINDINGS_OK.
+    require_true(|ofe|::check_object_plan_bindings(
+        @encoded_digests[..],
+        @symbol_digests[..],
+        @mutable scratch_enc[..],
+        @mutable scratch_sym[..],
+        @func_refs[..],
+        @expected_refs[..],
+        @mutable scratch_refs[..]
+    ) == |op|::BINDINGS_OK);
+
+    // 2. Duplicate digest in both rosters fails closed (must be strictly increasing after heapsort).
+    encoded_digests[0u64] = encoded_digests[1u64];
+    symbol_digests[0u64] = encoded_digests[1u64];
+    require_true(|ofe|::check_object_plan_bindings(
+        @encoded_digests[..],
+        @symbol_digests[..],
+        @mutable scratch_enc[..],
+        @mutable scratch_sym[..],
+        @func_refs[..],
+        @expected_refs[..],
+        @mutable scratch_refs[..]
+    ) == |op|::BINDINGS_ERR_IMPORTS_MISMATCH);
+
+    // 3. Restoring unique digests with a mismatched private ref fails closed with BINDINGS_ERR_PRIVATE_REFS_MISMATCH.
+    fill_bindings_80_scrambled(@mutable encoded_digests[..], @mutable symbol_digests[..], @mutable func_refs[..], @mutable expected_refs[..], 0u64);
+    func_refs[39u64] = 999999u64;
+    require_true(|ofe|::check_object_plan_bindings(
+        @encoded_digests[..],
+        @symbol_digests[..],
+        @mutable scratch_enc[..],
+        @mutable scratch_sym[..],
+        @func_refs[..],
+        @expected_refs[..],
+        @mutable scratch_refs[..]
+    ) == |op|::BINDINGS_ERR_PRIVATE_REFS_MISMATCH);
+}
