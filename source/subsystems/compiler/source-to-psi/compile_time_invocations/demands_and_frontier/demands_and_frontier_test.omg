@@ -4771,6 +4771,10 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     mutable cur_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
     assert_true(populate_80_authority_packages(@mutable cur_scope, @mutable cur_pkgs[..], @mutable cur_grants[..], 0u64));
     assert_true(|daf_ep|::daf_authority_scope_grant_edge_slices(@mutable cur_scope, @cur_pkgs[..], @mutable cur_grants[..], 179u64, 100u64));
+    assert_true(|daf_ep|::daf_authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 179u64, 100u64));
+    assert_true(!|daf_ep|::daf_authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 100u64, 179u64));
+    assert_true(|daf_ep|::daf_authority_scope_equals_slices(@prev_scope, @prev_pkgs[..], @prev_grants[..], @cur_scope, @cur_pkgs[..], @cur_grants[..]));
+    assert_true(!|daf_ep|::daf_authority_scope_equals_slices(@prev_scope, @prev_pkgs[0u64..79u64], @prev_grants[..], @cur_scope, @cur_pkgs[..], @cur_grants[..]));
 
     let retained: [|frontier_engine|::RetainedSourceFile; 1] = [|frontier_engine|::RetainedSourceFile { is_toolchain: false, has_package_identity: true, package_identity: 179u64 }];
     mutable auth_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, prev_scope);
@@ -4795,6 +4799,15 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     mutable narrowed_pkgs: [u64; 80];
     mutable narrowed_grants: [|frontier_engine|::AuthorityGrantEdge; 80];
     assert_true(populate_80_authority_packages(@mutable narrowed_scope, @mutable narrowed_pkgs[..], @mutable narrowed_grants[..], 0u64));
+    assert_true(!|daf_ep|::daf_authority_scope_allows_grant_slices(@narrowed_scope, @narrowed_grants[..], 179u64, 100u64));
+    assert_true(!|daf_ep|::daf_authority_scope_equals_slices(
+        @prev_scope,
+        @prev_pkgs[..],
+        @prev_grants[..],
+        @narrowed_scope,
+        @narrowed_pkgs[..],
+        @narrowed_grants[..]
+    ));
     let rejoin_lost: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
         @mutable prev_pkgs[..],
