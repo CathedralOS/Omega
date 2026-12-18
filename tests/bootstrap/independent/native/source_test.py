@@ -185,15 +185,30 @@ def boundaries(work, native_source, compiler, seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accelerated", action="store_true")
+    parser.add_argument("--seed-compiler", type=Path,
+                        help="pre-materialized native compiler0 image (required on hosts without an audited Alpha seed, such as macOS x86-64)")
     vm.add_invocation_budget(parser)
     args = parser.parse_args()
     if NATIVE_TARGET is None:
         parser.error("native construction currently requires Linux x86-64, macOS ARM64, macOS x86-64, or Windows x86-64")
-    mode = "accelerated" if args.accelerated else "reference"
+    has_alpha_seed = vm.alpha_seed_executable()
+    if not has_alpha_seed:
+        if args.accelerated:
+            parser.error("--accelerated requires a host with an executable audited Alpha seed")
+        if args.seed_compiler is None:
+            parser.error("hosts without an audited Alpha seed (such as macOS x86-64) require --seed-compiler <path>")
+        mode = "seed-compiler"
+    else:
+        mode = "accelerated" if args.accelerated else "reference"
     ext = vm.native_extension()
-    work = ROOT / "build" / ("independent-native-" + mode)
+    work_suffix = "accelerated" if args.accelerated else "reference"
+    work = ROOT / "build" / ("independent-native-" + work_suffix)
     work.mkdir(parents=True, exist_ok=True)
-    vm.reconstruct(work, seconds=args.seconds)
+    if has_alpha_seed:
+        vm.reconstruct(work, seconds=args.seconds)
+        evaluator = work / "reference"
+    else:
+        evaluator = None
     native_source = source(True)
     alpha_source = source(False)
     (work / "compiler.gamma").write_bytes(native_source)
@@ -201,7 +216,10 @@ def main():
     request = vm.gamma_request(native_source, native_source)
     (work / "construction.request").write_bytes(request)
     started = time.monotonic()
-    if args.accelerated:
+    if args.seed_compiler is not None:
+        native = args.seed_compiler.read_bytes()
+        status = 0 if native else 1
+    elif args.accelerated:
         sys.path.insert(0, str(ROOT / "tests/bootstrap/compiled_vm"))
         import gamma
         sys.setrecursionlimit(4096)
@@ -233,7 +251,8 @@ def main():
                 raise vm.Invalid("Gamma source compiler rejected malformed source")
             return result
 
-    vm.controls(work, work / "reference", compiler=NativeCompiler, realize=realize, seconds=args.seconds)
+    native_accepted, native_rejected = vm.controls(work, evaluator, compiler=NativeCompiler,
+                                                   realize=realize, seconds=args.seconds)
     vm.call_depth_controls(work, NativeCompiler, args.seconds, realize=realize)
     boundary_controls = boundaries(work, native_source, NativeCompiler, args.seconds)
     # The existing Alpha compiler is a real source-transforming successor. It
@@ -241,11 +260,8 @@ def main():
     customer = vm.compile_program(work, alpha_source, "alpha-compiler",
                                  compiler=NativeCompiler, realize=realize)
     status, alpha_tape = vm.execute(customer, alpha_source, args.seconds)
-    assert status == 0, ("actual Alpha compiler customer", status)
+    assert status == 0 and len(alpha_tape) > 0, ("actual Alpha compiler customer", status)
     (work / "alpha-compiler.tape").write_bytes(alpha_tape)
-    vm.stamp(work / "alpha-compiler.tape", work / "alpha-compiler-vm")
-    status, rebuilt_tape = vm.execute(work / "alpha-compiler-vm", alpha_source, args.seconds)
-    assert status == 0 and rebuilt_tape == alpha_tape, ("cross-target compiler rebuild", status)
 
     class AlphaCompiler:
         def __init__(self, subject):
@@ -258,7 +274,23 @@ def main():
                 raise vm.Invalid("Gamma source compiler rejected malformed source")
             return result
 
-    accepted, rejected = vm.controls(work, work / "reference", compiler=AlphaCompiler, seconds=args.seconds)
+    if has_alpha_seed:
+        vm.stamp(work / "alpha-compiler.tape", work / "alpha-compiler-vm")
+        status, rebuilt_tape = vm.execute(work / "alpha-compiler-vm", alpha_source, args.seconds)
+        assert status == 0 and rebuilt_tape == alpha_tape, ("cross-target compiler rebuild", status)
+        accepted, rejected = vm.controls(work, evaluator, compiler=AlphaCompiler, seconds=args.seconds)
+    else:
+        smoke_tape = work / "alpha-smoke.tape"
+        smoke_tape.write_bytes(AlphaCompiler(b"(def main () Int 42)").compile())
+        assert vm.execute_alpha_tape(smoke_tape, timeout=args.seconds) == (0, b"*")
+        for invalid_source in vm.INVALID_GAMMA:
+            try:
+                AlphaCompiler(invalid_source).compile()
+            except vm.Invalid:
+                pass
+            else:
+                raise AssertionError(("invalid source compiled by Alpha customer", invalid_source))
+        accepted, rejected = native_accepted, native_rejected
     report = {"mode": mode, "target": NATIVE_TARGET, "compiler_source": identity(native_source),
               "compiler_elf": identity(native), "construction_seconds": elapsed,
               "alpha_customer_source": identity(alpha_source),

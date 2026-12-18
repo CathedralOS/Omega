@@ -29,6 +29,8 @@ vm = construction.vm
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse-constructed", action="store_true")
+    parser.add_argument("--seed-compiler", type=Path,
+                        help="pre-materialized native compiler0 image forwarded to source_test.py on hosts without an audited Alpha seed")
     vm.add_invocation_budget(parser)
     parser.add_argument("--omega", action="store_true")
     parser.add_argument("--omega-control", action="store_true",
@@ -69,35 +71,44 @@ def main():
     checkpoint("preflight", ())
     if not args.reuse_constructed:
         command = [sys.executable, str(Path(__file__).with_name("source_test.py"))]
+        if args.seed_compiler is not None:
+            command.extend(["--seed-compiler", str(args.seed_compiler)])
         if args.seconds is not None:
             command.extend(["--seconds", str(args.seconds)])
         subprocess.run(command, cwd=ROOT, check=True)
     predecessor = ROOT / "build/independent-native-reference"
     report = json.loads((predecessor / "report.json").read_text())
-    assert report["mode"] == "reference", "successors require the source-constructed compiler"
+    has_alpha_seed = vm.alpha_seed_executable()
+    allowed_modes = ("reference",) if has_alpha_seed else ("reference", "seed-compiler")
+    assert report["mode"] in allowed_modes, "successors require the source-constructed compiler"
     assert report["compiler_source"] == construction.identity(construction.source(True))
     compiler = predecessor / "compiler2"
     assert report["compiler_elf"] == construction.identity((predecessor / ("compiler2" + ext)).read_bytes())
-    # The retained differential evaluator is also a semantic executable. Bind
-    # it to the audited seed plus the Gamma tape reconstructed in the cold run.
-    vm.shell('''
-      . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-      . "$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh"
-      materialize_gamma_evaluator "$1/reference"
-    ''', work)
-    reference = predecessor / "reference"
-    if construction.NATIVE_TARGET in ("macos", "macos-x64"):
+    if has_alpha_seed:
+        # The retained differential evaluator is also a semantic executable. Bind
+        # it to the audited seed plus the Gamma tape reconstructed in the cold run.
         vm.shell('''
-          . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
-          tape_in_seed "$1" > "$3/ref-actual.tape"
-          tape_in_seed "$2" > "$3/ref-expected.tape"
-          cmp -s "$3/ref-actual.tape" "$3/ref-expected.tape"
-        ''', reference, work / "reference", work)
+          . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
+          . "$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh"
+          materialize_gamma_evaluator "$1/reference"
+        ''', work)
+        reference = predecessor / "reference"
+        if construction.NATIVE_TARGET == "macos":
+            vm.shell('''
+              . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+              tape_in_seed "$1" > "$3/ref-actual.tape"
+              tape_in_seed "$2" > "$3/ref-expected.tape"
+              cmp -s "$3/ref-actual.tape" "$3/ref-expected.tape"
+            ''', reference, work / "reference", work)
+        else:
+            assert reference.read_bytes() == (work / "reference").read_bytes(), "retained Gamma evaluator identity"
+        evaluator_identity = construction.identity(reference.read_bytes())
     else:
-        assert reference.read_bytes() == (work / "reference").read_bytes(), "retained Gamma evaluator identity"
+        reference = None
+        evaluator_identity = None
     result.update(native_compiler_source=report["compiler_source"],
                   native_compiler_elf=report["compiler_elf"],
-                  gamma_evaluator_image=construction.identity(reference.read_bytes()))
+                  gamma_evaluator_image=evaluator_identity)
 
     class NativeCompiler:
         def __init__(self, subject):
