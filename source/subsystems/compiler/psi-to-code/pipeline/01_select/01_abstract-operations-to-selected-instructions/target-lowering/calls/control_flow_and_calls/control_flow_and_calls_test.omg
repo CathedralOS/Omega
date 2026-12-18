@@ -1166,3 +1166,227 @@ public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed(
         @mutable stk_e[..]
     ));
 }
+
+public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 24 blocks (> MAX_BLOCKS = 16):
+    //   - block 0 (id 100, entry, TERM_CASE) fans out to 11 unique children (blocks 1..11) + 2 duplicate targets (13 raw targets > MAX_EDGES_PER_BLOCK = 8).
+    //   - blocks 1..11 each jump to blocks 12..22.
+    //   - blocks 12..22 all jump to merge block 23 (in-degree 11 > MAX_EDGES_PER_BLOCK = 8).
+    //   - block 23 returns (0 targets).
+    // Total unique edges = 11 + 11 + 11 = 33.
+    mutable blocks: [|cfc|::FlatBlockTermSpec; 24];
+    mutable targets: [u64; 35];
+    init_24_block_fan_dag(@mutable blocks[..], @mutable targets[..], 0u64);
+
+    mutable out_offsets: [u64; 25];
+    mutable outgoing: [u64; 33];
+    mutable in_offsets: [u64; 25];
+    mutable in_cursors: [u64; 24];
+    mutable incoming: [u64; 33];
+
+    let ok_sum: |cfc|::CfgAdjacencyCsrSummary = |cfce|::cfc_build_cfg_adjacency_csr_into(
+        @blocks[..],
+        @targets[..],
+        100u64,
+        @mutable out_offsets[..],
+        @mutable outgoing[..],
+        @mutable in_offsets[..],
+        @mutable in_cursors[..],
+        @mutable incoming[..]
+    );
+    require_true(ok_sum.error == |cfc|::ERR_OK && ok_sum.entry_position == 0u64 && ok_sum.edge_count == 33u64);
+    require_true(out_offsets[0u64] == 0u64 && out_offsets[1u64] == 11u64 && out_offsets[24u64] == 33u64);
+    require_true(in_offsets[23u64] == 22u64 && in_offsets[24u64] == 33u64);
+
+    // Valid topological order [0, 1, ..., 23] passes O(B+E) single-pass verifier.
+    mutable order: [u64; 24];
+    init_identity_order(@mutable order[..], 0u64);
+    mutable seen: [bool; 24];
+    require_true(|cfce|::cfc_schedule_is_single_pass_topological_csr(
+        ok_sum.entry_position,
+        @in_offsets[..],
+        @incoming[..],
+        @order[..],
+        24u64,
+        @mutable seen[..]
+    ));
+
+    // Negative twin 1: swapping merge block 23 before predecessor 22 fails topological check.
+    order[22u64] = 23u64;
+    order[23u64] = 22u64;
+    require_true(!|cfce|::cfc_schedule_is_single_pass_topological_csr(
+        ok_sum.entry_position,
+        @in_offsets[..],
+        @incoming[..],
+        @order[..],
+        24u64,
+        @mutable seen[..]
+    ));
+
+    // Negative twin 2: undersized incoming edge buffer (32 < 33) fails closed with ERR_EDGE_CAPACITY_EXCEEDED.
+    let cap_err: |cfc|::CfgAdjacencyCsrSummary = |cfce|::cfc_build_cfg_adjacency_csr_into(
+        @blocks[..],
+        @targets[..],
+        100u64,
+        @mutable out_offsets[..],
+        @mutable outgoing[..],
+        @mutable in_offsets[..],
+        @mutable in_cursors[..],
+        @mutable incoming[0u64..32u64]
+    );
+    require_true(cap_err.error == |cfc|::ERR_EDGE_CAPACITY_EXCEEDED);
+
+    // Negative twin 3: backedge from block 23 to entry block 0 (id 100) fails closed with ERR_ENTRY_HAS_PREDECESSOR.
+    mutable targets_back: [u64; 36];
+    copy_35_targets(@targets[..], @mutable targets_back[..], 0u64);
+    targets_back[35u64] = 100u64;
+    blocks[23u64] = |cfc|::FlatBlockTermSpec {
+        block_id: 123u64,
+        target_start: 35u64,
+        target_count: 1u64,
+        term_kind: |cfc|::TERM_JUMP
+    };
+    mutable out34: [u64; 34];
+    mutable in34: [u64; 34];
+    let back_err: |cfc|::CfgAdjacencyCsrSummary = |cfce|::cfc_build_cfg_adjacency_csr_into(
+        @blocks[..],
+        @targets_back[..],
+        100u64,
+        @mutable out_offsets[..],
+        @mutable out34[..],
+        @mutable in_offsets[..],
+        @mutable in_cursors[..],
+        @mutable in34[..]
+    );
+    require_true(back_err.error == |cfc|::ERR_ENTRY_HAS_PREDECESSOR);
+
+    // Negative twin 4: unsorted block ID at index 23 fails closed with ERR_UNSORTED_BLOCKS.
+    blocks[23u64].block_id = 122u64;
+    let sort_err: |cfc|::CfgAdjacencyCsrSummary = |cfce|::cfc_build_cfg_adjacency_csr_into(
+        @blocks[..],
+        @targets_back[..],
+        100u64,
+        @mutable out_offsets[..],
+        @mutable out34[..],
+        @mutable in_offsets[..],
+        @mutable in_cursors[..],
+        @mutable in34[..]
+    );
+    require_true(sort_err.error == |cfc|::ERR_UNSORTED_BLOCKS);
+
+    machine init_24_block_fan_dag(
+        blks: @mutable [|cfc|::FlatBlockTermSpec],
+        tgts: @mutable [u64],
+        i: u64
+    )
+        requires blks.length == 24u64 && tgts.length == 35u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        init_entry_targets(tgts, 0u64);
+                        tgts[11u64] = 101u64;
+                        tgts[12u64] = 111u64;
+                        blks[0u64] = |cfc|::FlatBlockTermSpec {
+                            block_id: 100u64,
+                            target_start: 0u64,
+                            target_count: 13u64,
+                            term_kind: |cfc|::TERM_CASE
+                        };
+                    },
+                    false ->
+                        match i <= 11u64 {
+                            true -> {
+                                let tpos: u64 = 12u64 + i;
+                                tgts[tpos] = 111u64 + i;
+                                blks[i] = |cfc|::FlatBlockTermSpec {
+                                    block_id: 100u64 + i,
+                                    target_start: tpos,
+                                    target_count: 1u64,
+                                    term_kind: |cfc|::TERM_JUMP
+                                };
+                            },
+                            false ->
+                                match i <= 22u64 {
+                                    true -> {
+                                        let tpos: u64 = 12u64 + i;
+                                        tgts[tpos] = 123u64;
+                                        blks[i] = |cfc|::FlatBlockTermSpec {
+                                            block_id: 100u64 + i,
+                                            target_start: tpos,
+                                            target_count: 1u64,
+                                            term_kind: |cfc|::TERM_JUMP
+                                        };
+                                    },
+                                    false -> {
+                                        blks[23u64] = |cfc|::FlatBlockTermSpec {
+                                            block_id: 123u64,
+                                            target_start: 35u64,
+                                            target_count: 0u64,
+                                            term_kind: |cfc|::TERM_RETURN_OR_EXIT
+                                        };
+                                    }
+                                }
+                        }
+                };
+                init_24_block_fan_dag(blks, tgts, i + 1u64)
+            }
+        }
+    }
+
+    machine init_entry_targets(
+        tgts: @mutable [u64],
+        k: u64
+    )
+        requires tgts.length == 35u64 && k <= 11u64
+        terminates by 11u64 - k
+    {
+        transition k < 11u64 {
+            false -> {},
+            true -> {
+                tgts[k] = 101u64 + k;
+                init_entry_targets(tgts, k + 1u64)
+            }
+        }
+    }
+
+    machine init_identity_order(
+        arr: @mutable [u64],
+        i: u64
+    )
+        requires arr.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                arr[i] = i;
+                init_identity_order(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine copy_35_targets(
+        src: @[u64],
+        dst: @mutable [u64],
+        i: u64
+    )
+        requires src.length == 35u64 && dst.length == 36u64 && i <= 35u64
+        terminates by 35u64 - i
+    {
+        transition i < 35u64 {
+            false -> {},
+            true -> {
+                dst[i] = src[i];
+                copy_35_targets(src, dst, i + 1u64)
+            }
+        }
+    }
+}
