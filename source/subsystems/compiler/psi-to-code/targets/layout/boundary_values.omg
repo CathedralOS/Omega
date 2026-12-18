@@ -83,6 +83,13 @@ public data BoundaryFieldRecipe [copy] {
     byte_offset: u64;
 }
 
+public data BoundaryValueLayoutHeader [copy] {
+    target: |tp|::NativeTarget;
+    shape_len: u64;
+    field_len: u64;
+    opaque_len: u64;
+}
+
 public data BoundaryValueLayoutState {
     target: |tp|::NativeTarget;
     shapes: [BoundaryValueShape; 256];
@@ -133,7 +140,7 @@ data LayoutFrame [copy] {
     float_broken: bool;
 }
 
-data MatchPair [copy] {
+public data MatchPair [copy] {
     expected_root: u16;
     actual_root: u16;
 }
@@ -309,6 +316,17 @@ public machine align_up(
     }
 }
 
+public machine init_boundary_layout_header(
+    target: |tp|::NativeTarget
+) -> BoundaryValueLayoutHeader {
+    BoundaryValueLayoutHeader {
+        target: target,
+        shape_len: 0u64,
+        field_len: 0u64,
+        opaque_len: 0u64
+    }
+}
+
 public machine init_boundary_layout(
     state: @mutable BoundaryValueLayoutState,
     target: |tp|::NativeTarget
@@ -319,7 +337,7 @@ public machine init_boundary_layout(
     state.opaque_len = 0u64;
 }
 
-public machine append_boundary_value_shape(
+public machine append_boundary_value_shape_slice(
     shapes: @mutable [BoundaryValueShape],
     shape_len: u64,
     shape: BoundaryValueShape
@@ -327,7 +345,7 @@ public machine append_boundary_value_shape(
     requires shape_len <= shapes.length
     ensures result.next_len <= shapes.length
 {
-    transition shape_len < shapes.length && shape_len < BOUNDARY_VALUE_SHAPE_CAPACITY {
+    transition shape_len < shapes.length && shape_len < 65536u64 {
         true -> {
             shapes[shape_len] = shape;
             AppendShapeResult {
@@ -336,6 +354,24 @@ public machine append_boundary_value_shape(
                 next_len: shape_len + 1u64
             }
         },
+        _ -> AppendShapeResult {
+                error: BV_ERR_SHAPE_CAPACITY,
+                index: 0u16,
+                next_len: shape_len
+            }
+    }
+}
+
+public machine append_boundary_value_shape(
+    shapes: @mutable [BoundaryValueShape],
+    shape_len: u64,
+    shape: BoundaryValueShape
+) -> AppendShapeResult
+    requires shape_len <= shapes.length
+    ensures result.next_len <= shapes.length
+{
+    transition shape_len < BOUNDARY_VALUE_SHAPE_CAPACITY {
+        true -> append_boundary_value_shape_slice(shapes, shape_len, shape),
         _ -> AppendShapeResult {
                 error: BV_ERR_SHAPE_CAPACITY,
                 index: 0u16,
@@ -368,32 +404,38 @@ machine clamp_int_align(
     }
 }
 
-machine push_shape_abi(
-    state: @mutable BoundaryValueLayoutState,
+machine push_shape_abi_slice(
+    header: @mutable BoundaryValueLayoutHeader,
+    shapes: @mutable [BoundaryValueShape],
     class_kind: u8,
     aux0: u16,
     aux1: u16,
     abi: |voc|::ValueShape
 ) -> ValueTypeResult {
-    transition abi.byte_size <= 65535u32 && state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY {
+    transition abi.byte_size <= 65535u32 {
+        false -> fail_value_type(BV_ERR_EXCEEDS_U16),
         true -> {
-            let s: BoundaryValueShape = BoundaryValueShape {
-                class_kind: class_kind,
-                aux0: aux0,
-                aux1: aux1,
-                byte_size: abi.byte_size as u16,
-                alignment: abi.alignment
-            };
-            let ar: AppendShapeResult = append_boundary_value_shape(@mutable state.shapes[..], state.shape_len, s);
-            transition ar.error == BV_OK {
+            transition header.shape_len <= shapes.length {
+                false -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
                 true -> {
-                    state.shape_len = ar.next_len;
-                    ValueTypeResult { error: BV_OK, shape: abi, root: ar.index }
-                },
-                _ -> fail_value_type(ar.error)
+                    let s: BoundaryValueShape = BoundaryValueShape {
+                        class_kind: class_kind,
+                        aux0: aux0,
+                        aux1: aux1,
+                        byte_size: abi.byte_size as u16,
+                        alignment: abi.alignment
+                    };
+                    let ar: AppendShapeResult = append_boundary_value_shape_slice(shapes, header.shape_len, s);
+                    transition ar.error == BV_OK {
+                        true -> {
+                            header.shape_len = ar.next_len;
+                            ValueTypeResult { error: BV_OK, shape: abi, root: ar.index }
+                        },
+                        _ -> fail_value_type(ar.error)
+                    }
+                }
             }
-        },
-        _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
+        }
     }
 }
 
@@ -462,8 +504,10 @@ machine copy_fields(
     }
 }
 
-machine finalize_record_frame(
-    state: @mutable BoundaryValueLayoutState,
+machine finalize_record_frame_slice(
+    header: @mutable BoundaryValueLayoutHeader,
+    shapes: @mutable [BoundaryValueShape],
+    fields: @mutable [BoundaryValueField],
     frame: @LayoutFrame,
     scratch: @[BoundaryValueField]
 ) -> ValueTypeResult {
@@ -490,27 +534,20 @@ machine finalize_record_frame(
                                 true -> |voc|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
                                 _ -> |voc|::shape_integer(final_size as u32, final_align as u16)
                             };
-                            let cur_fl: u64 = state.field_len;
-                            transition state.shape_len >= BOUNDARY_VALUE_SHAPE_CAPACITY {
+                            let cur_fl: u64 = header.field_len;
+                            transition header.shape_len >= shapes.length || header.shape_len >= 65536u64 {
                                 true -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
                                 _ -> {
-                                    transition cur_fl <= BOUNDARY_VALUE_FIELD_CAPACITY && frame.fields_len <= BOUNDARY_VALUE_FIELD_CAPACITY - cur_fl {
+                                    transition cur_fl <= fields.length && cur_fl <= 65535u64 && frame.fields_len <= 65535u64 && frame.fields_len <= fields.length - cur_fl {
                                         true -> {
                                             match frame.fields_len > 0u64 {
                                                 true -> {
-                                                    let _n: u64 = copy_fields(
-                                                        @mutable state.fields[..],
-                                                        cur_fl,
-                                                        scratch,
-                                                        frame.scratch_base,
-                                                        frame.fields_len,
-                                                        0u64
-                                                    );
-                                                    state.field_len = cur_fl + frame.fields_len;
+                                                    let _n: u64 = copy_fields(fields, cur_fl, scratch, frame.scratch_base, frame.fields_len, 0u64);
+                                                    header.field_len = cur_fl + frame.fields_len;
                                                 },
                                                 _ -> {}
                                             };
-                                            push_shape_abi(state, BV_CLASS_RECORD, cur_fl as u16, frame.fields_len as u16, abi)
+                                            push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, cur_fl as u16, frame.fields_len as u16, abi)
                                         },
                                         _ -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                     }
@@ -525,8 +562,12 @@ machine finalize_record_frame(
     }
 }
 
-public machine layout_value_type(
-    state: @mutable BoundaryValueLayoutState,
+public machine layout_value_type_slice(
+    header: @mutable BoundaryValueLayoutHeader,
+    shapes: @mutable [BoundaryValueShape],
+    fields: @mutable [BoundaryValueField],
+    opaque_occurrences: @mutable [BoundaryOpaqueOccurrence],
+    field_scratch: @mutable [BoundaryValueField],
     recipes: @[BoundaryValueRecipe],
     recipe_fields: @[BoundaryFieldRecipe],
     recipe_index: u16,
@@ -534,27 +575,45 @@ public machine layout_value_type(
 ) -> ValueTypeResult
     requires initial_depth <= 32u8
 {
-    let orig_shape_len: u64 = state.shape_len;
-    let orig_field_len: u64 = state.field_len;
-    let orig_opaque_len: u64 = state.opaque_len;
+    let orig_shape_len: u64 = header.shape_len;
+    let orig_field_len: u64 = header.field_len;
+    let orig_opaque_len: u64 = header.opaque_len;
     mutable frames: [LayoutFrame; 32];
-    mutable scratch: [BoundaryValueField; 256];
     let limit: u64 = (32u8 - initial_depth) as u64;
-    // At most 256 shapes can be appended and stack depth is <= 32, so any valid
-    // tree traversal completes well within 32768 enter/deliver transitions.
-    let res: ValueTypeResult = enter_recipe(state, recipes, recipe_fields, @mutable frames[..], @mutable scratch[..], 0u64, 0u64, limit, recipe_index, 32768u64);
+    let step_budget: u64 = match shapes.length <= 262144u64 {
+        true -> shapes.length * 128u64 + 256u64,
+        false -> 33554688u64
+    };
+    let res: ValueTypeResult = enter_recipe(
+        header,
+        shapes,
+        fields,
+        opaque_occurrences,
+        recipes,
+        recipe_fields,
+        @mutable frames[..],
+        field_scratch,
+        0u64,
+        0u64,
+        limit,
+        recipe_index,
+        step_budget
+    );
     transition res.error == BV_OK {
         true -> res,
         _ -> {
-            state.shape_len = orig_shape_len;
-            state.field_len = orig_field_len;
-            state.opaque_len = orig_opaque_len;
+            header.shape_len = orig_shape_len;
+            header.field_len = orig_field_len;
+            header.opaque_len = orig_opaque_len;
             res
         }
     }
 
     machine enter_recipe(
-        state: @mutable BoundaryValueLayoutState,
+        header: @mutable BoundaryValueLayoutHeader,
+        shapes: @mutable [BoundaryValueShape],
+        fields: @mutable [BoundaryValueField],
+        opaque_occurrences: @mutable [BoundaryOpaqueOccurrence],
         recipes: @[BoundaryValueRecipe],
         recipe_fields: @[BoundaryFieldRecipe],
         frames: @mutable [LayoutFrame],
@@ -581,24 +640,66 @@ public machine layout_value_type(
                             rec.kind == RECIPE_ABSENT -> fail_value_type(BV_ERR_ABSENT),
                             rec.kind == RECIPE_INTEGER -> {
                                 let abi: |voc|::ValueShape = |voc|::shape_integer(rec.byte_size as u32, clamp_int_align(rec.byte_size));
-                                let r: ValueTypeResult = push_shape_abi(state, BV_CLASS_INTEGER, 0u16, 0u16, abi);
-                                deliver(state, recipes, recipe_fields, frames, scratch, sp, scratch_top, limit, r, next_steps)
+                                let r: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_INTEGER, 0u16, 0u16, abi);
+                                deliver(
+                                    header,
+                                    shapes,
+                                    fields,
+                                    opaque_occurrences,
+                                    recipes,
+                                    recipe_fields,
+                                    frames,
+                                    scratch,
+                                    sp,
+                                    scratch_top,
+                                    limit,
+                                    r,
+                                    next_steps
+                                )
                             },
                             rec.kind == RECIPE_FLOAT -> {
                                 let abi: |voc|::ValueShape = |voc|::shape_float(rec.byte_size);
-                                let r: ValueTypeResult = push_shape_abi(state, BV_CLASS_FLOAT, 0u16, 0u16, abi);
-                                deliver(state, recipes, recipe_fields, frames, scratch, sp, scratch_top, limit, r, next_steps)
+                                let r: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_FLOAT, 0u16, 0u16, abi);
+                                deliver(
+                                    header,
+                                    shapes,
+                                    fields,
+                                    opaque_occurrences,
+                                    recipes,
+                                    recipe_fields,
+                                    frames,
+                                    scratch,
+                                    sp,
+                                    scratch_top,
+                                    limit,
+                                    r,
+                                    next_steps
+                                )
                             },
                             rec.kind == RECIPE_REFERENCE -> {
                                 let tl: |lay|::TypeLayout = match rec.descriptor {
-                                    true -> |lay|::fat_descriptor_layout(state.target),
-                                    _ -> |lay|::pointer_layout(state.target)
+                                    true -> |lay|::fat_descriptor_layout(header.target),
+                                    _ -> |lay|::pointer_layout(header.target)
                                 };
                                 transition tl.size <= 65535u64 && tl.alignment <= 65535u64 {
                                     true -> {
                                         let abi: |voc|::ValueShape = |voc|::shape_integer(tl.size as u32, tl.alignment as u16);
-                                        let r: ValueTypeResult = push_shape_abi(state, BV_CLASS_REFERENCE, 0u16, 0u16, abi);
-                                        deliver(state, recipes, recipe_fields, frames, scratch, sp, scratch_top, limit, r, next_steps)
+                                        let r: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_REFERENCE, 0u16, 0u16, abi);
+                                        deliver(
+                                            header,
+                                            shapes,
+                                            fields,
+                                            opaque_occurrences,
+                                            recipes,
+                                            recipe_fields,
+                                            frames,
+                                            scratch,
+                                            sp,
+                                            scratch_top,
+                                            limit,
+                                            r,
+                                            next_steps
+                                        )
                                     },
                                     _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                 }
@@ -623,7 +724,21 @@ public machine layout_value_type(
                                             float_members: 0u64,
                                             float_broken: false
                                         };
-                                        enter_recipe(state, recipes, recipe_fields, frames, scratch, sp + 1u64, scratch_top, limit, rec.child, next_steps)
+                                        enter_recipe(
+                                            header,
+                                            shapes,
+                                            fields,
+                                            opaque_occurrences,
+                                            recipes,
+                                            recipe_fields,
+                                            frames,
+                                            scratch,
+                                            sp + 1u64,
+                                            scratch_top,
+                                            limit,
+                                            rec.child,
+                                            next_steps
+                                        )
                                     },
                                     _ -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                 }
@@ -648,7 +763,21 @@ public machine layout_value_type(
                                             float_members: 0u64,
                                             float_broken: false
                                         };
-                                        enter_recipe(state, recipes, recipe_fields, frames, scratch, sp + 1u64, scratch_top, limit, rec.child, next_steps)
+                                        enter_recipe(
+                                            header,
+                                            shapes,
+                                            fields,
+                                            opaque_occurrences,
+                                            recipes,
+                                            recipe_fields,
+                                            frames,
+                                            scratch,
+                                            sp + 1u64,
+                                            scratch_top,
+                                            limit,
+                                            rec.child,
+                                            next_steps
+                                        )
                                     },
                                     _ -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                 }
@@ -677,8 +806,22 @@ public machine layout_value_type(
                                         };
                                         transition fl == 0u64 {
                                             true -> {
-                                                let r: ValueTypeResult = finalize_record_frame(state, @frame, @scratch[..]);
-                                                deliver(state, recipes, recipe_fields, frames, scratch, sp, scratch_top, limit, r, next_steps)
+                                                let r: ValueTypeResult = finalize_record_frame_slice(header, shapes, fields, @frame, @scratch[..]);
+                                                deliver(
+                                                    header,
+                                                    shapes,
+                                                    fields,
+                                                    opaque_occurrences,
+                                                    recipes,
+                                                    recipe_fields,
+                                                    frames,
+                                                    scratch,
+                                                    sp,
+                                                    scratch_top,
+                                                    limit,
+                                                    r,
+                                                    next_steps
+                                                )
                                             },
                                             _ -> {
                                                 transition sp < limit && fs < recipe_fields.length {
@@ -686,7 +829,10 @@ public machine layout_value_type(
                                                         frames[sp] = frame;
                                                         let first_val: u16 = recipe_fields[fs].value;
                                                         enter_recipe(
-                                                            state,
+                                                            header,
+                                                            shapes,
+                                                            fields,
+                                                            opaque_occurrences,
                                                             recipes,
                                                             recipe_fields,
                                                             frames,
@@ -715,7 +861,10 @@ public machine layout_value_type(
     }
 
     machine deliver(
-        state: @mutable BoundaryValueLayoutState,
+        header: @mutable BoundaryValueLayoutHeader,
+        shapes: @mutable [BoundaryValueShape],
+        fields: @mutable [BoundaryValueField],
+        opaque_occurrences: @mutable [BoundaryOpaqueOccurrence],
         recipes: @[BoundaryValueRecipe],
         recipe_fields: @[BoundaryFieldRecipe],
         frames: @mutable [LayoutFrame],
@@ -747,8 +896,29 @@ public machine layout_value_type(
                                         transition sz <= 65535u64 {
                                             true -> {
                                                 let abi: |voc|::ValueShape = |voc|::shape_integer(sz as u32, child_res.shape.alignment);
-                                                let r: ValueTypeResult = push_shape_abi(state, BV_CLASS_FIXED_ARRAY, child_res.root, arr_len as u16, abi);
-                                                deliver(state, recipes, recipe_fields, frames, scratch, top, scratch_top, limit, r, next_steps)
+                                                let r: ValueTypeResult = push_shape_abi_slice(
+                                                    header,
+                                                    shapes,
+                                                    BV_CLASS_FIXED_ARRAY,
+                                                    child_res.root,
+                                                    arr_len as u16,
+                                                    abi
+                                                );
+                                                deliver(
+                                                    header,
+                                                    shapes,
+                                                    fields,
+                                                    opaque_occurrences,
+                                                    recipes,
+                                                    recipe_fields,
+                                                    frames,
+                                                    scratch,
+                                                    top,
+                                                    scratch_top,
+                                                    limit,
+                                                    r,
+                                                    next_steps
+                                                )
                                             },
                                             _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                         }
@@ -757,22 +927,51 @@ public machine layout_value_type(
                                 }
                             },
                             frame_kind == RECIPE_OPAQUE -> {
-                                let cur_len: u64 = state.opaque_len;
+                                let cur_len: u64 = header.opaque_len;
                                 let sel_ord: u64 = frames[top].aux_u64;
-                                transition cur_len <= BOUNDARY_OPAQUE_CAPACITY {
+                                transition cur_len <= opaque_occurrences.length {
                                     true -> {
-                                        let exists: bool = opaque_contains(@state.opaque_occurrences[..], cur_len, sel_ord, child_res.root, 0u64);
+                                        let exists: bool = opaque_contains(@opaque_occurrences[..], cur_len, sel_ord, child_res.root, 0u64);
                                         transition exists {
-                                            true -> deliver(state, recipes, recipe_fields, frames, scratch, top, scratch_top, limit, child_res, next_steps),
+                                            true ->
+                                                deliver(
+                                                    header,
+                                                    shapes,
+                                                    fields,
+                                                    opaque_occurrences,
+                                                    recipes,
+                                                    recipe_fields,
+                                                    frames,
+                                                    scratch,
+                                                    top,
+                                                    scratch_top,
+                                                    limit,
+                                                    child_res,
+                                                    next_steps
+                                                ),
                                             _ -> {
-                                                transition cur_len < BOUNDARY_OPAQUE_CAPACITY {
+                                                transition cur_len < opaque_occurrences.length {
                                                     true -> {
-                                                        state.opaque_occurrences[cur_len] = BoundaryOpaqueOccurrence {
+                                                        opaque_occurrences[cur_len] = BoundaryOpaqueOccurrence {
                                                             selection_ordinal: sel_ord,
                                                             shape_root: child_res.root
                                                         };
-                                                        state.opaque_len = cur_len + 1u64;
-                                                        deliver(state, recipes, recipe_fields, frames, scratch, top, scratch_top, limit, child_res, next_steps)
+                                                        header.opaque_len = cur_len + 1u64;
+                                                        deliver(
+                                                            header,
+                                                            shapes,
+                                                            fields,
+                                                            opaque_occurrences,
+                                                            recipes,
+                                                            recipe_fields,
+                                                            frames,
+                                                            scratch,
+                                                            top,
+                                                            scratch_top,
+                                                            limit,
+                                                            child_res,
+                                                            next_steps
+                                                        )
                                                     },
                                                     _ -> fail_value_type(BV_ERR_OPAQUE_CAPACITY)
                                                 }
@@ -839,7 +1038,10 @@ public machine layout_value_type(
                                                             true -> {
                                                                 let next_val: u16 = rf[next_cursor].value;
                                                                 enter_recipe(
-                                                                    state,
+                                                                    header,
+                                                                    shapes,
+                                                                    fields,
+                                                                    opaque_occurrences,
                                                                     recipes,
                                                                     recipe_fields,
                                                                     frames,
@@ -852,8 +1054,28 @@ public machine layout_value_type(
                                                                 )
                                                             },
                                                             _ -> {
-                                                                let r: ValueTypeResult = finalize_record_frame(state, @frames[top], @scratch[..]);
-                                                                deliver(state, recipes, recipe_fields, frames, scratch, top, sb, limit, r, next_steps)
+                                                                let r: ValueTypeResult = finalize_record_frame_slice(
+                                                                    header,
+                                                                    shapes,
+                                                                    fields,
+                                                                    @frames[top],
+                                                                    @scratch[..]
+                                                                );
+                                                                deliver(
+                                                                    header,
+                                                                    shapes,
+                                                                    fields,
+                                                                    opaque_occurrences,
+                                                                    recipes,
+                                                                    recipe_fields,
+                                                                    frames,
+                                                                    scratch,
+                                                                    top,
+                                                                    sb,
+                                                                    limit,
+                                                                    r,
+                                                                    next_steps
+                                                                )
                                                             }
                                                         }
                                                     },
@@ -875,6 +1097,100 @@ public machine layout_value_type(
     }
 }
 
+public machine layout_value_type(
+    state: @mutable BoundaryValueLayoutState,
+    recipes: @[BoundaryValueRecipe],
+    recipe_fields: @[BoundaryFieldRecipe],
+    recipe_index: u16,
+    initial_depth: u8
+) -> ValueTypeResult
+    requires initial_depth <= 32u8
+{
+    mutable hdr: BoundaryValueLayoutHeader = BoundaryValueLayoutHeader {
+        target: state.target,
+        shape_len: state.shape_len,
+        field_len: state.field_len,
+        opaque_len: state.opaque_len
+    };
+    mutable scratch: [BoundaryValueField; 256];
+    let res: ValueTypeResult = layout_value_type_slice(
+        @mutable hdr,
+        @mutable state.shapes[..],
+        @mutable state.fields[..],
+        @mutable state.opaque_occurrences[..],
+        @mutable scratch[..],
+        recipes,
+        recipe_fields,
+        recipe_index,
+        initial_depth
+    );
+    state.shape_len = hdr.shape_len;
+    state.field_len = hdr.field_len;
+    state.opaque_len = hdr.opaque_len;
+    res
+}
+
+public machine matches_value_slice(
+    expected_shapes: @[BoundaryValueShape],
+    expected_fields: @[BoundaryValueField],
+    expected_root: u16,
+    actual_shapes: @[BoundaryValueShape],
+    actual_fields: @[BoundaryValueField],
+    actual_root: u16,
+    work: @mutable [MatchPair]
+) -> bool {
+    let empty_opaques: [BoundaryOpaqueOccurrence; 0] = [];
+    mutable dummy: [BoundaryOpaqueOccurrence; 1];
+    let r: MatchResult = match_worklist_slice(
+        expected_shapes,
+        expected_fields,
+        @empty_opaques[..],
+        expected_root,
+        actual_shapes,
+        actual_fields,
+        actual_root,
+        false,
+        work,
+        @mutable dummy[..],
+        0u64
+    );
+    r.matched
+}
+
+public machine matches_value_with_opaque_occurrences_slice(
+    expected_shapes: @[BoundaryValueShape],
+    expected_fields: @[BoundaryValueField],
+    expected_opaques: @[BoundaryOpaqueOccurrence],
+    expected_root: u16,
+    actual_shapes: @[BoundaryValueShape],
+    actual_fields: @[BoundaryValueField],
+    actual_root: u16,
+    work: @mutable [MatchPair],
+    matched_out: @mutable [BoundaryOpaqueOccurrence],
+    initial_len: u64
+) -> MatchResult
+    requires initial_len <= matched_out.length
+    ensures result.next_opaque_len <= matched_out.length
+{
+    let r: MatchResult = match_worklist_slice(
+        expected_shapes,
+        expected_fields,
+        expected_opaques,
+        expected_root,
+        actual_shapes,
+        actual_fields,
+        actual_root,
+        true,
+        work,
+        matched_out,
+        initial_len
+    );
+    transition r.matched {
+        true -> r,
+        _ -> MatchResult { matched: false, next_opaque_len: initial_len }
+    }
+}
+
 public machine matches_value(
     expected_state: @BoundaryValueLayoutState,
     expected_root: u16,
@@ -882,9 +1198,21 @@ public machine matches_value(
     actual_fields: @[BoundaryValueField],
     actual_root: u16
 ) -> bool {
-    mutable dummy: [BoundaryOpaqueOccurrence; 1];
-    let r: MatchResult = match_worklist(expected_state, expected_root, actual_shapes, actual_fields, actual_root, false, @mutable dummy[..], 0u64);
-    r.matched
+    transition expected_state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY && expected_state.field_len <= BOUNDARY_VALUE_FIELD_CAPACITY {
+        false -> false,
+        true -> {
+            mutable work: [MatchPair; 256];
+            matches_value_slice(
+                @expected_state.shapes[..expected_state.shape_len],
+                @expected_state.fields[..expected_state.field_len],
+                expected_root,
+                actual_shapes,
+                actual_fields,
+                actual_root,
+                @mutable work[..]
+            )
+        }
+    }
 }
 
 public machine matches_value_with_opaque_occurrences(
@@ -899,35 +1227,67 @@ public machine matches_value_with_opaque_occurrences(
     requires initial_len <= matched_out.length
     ensures result.next_opaque_len <= matched_out.length
 {
-    let r: MatchResult = match_worklist(expected_state, expected_root, actual_shapes, actual_fields, actual_root, true, matched_out, initial_len);
-    transition r.matched {
-        true -> r,
-        _ -> MatchResult { matched: false, next_opaque_len: initial_len }
+    transition expected_state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY && expected_state.field_len <= BOUNDARY_VALUE_FIELD_CAPACITY && expected_state.opaque_len <= BOUNDARY_OPAQUE_CAPACITY {
+        false -> MatchResult { matched: false, next_opaque_len: initial_len },
+        true -> {
+            mutable work: [MatchPair; 256];
+            matches_value_with_opaque_occurrences_slice(
+                @expected_state.shapes[..expected_state.shape_len],
+                @expected_state.fields[..expected_state.field_len],
+                @expected_state.opaque_occurrences[..expected_state.opaque_len],
+                expected_root,
+                actual_shapes,
+                actual_fields,
+                actual_root,
+                @mutable work[..],
+                matched_out,
+                initial_len
+            )
+        }
     }
 }
 
-machine match_worklist(
-    expected_state: @BoundaryValueLayoutState,
+machine match_worklist_slice(
+    expected_shapes: @[BoundaryValueShape],
+    expected_fields: @[BoundaryValueField],
+    expected_opaques: @[BoundaryOpaqueOccurrence],
     expected_root: u16,
     actual_shapes: @[BoundaryValueShape],
     actual_fields: @[BoundaryValueField],
     actual_root: u16,
     collect_opaques: bool,
+    work: @mutable [MatchPair],
     matched_out: @mutable [BoundaryOpaqueOccurrence],
     initial_len: u64
 ) -> MatchResult
     requires initial_len <= matched_out.length
     ensures result.next_opaque_len <= matched_out.length
 {
-    mutable work: [MatchPair; 256];
-    work[0u64] = MatchPair { expected_root: expected_root, actual_root: actual_root };
-    // Every laid-out shape tree in `expected_state` contains at most
-    // `BOUNDARY_VALUE_SHAPE_CAPACITY` (256) nodes; bounding steps fails closed on
-    // cyclic malformed graphs.
-    step(expected_state, actual_shapes, actual_fields, collect_opaques, matched_out, @mutable work[..], 1u64, initial_len, BOUNDARY_VALUE_SHAPE_CAPACITY)
+    transition work.length == 0u64 || work.length == 18446744073709551615u64 {
+        true -> MatchResult { matched: false, next_opaque_len: initial_len },
+        false -> {
+            work[0u64] = MatchPair { expected_root: expected_root, actual_root: actual_root };
+            // Every laid-out shape tree in `expected_shapes` contains at most
+            // `expected_shapes.length` nodes; bounding steps fails closed on
+            // cyclic malformed graphs.
+            step(
+                expected_shapes,
+                expected_fields,
+                expected_opaques,
+                actual_shapes,
+                actual_fields,
+                collect_opaques,
+                matched_out,
+                work,
+                1u64,
+                initial_len,
+                expected_shapes.length
+            )
+        }
+    }
 
     machine push_record_pairs_rev(
-        expected_state: @BoundaryValueLayoutState,
+        expected_fields: @[BoundaryValueField],
         actual_fields: @[BoundaryValueField],
         ef: u64,
         pf: u64,
@@ -935,8 +1295,8 @@ machine match_worklist(
         work: @mutable [MatchPair],
         sp: u64
     ) -> u64
-        requires ef <= 256u64
-            && rem <= 256u64 - ef
+        requires ef <= expected_fields.length
+            && rem <= expected_fields.length - ef
             && pf <= actual_fields.length
             && rem <= actual_fields.length - pf
             && work.length < 18446744073709551615u64
@@ -947,15 +1307,16 @@ machine match_worklist(
         transition rem > 0u64 {
             true -> {
                 let field_offset: u64 = rem - 1u64;
+                let e_pos: u64 = ef + field_offset;
                 let p_pos: u64 = pf + field_offset;
-                transition p_pos < actual_fields.length {
+                transition e_pos < expected_fields.length && p_pos < actual_fields.length {
                     true -> {
-                        let efld: BoundaryValueField = expected_state.fields[ef + field_offset];
+                        let efld: BoundaryValueField = expected_fields[e_pos];
                         let pfld: BoundaryValueField = actual_fields[p_pos];
                         transition efld.byte_offset == pfld.byte_offset {
                             true -> {
                                 work[sp] = MatchPair { expected_root: efld.shape, actual_root: pfld.shape };
-                                push_record_pairs_rev(expected_state, actual_fields, ef, pf, field_offset, work, sp + 1u64)
+                                push_record_pairs_rev(expected_fields, actual_fields, ef, pf, field_offset, work, sp + 1u64)
                             },
                             _ -> work.length + 1u64
                         }
@@ -968,25 +1329,25 @@ machine match_worklist(
     }
 
     machine append_remapped_opaques(
-        expected_state: @BoundaryValueLayoutState,
+        expected_opaques: @[BoundaryOpaqueOccurrence],
         expected_root: u16,
         actual_root: u16,
         matched_out: @mutable [BoundaryOpaqueOccurrence],
         cur_len: u64,
         opaque_index: u64
     ) -> MatchResult
-        requires expected_state.opaque_len <= BOUNDARY_OPAQUE_CAPACITY && opaque_index <= expected_state.opaque_len && cur_len <= matched_out.length
+        requires opaque_index <= expected_opaques.length && cur_len <= matched_out.length
         ensures result.next_opaque_len <= matched_out.length
-        terminates by expected_state.opaque_len - opaque_index
+        terminates by expected_opaques.length - opaque_index
     {
-        transition opaque_index < expected_state.opaque_len {
+        transition opaque_index < expected_opaques.length {
             true -> {
-                let occ: BoundaryOpaqueOccurrence = expected_state.opaque_occurrences[opaque_index];
+                let occ: BoundaryOpaqueOccurrence = expected_opaques[opaque_index];
                 transition occ.shape_root == expected_root {
                     true -> {
                         let exists: bool = opaque_contains(@matched_out[..], cur_len, occ.selection_ordinal, actual_root, 0u64);
                         transition exists {
-                            true -> append_remapped_opaques(expected_state, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64),
+                            true -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64),
                             _ -> {
                                 transition cur_len < matched_out.length {
                                     true -> {
@@ -994,14 +1355,14 @@ machine match_worklist(
                                             selection_ordinal: occ.selection_ordinal,
                                             shape_root: actual_root
                                         };
-                                        append_remapped_opaques(expected_state, expected_root, actual_root, matched_out, cur_len + 1u64, opaque_index + 1u64)
+                                        append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len + 1u64, opaque_index + 1u64)
                                     },
                                     _ -> MatchResult { matched: false, next_opaque_len: cur_len }
                                 }
                             }
                         }
                     },
-                    _ -> append_remapped_opaques(expected_state, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64)
+                    _ -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64)
                 }
             },
             _ -> MatchResult { matched: true, next_opaque_len: cur_len }
@@ -1009,7 +1370,9 @@ machine match_worklist(
     }
 
     machine step(
-        expected_state: @BoundaryValueLayoutState,
+        expected_shapes: @[BoundaryValueShape],
+        expected_fields: @[BoundaryValueField],
+        expected_opaques: @[BoundaryOpaqueOccurrence],
         actual_shapes: @[BoundaryValueShape],
         actual_fields: @[BoundaryValueField],
         collect_opaques: bool,
@@ -1034,27 +1397,23 @@ machine match_worklist(
                         let pair: MatchPair = work[top];
                         let ei: u64 = pair.expected_root as u64;
                         let ai: u64 = pair.actual_root as u64;
-                        transition ei < expected_state.shape_len && expected_state.shape_len <= 256u64 && ai < actual_shapes.length {
+                        transition ei < expected_shapes.length && ai < actual_shapes.length {
                             true -> {
-                                let es: BoundaryValueShape = expected_state.shapes[ei];
+                                let es: BoundaryValueShape = expected_shapes[ei];
                                 let ps: BoundaryValueShape = actual_shapes[ai];
                                 transition es.byte_size == ps.byte_size && es.alignment == ps.alignment && es.class_kind == ps.class_kind {
                                     true -> {
-                                        let op_res: MatchResult = match collect_opaques && expected_state.opaque_len > BOUNDARY_OPAQUE_CAPACITY {
-                                            true -> MatchResult { matched: false, next_opaque_len: cur_opaque_len },
-                                            _ ->
-                                                match collect_opaques && expected_state.opaque_len > 0u64 {
-                                                    true ->
-                                                        append_remapped_opaques(
-                                                            expected_state,
-                                                            pair.expected_root,
-                                                            pair.actual_root,
-                                                            matched_out,
-                                                            cur_opaque_len,
-                                                            0u64
-                                                        ),
-                                                    _ -> MatchResult { matched: true, next_opaque_len: cur_opaque_len }
-                                                }
+                                        let op_res: MatchResult = match collect_opaques && expected_opaques.length > 0u64 {
+                                            true ->
+                                                append_remapped_opaques(
+                                                    expected_opaques,
+                                                    pair.expected_root,
+                                                    pair.actual_root,
+                                                    matched_out,
+                                                    cur_opaque_len,
+                                                    0u64
+                                                ),
+                                            _ -> MatchResult { matched: true, next_opaque_len: cur_opaque_len }
                                         };
                                         transition op_res.matched {
                                             true -> {
@@ -1064,7 +1423,9 @@ machine match_worklist(
                                                             true -> {
                                                                 work[top] = MatchPair { expected_root: es.aux0, actual_root: ps.aux0 };
                                                                 step(
-                                                                    expected_state,
+                                                                    expected_shapes,
+                                                                    expected_fields,
+                                                                    expected_opaques,
                                                                     actual_shapes,
                                                                     actual_fields,
                                                                     collect_opaques,
@@ -1082,32 +1443,29 @@ machine match_worklist(
                                                         let fc: u64 = es.aux1 as u64;
                                                         let ef: u64 = es.aux0 as u64;
                                                         let pf: u64 = ps.aux0 as u64;
-                                                        transition es.aux1 == ps.aux1 && expected_state.field_len <= 256u64 && ef <= expected_state.field_len
-                                                                && fc <= expected_state.field_len - ef {
+                                                        transition es.aux1 == ps.aux1 && ef <= expected_fields.length && fc <= expected_fields.length - ef
+                                                                && pf <= actual_fields.length && fc <= actual_fields.length - pf && fc <= work.length
+                                                                && top <= work.length - fc {
                                                             true -> {
-                                                                transition ef <= 256u64 && fc <= 256u64 - ef && pf <= actual_fields.length && fc <= actual_fields.length - pf
-                                                                        && fc <= work.length && top <= work.length - fc {
-                                                                    true -> {
-                                                                        let nsp: u64 = match fc > 0u64 {
-                                                                            true -> push_record_pairs_rev(expected_state, actual_fields, ef, pf, fc, work, top),
-                                                                            _ -> top
-                                                                        };
-                                                                        transition nsp <= work.length {
-                                                                            true ->
-                                                                                step(
-                                                                                    expected_state,
-                                                                                    actual_shapes,
-                                                                                    actual_fields,
-                                                                                    collect_opaques,
-                                                                                    matched_out,
-                                                                                    work,
-                                                                                    nsp,
-                                                                                    op_res.next_opaque_len,
-                                                                                    next_steps
-                                                                                ),
-                                                                            _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
-                                                                        }
-                                                                    },
+                                                                let nsp: u64 = match fc > 0u64 {
+                                                                    true -> push_record_pairs_rev(expected_fields, actual_fields, ef, pf, fc, work, top),
+                                                                    _ -> top
+                                                                };
+                                                                transition nsp <= work.length {
+                                                                    true ->
+                                                                        step(
+                                                                            expected_shapes,
+                                                                            expected_fields,
+                                                                            expected_opaques,
+                                                                            actual_shapes,
+                                                                            actual_fields,
+                                                                            collect_opaques,
+                                                                            matched_out,
+                                                                            work,
+                                                                            nsp,
+                                                                            op_res.next_opaque_len,
+                                                                            next_steps
+                                                                        ),
                                                                     _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                                                 }
                                                             },
@@ -1116,7 +1474,9 @@ machine match_worklist(
                                                     },
                                                     es.class_kind == BV_CLASS_INTEGER || es.class_kind == BV_CLASS_FLOAT || es.class_kind == BV_CLASS_REFERENCE ->
                                                         step(
-                                                            expected_state,
+                                                            expected_shapes,
+                                                            expected_fields,
+                                                            expected_opaques,
                                                             actual_shapes,
                                                             actual_fields,
                                                             collect_opaques,

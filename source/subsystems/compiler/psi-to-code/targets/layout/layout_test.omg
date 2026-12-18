@@ -291,3 +291,201 @@ public machine test_wired_targets_layout_entrypoints(
     assert_true(!|ep|::targets_layout_profile_has_layout_facts(255u8));
     let _bufs_used: u64 = bufs.shapes_copy.length;
 }
+
+public machine test_boundary_values_unbounded_slices(
+    _bufs: @mutable LayoutTestBufs
+)
+    satisfies TargetLayoutTests::run
+    crashes? Trap
+{
+    // Record with 300 fields (> legacy 256 shape/field cap) where 80 fields are
+    // distinct opaque wrappers (> legacy 64 opaque cap):
+    //   recipes[0]      = integer(8)
+    //   recipes[1..81]  = opaque(ordinal = 100 + k, carrier = 0)
+    //   recipes[81]     = record(fields_start = 0, fields_len = 300)
+    //   recipe_fields[0..80]   -> opaque recipes 1..80
+    //   recipe_fields[80..300] -> integer recipe 0
+    mutable recipes: [|bv|::BoundaryValueRecipe; 82];
+    mutable recipe_fields: [|bv|::BoundaryFieldRecipe; 300];
+    recipes[0u64] = |bv|::recipe_integer(8u16);
+    fill_80_opaques(@mutable recipes[..], 0u64);
+    recipes[81u64] = |bv|::recipe_record(0u16, 300u16, false, 0u64, 1u64);
+    fill_300_fields(@mutable recipe_fields[..], 0u64);
+
+    mutable hdr: |bv|::BoundaryValueLayoutHeader = |bv|::init_boundary_layout_header(|tp|::target_macos_arm64());
+    mutable shapes: [|bv|::BoundaryValueShape; 301];
+    mutable fields: [|bv|::BoundaryValueField; 300];
+    mutable opaques: [|bv|::BoundaryOpaqueOccurrence; 80];
+    mutable scratch: [|bv|::BoundaryValueField; 300];
+
+    let res: |bv|::ValueTypeResult = |ep|::targets_layout_value_type_slice(
+        @mutable hdr,
+        @mutable shapes[..],
+        @mutable fields[..],
+        @mutable opaques[..],
+        @mutable scratch[..],
+        @recipes[..],
+        @recipe_fields[..],
+        81u16,
+        0u8
+    );
+    assert_true(res.error == |bv|::BV_OK && res.shape.byte_size == 2400u32 && res.shape.alignment == 8u16);
+    assert_true(hdr.shape_len == 301u64 && hdr.field_len == 300u64 && hdr.opaque_len == 80u64 && res.root == 300u16);
+
+    // Match the 301-shape / 300-field / 80-opaque graph against itself using caller-owned worklist (> 256).
+    mutable work: [|bv|::MatchPair; 320];
+    mutable matched_opaques: [|bv|::BoundaryOpaqueOccurrence; 80];
+    let mr: |bv|::MatchResult = |ep|::targets_layout_matches_value_with_opaques_slice(
+        @shapes[..],
+        @fields[..],
+        @opaques[..],
+        res.root,
+        @shapes[..],
+        @fields[..],
+        res.root,
+        @mutable work[..],
+        @mutable matched_opaques[..],
+        0u64
+    );
+    assert_true(mr.matched && mr.next_opaque_len == 80u64);
+    assert_true(matched_opaques[0u64].selection_ordinal == 100u64 && matched_opaques[79u64].selection_ordinal == 179u64);
+
+    // Negative twins for layout_value_type_slice (all fail closed with rollback to zero lengths).
+    mutable hdr_fail: |bv|::BoundaryValueLayoutHeader = |bv|::init_boundary_layout_header(|tp|::target_macos_arm64());
+    let err_shape: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+        @mutable hdr_fail,
+        @mutable shapes[0u64..300u64],
+        @mutable fields[..],
+        @mutable opaques[..],
+        @mutable scratch[..],
+        @recipes[..],
+        @recipe_fields[..],
+        81u16,
+        0u8
+    );
+    assert_true(err_shape.error == |bv|::BV_ERR_SHAPE_CAPACITY && hdr_fail.shape_len == 0u64 && hdr_fail.field_len == 0u64 && hdr_fail.opaque_len == 0u64);
+
+    let err_field: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+        @mutable hdr_fail,
+        @mutable shapes[..],
+        @mutable fields[0u64..299u64],
+        @mutable opaques[..],
+        @mutable scratch[..],
+        @recipes[..],
+        @recipe_fields[..],
+        81u16,
+        0u8
+    );
+    assert_true(err_field.error == |bv|::BV_ERR_FIELD_CAPACITY && hdr_fail.shape_len == 0u64 && hdr_fail.field_len == 0u64 && hdr_fail.opaque_len == 0u64);
+
+    let err_scratch: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+        @mutable hdr_fail,
+        @mutable shapes[..],
+        @mutable fields[..],
+        @mutable opaques[..],
+        @mutable scratch[0u64..299u64],
+        @recipes[..],
+        @recipe_fields[..],
+        81u16,
+        0u8
+    );
+    assert_true(err_scratch.error == |bv|::BV_ERR_FIELD_CAPACITY && hdr_fail.shape_len == 0u64 && hdr_fail.field_len == 0u64 && hdr_fail.opaque_len == 0u64);
+
+    let err_opaque: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+        @mutable hdr_fail,
+        @mutable shapes[..],
+        @mutable fields[..],
+        @mutable opaques[0u64..79u64],
+        @mutable scratch[..],
+        @recipes[..],
+        @recipe_fields[..],
+        81u16,
+        0u8
+    );
+    assert_true(err_opaque.error == |bv|::BV_ERR_OPAQUE_CAPACITY && hdr_fail.shape_len == 0u64 && hdr_fail.field_len == 0u64 && hdr_fail.opaque_len == 0u64);
+
+    // Re-populate `shapes`/`fields`/`opaques` cleanly before matcher negative twins.
+    mutable hdr_clean: |bv|::BoundaryValueLayoutHeader = |bv|::init_boundary_layout_header(|tp|::target_macos_arm64());
+    let clean_res: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+        @mutable hdr_clean,
+        @mutable shapes[..],
+        @mutable fields[..],
+        @mutable opaques[..],
+        @mutable scratch[..],
+        @recipes[..],
+        @recipe_fields[..],
+        81u16,
+        0u8
+    );
+    assert_true(clean_res.error == |bv|::BV_OK);
+
+    // Negative twin: undersized worklist (299 < 300 fields) fails closed.
+    let small_work: |bv|::MatchResult = |bv|::matches_value_with_opaque_occurrences_slice(
+        @shapes[..],
+        @fields[..],
+        @opaques[..],
+        clean_res.root,
+        @shapes[..],
+        @fields[..],
+        clean_res.root,
+        @mutable work[0u64..299u64],
+        @mutable matched_opaques[..],
+        0u64
+    );
+    assert_true(!small_work.matched && small_work.next_opaque_len == 0u64);
+
+    // Negative twin: undersized matched_out (79 < 80 opaques) fails closed with rollback.
+    let small_out: |bv|::MatchResult = |bv|::matches_value_with_opaque_occurrences_slice(
+        @shapes[..],
+        @fields[..],
+        @opaques[..],
+        clean_res.root,
+        @shapes[..],
+        @fields[..],
+        clean_res.root,
+        @mutable work[..],
+        @mutable matched_opaques[0u64..79u64],
+        0u64
+    );
+    assert_true(!small_out.matched && small_out.next_opaque_len == 0u64);
+
+    machine fill_80_opaques(
+        out_recipes: @mutable [|bv|::BoundaryValueRecipe],
+        k: u64
+    )
+        requires out_recipes.length == 82u64 && k <= 80u64
+        terminates by 80u64 - k
+    {
+        transition k < 80u64 {
+            false -> {},
+            true -> {
+                out_recipes[1u64 + k] = |bv|::recipe_opaque(100u64 + k, 0u16);
+                fill_80_opaques(out_recipes, k + 1u64)
+            }
+        }
+    }
+
+    machine fill_300_fields(
+        out_fields: @mutable [|bv|::BoundaryFieldRecipe],
+        i: u64
+    )
+        requires out_fields.length == 300u64 && i <= 300u64
+        terminates by 300u64 - i
+    {
+        transition i < 300u64 {
+            false -> {},
+            true -> {
+                let target_recipe: u16 = match i < 80u64 {
+                    true -> (1u64 + i) as u16,
+                    false -> 0u16
+                };
+                out_fields[i] = |bv|::BoundaryFieldRecipe {
+                    value: target_recipe,
+                    has_byte_offset: false,
+                    byte_offset: 0u64
+                };
+                fill_300_fields(out_fields, i + 1u64)
+            }
+        }
+    }
+}
