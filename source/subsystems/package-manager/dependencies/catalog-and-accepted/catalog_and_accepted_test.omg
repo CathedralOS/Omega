@@ -1045,3 +1045,279 @@ public machine test_wired_catalog_and_accepted_entrypoints()
     assert_true(|ep|::catalog_and_accepted_validate_catalog_dependencies(@deps, 0u64, @sources, 0u64, 1u64, 2u64, 2u64, 10u64, 10u64) == |cv|::CAT_OK);
     assert_true(|ep|::catalog_and_accepted_validate_catalog_dependencies(@deps, 0u64, @sources, 33u64, 1u64, 2u64, 2u64, 10u64, 10u64) == |cv|::CAT_ERR_PKG_LIMIT);
 }
+
+machine fill_forty_locked_pkgs_and_edges(
+    pkgs: @mutable [|asa|::LockedPackageRow],
+    edges: @mutable [|asa|::LockedEdgeRow],
+    cats: @mutable [|asa|::LockedCatalogRow],
+    idx: u64
+)
+    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cats.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> {},
+        false -> {
+            let k: u64 = (idx + 1u64) * 10u64;
+            pkgs[idx] = |asa|::LockedPackageRow {
+                key_id: k,
+                lineage: 1000u64 + idx,
+                resolution_id: 2000u64 + idx,
+                nav_id: idx,
+                projection_hash: 3000u64 + idx
+            };
+            edges[idx] = |asa|::LockedEdgeRow {
+                requester_key: k,
+                purpose: |asa|::PURPOSE_PRODUCT,
+                ordinal: 0u64,
+                request_hash: 4000u64 + idx
+            };
+            cats[idx] = |asa|::LockedCatalogRow {
+                observer_lineage: 9000u64 + idx,
+                observer_nav: idx,
+                observer_resolution: 8000u64 + idx,
+                ordinal: 0u64,
+                request_hash: 7000u64 + idx
+            };
+            fill_forty_locked_pkgs_and_edges(pkgs, edges, cats, idx + 1u64)
+        }
+    }
+}
+
+machine fill_forty_catalog_deps_and_reverse_sources(
+    deps: @mutable [|cv|::CatalogDepRow],
+    sources: @mutable [|cv|::SourceCustodyEntry],
+    idx: u64
+)
+    requires 40u64 <= deps.length && 40u64 <= sources.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> {},
+        false -> {
+            deps[idx] = |cv|::CatalogDepRow {
+                observer_kind: |cv|::OBS_WORKSPACE,
+                observer_id: 1u64,
+                observer_lineage: 500u64,
+                observer_resolution_is_git: true,
+                observer_resolution_id: 900u64,
+                has_preparation: false,
+                prep_ordinal: 0u64,
+                prep_successor: 0u64,
+                purpose: 1u64,
+                ordinal: idx,
+                provider_has_nested_catalog: false,
+                provider_target: 7u64,
+                provider_root_role: |cv|::ROLE_PACKAGE,
+                provider_pkg_count: 1u64,
+                provider_req_count: 1u64,
+                member_ledger_matches: true
+            };
+            // Reverse key_id order (40..1) so heapsort must run on all 40 entries;
+            // slot 39 (key_id 1) anchors workspace lineage 500 / resolution 900.
+            let rev_key: u64 = 40u64 - idx;
+            sources[idx] = |cv|::SourceCustodyEntry {
+                key_id: rev_key,
+                lineage: match idx == 39u64 {
+                    true -> 500u64,
+                    false -> 1000u64 + rev_key
+                },
+                resolution_id: match idx == 39u64 {
+                    true -> 900u64,
+                    false -> 2000u64 + rev_key
+                },
+                is_member_nav: idx == 39u64,
+                nav_id: idx
+            };
+            fill_forty_catalog_deps_and_reverse_sources(deps, sources, idx + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_observations(
+    obs: @mutable [|cv|::ProjectedCatalogDependency],
+    idx: u64
+)
+    requires 40u64 <= obs.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> {},
+        false -> {
+            // 30 distinct coordinates inserted in reverse order (30..1), followed by
+            // 10 agreeing duplicate observations for coordinates 1..10.
+            let coord: u64 = match idx < 30u64 {
+                true -> 30u64 - idx,
+                false -> idx - 29u64
+            };
+            obs[idx] = |cv|::ProjectedCatalogDependency {
+                observer_id: coord,
+                has_preparation: false,
+                preparation_ordinal: 0u64,
+                purpose: 0u64,
+                ordinal: 0u64,
+                custody_digest: 5000u64 + coord
+            };
+            fill_reverse_observations(obs, idx + 1u64)
+        }
+    }
+}
+
+machine verify_projected_thirty(
+    projected: @[|cv|::ProjectedCatalogDependency],
+    idx: u64
+) -> bool
+    requires 30u64 <= projected.length && idx <= 30u64
+    terminates by 30u64 - idx
+{
+    transition idx == 30u64 {
+        true -> true,
+        false -> {
+            let expected: u64 = idx + 1u64;
+            match projected[idx].observer_id == expected && projected[idx].custody_digest == 5000u64 + expected {
+                true -> verify_projected_thirty(projected, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap
+{
+    // 1. Accepted source admission beyond 16 packages / 32 edges / 16 catalog entries (40 of each).
+    mutable pkgs: [|asa|::LockedPackageRow; 40];
+    mutable edges: [|asa|::LockedEdgeRow; 40];
+    mutable cats: [|asa|::LockedCatalogRow; 40];
+    fill_forty_locked_pkgs_and_edges(@mutable pkgs[..], @mutable edges[..], @mutable cats[..], 0u64);
+
+    // Hit index 38 (key 390, well past legacy 16-pkg / 32-edge limits).
+    assert_true(|ep|::catalog_and_accepted_admit_locked_source_request_in_slice(
+        @pkgs[..],
+        40u64,
+        @edges[..],
+        40u64,
+        10u64,
+        true,
+        390u64,
+        2038u64,
+        38u64,
+        3038u64,
+        |asa|::PURPOSE_PRODUCT,
+        0u64,
+        4038u64
+    ) == |asa|::ADM_OK);
+    // Issued request matching package 37 and catalog entry 39.
+    assert_true(|ep|::catalog_and_accepted_admit_locked_issued_source_request_in_slice(
+        @pkgs[..],
+        40u64,
+        @edges[..],
+        40u64,
+        @cats[..],
+        40u64,
+        10u64,
+        1037u64,
+        37u64,
+        2037u64,
+        |asa|::PURPOSE_PRODUCT,
+        0u64,
+        4037u64
+    ) == |asa|::ADM_OK);
+    assert_true(|ep|::catalog_and_accepted_admit_locked_issued_source_request_in_slice(
+        @pkgs[..],
+        40u64,
+        @edges[..],
+        40u64,
+        @cats[..],
+        40u64,
+        10u64,
+        9039u64,
+        39u64,
+        8039u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
+        7039u64
+    ) == |asa|::ADM_OK);
+    // Build activation matching index 39 and stale resolution at index 39.
+    assert_true(|ep|::catalog_and_accepted_admit_locked_build_activation_in_slice(@pkgs[..], 40u64, 1039u64, 39u64, 2039u64) == |asa|::ADM_OK);
+    assert_true(|ep|::catalog_and_accepted_admit_locked_build_activation_in_slice(@pkgs[..], 40u64, 1039u64, 39u64, 9999u64) == |asa|::ADM_ERR_STALE_RECORDED);
+
+    // 2. Catalog validation with 40 deps and 40 reverse-ordered sources (heapsort + conflict detection).
+    mutable deps: [|cv|::CatalogDepRow; 40];
+    mutable sources: [|cv|::SourceCustodyEntry; 40];
+    mutable sorted_scratch: [|cv|::SourceCustodyEntry; 40];
+    fill_forty_catalog_deps_and_reverse_sources(@mutable deps[..], @mutable sources[..], 0u64);
+
+    assert_true(|ep|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
+        @deps[..],
+        40u64,
+        @sources[..],
+        40u64,
+        7u64,
+        1u64,
+        1u64,
+        1000u64,
+        1000u64,
+        @mutable sorted_scratch[..]
+    ) == |cv|::CAT_OK);
+
+    // Undersized sorted_sources_scratch (16 < 40) on unsorted sources fails closed with CAT_ERR_CAPACITY.
+    mutable small_scratch: [|cv|::SourceCustodyEntry; 16];
+    assert_true(|ep|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
+        @deps[..],
+        40u64,
+        @sources[..],
+        40u64,
+        7u64,
+        1u64,
+        1u64,
+        1000u64,
+        1000u64,
+        @mutable small_scratch[..]
+    ) == |cv|::CAT_ERR_CAPACITY);
+
+    // Introduce a conflicting duplicate key_id across distant slots (0 and 30) -> caught after heapsort.
+    sources[30u64].key_id = sources[0u64].key_id;
+    sources[30u64].resolution_id = 999999u64;
+    assert_true(|ep|::catalog_and_accepted_validate_catalog_dependencies_with_scratch(
+        @deps[..],
+        40u64,
+        @sources[..],
+        40u64,
+        7u64,
+        1u64,
+        1u64,
+        1000u64,
+        1000u64,
+        @mutable sorted_scratch[..]
+    ) == |cv|::CAT_ERR_CUSTODY_CONFLICT);
+
+    // 3. Catalog projection with 40 observations deduplicating to 30 canonical rows (> legacy cap 16).
+    mutable obs: [|cv|::ProjectedCatalogDependency; 40];
+    mutable staging: [|cv|::ProjectedCatalogDependency; 32];
+    mutable projected: [|cv|::ProjectedCatalogDependency; 32];
+    fill_reverse_observations(@mutable obs[..], 0u64);
+
+    let proj_ok: |cv|::CatalogProjectionSummary = |ep|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
+        @obs[..],
+        40u64,
+        64u64,
+        @mutable staging[..],
+        @mutable projected[..]
+    );
+    assert_true(proj_ok.status == |cv|::CAT_OK && proj_ok.projected_count == 30u64);
+    assert_true(verify_projected_thirty(@projected[..], 0u64));
+
+    // Undersized staging scratch (16 < 30) fails closed with CAT_ERR_CAPACITY without mutating projected.
+    mutable small_staging: [|cv|::ProjectedCatalogDependency; 16];
+    let proj_cap: |cv|::CatalogProjectionSummary = |ep|::catalog_and_accepted_project_catalog_dependencies_with_scratch(
+        @obs[..],
+        40u64,
+        64u64,
+        @mutable small_staging[..],
+        @mutable projected[..]
+    );
+    assert_true(proj_cap.status == |cv|::CAT_ERR_CAPACITY && proj_cap.projected_count == 0u64);
+    assert_true(verify_projected_thirty(@projected[..], 0u64));
+}

@@ -24,3 +24,113 @@ public machine catalog_and_accepted_validate_catalog_dependencies(
 ) -> u64 {
     |cv|::validate_catalog_dependencies(deps, dep_len, sources, src_len, subject_target, subject_pkgs, subject_reqs, max_pkgs, max_reqs)
 }
+
+public machine catalog_and_accepted_admit_locked_build_activation_in_slice(
+    pkgs: @[|asa|::LockedPackageRow],
+    pkg_len: u64,
+    origin_lineage: u64,
+    origin_nav: u64,
+    origin_resolution: u64
+) -> u64 {
+    |asa|::admit_locked_build_activation_in_slice(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution)
+}
+
+public machine catalog_and_accepted_admit_locked_source_request_in_slice(
+    pkgs: @[|asa|::LockedPackageRow],
+    pkg_len: u64,
+    edges: @[|asa|::LockedEdgeRow],
+    edge_len: u64,
+    root_key: u64,
+    is_main_graph: bool,
+    actual_key: u64,
+    actual_resolution: u64,
+    actual_nav: u64,
+    actual_proj_hash: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64
+) -> u64 {
+    |asa|::admit_locked_source_request_in_slice(
+        pkgs,
+        pkg_len,
+        edges,
+        edge_len,
+        root_key,
+        is_main_graph,
+        actual_key,
+        actual_resolution,
+        actual_nav,
+        actual_proj_hash,
+        purpose,
+        ordinal,
+        request_hash
+    )
+}
+
+public machine catalog_and_accepted_admit_locked_issued_source_request_in_slice(
+    pkgs: @[|asa|::LockedPackageRow],
+    pkg_len: u64,
+    edges: @[|asa|::LockedEdgeRow],
+    edge_len: u64,
+    cats: @[|asa|::LockedCatalogRow],
+    cat_len: u64,
+    root_key: u64,
+    origin_lineage: u64,
+    origin_nav: u64,
+    origin_resolution: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64
+) -> u64 {
+    |asa|::admit_locked_issued_source_request_in_slice(
+        pkgs,
+        pkg_len,
+        edges,
+        edge_len,
+        cats,
+        cat_len,
+        root_key,
+        origin_lineage,
+        origin_nav,
+        origin_resolution,
+        purpose,
+        ordinal,
+        request_hash
+    )
+}
+
+public machine catalog_and_accepted_validate_catalog_dependencies_with_scratch(
+    deps: @[|cv|::CatalogDepRow],
+    dep_len: u64,
+    sources: @[|cv|::SourceCustodyEntry],
+    src_len: u64,
+    subject_target: u64,
+    subject_pkgs: u64,
+    subject_reqs: u64,
+    max_pkgs: u64,
+    max_reqs: u64,
+    sorted_sources_scratch: @mutable [|cv|::SourceCustodyEntry]
+) -> u64 {
+    |cv|::validate_catalog_dependencies_with_scratch(
+        deps,
+        dep_len,
+        sources,
+        src_len,
+        subject_target,
+        subject_pkgs,
+        subject_reqs,
+        max_pkgs,
+        max_reqs,
+        sorted_sources_scratch
+    )
+}
+
+public machine catalog_and_accepted_project_catalog_dependencies_with_scratch(
+    observations: @[|cv|::ProjectedCatalogDependency],
+    observation_count: u64,
+    maximum_dependency_requests: u64,
+    staging_scratch: @mutable [|cv|::ProjectedCatalogDependency],
+    projected: @mutable [|cv|::ProjectedCatalogDependency]
+) -> |cv|::CatalogProjectionSummary {
+    |cv|::project_catalog_dependencies_with_scratch(observations, observation_count, maximum_dependency_requests, staging_scratch, projected)
+}
