@@ -92,12 +92,13 @@ machine publish(tables: @Tables, end: u32) reaches |process|::StandardOutput {
 
 machine register_paths(tables: @Tables, entries: @mutable |builds_check|::Entries, units: u32, builds: u32, index: u32)
 requires builds <= 2048u32, units <= 16384u32 - builds terminates? {
-    transition index < builds && index < 2048u32 && (units as u64) + (index as u64) < 16384u64 {
-        true -> row(tables, entries, units, builds, index), _ -> {}
+    let row_index: u64 = (units as u64) + (index as u64);
+    transition index < builds && index < 2048u32 && row_index < 16384u64 {
+        true -> row(tables, entries, units, builds, index, row_index), _ -> {}
     }
-    machine row(tables: @Tables, entries: @mutable |builds_check|::Entries, units: u32, builds: u32, index: u32)
-    requires builds <= 2048u32, units <= 16384u32 - builds, index < 2048u32, (units as u64) + (index as u64) < 16384u64 terminates? {
-        let source: @SourceRow = @tables.rows[(units as u64) + (index as u64)];
+    machine row(tables: @Tables, entries: @mutable |builds_check|::Entries, units: u32, builds: u32, index: u32, row_index: u64)
+    requires builds <= 2048u32, units <= 16384u32 - builds, index < 2048u32, row_index < 16384u64 terminates? {
+        let source: @SourceRow = @tables.rows[row_index];
         match source.path_lo <= source.path_hi {
             true -> { |builds_check|::register(entries, index, source.owner, source.path_lo, source.path_hi); },
             _ -> {}

@@ -1,4 +1,5 @@
 use {system}/console.omg;
+use {system}/filesystem.omg;
 use {wire}/codec.omg;
 use {system}/stderr.omg;
 use {omega}/language/core/types/never.omg;
@@ -32,13 +33,25 @@ reaches |process|::StandardInput + |process|::StandardError + |process_exit|::Pr
 
 public machine skip(count: u32) blocks? terminates?
 reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
-    transition { _ -> blocks? scan(count) }
-    machine scan(remaining: u32) blocks? terminates? {
-        transition remaining > 0u32 { true -> blocks? next(remaining), _ -> done() }
+    mutable scratch: [u8; 65536];
+    transition { _ -> blocks? scan(@mutable scratch, count) }
+    machine scan(scratch: @mutable [u8; 65536], remaining: u32) blocks? terminates? {
+        transition remaining > 0u32 { true -> blocks? next(scratch, remaining), _ -> done() }
     }
-    machine next(remaining: u32) requires remaining > 0u32 blocks? terminates? {
-        _ = blocks? byte();
-        transition { _ -> blocks? scan(remaining - 1u32) }
+    machine next(scratch: @mutable [u8; 65536], remaining: u32) requires remaining > 0u32 blocks? terminates? {
+        let want: u64 = match remaining >= 65536u32 { true -> 65536u64, _ -> remaining as u64 };
+        let result: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable scratch[0..want]);
+        transition result {
+            |filesystem|::IoResult::Ok { count } -> blocks? advance(scratch, remaining, count),
+            |filesystem|::IoResult::Error { .. } -> reject("source request read failed")
+        }
+    }
+    machine advance(scratch: @mutable [u8; 65536], remaining: u32, read_count: u64)
+    requires remaining > 0u32 blocks? terminates? {
+        transition read_count > 0u64 && read_count <= (remaining as u64) {
+            true -> blocks? scan(scratch, remaining - (read_count as u32)),
+            _ -> reject("truncated source request")
+        }
     }
     machine done() {}
 }
