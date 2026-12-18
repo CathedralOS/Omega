@@ -47,7 +47,18 @@ pub(crate) struct ReadAccessView {
     pub schema_identity: String,
     pub view_identity: String,
     pub placement: ValidatedPlacement,
+    pub image_fields: Vec<StructuralFieldId>,
     pub fields: Vec<ReadAccessViewField>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReadAccessLifecycle {
+    pub boundary: BoundaryMachineId,
+    pub operation: terminal_psi::TerminalAccessLifecycleOperation,
+    pub extent_carrier: StructuralTypeId,
+    pub profile_carrier: StructuralTypeId,
+    pub schema: StructuralTypeId,
+    pub role_type: u32,
 }
 
 pub(crate) fn register_accessor_boundary(

@@ -415,6 +415,76 @@ impl BodyLowerer<'_, '_> {
                 _ => {}
             }
         }
+        if window.is_none()
+            && requested == StructuralAccess::SharedBorrow
+            && let (
+                Some(ValueType::Record(backing, backing_qual, backing_regions)),
+                Some(ValueType::Record(destination, target_qual, target_regions)),
+            ) = (place.result, target)
+        {
+            let backing_referent = match shape(backing) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => backing,
+            };
+            let target_referent = match shape(destination) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => destination,
+            };
+            if backing_referent == target_referent
+                && backing_qual != target_qual
+                && backing_qual.policy == target_qual.policy
+                && target_qual.domains.is_subset_of(&backing_qual.domains)
+            {
+                let referent_backing =
+                    ValueType::Record(backing_referent, backing_qual, backing_regions);
+                let referent_target =
+                    ValueType::Record(target_referent, target_qual, target_regions);
+                let descriptor = self.context.intern_reference_record(
+                    self.machine_id,
+                    referent_backing,
+                    StructuralAccess::SharedBorrow,
+                )?;
+                let (base, _) = if backing != backing_referent {
+                    self.project_record(*place, backing)
+                } else {
+                    (*place, backing)
+                };
+                let borrow = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: ReferenceAccess::Shared,
+                        place: Box::new(base),
+                        home,
+                        window: None,
+                    },
+                    result: Some(ValueType::Record(descriptor, backing_qual, backing_regions)),
+                    source,
+                };
+                let parent = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(borrow)),
+                    result: Some(ValueType::Record(descriptor, target_qual, target_regions)),
+                    source,
+                };
+                let narrowed_place = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Referent(Box::new(parent)),
+                    result: Some(referent_target),
+                    source,
+                };
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: ReferenceAccess::Shared,
+                        place: Box::new(narrowed_place),
+                        home: None,
+                        window: None,
+                    },
+                    result: Some(referent_target),
+                    source,
+                });
+            }
+        }
         let result = match target {
             Some(ValueType::Record(record, ..))
                 if matches!(shape(record), Some(StorageShape::Reference { .. })) =>

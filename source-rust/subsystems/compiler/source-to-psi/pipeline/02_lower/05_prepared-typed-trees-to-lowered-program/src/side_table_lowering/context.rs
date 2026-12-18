@@ -717,6 +717,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
+    pub(super) access_lifecycles: Vec<crate::read::access_views::ReadAccessLifecycle>,
     /// Flat FNV-1a lookup from `Item::Const` name to unique `ItemHandle` (`None` = ambiguous).
     const_items: FlatStrFnvMap<'a, Option<ItemHandle>>,
     /// Active data applications use the same keys as completed layouts.
@@ -859,6 +860,7 @@ impl<'a> SideTableContext<'a> {
             content_projectors: Vec::new(),
             sources: None,
             views: Vec::new(),
+            access_lifecycles: Vec::new(),
             const_items: FlatStrFnvMap::new(),
             active_layouts: ActiveLayoutStack::default(),
             outer_spec_type_args: OuterSpecTypeArgsStack::default(),
