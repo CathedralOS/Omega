@@ -476,7 +476,7 @@ public machine decode_scalar_term(
     read_scalar_term(reader, bytes, @mutable result)
 }
 
-machine read_scalar_term(
+public machine read_scalar_term(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     result: @mutable |places|::ScalarTypeWire

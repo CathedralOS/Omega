@@ -69,6 +69,7 @@ public data Term [copy] {
     case Constant(bits: u64);
     case Value(id: u64);
     case Remainder(id: u64, divisor: u64);
+    case Widened(id: u64, width: u16);
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
     case Field(place: u64, slot: u64);
@@ -90,7 +91,18 @@ public machine formal_id(
 ) -> u64 {
     match term {
         Term::Remainder { id,.. } -> id,
+        Term::Widened { id,.. } -> id,
         _ -> value_id(term)
+    }
+}
+
+public machine input_type(
+    operand: Term,
+    carrier: |scalar|::ScalarType
+) -> |scalar|::ScalarType {
+    match operand {
+        Term::Widened { width,.. } -> |scalar|::unsigned_type(width),
+        _ -> carrier
     }
 }
 
@@ -257,6 +269,43 @@ public machine read(
     comparison(bytes, locals, formals, row)
 }
 
+// IntegerMathTerm::MathValue carries its own source type. Unsigned
+// leaves up to 64 bits embed exactly in the common u64 order.
+machine math_operand(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    formals: u64
+) -> Term {
+    mutable reader: |wire|::WireReader;
+    let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    transition {
+        size.status != |err|::CODEC_OK || size.value != 1 || tag.status != |err|::CODEC_OK -> Term::Invalid,
+        tag.value == 2 -> {
+            let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let width: u16 = source.value.width_bits;
+            transition {
+                source.status != |err|::CODEC_OK || source.value.sub_tag != |places|::INT_WIRE_UNSIGNED || width == 0 || width > 64 -> Term::Invalid,
+                id.status != |err|::CODEC_OK || id.value == 0 -> Term::Invalid,
+                width == 64 -> Term::Value { id: id.value },
+                _ -> Term::Widened { id: id.value, width: width }
+            }
+        },
+        tag.value == 7 && reader.offset < bytes.length -> {
+            let start: u64 = reader.offset;
+            mutable source: |places|::ScalarTypeWire;
+            let status: u8 = |proposition|::read_scalar_term(@mutable reader, bytes, @mutable source);
+            let carrier: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+            transition status == |err|::CODEC_OK && |scalar|::same_type(|scalar|::admitted_type(source), carrier) {
+                false -> Term::Invalid,
+                true -> term(@bytes[start..bytes.length], locals, formals, carrier)
+            }
+        },
+        _ -> Term::Invalid
+    }
+}
+
 public machine comparison(
     bytes: @[u8],
     locals: @|homes|::Locals,
@@ -266,10 +315,26 @@ public machine comparison(
     let ty: u32 = row.operands.carrier >> 16;
     let width: u16 = (row.operands.carrier & 65535) as u16;
     transition {
-        row.status != |err|::CODEC_OK || row.rows != 1 || row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> Comparison { .. },
+        row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
+        row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
+        row.tag >= |proposition|::MATH_EQUAL && row.tag <= |proposition|::MATH_LESS_OR_EQUAL -> {
+            let left: Term = math_operand(@bytes[row.operands.left..row.operands.right], locals, formals);
+            let right: Term = math_operand(@bytes[row.operands.right..row.end], locals, formals);
+            transition {
+                left in Term::Invalid || right in Term::Invalid -> Comparison { .. },
+                row.tag == |proposition|::MATH_EQUAL && !before(bytes, row.operands.left, row.operands.right, row.end) -> Comparison { .. },
+                _ ->
+                    Comparison {
+                        relation: row.tag - |proposition|::MATH_EQUAL + |proposition|::EQUAL,
+                        ty: |scalar|::unsigned_type(64),
+                        left: left,
+                        right: right
+                    }
+            }
+        },
+        row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> Comparison { .. },
         row.operands.boolean && row.tag != |proposition|::EQUAL -> Comparison { .. },
         !row.operands.boolean && ((ty != 1 && ty != 2) || width == 0 || width > 64) -> Comparison { .. },
-        row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         _ -> {
             let carrier: |scalar|::ScalarType = match {
                 row.operands.boolean -> |scalar|::boolean_type(),
@@ -298,6 +363,11 @@ public machine same(
         Term::Remainder { id, divisor } ->
             match b {
                 Term::Remainder { id as other, divisor as modulus } -> id != 0 && divisor != 0 && id == other && divisor == modulus,
+                _ -> false
+            },
+        Term::Widened { id, width } ->
+            match b {
+                Term::Widened { id as other, width as bits } -> id != 0 && width == bits && id == other,
                 _ -> false
             },
         Term::Value { id } -> id != 0 && id == value_id(b),

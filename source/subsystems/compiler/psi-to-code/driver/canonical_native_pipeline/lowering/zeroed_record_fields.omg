@@ -1805,7 +1805,15 @@ public machine lower(
             },
         op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
             mutable cursor: u64 = dest;
-            let ok: bool = unit && copy_leaves(locals, @op, arguments, @mutable out_input.operations[..], @mutable cursor);
+            let view: bool = |sets|::contains (locals.layout.byte_views, op.left);
+            let whole: bool = !view || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
+            let ok: bool = unit && whole && copy_leaves(locals, @op, arguments, @mutable out_input.operations[..], @mutable cursor);
+            match ok && view && op.left > 0 && op.left <= locals.homes.length {
+                true -> {
+                    locals.homes[op.left - 1].reference = true;
+                },
+                false -> {}
+            };
             FieldStep { ok: ok, next_dest: cursor }
         },
         op.kind == |structural|::OP_ESTABLISH_RECORD || |body|::case_constructor(op.kind) -> {
