@@ -27,19 +27,47 @@
       (epsilon_lookup_tree ascii byte 0 128)
       (bytes_single byte))))
 
-(def epsilon_build_digits2_tree ((ascii EpsilonBytesTree) (lo Int) (hi Int)) EpsilonBytesTree
-  (if (eq (+ lo 1) hi)
-    (EpsilonBytesLeaf (bytes_concat
-      (epsilon_lookup_tree ascii (+ 48 (/ lo 10)) 0 128)
-      (epsilon_lookup_tree ascii (+ 48 (% lo 10)) 0 128)))
-    (let mid Int (/ (+ lo hi) 2)
-      (EpsilonBytesBranch
-        (epsilon_build_digits2_tree ascii lo mid)
-        (epsilon_build_digits2_tree ascii mid hi)))))
+; Row zero of the pairs retains a leading zero. Keep a separate row for
+; the most significant digit so a single digit never acquires padding.
+(def epsilon_decimal_row ((prefix Bytes)) EpsilonDecimalRow
+  (EpsilonDecimalRowAt
+    (bytes_concat prefix "0") (bytes_concat prefix "1")
+    (bytes_concat prefix "2") (bytes_concat prefix "3")
+    (bytes_concat prefix "4") (bytes_concat prefix "5")
+    (bytes_concat prefix "6") (bytes_concat prefix "7")
+    (bytes_concat prefix "8") (bytes_concat prefix "9")))
+
+(def epsilon_decimal_table () EpsilonDecimalTable
+  (EpsilonDecimalTableAt (epsilon_decimal_row "")
+    (epsilon_decimal_row "0") (epsilon_decimal_row "1")
+    (epsilon_decimal_row "2") (epsilon_decimal_row "3")
+    (epsilon_decimal_row "4") (epsilon_decimal_row "5")
+    (epsilon_decimal_row "6") (epsilon_decimal_row "7")
+    (epsilon_decimal_row "8") (epsilon_decimal_row "9")))
+
+(def epsilon_decimal_column ((row EpsilonDecimalRow) (digit Int)) Bytes
+  (match row
+    ((EpsilonDecimalRowAt zero one two three four five six seven eight nine)
+      (if (lt digit 5)
+        (if (lt digit 2) (if digit one zero)
+          (if (eq digit 2) two (if (eq digit 3) three four)))
+        (if (lt digit 7) (if (eq digit 5) five six)
+          (if (eq digit 7) seven (if (eq digit 8) eight nine)))))))
+
+(def epsilon_decimal_pair ((table EpsilonDecimalTable) (value Int)) Bytes
+  (match table
+    ((EpsilonDecimalTableAt single zero one two three four five six seven eight nine)
+      (epsilon_decimal_column
+        (if (lt value 50)
+          (if (lt value 20) (if (lt value 10) zero one)
+            (if (lt value 30) two (if (lt value 40) three four)))
+          (if (lt value 70) (if (lt value 60) five six)
+            (if (lt value 80) seven (if (lt value 90) eight nine))))
+        (% value 10)))))
 
 (def epsilon_delta_make_pool () EpsilonDeltaPool
   (let ascii EpsilonBytesTree (epsilon_build_ascii_tree 0 128)
-    (let digits2 EpsilonBytesTree (epsilon_build_digits2_tree ascii 0 100)
+    (let digits2 EpsilonDecimalTable (epsilon_decimal_table)
       (let atoms EpsilonPoolAtoms (EpsilonPoolAtomsAt
         " " "(" ")" ")\n" "\n" "(match " "ep_" "_" "-" "let" "Int" "Bytes")
         (let names EpsilonPoolNames (EpsilonPoolNamesAt
@@ -96,14 +124,17 @@
                         "EpsilonRuntimeSumValue" "f_v f_p f_s f_o")
                         (EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)))))))))))))
 
-(def epsilon_pool_neg_decimal ((ascii EpsilonBytesTree) (digits2 EpsilonBytesTree) (value Int)) Bytes
+; Work in the negative range so the minimum signed value is representable.
+(def epsilon_pool_neg_decimal ((digits2 EpsilonDecimalTable) (value Int)) Bytes
   (if (lt -10 value)
-    (epsilon_lookup_tree ascii (- 48 value) 0 128)
+    (match digits2
+      ((EpsilonDecimalTableAt single zero one two three four five six seven eight nine)
+        (epsilon_decimal_column single (- 0 value))))
     (if (lt -100 value)
-      (epsilon_lookup_tree digits2 (- 0 value) 0 100)
+      (epsilon_decimal_pair digits2 (- 0 value))
       (bytes_concat
-        (epsilon_pool_neg_decimal ascii digits2 (/ value 100))
-        (epsilon_lookup_tree digits2 (- 0 (% value 100)) 0 100)))))
+        (epsilon_pool_neg_decimal digits2 (/ value 100))
+        (epsilon_decimal_pair digits2 (- 0 (% value 100)))))))
 
 (def epsilon_pool_decimal ((pool EpsilonDeltaPool) (value Int)) Bytes
   (match pool
@@ -111,8 +142,8 @@
       (if (lt value 0)
         (match atoms
           ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
-            (bytes_concat minus (epsilon_pool_neg_decimal ascii digits2 value))))
-        (epsilon_pool_neg_decimal ascii digits2 (- 0 value))))))
+            (bytes_concat minus (epsilon_pool_neg_decimal digits2 value))))
+        (epsilon_pool_neg_decimal digits2 (- 0 value))))))
 
 (def epsilon_pool_source_range ((ascii EpsilonBytesTree) (source EpsilonSourceView) (start Int) (end Int)) Bytes
   (let count Int (- end start)

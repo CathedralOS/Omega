@@ -125,7 +125,15 @@
 (data EpsilonPoolOps
   (EpsilonPoolOpsAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
 
+(data EpsilonDecimalRow
+  (EpsilonDecimalRowAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+
+(data EpsilonDecimalTable
+  (EpsilonDecimalTableAt EpsilonDecimalRow EpsilonDecimalRow EpsilonDecimalRow
+    EpsilonDecimalRow EpsilonDecimalRow EpsilonDecimalRow EpsilonDecimalRow
+    EpsilonDecimalRow EpsilonDecimalRow EpsilonDecimalRow EpsilonDecimalRow))
+
 (data EpsilonDeltaPool
-  (EpsilonDeltaPoolAt EpsilonBytesTree EpsilonBytesTree EpsilonPoolAtoms EpsilonPoolNames
+  (EpsilonDeltaPoolAt EpsilonBytesTree EpsilonDecimalTable EpsilonPoolAtoms EpsilonPoolNames
     EpsilonPoolGen EpsilonPoolSteps EpsilonPoolSteps2 EpsilonPoolBind EpsilonPoolPlaces
     EpsilonPoolMach EpsilonPoolOps))
