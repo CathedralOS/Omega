@@ -482,3 +482,53 @@ public machine math_remap_memo_roundtrip_ok(
         }
     }
 }
+
+public machine math_it_init_slice(
+    header: @mutable |it|::InferredTypesHeader,
+    scope_zero: @mutable [|it|::ScopeZeroSlot],
+    initial_bindings: u64,
+    base_len: u32
+) {
+    |it|::it_init_slice(header, scope_zero, initial_bindings, base_len);
+}
+
+public machine math_it_clear_scoped_header(
+    header: @mutable |it|::InferredTypesHeader
+) {
+    |it|::it_clear_scoped_header(header);
+}
+
+public machine math_it_get_slice(
+    header: |it|::InferredTypesHeader,
+    prefix_scope_zero: @[|it|::PrefixEntry],
+    scope_zero: @[|it|::ScopeZeroSlot],
+    scoped_types: @[|it|::ScopedTypeEntry],
+    scope: u32,
+    term: |it|::GenHandle
+) -> |it|::TypeLookup {
+    |it|::it_get_slice(header, prefix_scope_zero, scope_zero, scoped_types, scope, term)
+}
+
+public machine math_it_insert_slice(
+    header: @mutable |it|::InferredTypesHeader,
+    prefix_scope_zero: @mutable [|it|::PrefixEntry],
+    scope_zero: @mutable [|it|::ScopeZeroSlot],
+    scoped_types: @mutable [|it|::ScopedTypeEntry],
+    scope: u32,
+    term: |it|::GenHandle,
+    ty: |it|::GenHandle
+) -> u8 {
+    |it|::it_insert_slice(header, prefix_scope_zero, scope_zero, scoped_types, scope, term, ty)
+}
+
+public machine math_it_scope_slice(
+    header: @mutable |it|::InferredTypesHeader,
+    scope_edges: @mutable [|it|::ScopeEdge],
+    active_bindings: @mutable [|it|::ActiveBinding],
+    bindings: @[|it|::GenHandle],
+    binding_len: u64
+) -> |it|::ScopeResult
+    requires binding_len <= bindings.length
+{
+    |it|::it_scope_slice(header, scope_edges, active_bindings, bindings, binding_len)
+}
