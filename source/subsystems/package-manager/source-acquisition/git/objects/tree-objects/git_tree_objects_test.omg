@@ -414,8 +414,8 @@ machine insert_80_unique_spans_loop(
         true -> {},
         false -> {
             let row: |gp|::GitEntrySpanRow = rows[idx];
-            assert_true(|gp|::unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
-            assert_true(!|gp|::unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
+            assert_true(|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
+            assert_true(!|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
             insert_80_unique_spans_loop(header, entries, slots, pool, rows, idx + 1u64)
         }
     }
@@ -437,7 +437,7 @@ machine verify_80_unique_spans_present_loop(
         true -> {},
         false -> {
             let base: u64 = idx * 8u64;
-            assert_true(|gp|::unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
+            assert_true(|ep|::tree_objects_unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
             verify_80_unique_spans_present_loop(header, entries, slots, pool, rows, idx + 1u64)
         }
     }
@@ -450,6 +450,13 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     // 48-byte portable path (>32 byte GitPath32 cap): 11 slashes -> depth 11.
     mutable long_path: [u8; 48];
     fill_long_path_48_loop(@mutable long_path[..], 0u64);
+    assert_true(|ep|::tree_objects_count_slashes_slice(@long_path[..]) == 11u64);
+    assert_true(|ep|::tree_objects_validate_portable_component_slice(@long_path[0u64..3u64]) == |gp|::GIT_OK);
+    let gitmod: [u8; 11] = ".gitmodules";
+    assert_true(|ep|::tree_objects_is_dot_gitmodules_slice(@gitmod[..]));
+    assert_true(!|ep|::tree_objects_is_dot_gitmodules_slice(@long_path[0u64..3u64]));
+    assert_true(|ep|::tree_objects_cmp_git_path_slice(@long_path[..], @long_path[..]) == 1u64);
+    assert_true(|ep|::tree_objects_hash_git_path_slice(@long_path[..]) == |ep|::tree_objects_hash_git_path_slice(@long_path[..]));
     assert_true(|ep|::tree_objects_validate_git_path_slice(@long_path[..], 11u64) == |gp|::GIT_OK);
     assert_true(|ep|::tree_objects_validate_git_path_slice(@long_path[..], 10u64) == |gp|::ERR_TOO_DEEP);
 
@@ -469,7 +476,7 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
 
     // Symlink target validation over 48-byte link (depth 11) with relative traversal.
     let ok_rel: [u8; 5] = [46u8, 46u8, 47u8, 111u8, 107u8];
-    assert_true(|gp|::validate_git_symlink_target_slice(@long_path[..], @ok_rel[..]) == |gp|::GIT_OK);
+    assert_true(|ep|::tree_objects_validate_git_symlink_target_slice(@long_path[..], @ok_rel[..]) == |gp|::GIT_OK);
 
     // Build 80 sorted span rows (>16 legacy ingest/projection cap and >64 UniquePathSet cap).
     mutable pool: [u8; 640];
@@ -477,16 +484,16 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     fill_80_span_rows_loop(@mutable pool[..], @mutable rows[..], 0u64);
 
     // Unbounded unique path set: insert 80 unique paths, verify rehash + membership + reset/reuse.
-    mutable uheader: |gp|::UniquePathSliceHeader = |gp|::unique_path_slice_header_empty();
+    mutable uheader: |gp|::UniquePathSliceHeader = |ep|::tree_objects_unique_path_slice_header_empty();
     mutable uentries: [|gp|::UniquePathSpanEntry; 80];
     mutable uslots: [u64; 256];
-    |gp|::unique_path_slice_reset(@mutable uheader, @mutable uslots[..]);
+    |ep|::tree_objects_unique_path_slice_reset(@mutable uheader, @mutable uslots[..]);
     insert_80_unique_spans_loop(@mutable uheader, @mutable uentries[..], @mutable uslots[..], @pool[..], @rows[..], 0u64);
     assert_true(uheader.use_slots && uheader.entry_count == 80u64);
     verify_80_unique_spans_present_loop(@uheader, @uentries[..], @uslots[..], @pool[..], @rows[..], 0u64);
 
     // Unbounded ingest: 80 sorted entries -> already_sorted=true, sort_calls=0, 800 bytes.
-    let ing_ok: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+    let ing_ok: |gp|::TreeIngestResult = |ep|::tree_objects_ingest_git_tree_entries_slice(
         @pool[..],
         @rows[..],
         100u64,
@@ -506,7 +513,7 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     let r79: |gp|::GitEntrySpanRow = rows[79u64];
     rows[0u64] = r79;
     rows[79u64] = r0;
-    let ing_unsorted: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+    let ing_unsorted: |gp|::TreeIngestResult = |ep|::tree_objects_ingest_git_tree_entries_slice(
         @pool[..],
         @rows[..],
         100u64,
@@ -519,7 +526,7 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     assert_true(ing_unsorted.err == |gp|::GIT_OK && !ing_unsorted.already_sorted && ing_unsorted.sort_calls == 1u64);
     rows[0u64] = r0;
     rows[79u64] = r0;
-    let ing_dup: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+    let ing_dup: |gp|::TreeIngestResult = |ep|::tree_objects_ingest_git_tree_entries_slice(
         @pool[..],
         @rows[..],
         100u64,

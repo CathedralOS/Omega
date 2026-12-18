@@ -1,3 +1,6 @@
+// Unified package facade for `git/objects/tree-objects`, wiring all
+// path validation, unique-path-set, ingest, and subtree projection slice APIs.
+
 use git_tree_parser_and_paths.omg as gp;
 use git_tree_projection.omg as pr;
 
@@ -18,11 +21,107 @@ public machine tree_objects_project_member_subtree(
     |pr|::project_member_subtree(entries, count, member_prefix, max_entries, max_depth)
 }
 
+public machine tree_objects_is_dot_gitmodules_slice(
+    seg: @[u8]
+) -> bool {
+    |gp|::is_dot_gitmodules_slice(seg)
+}
+
+public machine tree_objects_validate_portable_component_slice(
+    comp: @[u8]
+) -> u64 {
+    |gp|::validate_portable_component_slice(comp)
+}
+
+public machine tree_objects_count_slashes_slice(
+    src: @[u8]
+) -> u64 {
+    |gp|::count_slashes_slice(src)
+}
+
 public machine tree_objects_validate_git_path_slice(
     path: @[u8],
     max_depth: u64
 ) -> u64 {
     |gp|::validate_git_path_slice(path, max_depth)
+}
+
+public machine tree_objects_validate_git_symlink_target_slice(
+    link: @[u8],
+    target: @[u8]
+) -> u64 {
+    |gp|::validate_git_symlink_target_slice(link, target)
+}
+
+public machine tree_objects_cmp_git_path_slice(
+    a: @[u8],
+    b: @[u8]
+) -> u64
+    reaches none
+{
+    |gp|::cmp_git_path_slice(a, b)
+}
+
+public machine tree_objects_hash_git_path_slice(
+    bytes: @[u8]
+) -> u64
+    reaches none
+{
+    |gp|::hash_git_path_slice(bytes)
+}
+
+public machine tree_objects_unique_path_slice_header_empty(
+) -> |gp|::UniquePathSliceHeader
+    reaches none
+{
+    |gp|::unique_path_slice_header_empty()
+}
+
+public machine tree_objects_unique_path_slice_reset(
+    header: @mutable |gp|::UniquePathSliceHeader,
+    slots: @mutable [u64]
+)
+    reaches none
+{
+    |gp|::unique_path_slice_reset(header, slots);
+}
+
+public machine tree_objects_unique_path_slice_contains(
+    header: @|gp|::UniquePathSliceHeader,
+    entries: @[|gp|::UniquePathSpanEntry],
+    slots: @[u64],
+    path_pool: @[u8],
+    target: @[u8]
+) -> bool
+    reaches none
+{
+    |gp|::unique_path_slice_contains(header, entries, slots, path_pool, target)
+}
+
+public machine tree_objects_unique_path_slice_insert(
+    header: @mutable |gp|::UniquePathSliceHeader,
+    entries: @mutable [|gp|::UniquePathSpanEntry],
+    slots: @mutable [u64],
+    path_pool: @[u8],
+    path_offset: u64,
+    path_len: u64
+) -> bool
+    reaches none
+{
+    |gp|::unique_path_slice_insert(header, entries, slots, path_pool, path_offset, path_len)
+}
+
+public machine tree_objects_ingest_git_tree_entries_slice(
+    path_pool: @[u8],
+    rows: @[|gp|::GitEntrySpanRow],
+    max_entries: u64,
+    max_bytes: u64,
+    max_depth: u64,
+    whole_tree: bool,
+    unique_entries: @mutable [|gp|::UniquePathSpanEntry],
+    unique_slots: @mutable [u64]
+) -> |gp|::TreeIngestResult {
+    |gp|::ingest_git_tree_entries_slice(path_pool, rows, max_entries, max_bytes, max_depth, whole_tree, unique_entries, unique_slots)
 }
 
 public machine tree_objects_project_member_subtree_slice(
