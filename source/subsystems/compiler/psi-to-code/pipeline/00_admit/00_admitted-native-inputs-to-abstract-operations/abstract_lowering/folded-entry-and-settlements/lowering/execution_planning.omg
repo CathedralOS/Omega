@@ -5,7 +5,7 @@
 // Selected execution target agreement, folded entry preconditions, checked
 // adapter boundary-binding collection, and closed logical-body validation.
 
-use folded_entry.omg as fe;
+use lowering/folded_entry.omg as fe;
 use {omega}/language/core/math/nat.omg;
 
 public const EXEC_OK: u64 = 0u64;

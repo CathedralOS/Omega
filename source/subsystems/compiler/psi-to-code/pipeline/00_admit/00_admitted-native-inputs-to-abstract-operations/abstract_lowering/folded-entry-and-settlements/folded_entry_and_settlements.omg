@@ -1,6 +1,15 @@
-// Scope the prepared provider settlements and callbacks to this execution.
+// Entry point for Stage 00 folded entry and settlements (`admit_folded_entry_and_settlements`).
+//
+// Scopes prepared provider settlements and callbacks to this execution.
+//
+// Directory map:
+// - `lowering/`: folded entry bindings (`folded_entry.omg`) and execution realization
+//   planning (`execution_planning.omg`).
+// - `folded_entry_and_settlements.omg`: settlement scoping and unified package entrypoints.
+
 use {omega}/language/core/math/nat.omg;
-use folded_entry.omg as fe;
+use lowering/execution_planning.omg as ep;
+use lowering/folded_entry.omg as fe;
 
 public data SettlementRecord [copy] {
     requirement_identifier: u64;
@@ -153,4 +162,39 @@ public machine scope_prepared_provider_admission(
         retained_callback_count: callback_scope.retained_callback_count,
         module_fallback_lookup_count: callback_scope.module_fallback_lookup_count
     }
+}
+
+// 1. folded_entry.omg
+public machine fes_empty_body_binding(
+) -> |fe|::BodyBindingPair {
+    |fe|::empty_body_binding()
+}
+
+public machine fes_body_binding_eq(
+    left: |fe|::BodyBindingPair,
+    right: |fe|::BodyBindingPair
+) -> bool {
+    |fe|::body_binding_eq(left, right)
+}
+
+// 2. execution_planning.omg
+public machine fes_validate_selected_execution_realization(
+    has_target_profile: bool,
+    target_profile_hash: u64,
+    has_realization_target: bool,
+    realization_target_hash: u64
+) -> u64 {
+    |ep|::validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
+}
+
+// 3. folded_entry_and_settlements.omg
+public machine fes_scope_prepared_provider_admission(
+    settlements: @[SettlementRecord],
+    demands: @[u64],
+    executed_boundaries: @[u64],
+    callbacks: @[CallSiteRecord],
+    plan_call_sites: @[CallSiteRecord],
+    module_call_sites: @[CallSiteRecord]
+) -> ScopedAdmissionSummary {
+    scope_prepared_provider_admission(settlements, demands, executed_boundaries, callbacks, plan_call_sites, module_call_sites)
 }

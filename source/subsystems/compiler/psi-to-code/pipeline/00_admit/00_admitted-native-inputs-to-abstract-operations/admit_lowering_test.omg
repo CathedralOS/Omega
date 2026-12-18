@@ -13,7 +13,7 @@ use component_suppliers.omg as cs;
 use admit_lowering.omg as al;
 use admit_entrypoints.omg as ae;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as s0_cb;
-use {admit_folded_entry_and_settlements}/folded_entry.omg as s0_fe;
+use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as s0_fe;
 use {admit_native_bindings}/plans.omg as s0_nb;
 use {admit_native_execution_and_exports}/native_execution_and_exports.omg as s0_ne;
 use {admit_program_entry}/program_entry.omg as s0_pe;

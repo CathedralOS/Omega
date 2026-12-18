@@ -1,10 +1,9 @@
-use folded_entry.omg as fe;
-use execution_planning.omg as ep;
+use lowering/folded_entry.omg as fe;
+use lowering/execution_planning.omg as ep;
 use {backend_target_providers}/providers/composition.omg as fc;
 use {backend_target_providers}/providers/synchronous_invocations.omg as si;
 use {backend_target_providers}/providers/selections.omg as sel;
 use folded_entry_and_settlements.omg;
-use folded_entry_and_settlements_entrypoints.omg as fese;
 
 public trait AdmitFoldedEntryAndSettlementsTests {
     machine run()
@@ -395,18 +394,18 @@ public machine test_wired_all_folded_entry_and_settlements_entrypoints()
     crashes? Trap
 {
     // 1. folded_entry.omg
-    let empty_bind: |fe|::BodyBindingPair = |fese|::fes_empty_body_binding();
-    assert_true(|fese|::fes_body_binding_eq(empty_bind, empty_bind));
+    let empty_bind: |fe|::BodyBindingPair = |folded_entry_and_settlements|::fes_empty_body_binding();
+    assert_true(|folded_entry_and_settlements|::fes_body_binding_eq(empty_bind, empty_bind));
 
     // 2. execution_planning.omg (positive matching hashes vs fail-closed mismatch)
-    assert_true(|fese|::fes_validate_selected_execution_realization(true, 100u64, true, 100u64) == |fe|::FOLD_OK);
-    assert_true(|fese|::fes_validate_selected_execution_realization(true, 100u64, true, 200u64) != |fe|::FOLD_OK);
+    assert_true(|folded_entry_and_settlements|::fes_validate_selected_execution_realization(true, 100u64, true, 100u64) == |fe|::FOLD_OK);
+    assert_true(|folded_entry_and_settlements|::fes_validate_selected_execution_realization(true, 100u64, true, 200u64) != |fe|::FOLD_OK);
 
     // 3. folded_entry_and_settlements.omg (empty scope produces zero counts)
     let empty_s: [|folded_entry_and_settlements|::SettlementRecord; 0] = [];
     let empty_u: [u64; 0] = [];
     let empty_c: [|folded_entry_and_settlements|::CallSiteRecord; 0] = [];
-    let scoped: |folded_entry_and_settlements|::ScopedAdmissionSummary = |fese|::fes_scope_prepared_provider_admission(
+    let scoped: |folded_entry_and_settlements|::ScopedAdmissionSummary = |folded_entry_and_settlements|::fes_scope_prepared_provider_admission(
         @empty_s[..],
         @empty_u[..],
         @empty_u[..],
