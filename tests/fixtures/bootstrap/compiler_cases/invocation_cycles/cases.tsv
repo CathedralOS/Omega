@@ -23,3 +23,5 @@ incoming-slice	exit	42
 local-slice	refuse	2
 incoming-exclusive	exit	42
 local-exclusive	refuse	2
+incoming-record	exit	42
+local-record	refuse	2
