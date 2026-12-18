@@ -145,6 +145,7 @@ public data ScalarType [copy] {
     tag: u8;
     width: u16;
     signed: bool;
+    is_address: bool;
     contract_id: u64;
 }
 
@@ -162,6 +163,18 @@ public machine unsigned_type(
     width: u16
 ) -> ScalarType {
     ScalarType { tag: |places|::SCALAR_INTEGER, width: width, .. }
+}
+
+// The address sign survives publication even when its carrier has
+// the same width as an unsigned integer.
+public machine address_type(
+) -> ScalarType {
+    ScalarType {
+        tag: |places|::SCALAR_INTEGER,
+        width: 64,
+        is_address: true,
+        ..
+    }
 }
 
 public machine signed_type(
@@ -207,7 +220,8 @@ public machine same_type(
     a: ScalarType,
     b: ScalarType
 ) -> bool {
-    a.tag != 0 && a.tag == b.tag && a.width == b.width && a.signed == b.signed && a.contract_id == b.contract_id && (a.tag == |places|::SCALAR_CALLABLE) == (a.contract_id != 0)
+    a.tag != 0 && a.tag == b.tag && a.width == b.width && a.signed == b.signed && a.is_address == b.is_address && a.contract_id == b.contract_id
+        && (a.tag == |places|::SCALAR_CALLABLE) == (a.contract_id != 0)
 }
 
 machine admitted_type(
@@ -552,6 +566,7 @@ public machine scalar_type_to_wire(
     scalar_type: ScalarType
 ) -> |places|::ScalarTypeWire {
     transition {
+        scalar_type.is_address && !same_type(scalar_type, address_type()) -> |places|::ScalarTypeWire { .. },
         scalar_type.tag == |places|::SCALAR_CALLABLE -> |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_CALLABLE,
                 contract_id: scalar_type.contract_id,
@@ -564,8 +579,9 @@ public machine scalar_type_to_wire(
                 contract_id: 0u64
             },
         _ -> {
-            let sub_tag: u8 = match scalar_type.signed {
-                true -> 1u8,
+            let sub_tag: u8 = match {
+                scalar_type.is_address -> 3u8,
+                scalar_type.signed -> 1u8,
                 _ -> 2u8
             };
             |places|::ScalarTypeWire {

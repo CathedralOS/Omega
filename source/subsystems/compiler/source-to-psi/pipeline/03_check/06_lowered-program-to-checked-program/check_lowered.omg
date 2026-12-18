@@ -2868,7 +2868,7 @@ machine finish_call_borrows(
         _ -> {
             let released: u64 = temporaries(program, typed, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true);
             match released > 0 && released <= count {
-                true -> retire(workspace, states, released),
+                true -> retire_temporary_loans(workspace, states, true, released),
                 false -> {}
             }
         }
@@ -3002,35 +3002,36 @@ machine finish_call_borrows(
             }
         }
     }
+}
 
-    machine retire(
-        workspace: @mutable MachineCheckWorkspace,
-        states: @mutable LocalStateTable,
-        remaining: u64
-    )
-        terminates by remaining
-    {
-        let count: u64 = workspace.loan_count;
-        transition remaining > 0 && count > 0 && count <= MAX_ACTIVE_LOANS {
-            false -> {},
-            true -> {
-                let last: u64 = count - 1;
-                let root: u64 = workspace.loan_root_slots[last] as u64;
-                let id: u64 = workspace.loan_instruction[last] as u64;
-                let segments: u64 = workspace.loan_region[last].path_len;
-                transition {
-                    root >= |lpir|::MAX_LOWERED_LOCALS || id == 0 || id > workspace.val_def_block.length || segments > workspace.loan_segment_count -> {},
-                    _ -> {
-                        match workspace.loan_access[last] == |s6_loans|::REF_MUTABLE {
-                            true -> forget_scalar(states, root),
-                            false -> {}
-                        };
-                        workspace.local_loan_bits[root] = workspace.local_loan_bits[root] & ((1u64 << last) ^ 18446744073709551615u64);
-                        workspace.val_def_block[id - 1] = 0;
-                        workspace.loan_count = last;
-                        workspace.loan_segment_count = workspace.loan_segment_count -| segments;
-                        retire(workspace, states, remaining - 1)
-                    }
+machine retire_temporary_loans(
+    workspace: @mutable MachineCheckWorkspace,
+    states: @mutable LocalStateTable,
+    may_write: bool,
+    remaining: u64
+)
+    terminates by remaining
+{
+    let count: u64 = workspace.loan_count;
+    transition remaining > 0 && count > 0 && count <= MAX_ACTIVE_LOANS {
+        false -> {},
+        true -> {
+            let last: u64 = count - 1;
+            let root: u64 = workspace.loan_root_slots[last] as u64;
+            let id: u64 = workspace.loan_instruction[last] as u64;
+            let segments: u64 = workspace.loan_region[last].path_len;
+            transition {
+                root >= |lpir|::MAX_LOWERED_LOCALS || id == 0 || id > workspace.val_def_block.length || segments > workspace.loan_segment_count -> {},
+                _ -> {
+                    match may_write && workspace.loan_access[last] == |s6_loans|::REF_MUTABLE {
+                        true -> forget_scalar(states, root),
+                        false -> {}
+                    };
+                    workspace.local_loan_bits[root] = workspace.local_loan_bits[root] & ((1u64 << last) ^ 18446744073709551615u64);
+                    workspace.val_def_block[id - 1] = 0;
+                    workspace.loan_count = last;
+                    workspace.loan_segment_count = workspace.loan_segment_count -| segments;
+                    retire_temporary_loans(workspace, states, may_write, remaining - 1)
                 }
             }
         }
@@ -7540,12 +7541,16 @@ machine check_instruction(
                 }
             };
         },
-        op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT -> {
+        op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS -> {
+            let result: u32 = match op == |lpir|::OP_STORAGE_ADDRESS {
+                true -> |tside|::TYPE_ADDRESS,
+                false -> |tside|::TYPE_U64
+            };
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             let id: u64 = inst.arg_a as u64;
             match {
                 !|cverdict|::is_ok(verdict) -> {},
-                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || inst.type_id != |tside|::TYPE_U64 || inst.arg_b != 0 || inst.imm_u64 != 0 ->
+                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || inst.type_id != result || inst.arg_b != 0 || inst.imm_u64 != 0 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let subject: |lpir|::LoweredInst = program.insts[id - 1];
@@ -7555,8 +7560,31 @@ machine check_instruction(
                     match {
                         op == |lpir|::OP_COLLECTION_LENGTH && (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) ->
                             |cverdict|::set_value_range(verdict, inst_id, length),
-                        op == |lpir|::OP_STORAGE_ALIGNMENT && (workspace.val_origin_local[id - 1] != |lpir|::LOCAL_NONE || |tside|::type_kind(@typed.pool, subject.type_id) == |tside|::TY_KIND_REFERENCE) && (kind != |tside|::TY_KIND_SLICE || (length.known && length.minimum > 0)) ->
-                            |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(1, 18446744073709551615u64)),
+                        (op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT) && (kind != |tside|::TY_KIND_SLICE || (length.known && length.minimum > 0)) -> {
+                            let reference: bool = |tside|::type_kind(@typed.pool, subject.type_id) == |tside|::TY_KIND_REFERENCE;
+                            let access: u32 = |tside|::type_data_b(@typed.pool, subject.type_id);
+                            let readable: bool = reference && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE);
+                            let alignment: bool = op == |lpir|::OP_STORAGE_ALIGNMENT;
+                            match readable || (alignment && !reference && workspace.val_origin_local[id - 1] != |lpir|::LOCAL_NONE) {
+                                false ->
+                                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
+                                true -> {
+                                    let minimum: u64 = match alignment {
+                                        true -> 1,
+                                        false -> 0
+                                    };
+                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(minimum, 18446744073709551615u64));
+                                    // An immediate query returns a number. It cannot
+                                    // retain its argument or write through the loan.
+                                    let count: u64 = workspace.loan_count;
+                                    match subject.op == |lpir|::OP_BORROW && id +| 1 == inst_id as u64 && count > 0 && count <= MAX_ACTIVE_LOANS
+                                            && workspace.loan_instruction[count - 1] == inst.arg_a && workspace.first_use[id - 1] == inst_id {
+                                        true -> retire_temporary_loans(workspace, states, false, 1),
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        },
                         _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
                     };
                 }

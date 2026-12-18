@@ -1631,6 +1631,7 @@ machine supported_boolean_operation(
             match {
                 lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality || logical,
                 logical -> false,
+                lhs == |tside|::TYPE_ADDRESS || rhs == |tside|::TYPE_ADDRESS -> lhs == rhs && (equality || order),
                 lhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, rhs),
                 rhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, lhs),
                 float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),

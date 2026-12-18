@@ -4103,6 +4103,16 @@ machine intern_identity(
 
 // The scalar execution reader only handles integer and Boolean values.
 // Publication also owns IEEE declarations in signatures, blocks and calls.
+public machine structural_measure_type(
+    tag: u8
+) -> |scalar|::ScalarType {
+    match {
+        tag == |sop_enc|::OP_STORAGE_ADDRESS -> |scalar|::address_type(),
+        |sop_enc|::is_structural_measure(tag) -> |scalar|::unsigned_type(64u16),
+        _ -> |scalar|::unknown_type()
+    }
+}
+
 public machine publication_type(
     carrier: |scalar|::ScalarType
 ) -> |places|::ScalarTypeWire {
@@ -4173,6 +4183,7 @@ machine scalar_spelling(
 ) {
     match {
         |scalar|::is_boolean(scalar_type) -> |identity|::append(output, writer, "bool"),
+        |scalar|::same_type(scalar_type, |scalar|::address_type()) -> |identity|::append(output, writer, "address"),
         scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && scalar_type.width == 32 -> |identity|::append(output, writer, "f32"),
         scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && scalar_type.width == 64 -> |identity|::append(output, writer, "f64"),
         scalar_type.tag == |places|::SCALAR_INTEGER && scalar_type.width > 0 && (scalar_type.width <= 64 || scalar_type.width == 128) -> {
@@ -9870,9 +9881,11 @@ machine validate_machine_effects_and_ranks(
                                     sop,
                                     |sop_enc|::OP_ELEMENT_VIEW_LENGTH
                                 ),
-                            |sop_enc|::is_structural_measure(sop.op_tag) ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64u16))
-                                    && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW,
+                            |sop_enc|::is_structural_measure(sop.op_tag) -> {
+                                let result_type: |scalar|::ScalarType = structural_measure_type(sop.op_tag);
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, result_type) && ca == 1
+                                    && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
+                            },
                             sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
                                     && sop.id_d != 0u64 && ca == 1u64 && materialize_struct_arg(input, fa, @mutable sarg),

@@ -226,7 +226,7 @@ public data CallTarget [copy] {
     // One-based position of the checked operand in TypedSyntaxSideTable.static_types.
     case Layout(type_argument: u32, alignment: bool);
     // The sole runtime argument selects the observed storage.
-    case StorageAlignment;
+    case StorageLocation(address_query: bool);
 }
 
 public data PreparedCall [copy] {

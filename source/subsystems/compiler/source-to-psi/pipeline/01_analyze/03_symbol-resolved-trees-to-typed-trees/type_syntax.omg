@@ -445,6 +445,7 @@ machine builtin_special_name_type(
         spelling: @[u8]
     ) -> u32 {
         match {
+            bytes_equal(spelling, "address_of") -> |tside|::TYPE_ADDRESS,
             bytes_equal(spelling, "size_of") || bytes_equal(spelling, "align_of") -> |tside|::TYPE_U64,
             bytes_equal(spelling, "NoOrdering") || bytes_equal(spelling, "Receive") || bytes_equal(spelling, "Publish") || bytes_equal(spelling, "ReceivePublish") || bytes_equal(spelling, "GlobalOrder") ->
                 |tside|::TYPE_U8,
@@ -4872,6 +4873,7 @@ machine finish_expression_type(
                                 resolved.result_owner[slot] != 0 ->
                                     |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, resolved.result_owner[slot])),
                                 local_lookup.found -> local_lookup.type_ref,
+                                |rside|::root_builtin_named(resolved, sym, "address_of") -> |tside|::TYPE_ADDRESS,
                                 sym != |rside|::SYMBOL_NONE && |type_declarations|::lookup_symbol_kind(resolved, sym) == |rside|::KIND_BUILTIN_FUNCTION ->
                                     |tside|::TYPE_U64,
                                 _ -> |type_declarations|::get_sym_type(typed, sym)
