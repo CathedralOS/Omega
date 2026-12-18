@@ -16,6 +16,30 @@ public machine places_may_touch(
     |po|::places_may_touch(places, subject_place, written_place)
 }
 
+public machine places_may_touch_with_scratch(
+    places: @[|po|::ExactPlaceNode],
+    subject_place: u32,
+    written_place: u32,
+    subject_kinds: @mutable [u32],
+    subject_values: @mutable [u32],
+    written_kinds: @mutable [u32],
+    written_values: @mutable [u32]
+) -> bool {
+    |po|::places_may_touch_with_scratch(places, subject_place, written_place, subject_kinds, subject_values, written_kinds, written_values)
+}
+
+public machine invalidate_touched_dispatches_with_scratch(
+    places: @[|po|::ExactPlaceNode],
+    selections: @mutable [|po|::ActiveDispatchSelection],
+    written_place: u32,
+    subject_kinds: @mutable [u32],
+    subject_values: @mutable [u32],
+    written_kinds: @mutable [u32],
+    written_values: @mutable [u32]
+) -> u32 {
+    |po|::invalidate_touched_dispatches_with_scratch(places, selections, written_place, subject_kinds, subject_values, written_kinds, written_values)
+}
+
 public machine classify_boundary_publish_gate(
     existing_published_count: u32,
     pending_row_count: u32
