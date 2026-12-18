@@ -1253,6 +1253,45 @@ impl Qualifications {
         Ok(original.policy != updated.policy || before[..before_len] != after[..after_len])
     }
 
+    /// Returns the declared predicates (remapped to `destination`) for every
+    /// scalar domain added when coercing `original` to `updated`, so the
+    /// coercion header invariant always retains its arrival proof obligations.
+    pub(crate) fn added_scalar_domain_predicates(
+        &self,
+        machine: MachineId,
+        carrier: ScalarType,
+        original: Qualification,
+        updated: Qualification,
+        destination: semantic_vocabulary::ValueId,
+    ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
+        if original == updated || updated.is_none() {
+            return Ok(Vec::new());
+        }
+        let (before, before_len) = if original.is_none() {
+            let sentinel = ScalarDomainId::new(1)
+                .ok_or_else(|| identity(machine, "scalar domain sentinel"))?;
+            ([sentinel; DomainSet::CAPACITY], 0)
+        } else {
+            self.resolve_scalar_domains(machine, carrier, original)?
+        };
+        let (after, after_len) = self.resolve_scalar_domains(machine, carrier, updated)?;
+        let before_slice = &before[..before_len];
+        let mut predicates = Vec::new();
+        for &domain_id in &after[..after_len] {
+            if before_slice.binary_search(&domain_id).is_ok() {
+                continue;
+            }
+            if let Some(domain) = self.scalar_domain_row(domain_id)
+                && let Some(predicate) = &domain.predicate
+            {
+                let mut expected = predicate.proposition.clone();
+                expected.remap_value_ids(|_| destination);
+                predicates.push(expected);
+            }
+        }
+        Ok(predicates)
+    }
+
     pub fn scalar(
         &mut self,
         machine: MachineId,
