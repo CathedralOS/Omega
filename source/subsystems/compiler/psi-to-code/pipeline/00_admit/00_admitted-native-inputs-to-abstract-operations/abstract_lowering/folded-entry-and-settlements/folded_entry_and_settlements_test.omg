@@ -1,8 +1,8 @@
 use folded_entry.omg as fe;
 use execution_planning.omg as ep;
-use {backend_target_providers}/composition.omg as fc;
-use {backend_target_providers}/synchronous_invocations.omg as si;
-use {backend_target_providers}/selections.omg as sel;
+use {backend_target_providers}/providers/composition.omg as fc;
+use {backend_target_providers}/providers/synchronous_invocations.omg as si;
+use {backend_target_providers}/providers/selections.omg as sel;
 use folded_entry_and_settlements.omg;
 use folded_entry_and_settlements_entrypoints.omg as fese;
 

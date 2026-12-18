@@ -2,7 +2,7 @@
 // canonical checked provider specializations.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/target-providers/selections.rs` 1:1.
 
-use synchronous_invocations.omg as si;
+use providers/synchronous_invocations.omg as si;
 
 public const SEL_OK: u8 = 0u8;
 public const SEL_ERR_NOT_CHECKED_ADAPTER: u8 = 1u8;

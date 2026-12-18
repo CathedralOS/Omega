@@ -2,8 +2,8 @@
 // and canonical selected service schema verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/target-providers/composition.rs` 1:1.
 
-use synchronous_invocations.omg as si;
-use selections.omg as sel;
+use providers/synchronous_invocations.omg as si;
+use providers/selections.omg as sel;
 
 public const COMP_OK: u8 = 0u8;
 public const COMP_ERR_UNKNOWN_BOUNDARY: u8 = 1u8;
