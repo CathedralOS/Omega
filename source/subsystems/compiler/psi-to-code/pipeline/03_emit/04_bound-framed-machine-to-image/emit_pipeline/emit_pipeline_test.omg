@@ -3168,6 +3168,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
     bufs.bound.block_count = 3u64;
     bufs.bound.functions[0].blocks_len = 3u64;
     bufs.bound.instruction_count = 0u64;
+    bufs.bound.functions[0].entry_block_id = 0;
     bufs.bound.blocks[0] = |bound_ir|::BoundBlockEntry {
         block_id: 0u64,
         instructions_start: 0u64,
@@ -3218,6 +3219,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
     bufs.bound.block_count = 3u64;
     bufs.bound.functions[0].blocks_len = 3u64;
     bufs.bound.instruction_count = 0u64;
+    bufs.bound.functions[0].entry_block_id = 0;
     bufs.bound.blocks[0] = |bound_ir|::BoundBlockEntry {
         block_id: 0u64,
         instructions_start: 0u64,
@@ -6085,6 +6087,7 @@ public machine test_emit_pipeline_cases(
     crashes? Trap
 {
     test_jump_patch_crosses_text_page(bufs);
+    run_emit_subtest::<test_entry_after_trap_block>();
     run_emit_subtest::<test_emit_empty_selections_disables_x86_optimizations>();
     run_emit_subtest::<test_pending_batches_keep_the_admitted_entry>();
     run_emit_subtest::<test_emit_integer_word_extensions>();
@@ -6111,4 +6114,49 @@ public machine test_emit_pipeline_cases(
     run_emit_subtest::<test_emit_aarch64_cbz_cbnz_and_shifted_imm12>();
     run_emit_subtest::<test_emit_instruction_forms>();
     run_emit_subtest::<test_emit_pipeline_entrypoints>();
+}
+
+public machine test_entry_after_trap_block(
+    bufs: @mutable EmitTestBuffers
+)
+    crashes? Trap
+{
+    // Stage 03 preserves layout order independently of the control-flow entry.
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 0;
+    bufs.bound.block_count = 2;
+    bufs.bound.functions[0].blocks_len = 2;
+    bufs.bound.functions[0].entry_block_id = 9;
+    bufs.bound.blocks[0].instructions_len = 0;
+    bufs.bound.blocks[1] = |bound_ir|::BoundBlockEntry { block_id: 9, .. };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let linux: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    // ELF entry targets JMP +2, skipping UD2 and reaching XOR EAX,EAX.
+    require_ok(linux.admitted && linux.entry_address == 4198400 && linux.text_byte_length == 20);
+    require_ok(bufs.image_output[4096] == 233 && bufs.image_output[4097] == 2 && bufs.image_output[4098] == 0 && bufs.image_output[4099] == 0
+        && bufs.image_output[4100] == 0);
+    require_ok(bufs.image_output[4101] == 15 && bufs.image_output[4102] == 11 && bufs.image_output[4103] == 49 && bufs.image_output[4104] == 192);
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    let arm: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    // B +8 skips BRK.
+    require_ok(arm.admitted && bufs.workspace.text_bytes[0] == 2 && bufs.workspace.text_bytes[1] == 0 && bufs.workspace.text_bytes[2] == 0 && bufs.workspace.text_bytes[3] == 20);
+    bufs.bound.functions[0].entry_block_id = 7;
+    let missing: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!missing.admitted && missing.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
 }
