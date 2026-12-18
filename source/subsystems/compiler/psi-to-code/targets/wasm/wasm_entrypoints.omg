@@ -770,3 +770,202 @@ public machine wasm_emit_establish_reference_direct(
 {
     |ovr|::emit_establish_reference_direct(src_offset, ref_addr_offset, is_memory64, out_ops, start_cursor)
 }
+
+public machine wasm_emit_establish_activation_claim_unchecked(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    requested_local: u32,
+    out_ptr_local: u32,
+    out_len_local: u32,
+    out_ok_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_establish_activation_claim_unchecked(out_ops, start_cursor, requested_local, out_ptr_local, out_len_local, out_ok_local, is_memory64)
+}
+
+public machine wasm_emit_establish_activation_claim(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    requested_local: u32,
+    bound: u64,
+    out_ptr_local: u32,
+    out_len_local: u32,
+    out_ok_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_establish_activation_claim(out_ops, start_cursor, requested_local, bound, out_ptr_local, out_len_local, out_ok_local, is_memory64)
+}
+
+public machine wasm_emit_split_activation_claim_unchecked(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ptr_local: u32,
+    len_local: u32,
+    split_at_local: u32,
+    left_ptr_local: u32,
+    left_len_local: u32,
+    right_ptr_local: u32,
+    right_len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_split_activation_claim_unchecked(
+        out_ops,
+        start_cursor,
+        ptr_local,
+        len_local,
+        split_at_local,
+        left_ptr_local,
+        left_len_local,
+        right_ptr_local,
+        right_len_local,
+        is_memory64
+    )
+}
+
+public machine wasm_emit_merge_activation_claim_unchecked(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    left_ptr_local: u32,
+    left_len_local: u32,
+    right_len_local: u32,
+    out_ptr_local: u32,
+    out_len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_merge_activation_claim_unchecked(
+        out_ops,
+        start_cursor,
+        left_ptr_local,
+        left_len_local,
+        right_len_local,
+        out_ptr_local,
+        out_len_local,
+        is_memory64
+    )
+}
+
+public machine wasm_emit_fixed_activation_call(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |lact|::FixedActivationCallSpec,
+    arg_locals: @[u32]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_fixed_activation_call(out_ops, start_cursor, spec, arg_locals)
+}
+
+public machine wasm_emit_load_uint_to_i64(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ptr_local: u32,
+    offset: u64,
+    bytes: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_load_uint_to_i64(out_ops, start_cursor, ptr_local, offset, bytes)
+}
+
+public machine wasm_emit_store_addr_field(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    sret_ptr_local: u32,
+    dst_offset: u64,
+    addr_val_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_store_addr_field(out_ops, start_cursor, sret_ptr_local, dst_offset, addr_val_local, is_memory64)
+}
+
+public machine wasm_emit_store_slice_field(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    sret_ptr_local: u32,
+    dst_offset: u64,
+    ptr_local: u32,
+    len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length && dst_offset <= 0xFFFFFFFFFFFFFFF7u64
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_store_slice_field(out_ops, start_cursor, sret_ptr_local, dst_offset, ptr_local, len_local, is_memory64)
+}
+
+public machine wasm_emit_zero_struct(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    dst_ptr_local: u32,
+    size: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_zero_struct(out_ops, start_cursor, dst_ptr_local, size, is_memory64)
+}
+
+public machine wasm_emit_copy_bytes(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    dst_ptr_local: u32,
+    dst_off: u64,
+    src_ptr_local: u32,
+    src_off: u64,
+    bytes: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_copy_bytes(out_ops, start_cursor, dst_ptr_local, dst_off, src_ptr_local, src_off, bytes, is_memory64)
+}
+
+public machine wasm_emit_init_coro_header(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    retained_ptr_local: u32,
+    retained_len_local: u32,
+    reply_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_init_coro_header(out_ops, start_cursor, ctrl_ptr_local, retained_ptr_local, retained_len_local, reply_offset, is_memory64)
+}
+
+public machine wasm_emit_store_scalar_to_mem(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    dst_ptr_local: u32,
+    dst_off: u64,
+    val_local: u32,
+    scalar_kind: u8,
+    int_bits: u16,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lact|::emit_store_scalar_to_mem(out_ops, start_cursor, dst_ptr_local, dst_off, val_local, scalar_kind, int_bits, is_memory64)
+}

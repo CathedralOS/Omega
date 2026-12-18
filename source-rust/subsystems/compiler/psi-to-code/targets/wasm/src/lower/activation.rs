@@ -52,6 +52,85 @@ pub const OUTCOME_RETURNED: i32 = 0;
 pub const OUTCOME_PARKED: i32 = 1;
 pub const OUTCOME_REJECTED: i32 = 2;
 
+/// Emits the unchecked bump-allocation and on-demand page-growth sequence for
+/// `EstablishActivationClaim` when `requested <= bound` is already established.
+pub fn emit_establish_activation_claim_unchecked(
+    requested_local: u32,
+    out_ptr_local: u32,
+    out_len_local: u32,
+    out_ok_local: u32,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
+    emit_addr_const(15, is_memory64, out);
+    emit_addr_add(is_memory64, out);
+    emit_addr_const(!15i64 as u64, is_memory64, out);
+    out.push(if is_memory64 {
+        Instruction::I64And
+    } else {
+        Instruction::I32And
+    });
+    out.push(Instruction::LocalTee(out_ptr_local));
+    out.push(Instruction::LocalGet(requested_local));
+    emit_addr_add(is_memory64, out);
+    // Grow linear memory on demand if new cursor exceeds `memory.size * 65536`.
+    out.push(Instruction::GlobalSet(GLOBAL_HEAP_CURSOR));
+    out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
+    out.push(Instruction::MemorySize(0));
+    emit_addr_const(16, is_memory64, out);
+    out.push(if is_memory64 {
+        Instruction::I64Shl
+    } else {
+        Instruction::I32Shl
+    });
+    out.push(if is_memory64 {
+        Instruction::I64GtU
+    } else {
+        Instruction::I32GtU
+    });
+    out.push(Instruction::If(BlockType::Empty));
+    {
+        out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
+        out.push(Instruction::MemorySize(0));
+        emit_addr_const(16, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64Shl
+        } else {
+            Instruction::I32Shl
+        });
+        out.push(if is_memory64 {
+            Instruction::I64Sub
+        } else {
+            Instruction::I32Sub
+        });
+        emit_addr_const(65_535, is_memory64, out);
+        emit_addr_add(is_memory64, out);
+        emit_addr_const(16, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64ShrU
+        } else {
+            Instruction::I32ShrU
+        });
+        out.push(Instruction::MemoryGrow(0));
+        emit_addr_const((-1i64) as u64, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64Eq
+        } else {
+            Instruction::I32Eq
+        });
+        out.push(Instruction::If(BlockType::Empty));
+        out.push(Instruction::Unreachable);
+        out.push(Instruction::End);
+    }
+    out.push(Instruction::End);
+
+    out.push(Instruction::LocalGet(requested_local));
+    out.push(Instruction::LocalSet(out_len_local));
+    out.push(Instruction::I32Const(1));
+    out.push(Instruction::LocalSet(out_ok_local));
+}
+
 pub fn emit_establish_activation_claim(
     requested_local: u32,
     bound: u64,
@@ -61,6 +140,19 @@ pub fn emit_establish_activation_claim(
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
+    // On wasm32 every `u32` address is <= `u32::MAX`, so elide the bound guard
+    // (which would otherwise wrap `bound` modulo 2^32 when `bound > u32::MAX`).
+    if !is_memory64 && bound >= u64::from(u32::MAX) {
+        emit_establish_activation_claim_unchecked(
+            requested_local,
+            out_ptr_local,
+            out_len_local,
+            out_ok_local,
+            false,
+            out,
+        );
+        return;
+    }
     out.push(Instruction::LocalGet(requested_local));
     emit_addr_const(bound, is_memory64, out);
     out.push(if is_memory64 {
@@ -79,77 +171,52 @@ pub fn emit_establish_activation_claim(
     }
     out.push(Instruction::Else);
     {
-        out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
-        emit_addr_const(15, is_memory64, out);
-        emit_addr_add(is_memory64, out);
-        emit_addr_const(!15i64 as u64, is_memory64, out);
-        out.push(if is_memory64 {
-            Instruction::I64And
-        } else {
-            Instruction::I32And
-        });
-        out.push(Instruction::LocalTee(out_ptr_local));
-        out.push(Instruction::LocalGet(requested_local));
-        emit_addr_add(is_memory64, out);
-        // Grow linear memory on demand if new cursor exceeds `memory.size * 65536`.
-        out.push(Instruction::GlobalSet(GLOBAL_HEAP_CURSOR));
-        out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
-        out.push(Instruction::MemorySize(0));
-        emit_addr_const(16, is_memory64, out);
-        out.push(if is_memory64 {
-            Instruction::I64Shl
-        } else {
-            Instruction::I32Shl
-        });
-        out.push(if is_memory64 {
-            Instruction::I64GtU
-        } else {
-            Instruction::I32GtU
-        });
-        out.push(Instruction::If(BlockType::Empty));
-        {
-            out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
-            out.push(Instruction::MemorySize(0));
-            emit_addr_const(16, is_memory64, out);
-            out.push(if is_memory64 {
-                Instruction::I64Shl
-            } else {
-                Instruction::I32Shl
-            });
-            out.push(if is_memory64 {
-                Instruction::I64Sub
-            } else {
-                Instruction::I32Sub
-            });
-            emit_addr_const(65_535, is_memory64, out);
-            emit_addr_add(is_memory64, out);
-            emit_addr_const(16, is_memory64, out);
-            out.push(if is_memory64 {
-                Instruction::I64ShrU
-            } else {
-                Instruction::I32ShrU
-            });
-            out.push(Instruction::MemoryGrow(0));
-            emit_addr_const((-1i64) as u64, is_memory64, out);
-            out.push(if is_memory64 {
-                Instruction::I64Eq
-            } else {
-                Instruction::I32Eq
-            });
-            out.push(Instruction::If(BlockType::Empty));
-            out.push(Instruction::Unreachable);
-            out.push(Instruction::End);
-        }
-        out.push(Instruction::End);
-
-        out.push(Instruction::LocalGet(requested_local));
-        out.push(Instruction::LocalSet(out_len_local));
-        out.push(Instruction::I32Const(1));
-        out.push(Instruction::LocalSet(out_ok_local));
+        emit_establish_activation_claim_unchecked(
+            requested_local,
+            out_ptr_local,
+            out_len_local,
+            out_ok_local,
+            is_memory64,
+            out,
+        );
     }
     out.push(Instruction::End);
 }
 
+/// Emits the split descriptor computation when `split_at <= len` is already guaranteed.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_split_activation_claim_unchecked(
+    ptr_local: u32,
+    len_local: u32,
+    split_at_local: u32,
+    left_ptr_local: u32,
+    left_len_local: u32,
+    right_ptr_local: u32,
+    right_len_local: u32,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::LocalGet(ptr_local));
+    out.push(Instruction::LocalSet(left_ptr_local));
+    out.push(Instruction::LocalGet(split_at_local));
+    out.push(Instruction::LocalSet(left_len_local));
+
+    out.push(Instruction::LocalGet(ptr_local));
+    out.push(Instruction::LocalGet(split_at_local));
+    emit_addr_add(is_memory64, out);
+    out.push(Instruction::LocalSet(right_ptr_local));
+
+    out.push(Instruction::LocalGet(len_local));
+    out.push(Instruction::LocalGet(split_at_local));
+    out.push(if is_memory64 {
+        Instruction::I64Sub
+    } else {
+        Instruction::I32Sub
+    });
+    out.push(Instruction::LocalSet(right_len_local));
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn emit_split_activation_claim(
     ptr_local: u32,
     len_local: u32,
@@ -172,26 +239,38 @@ pub fn emit_split_activation_claim(
     out.push(Instruction::Unreachable);
     out.push(Instruction::End);
 
-    out.push(Instruction::LocalGet(ptr_local));
-    out.push(Instruction::LocalSet(left_ptr_local));
-    out.push(Instruction::LocalGet(split_at_local));
-    out.push(Instruction::LocalSet(left_len_local));
-
-    out.push(Instruction::LocalGet(ptr_local));
-    out.push(Instruction::LocalGet(split_at_local));
-    emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalSet(right_ptr_local));
-
-    out.push(Instruction::LocalGet(len_local));
-    out.push(Instruction::LocalGet(split_at_local));
-    out.push(if is_memory64 {
-        Instruction::I64Sub
-    } else {
-        Instruction::I32Sub
-    });
-    out.push(Instruction::LocalSet(right_len_local));
+    emit_split_activation_claim_unchecked(
+        ptr_local,
+        len_local,
+        split_at_local,
+        left_ptr_local,
+        left_len_local,
+        right_ptr_local,
+        right_len_local,
+        is_memory64,
+        out,
+    );
 }
 
+/// Emits the merged slice descriptor when `left_ptr + left_len == right_ptr` is already guaranteed.
+pub fn emit_merge_activation_claim_unchecked(
+    left_ptr_local: u32,
+    left_len_local: u32,
+    right_len_local: u32,
+    out_ptr_local: u32,
+    out_len_local: u32,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::LocalGet(left_ptr_local));
+    out.push(Instruction::LocalSet(out_ptr_local));
+    out.push(Instruction::LocalGet(left_len_local));
+    out.push(Instruction::LocalGet(right_len_local));
+    emit_addr_add(is_memory64, out);
+    out.push(Instruction::LocalSet(out_len_local));
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn emit_merge_activation_claim(
     left_ptr_local: u32,
     left_len_local: u32,
@@ -215,12 +294,15 @@ pub fn emit_merge_activation_claim(
     out.push(Instruction::Unreachable);
     out.push(Instruction::End);
 
-    out.push(Instruction::LocalGet(left_ptr_local));
-    out.push(Instruction::LocalSet(out_ptr_local));
-    out.push(Instruction::LocalGet(left_len_local));
-    out.push(Instruction::LocalGet(right_len_local));
-    emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalSet(out_len_local));
+    emit_merge_activation_claim_unchecked(
+        left_ptr_local,
+        left_len_local,
+        right_len_local,
+        out_ptr_local,
+        out_len_local,
+        is_memory64,
+        out,
+    );
 }
 
 fn emit_with_capacity_check<F: FnOnce(&mut Vec<Instruction>)>(
@@ -273,31 +355,9 @@ pub fn emit_fixed_activation_call(
                 is_memory64,
                 out,
                 |out| {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Const(STATE_INITIAL));
-                    out.push(Instruction::I32Store(MemArg {
-                        align: 0,
-                        offset: STATE_TAG_OFFSET,
-                    }));
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                    out.push(Instruction::I32Store(MemArg {
-                        align: 0,
-                        offset: OUTCOME_TAG_OFFSET,
-                    }));
-                    for off in [
-                        ANCHOR_OFFSET,
-                        LEASE_PTR_OFFSET,
-                        LEASE_LEN_OFFSET,
-                        REPLY_SLOT_OFFSET,
-                    ] {
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I64Const(0));
-                        out.push(Instruction::I64Store(MemArg {
-                            align: 0,
-                            offset: off,
-                        }));
-                    }
+                    // All 40 bytes of the initial state header (`STATE_INITIAL == 0`,
+                    // `OUTCOME_RETURNED == 0`, and four zeroed u64 slots) zero in one fill.
+                    emit_zero_struct(buf_ptr_local, MINIMUM_STATE_BUFFER_BYTES, is_memory64, out);
                     out.push(Instruction::I32Const(OUTCOME_RETURNED));
                     out.push(Instruction::LocalSet(out_tag_local));
                     out.push(Instruction::I64Const(1));
@@ -388,15 +448,20 @@ pub fn emit_fixed_activation_call(
                             align: 0,
                             offset: ANCHOR_OFFSET,
                         }));
+                        out.push(Instruction::I32Const(OUTCOME_PARKED));
+                        out.push(Instruction::LocalSet(out_tag_local));
+                        out.push(Instruction::LocalGet(anchor));
+                        out.push(Instruction::LocalSet(out_val_local));
+                    } else {
+                        out.push(Instruction::I32Const(OUTCOME_PARKED));
+                        out.push(Instruction::LocalSet(out_tag_local));
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I64Load(MemArg {
+                            align: 0,
+                            offset: ANCHOR_OFFSET,
+                        }));
+                        out.push(Instruction::LocalSet(out_val_local));
                     }
-                    out.push(Instruction::I32Const(OUTCOME_PARKED));
-                    out.push(Instruction::LocalSet(out_tag_local));
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I64Load(MemArg {
-                        align: 0,
-                        offset: ANCHOR_OFFSET,
-                    }));
-                    out.push(Instruction::LocalSet(out_val_local));
                 },
             );
         }
@@ -415,21 +480,32 @@ pub fn emit_fixed_activation_call(
                             align: 0,
                             offset: REPLY_SLOT_OFFSET,
                         }));
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        out.push(Instruction::I32Store(MemArg {
+                            align: 0,
+                            offset: OUTCOME_TAG_OFFSET,
+                        }));
+                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        out.push(Instruction::LocalSet(out_tag_local));
+                        out.push(Instruction::LocalGet(reply));
+                        out.push(Instruction::LocalSet(out_val_local));
+                    } else {
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        out.push(Instruction::I32Store(MemArg {
+                            align: 0,
+                            offset: OUTCOME_TAG_OFFSET,
+                        }));
+                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        out.push(Instruction::LocalSet(out_tag_local));
+                        out.push(Instruction::LocalGet(buf_ptr_local));
+                        out.push(Instruction::I64Load(MemArg {
+                            align: 0,
+                            offset: REPLY_SLOT_OFFSET,
+                        }));
+                        out.push(Instruction::LocalSet(out_val_local));
                     }
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                    out.push(Instruction::I32Store(MemArg {
-                        align: 0,
-                        offset: OUTCOME_TAG_OFFSET,
-                    }));
-                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                    out.push(Instruction::LocalSet(out_tag_local));
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I64Load(MemArg {
-                        align: 0,
-                        offset: REPLY_SLOT_OFFSET,
-                    }));
-                    out.push(Instruction::LocalSet(out_val_local));
                 },
             );
         }
@@ -599,34 +675,9 @@ pub fn emit_init_coro_header(
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(ctrl_ptr_loc));
-    out.push(Instruction::I32Const(STATE_INITIAL));
-    out.push(Instruction::I32Store(MemArg {
-        align: 0,
-        offset: STATE_TAG_OFFSET,
-    }));
-    out.push(Instruction::LocalGet(ctrl_ptr_loc));
-    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-    out.push(Instruction::I32Store(MemArg {
-        align: 0,
-        offset: OUTCOME_TAG_OFFSET,
-    }));
-    for off in [
-        ANCHOR_OFFSET,
-        LEASE_PTR_OFFSET,
-        LEASE_LEN_OFFSET,
-        CORO_REPLY_TYPE_OFFSET,
-        CORO_REPLY_BYTES_OFFSET,
-        CORO_EXEC_PTR_OFFSET,
-        CORO_EXEC_LEN_OFFSET,
-    ] {
-        out.push(Instruction::LocalGet(ctrl_ptr_loc));
-        out.push(Instruction::I64Const(0));
-        out.push(Instruction::I64Store(MemArg {
-            align: 0,
-            offset: off,
-        }));
-    }
+    // Zero the entire 96-byte control block header in one `memory.fill` pass
+    // (`STATE_INITIAL == 0`, `OUTCOME_RETURNED == 0`, plus all zeroed u64 slots).
+    emit_zero_struct(ctrl_ptr_loc, CORO_HEADER_BYTES, is_memory64, out);
     // Store reply_slot = ctrl_ptr + reply_offset.
     out.push(Instruction::LocalGet(ctrl_ptr_loc));
     out.push(Instruction::LocalGet(ctrl_ptr_loc));
@@ -695,5 +746,37 @@ mod tests {
         assert!(ops64.contains(&Instruction::I64ShrU));
         assert!(!ops64.contains(&Instruction::I64Mul));
         assert!(!ops64.contains(&Instruction::I64DivU));
+
+        // On wasm32, bound >= u32::MAX elides the wrapping i32.gt_u bound check.
+        let mut ops32_wide = Vec::new();
+        emit_establish_activation_claim(0, 1u64 << 32, 1, 2, 3, false, &mut ops32_wide);
+        assert!(!matches!(
+            ops32_wide.first(),
+            Some(Instruction::LocalGet(0))
+        ));
+        assert_eq!(ops32_wide.len(), 35);
+
+        // On wasm64, bound = 4 GiB keeps the 64-bit bound check.
+        let mut ops64_wide = Vec::new();
+        emit_establish_activation_claim(0, 1u64 << 32, 1, 2, 3, true, &mut ops64_wide);
+        assert_eq!(ops64_wide.len(), 47);
+    }
+
+    #[test]
+    fn coro_header_prepare_and_park_resume_avoid_redundant_memory_ops() {
+        let mut hdr = Vec::new();
+        emit_init_coro_header(0, 1, 2, 112, false, &mut hdr);
+        assert!(hdr.contains(&Instruction::MemoryFill(0)));
+        assert_eq!(hdr.len(), 18);
+
+        let mut split_u = Vec::new();
+        emit_split_activation_claim_unchecked(0, 1, 2, 3, 4, 5, 6, false, &mut split_u);
+        assert!(!split_u.contains(&Instruction::Unreachable));
+        assert_eq!(split_u.len(), 12);
+
+        let mut merge_u = Vec::new();
+        emit_merge_activation_claim_unchecked(0, 1, 3, 4, 5, true, &mut merge_u);
+        assert!(!merge_u.contains(&Instruction::Unreachable));
+        assert_eq!(merge_u.len(), 6);
     }
 }

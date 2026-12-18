@@ -16,8 +16,8 @@ use terminal_psi::{
 
 use crate::wasm::codec::{BlockType, FuncType, Instruction, MemArg, ValType};
 use crate::wasm::lower::activation::{
-    emit_establish_activation_claim, emit_merge_activation_claim, emit_split_activation_claim,
-    emit_store_slice_field, emit_zero_struct,
+    emit_establish_activation_claim_unchecked, emit_merge_activation_claim_unchecked,
+    emit_split_activation_claim_unchecked, emit_store_slice_field, emit_zero_struct,
 };
 use crate::wasm::lower::imports_exports::intern_type_vec;
 use crate::wasm::lower::scalar::{
@@ -1728,10 +1728,9 @@ pub(super) fn lower_operation(
             ctx.place_types.insert(result.place, result.structural_type);
             let req_i64 = ctx.alloc_local(ValType::I64);
             ctx.push_value_as_i64(*committed, out);
-            out.push(Instruction::LocalSet(req_i64));
+            out.push(Instruction::LocalTee(req_i64));
             let ok_loc = ctx.alloc_local(ValType::I32);
             // If `committed > bound` (in full 64-bit unsigned arithmetic), emit Rejected without clamping or trapping.
-            out.push(Instruction::LocalGet(req_i64));
             out.push(Instruction::I64Const(*bound as i64));
             out.push(Instruction::I64GtU);
             out.push(Instruction::If(BlockType::Empty));
@@ -1751,9 +1750,8 @@ pub(super) fn lower_operation(
                     crate::wasm::memory64::emit_checked_u64_to_addr(false, ctx.tmp_i64_b, out);
                 }
                 out.push(Instruction::LocalSet(req_loc));
-                emit_establish_activation_claim(
+                emit_establish_activation_claim_unchecked(
                     req_loc,
-                    *bound,
                     ctx.tmp_addr_a,
                     ctx.tmp_addr_b,
                     ok_loc,
@@ -1823,8 +1821,7 @@ pub(super) fn lower_operation(
             out.push(Instruction::LocalSet(split_i64));
             let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
             let src_slot = ctx.alloc_local(ctx.addr_ty);
-            out.push(Instruction::LocalSet(src_slot));
-            out.push(Instruction::LocalGet(src_slot));
+            out.push(Instruction::LocalTee(src_slot));
             emit_addr_load(off, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(ctx.tmp_addr_a));
             out.push(Instruction::LocalGet(src_slot));
@@ -1861,7 +1858,7 @@ pub(super) fn lower_operation(
                 let ll = ctx.alloc_local(ctx.addr_ty);
                 let rp = ctx.alloc_local(ctx.addr_ty);
                 let rl = ctx.alloc_local(ctx.addr_ty);
-                emit_split_activation_claim(
+                emit_split_activation_claim_unchecked(
                     ctx.tmp_addr_a,
                     ctx.tmp_addr_b,
                     split_loc,
@@ -1938,16 +1935,14 @@ pub(super) fn lower_operation(
             let rl = ctx.alloc_local(ctx.addr_ty);
             let slot_tmp = ctx.alloc_local(ctx.addr_ty);
             let (loff, _, _) = ctx.resolve_projection_addr(lower.place, &lower.path, out);
-            out.push(Instruction::LocalSet(slot_tmp));
-            out.push(Instruction::LocalGet(slot_tmp));
+            out.push(Instruction::LocalTee(slot_tmp));
             emit_addr_load(loff, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(lp));
             out.push(Instruction::LocalGet(slot_tmp));
             emit_addr_load(loff + ctx.layouts.pointer_size, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(ll));
             let (uoff, _, _) = ctx.resolve_projection_addr(upper.place, &upper.path, out);
-            out.push(Instruction::LocalSet(slot_tmp));
-            out.push(Instruction::LocalGet(slot_tmp));
+            out.push(Instruction::LocalTee(slot_tmp));
             emit_addr_load(uoff, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(rp));
             out.push(Instruction::LocalGet(slot_tmp));
@@ -1974,10 +1969,9 @@ pub(super) fn lower_operation(
             });
             out.push(Instruction::If(BlockType::Empty));
             {
-                emit_merge_activation_claim(
+                emit_merge_activation_claim_unchecked(
                     lp,
                     ll,
-                    rp,
                     rl,
                     ctx.tmp_addr_a,
                     ctx.tmp_addr_b,
