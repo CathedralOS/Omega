@@ -555,52 +555,130 @@ machine collect_text_relocations_loop(
     }
 }
 
-machine insert_relocation_span_step(
-    spans: @mutable [IndexedTextRelocationSpan],
-    key: IndexedTextRelocationSpan,
-    pos: u64
-)
-    terminates by pos
+machine relocation_span_less(
+    a: IndexedTextRelocationSpan,
+    b: IndexedTextRelocationSpan
+) -> bool {
+    match a.span_start != b.span_start {
+        true -> a.span_start < b.span_start,
+        false -> a.prefix_max_end < b.prefix_max_end
+    }
+}
+
+machine relocation_spans_is_sorted_loop(
+    spans: @[IndexedTextRelocationSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= spans.length && idx <= count
+    terminates by count - idx
 {
-    transition pos > 0u64 && pos < spans.length {
+    transition idx >= count {
+        true -> true,
+        false ->
+            match idx > 0u64 && relocation_span_less(spans[idx], spans[idx - 1u64]) {
+                true -> false,
+                false -> relocation_spans_is_sorted_loop(spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine relocation_spans_sift_down(
+    spans: @mutable [IndexedTextRelocationSpan],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= spans.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            let prev: IndexedTextRelocationSpan = spans[pos - 1u64];
-            transition key.span_start < prev.span_start {
-                true -> {
-                    spans[pos] = prev;
-                    insert_relocation_span_step(spans, key, pos - 1u64)
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match relocation_span_less(spans[root], spans[left]) {
+                    true -> left,
+                    false -> root
                 },
-                _ -> {
-                    spans[pos] = key;
-                }
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match relocation_span_less(spans[best_left], spans[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: IndexedTextRelocationSpan = spans[root];
+                    spans[root] = spans[best];
+                    spans[best] = tmp;
+                    relocation_spans_sift_down(spans, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
             }
         },
-        _ -> {
-            match pos < spans.length {
-                true -> {
-                    spans[pos] = key;
-                },
-                _ -> {}
-            };
-        }
+        false -> {}
+    }
+}
+
+machine relocation_spans_heapify_loop(
+    spans: @mutable [IndexedTextRelocationSpan],
+    idx: u64,
+    count: u64
+)
+    requires count <= spans.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            relocation_spans_sift_down(spans, parent, count, 64u64);
+            relocation_spans_heapify_loop(spans, parent, count)
+        },
+        false -> {}
+    }
+}
+
+machine relocation_spans_extract_loop(
+    spans: @mutable [IndexedTextRelocationSpan],
+    end: u64
+)
+    requires end <= spans.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: IndexedTextRelocationSpan = spans[0u64];
+            spans[0u64] = spans[last];
+            spans[last] = tmp;
+            relocation_spans_sift_down(spans, 0u64, last, 64u64);
+            relocation_spans_extract_loop(spans, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_relocation_spans_loop(
     spans: @mutable [IndexedTextRelocationSpan],
     span_count: u64,
-    slot_index: u64
+    _slot_index: u64
 )
-    requires slot_index <= span_count
-    terminates by span_count - slot_index
+    requires _slot_index <= span_count
 {
-    transition slot_index < span_count && slot_index < spans.length {
+    let count: u64 = match span_count <= spans.length {
+        true -> span_count,
+        false -> spans.length
+    };
+    match count > 1u64 && !relocation_spans_is_sorted_loop(spans, count, 1u64) {
         true -> {
-            let key: IndexedTextRelocationSpan = spans[slot_index];
-            insert_relocation_span_step(spans, key, slot_index);
-            sort_relocation_spans_loop(spans, span_count, slot_index + 1u64)
+            relocation_spans_heapify_loop(spans, count / 2u64, count);
+            relocation_spans_extract_loop(spans, count);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
