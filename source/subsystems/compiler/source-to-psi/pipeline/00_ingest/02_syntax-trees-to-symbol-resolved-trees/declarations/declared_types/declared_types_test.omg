@@ -628,3 +628,183 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
     let n4: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n3, 15u64);
     assert_true(n1 == 1u64 && n2 == 2u64 && n3 == 2u64 && n4 == 3u64 && ubuf[0u64] == 10u64 && ubuf[1u64] == 15u64 && ubuf[2u64] == 20u64);
 }
+
+machine init_constraints_4200(
+    rows: @mutable [|bound_names|::ConstraintArgRow],
+    idx: u64
+)
+    requires rows.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            rows[idx] = |bound_names|::ConstraintArgRow { is_domain: (idx % 2u64) == 0u64, arg_count: 0u32 };
+            init_constraints_4200(rows, idx + 1u64)
+        }
+    }
+}
+
+machine init_sorted_bounds_4200(
+    bounds: @mutable [u32],
+    idx: u64
+)
+    requires bounds.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            bounds[idx] = (idx * 2u64) as u32;
+            init_sorted_bounds_4200(bounds, idx + 1u64)
+        }
+    }
+}
+
+machine init_trait_params_4200(
+    params: @mutable [|bound_names|::TraitParamRewriteRow],
+    idx: u64
+)
+    requires params.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let bucket: u64 = idx % 4u64;
+            let row: |bound_names|::TraitParamRewriteRow = match bucket {
+                0u64 ->
+                    |bound_names|::TraitParamRewriteRow {
+                        param_kind: |bound_names|::PARAM_KIND_CONST,
+                        type_node_kind: |bound_names|::TY_NODE_NAMED,
+                        head_name_id: (idx * 2u64) as u32,
+                        target_is_trait: true
+                    },
+                1u64 ->
+                    |bound_names|::TraitParamRewriteRow {
+                        param_kind: |bound_names|::PARAM_KIND_CONST,
+                        type_node_kind: |bound_names|::TY_NODE_NAMED,
+                        head_name_id: (idx * 2u64 + 1u64) as u32,
+                        target_is_trait: true
+                    },
+                2u64 ->
+                    |bound_names|::TraitParamRewriteRow {
+                        param_kind: |bound_names|::PARAM_KIND_CONST,
+                        type_node_kind: |bound_names|::TY_NODE_GENERIC,
+                        head_name_id: (idx * 2u64 + 1u64) as u32,
+                        target_is_trait: true
+                    },
+                _ ->
+                    |bound_names|::TraitParamRewriteRow {
+                        param_kind: |bound_names|::PARAM_KIND_OTHER,
+                        type_node_kind: |bound_names|::TY_NODE_NAMED,
+                        head_name_id: 99999u32,
+                        target_is_trait: true
+                    }
+            };
+            params[idx] = row;
+            init_trait_params_4200(params, idx + 1u64)
+        }
+    }
+}
+
+machine init_descending_bounds_24(
+    bounds: @mutable [u32],
+    idx: u64
+)
+    requires bounds.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            bounds[idx] = (100u64 - idx) as u32;
+            init_descending_bounds_24(bounds, idx + 1u64)
+        }
+    }
+}
+
+public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_path()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    // 1. `constrained_has_domain_args` beyond old 4,096 cap (negative then positive twin).
+    mutable constraints: [|bound_names|::ConstraintArgRow; 4200];
+    init_constraints_4200(@mutable constraints[..], 0u64);
+    assert_true(!|entry|::declared_types_constrained_has_domain_args(@constraints[..]));
+    constraints[4199u64] = |bound_names|::ConstraintArgRow { is_domain: true, arg_count: 2u32 };
+    assert_true(|entry|::declared_types_constrained_has_domain_args(@constraints[..]));
+
+    // 2. `plan_trait_const_param_rewrites` beyond old 4,096 cap with 4,200 sorted bounds (O(log B) fast path).
+    mutable sorted_bounds: [u32; 4200];
+    mutable params: [|bound_names|::TraitParamRewriteRow; 4200];
+    mutable actions: [u8; 4200];
+    init_sorted_bounds_4200(@mutable sorted_bounds[..], 0u64);
+    init_trait_params_4200(@mutable params[..], 0u64);
+    let summary: |bound_names|::TraitRewriteSummary = |entry|::declared_types_plan_trait_const_param_rewrites(
+        @params[..],
+        @sorted_bounds[..],
+        4200u64,
+        @mutable actions[..]
+    );
+    assert_true(summary.had_const_param && summary.promoted_named_count == 1050u64 && summary.promoted_generic_count == 1050u64);
+    assert_true(actions[0u64] == |bound_names|::TRAIT_PARAM_ACTION_KEEP);
+    assert_true(actions[1u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
+    assert_true(actions[2u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
+    assert_true(actions[3u64] == |bound_names|::TRAIT_PARAM_ACTION_KEEP);
+    assert_true(actions[4196u64] == |bound_names|::TRAIT_PARAM_ACTION_KEEP);
+    assert_true(actions[4197u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
+    assert_true(actions[4198u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
+    assert_true(actions[4199u64] == |bound_names|::TRAIT_PARAM_ACTION_KEEP);
+
+    // 3. Unsorted bound stack (> 16 entries) falls back to exact linear scan without missing tail shadows.
+    mutable unsorted_bounds: [u32; 24];
+    init_descending_bounds_24(@mutable unsorted_bounds[..], 0u64);
+    let small_params: [|bound_names|::TraitParamRewriteRow; 2] = [
+        |bound_names|::TraitParamRewriteRow {
+            param_kind: |bound_names|::PARAM_KIND_CONST,
+            type_node_kind: |bound_names|::TY_NODE_NAMED,
+            head_name_id: 77u32,
+            target_is_trait: true
+        },
+        |bound_names|::TraitParamRewriteRow {
+            param_kind: |bound_names|::PARAM_KIND_CONST,
+            type_node_kind: |bound_names|::TY_NODE_NAMED,
+            head_name_id: 200u32,
+            target_is_trait: true
+        }
+    ];
+    mutable small_actions: [u8; 2];
+    let unsorted_summary: |bound_names|::TraitRewriteSummary = |entry|::declared_types_plan_trait_const_param_rewrites(
+        @small_params[..],
+        @unsorted_bounds[..],
+        24u64,
+        @mutable small_actions[..]
+    );
+    assert_true(unsorted_summary.had_const_param && unsorted_summary.promoted_named_count == 1u64 && unsorted_summary.promoted_generic_count == 0u64);
+    assert_true(small_actions[0u64] == |bound_names|::TRAIT_PARAM_ACTION_KEEP);
+    assert_true(small_actions[1u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
+
+    // 4. Negative twin: no `Const` params short-circuits cleanly.
+    let no_const: [|bound_names|::TraitParamRewriteRow; 1] = [|bound_names|::TraitParamRewriteRow { param_kind: |bound_names|::PARAM_KIND_OTHER, type_node_kind: |bound_names|::TY_NODE_NAMED, head_name_id: 200u32, target_is_trait: true }];
+    let no_const_summary: |bound_names|::TraitRewriteSummary = |entry|::declared_types_plan_trait_const_param_rewrites(
+        @no_const[..],
+        @unsorted_bounds[..],
+        24u64,
+        @mutable small_actions[0u64..1u64]
+    );
+    assert_true(!no_const_summary.had_const_param && no_const_summary.promoted_named_count == 0u64 && no_const_summary.promoted_generic_count == 0u64);
+
+    // 5. Verify newly wired facade entrypoints (`push_bound_scope`, static operand helpers).
+    mutable scope_buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let added: [u32; 2] = [11u32, 22u32];
+    let new_len: u64 = |entry|::declared_types_push_bound_scope(@mutable scope_buf[..], 0u64, @added[..]);
+    assert_true(new_len == 2u64 && |entry|::declared_types_bound_stack_contains(@scope_buf[..], new_len, 22u32));
+
+    let empty_args: [|values|::StaticMachineArgument; 0] = [];
+    assert_true(!|entry|::declared_types_call_needs_static_rewrite(@empty_args[..]));
+    let empty_match: [|values|::MatchPattern; 0] = [];
+    assert_true(|entry|::declared_types_next_applied_match_pattern(@empty_match[..], 0u64).next == 0u64);
+    let empty_trans: [|control_flow|::TransitionPattern; 0] = [];
+    assert_true(|entry|::declared_types_next_applied_transition_pattern(@empty_trans[..], 0u64).next == 0u64);
+}

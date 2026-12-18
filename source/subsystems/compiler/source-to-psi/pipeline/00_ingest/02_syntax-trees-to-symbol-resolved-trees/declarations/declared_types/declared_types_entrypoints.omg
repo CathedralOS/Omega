@@ -4,6 +4,8 @@
 use bound_stack_and_trait_rewrite.omg as bound_names;
 use declared_types.omg as dt;
 use static_operands_fast_paths.omg as static_operands;
+use {syntax_trees_text}/expressions/values.omg as syntax_values;
+use {syntax_trees_text}/statements/control_flow.omg as syntax_control_flow;
 
 public machine declared_types_bound_stack_contains(
     stack: @[u32],
@@ -13,6 +15,36 @@ public machine declared_types_bound_stack_contains(
     requires active_count <= stack.length
 {
     |bound_names|::bound_stack_contains(stack, active_count, name_id)
+}
+
+public machine declared_types_push_bound_scope(
+    stack: @mutable [u32],
+    active_count: u64,
+    added_names: @[u32]
+) -> u64
+    requires active_count <= stack.length
+    requires added_names.length <= stack.length - active_count
+    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length
+{
+    |bound_names|::push_bound_scope(stack, active_count, added_names)
+}
+
+public machine declared_types_constrained_has_domain_args(
+    constraints: @[|bound_names|::ConstraintArgRow]
+) -> bool {
+    |bound_names|::constrained_has_domain_args(constraints)
+}
+
+public machine declared_types_plan_trait_const_param_rewrites(
+    params: @[|bound_names|::TraitParamRewriteRow],
+    bound_stack: @[u32],
+    bound_len: u64,
+    actions_out: @mutable [u8]
+) -> |bound_names|::TraitRewriteSummary
+    requires bound_len <= bound_stack.length
+    requires params.length <= actions_out.length
+{
+    |bound_names|::plan_trait_const_param_rewrites(params, bound_stack, bound_len, actions_out)
 }
 
 public machine declared_types_contains_u64(
@@ -43,6 +75,30 @@ public machine declared_types_mark_header_references_checked(
     ensures result.visited_count <= seen.length
 {
     |dt|::mark_header_references_checked(nodes, root_id, pending, seen, marked)
+}
+
+public machine declared_types_call_needs_static_rewrite(
+    arguments: @[|syntax_values|::StaticMachineArgument]
+) -> bool {
+    |static_operands|::call_needs_static_rewrite(arguments)
+}
+
+public machine declared_types_next_applied_match_pattern(
+    patterns: @[|syntax_values|::MatchPattern],
+    index: u64
+) -> |static_operands|::AppliedPattern
+    requires index <= patterns.length
+{
+    |static_operands|::next_applied_match_pattern(patterns, index)
+}
+
+public machine declared_types_next_applied_transition_pattern(
+    patterns: @[|syntax_control_flow|::TransitionPattern],
+    index: u64
+) -> |static_operands|::AppliedPattern
+    requires index <= patterns.length
+{
+    |static_operands|::next_applied_transition_pattern(patterns, index)
 }
 
 public machine declared_types_predicate_alias_needs_expansion(
