@@ -1,5 +1,5 @@
 use activation_funding.omg as af;
-use activation_funding_entrypoints.omg as entry;
+use activation_funding.omg as entry;
 use driver_and_results.omg as dar;
 use step_control_and_spills.omg as scs;
 
