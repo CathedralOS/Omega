@@ -1,12 +1,70 @@
+// Unified package facade for `dataflow_and_cells_verifier`, wiring all
+// combined, projected, and unbounded slice-stage verifier entrypoints.
+
 use dataflow_and_cells_verifier.omg as combined;
 use descriptor_dataflow_verifier.omg as df;
+use module_projection.omg as proj;
 use private_cells_verifier.omg as cells;
 use spin_termination_verifier.omg as spin;
+use {psi_descriptor_dataflow_analysis}/storage_and_results.omg as storage_results;
+use {psi_descriptor_dataflow_slot_inventory}/write_targets_and_overwrites.omg as slot_writes;
+use {psi_descriptor_dataflow_state_write_frames}/write_frame_policy.omg as write_frames;
+use {psi_descriptor_dataflow_storage_resolution}/resolution_and_expansion.omg as storage_expand;
+use {psi_descriptor_dataflow_transfer}/overlap_tracker.omg;
+use {psi_descriptor_dataflow_transfer}/transfer_policy.omg;
+use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
+use {psi_semantics_descriptor_loan_choices}/flat_loan_choice_nodes.omg as flat_loans;
+use {psi_semantics_descriptor_terminal_flow}/terminators.omg as terminal_exit;
+use {psi_semantics_descriptor_terminal_flow}/calls.omg as terminal_calls;
+use {psi_semantics_descriptor_terminal_flow}/storage_and_writes.omg as terminal_writes;
+use {private_cells_engine}/private_cells_engine.omg as cells_engine;
+use {private_cells_aggregate_and_opaque}/private_cells_aggregate_and_opaque.omg as aggregate_opaque;
+use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
+use {psi_semantics_private_cell_control_and_effects}/normal_effects_and_cas_attempt.omg as normal_effects;
+use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as effect_guards;
+use {private_parameters}/private_parameters.omg as private_params;
+use {psi_semantics_private_storage_locations_and_lock_checks}/branch_conditions_and_witnesses.omg as branch_locks;
+use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as retry_region;
+use {psi_semantics_spin_observations_and_helpers}/scalar_expressions_and_helpers.omg as spin_expr;
+use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as pred_dag;
+use {psi_semantics_spin_predicates_and_resident_custody}/resident_custody.omg;
+use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as spin_cycles;
 
 public machine dataflow_and_cells_verify_all(
     request: @|combined|::DataflowCellsSpinRequest
 ) -> |combined|::DataflowCellsSpinVerdict {
     |combined|::verify_dataflow_private_cells_and_spin(request)
+}
+
+public machine dataflow_and_cells_module_request(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool
+) -> |combined|::DataflowCellsSpinRequest {
+    |combined|::module_dataflow_cells_spin_request(entry_machine_id, machine_count, has_publication)
+}
+
+public machine dataflow_and_cells_project_descriptor_dataflow(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool
+) -> |df|::DescriptorDataflowRequest {
+    |proj|::project_descriptor_dataflow(entry_machine_id, machine_count, has_publication)
+}
+
+public machine dataflow_and_cells_project_private_cells(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool
+) -> |cells|::PrivateCellsRequest {
+    |proj|::project_private_cells(entry_machine_id, machine_count, has_publication)
+}
+
+public machine dataflow_and_cells_project_spin_termination(
+    machine_count: u64,
+    has_publication: bool
+) -> |spin|::SpinTerminationRequest {
+    |proj|::project_spin_termination(machine_count, has_publication)
 }
 
 public machine dataflow_and_cells_verify_descriptor_dataflow(
@@ -15,14 +73,231 @@ public machine dataflow_and_cells_verify_descriptor_dataflow(
     |df|::verify_descriptor_dataflow(request)
 }
 
+public machine dataflow_and_cells_verify_dataflow_engine_slots_and_frames_slices(
+    config: @|df|::DataflowEngineSlotsFramesScalarConfig,
+    origin_inputs: @[u64],
+    origin_storage_scratch: @mutable [u64],
+    frame_starts_scratch: @mutable [u64],
+    requested_machines_scratch: @mutable [u64],
+    return_observations: @[|storage_results|::ReturnSlotObservation],
+    flow_cache_ids_scratch: @mutable [u64],
+    flow_cache_handles_scratch: @mutable [u64],
+    slot_access_steps: @[|slot_writes|::PathAccessStep],
+    site_entries: @[|write_frames|::SortedSiteEntry]
+) -> |df|::DataflowStage1To4Result {
+    |df|::verify_dataflow_engine_slots_and_frames_slices(
+        config,
+        origin_inputs,
+        origin_storage_scratch,
+        frame_starts_scratch,
+        requested_machines_scratch,
+        return_observations,
+        flow_cache_ids_scratch,
+        flow_cache_handles_scratch,
+        slot_access_steps,
+        site_entries
+    )
+}
+
+public machine dataflow_and_cells_verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+    config: @|df|::DataflowStorageTransferCasesScalarConfig,
+    expansion_equations: @[u64],
+    expansion_entries_scratch: @mutable [|storage_expand|::StorageExpansion],
+    alternative_origins_scratch: @mutable [u64],
+    write_locations: @[|overlap_tracker|::Location4],
+    write_entries_scratch: @mutable [|overlap_tracker|::WriteDestination],
+    cleanup_calls: @[|transfer_policy|::CleanupCallMeta],
+    known_cases: @[u64]
+) -> |df|::DataflowStage5To8Result {
+    |df|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+        config,
+        expansion_equations,
+        expansion_entries_scratch,
+        alternative_origins_scratch,
+        write_locations,
+        write_entries_scratch,
+        cleanup_calls,
+        known_cases
+    )
+}
+
+public machine dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
+    config: @|df|::DataflowTransportLiveLoansExitScalarConfig,
+    normalized_origin_count: u64,
+    pruned_edge_count: u64,
+    resolved_write_count: u64,
+    occurrence_keys_scratch: @mutable [u64],
+    occurrence_values_scratch: @mutable [u32],
+    successor_starts: @[u64],
+    successor_counts: @[u64],
+    successor_targets: @[u32],
+    escaped_stamp_scratch: @mutable [u32],
+    escaped_worklist_scratch: @mutable [u32],
+    live_stamp_scratch: @mutable [u32],
+    touched_live_scratch: @mutable [u32],
+    loan_nodes: @[|loan_choices|::LoanChoiceNode],
+    loan_arrivals: @[u64],
+    loan_grounded_scratch: @mutable [bool],
+    predecessor_source_ids: @[u64],
+    predecessor_reaches_flags: @[bool],
+    flat_nodes_scratch: @mutable [|flat_loans|::FlatLoanChoiceEntry],
+    boundary_rows: @[|terminal_calls|::BoundarySelectionRow],
+    consume_specs: @[|terminal_writes|::CallArgumentConsumeSpec],
+    consumed_indices_scratch: @mutable [u64],
+    handback_entries: @[|terminal_exit|::UnknownContentsHandbackEntry]
+) -> |df|::DescriptorDataflowVerdict {
+    |df|::verify_dataflow_transport_live_loans_and_exit_slices(
+        config,
+        normalized_origin_count,
+        pruned_edge_count,
+        resolved_write_count,
+        occurrence_keys_scratch,
+        occurrence_values_scratch,
+        successor_starts,
+        successor_counts,
+        successor_targets,
+        escaped_stamp_scratch,
+        escaped_worklist_scratch,
+        live_stamp_scratch,
+        touched_live_scratch,
+        loan_nodes,
+        loan_arrivals,
+        loan_grounded_scratch,
+        predecessor_source_ids,
+        predecessor_reaches_flags,
+        flat_nodes_scratch,
+        boundary_rows,
+        consume_specs,
+        consumed_indices_scratch,
+        handback_entries
+    )
+}
+
 public machine dataflow_and_cells_verify_private_cells(
     request: @|cells|::PrivateCellsRequest
 ) -> |cells|::PrivateCellsVerdict {
     |cells|::verify_private_cells_and_storage(request)
 }
 
+public machine dataflow_and_cells_verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+    config: @|cells|::PrivateCellsEngineScalarAggregateDispatchConfig,
+    active_machines: @[u64],
+    bound_clauses: @[|cells_engine|::BoundClauseSpec],
+    incoming_scalar_bound: @[bool],
+    incoming_place_bound: @[bool],
+    structural_params: @[|aggregate_opaque|::StructuralParamPair]
+) -> |cells|::PrivateCellsStage1To4Result {
+    |cells|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+        config,
+        active_machines,
+        bound_clauses,
+        incoming_scalar_bound,
+        incoming_place_bound,
+        structural_params
+    )
+}
+
+public machine dataflow_and_cells_verify_private_cells_locations_effects_and_guards_slices(
+    config: @|cells|::PrivateCellsLocationsEffectsGuardsConfig,
+    cell_homes: @[|cell_location|::HomeSpec],
+    path_segments: @[|cell_location|::PathSegmentSpec],
+    active_guards: @[|normal_effects|::GuardDecision],
+    branch_outcomes: @[|effect_guards|::BranchOutcome],
+    ctor_struct_accesses: @[u64]
+) -> |cells|::PrivateCellsStage5To7Result {
+    |cells|::verify_private_cells_locations_effects_and_guards_slices(config, cell_homes, path_segments, active_guards, branch_outcomes, ctor_struct_accesses)
+}
+
+public machine dataflow_and_cells_verify_private_cells_waits_params_and_locks_slices(
+    config: @|cells|::PrivateCellsWaitsParamsLocksConfig,
+    refined_bound_max: u64,
+    resolved_window_index: u64,
+    held_guard_value: u64,
+    candidates: @mutable [|private_params|::CandidateSlot],
+    exposed_uses: @[u64],
+    restoration_records: @[|private_params|::CallRestorationRow],
+    restoration_entries_scratch: @mutable [|private_params|::CallRestorationRow],
+    restoration_slots_scratch: @mutable [u64],
+    witness_guards: @[|branch_locks|::GuardConj],
+    active_cond_pos_scratch: @mutable [u64],
+    active_cond_neg_scratch: @mutable [u64]
+) -> |cells|::PrivateCellsVerdict {
+    |cells|::verify_private_cells_waits_params_and_locks_slices(
+        config,
+        refined_bound_max,
+        resolved_window_index,
+        held_guard_value,
+        candidates,
+        exposed_uses,
+        restoration_records,
+        restoration_entries_scratch,
+        restoration_slots_scratch,
+        witness_guards,
+        active_cond_pos_scratch,
+        active_cond_neg_scratch
+    )
+}
+
 public machine dataflow_and_cells_verify_spin_termination(
     request: @|spin|::SpinTerminationRequest
 ) -> |spin|::SpinTerminationVerdict {
     |spin|::verify_spin_termination_and_custody(request)
+}
+
+public machine dataflow_and_cells_verify_spin_conditions_observations_and_orbits_slices(
+    config: @|spin|::SpinConditionsObservationsOrbitsConfig,
+    obs_blocks: @[|retry_region|::ObsBlockRow],
+    retry_region_flags: @[bool],
+    dag_indeg_scratch: @mutable [u64],
+    dag_reachable_scratch: @mutable [bool],
+    dag_worklist_scratch: @mutable [u64],
+    expr_steps: @[|spin_expr|::ExprStep],
+    cell_readings: @[|spin_expr|::CellReading],
+    param_readings: @[|spin_expr|::CellReading],
+    expr_results_scratch: @mutable [|spin_expr|::CellReading]
+) -> |spin|::SpinStage1To3Result {
+    |spin|::verify_spin_conditions_observations_and_orbits_slices(
+        config,
+        obs_blocks,
+        retry_region_flags,
+        dag_indeg_scratch,
+        dag_reachable_scratch,
+        dag_worklist_scratch,
+        expr_steps,
+        cell_readings,
+        param_readings,
+        expr_results_scratch
+    )
+}
+
+public machine dataflow_and_cells_verify_spin_predicates_custody_and_cycles_slices(
+    config: @|spin|::SpinPredicatesCustodyCyclesConfig,
+    next_cell_value: u64,
+    helper_eval_value: u64,
+    orbit_post_value: u64,
+    pred_nodes: @[|pred_dag|::PredNode],
+    stable_tests: @[|pred_dag|::StableTest],
+    pred_answers_scratch: @mutable [u64],
+    resident_entries: @[|resident_custody|::ResidentEntry],
+    cycle_blocks: @[|spin_cycles|::BlockSpec],
+    cycle_case_targets: @[u64],
+    cycle_tainted_branches: @[|spin_cycles|::TaintedBranchSpec],
+    cycle_visited_scratch: @mutable [bool],
+    cycle_worklist_scratch: @mutable [u64]
+) -> |spin|::SpinTerminationVerdict {
+    |spin|::verify_spin_predicates_custody_and_cycles_slices(
+        config,
+        next_cell_value,
+        helper_eval_value,
+        orbit_post_value,
+        pred_nodes,
+        stable_tests,
+        pred_answers_scratch,
+        resident_entries,
+        cycle_blocks,
+        cycle_case_targets,
+        cycle_tainted_branches,
+        cycle_visited_scratch,
+        cycle_worklist_scratch
+    )
 }
