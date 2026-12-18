@@ -188,3 +188,45 @@ public machine hi_translate_wasi_errno_to_preview2(
 ) -> u32 {
     |wp2|::translate_wasi_errno_to_preview2(wasi_errno)
 }
+
+public machine hi_original_home_table_get_slice(
+    hdr: |npoh|::OriginalHomeTableHeader,
+    entries: @[|npoh|::OriginalHomeEntry],
+    slots: @[u32],
+    namespace_id: u64,
+    allocation_id: u64
+) -> |npoh|::OriginalHomeLookup {
+    |npoh|::original_home_table_get_slice(hdr, entries, slots, namespace_id, allocation_id)
+}
+
+public machine hi_original_home_table_insert_slice(
+    hdr: @mutable |npoh|::OriginalHomeTableHeader,
+    entries: @mutable [|npoh|::OriginalHomeEntry],
+    slots: @mutable [u32],
+    namespace_id: u64,
+    allocation_id: u64,
+    home_index: u64
+) -> bool {
+    |npoh|::original_home_table_insert_slice(hdr, entries, slots, namespace_id, allocation_id, home_index)
+}
+
+public machine hi_completed_shape_table_get_slice(
+    hdr: |nps|::CompletedShapeTableHeader,
+    entries: @[|nps|::CompletedShapeEntry],
+    slots: @[u32],
+    semantic_type_id: u64,
+    public_shape_id: u16
+) -> |nps|::CompletedShapeLookup {
+    |nps|::completed_shape_table_get_slice(hdr, entries, slots, semantic_type_id, public_shape_id)
+}
+
+public machine hi_completed_shape_table_insert_slice(
+    hdr: @mutable |nps|::CompletedShapeTableHeader,
+    entries: @mutable [|nps|::CompletedShapeEntry],
+    slots: @mutable [u32],
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    node_index: u64
+) -> bool {
+    |nps|::completed_shape_table_insert_slice(hdr, entries, slots, semantic_type_id, public_shape_id, node_index)
+}
