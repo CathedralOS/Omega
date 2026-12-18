@@ -3,10 +3,10 @@
 
 use {backend_target}/alpha_abi.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use binding.omg as ab;
+use lowering/binding.omg as ab;
 use encoding.omg as enc;
-use isa_alpha_entrypoints.omg as iae;
-use operands.omg as opd;
+use isa_alpha.omg as iae;
+use selection/operands.omg as opd;
 use tape.omg;
 
 public trait AlphaBindingTests {

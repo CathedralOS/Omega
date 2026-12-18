@@ -3,7 +3,7 @@
 // A parallel move into another block binds its parameters there, never in the sender.
 // 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/operands.rs`.
 
-use binding.omg as ab;
+use lowering/binding.omg as ab;
 
 public const FIRST_STAGING_REG: u8 = 128u8;
 
