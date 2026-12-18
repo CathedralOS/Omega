@@ -204,3 +204,147 @@ public machine test_access_parameter_demand_fail_closed(
     require_true(|stc|::catalog_push_access_view_input(@mutable bufs.catalog, dup_inp));
     require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_ok).found);
 }
+
+public machine test_unbounded_slice_catalog_apis_beyond_caps(
+    bufs: @mutable StructuralStorageTestBufs
+)
+    satisfies StructuralStorageTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.catalog.decl_count;
+
+    // 1. 100 unsorted/duplicated package witnesses (> CATALOG_MAX_WITNESSES=64) -> 80 unique sorted.
+    mutable witnesses: [u64; 100];
+    fill_witnesses(@mutable witnesses[..], 0u64);
+    // Unsorted slice fails closed in is_package_witness_slice.
+    require_true(!|stc|::is_package_witness_slice(@witnesses[..], 100u64));
+    let w_unique: u64 = |stc|::sort_and_dedup_package_witnesses_slice(@mutable witnesses[..], 100u64);
+    require_true(w_unique == 80u64);
+    require_true(|stc|::is_package_witness_slice(@witnesses[0u64..80u64], 10u64));
+    require_true(|stc|::is_package_witness_slice(@witnesses[0u64..80u64], 800u64));
+    require_true(!|stc|::is_package_witness_slice(@witnesses[0u64..80u64], 55u64));
+    // Re-running on strictly-ascending slice hits O(n) fast path.
+    require_true(|stc|::sort_and_dedup_package_witnesses_slice(@mutable witnesses[..], 80u64) == 80u64);
+
+    // 2. 80 owned sequence bounds (> CATALOG_MAX_OWNED_SEQS=32) + fail-closed duplicate.
+    mutable seqs: [|stc|::OwnedSequenceBound; 80];
+    fill_seqs(@mutable seqs[..], 0u64);
+    let seq_hit: |stc|::OwnedSequenceBoundResult = |stc|::owned_sequence_bound_slice(@seqs[..], 75u64);
+    require_true(seq_hit.found && seq_hit.bound == 7500u64);
+    require_true(!|stc|::owned_sequence_bound_slice(@seqs[..], 999u64).found);
+    seqs[79u64].structural_type = 75u64;
+    require_true(!|stc|::owned_sequence_bound_slice(@seqs[..], 75u64).found);
+
+    // 3. 80 declarations (> 64), 48 views (> 32), 48 inputs (> 32) in access_parameter_demand_slices.
+    mutable decls: [|stc|::StructuralTypeDeclaration; 80];
+    mutable other_decls: [|stc|::StructuralTypeDeclaration; 80];
+    fill_decls(@mutable decls[..], @mutable other_decls[..], 0u64);
+    require_true(|stc|::catalog_eq_declarations_slices(@decls[..], @other_decls[..], false));
+    require_true(!|stc|::catalog_eq_declarations_slices(@decls[..], @other_decls[..], true));
+    other_decls[79u64].identity = 9999u32;
+    require_true(!|stc|::catalog_eq_declarations_slices(@decls[..], @other_decls[..], false));
+
+    mutable views: [|stc|::TerminalAccessViewPlan; 48];
+    mutable inputs: [|stc|::TerminalAccessViewInput; 48];
+    fill_views_and_inputs(@mutable views[..], @mutable inputs[..], 0u64);
+    let param: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 45u64, access: |stc|::ACCESS_SHARED_BORROW };
+    let hit: |stc|::AccessParameterDemandResult = |stc|::access_parameter_demand_slices(@decls[..], @views[..], @inputs[..], 1045u64, 2u32, param);
+    require_true(hit.found && hit.input_index == 44u64 && hit.plan_index == 44u64);
+
+    // Commitment mismatch fails closed.
+    views[44u64].placement_commitment[0u64] = 255u8;
+    require_true(!|stc|::access_parameter_demand_slices(@decls[..], @views[..], @inputs[..], 1045u64, 2u32, param).found);
+
+    machine fill_witnesses(
+        arr: @mutable [u64],
+        i: u64
+    )
+        requires i <= 100u64 && arr.length == 100u64
+        terminates by 100u64 - i
+    {
+        transition i < 100u64 {
+            true -> {
+                // Reverse 80..1 (x10), then 20 duplicates of 1..20 (x10).
+                let v: u64 = match i < 80u64 {
+                    true -> (80u64 - i) * 10u64,
+                    _ -> (i - 79u64) * 10u64
+                };
+                arr[i] = v;
+                fill_witnesses(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_seqs(
+        arr: @mutable [|stc|::OwnedSequenceBound],
+        i: u64
+    )
+        requires i <= 80u64 && arr.length == 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                arr[i] = |stc|::OwnedSequenceBound { structural_type: i + 1u64, bound: (i + 1u64) * 100u64 };
+                fill_seqs(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_decls(
+        a: @mutable [|stc|::StructuralTypeDeclaration],
+        b: @mutable [|stc|::StructuralTypeDeclaration],
+        i: u64
+    )
+        requires i <= 80u64 && a.length == 80u64 && b.length == 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                let d: |stc|::StructuralTypeDeclaration = |stc|::StructuralTypeDeclaration { id: i + 1u64, identity: (100u64 + i) as u32 };
+                a[i] = d;
+                b[i] = d;
+                fill_decls(a, b, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_views_and_inputs(
+        vs: @mutable [|stc|::TerminalAccessViewPlan],
+        ins: @mutable [|stc|::TerminalAccessViewInput],
+        i: u64
+    )
+        requires i <= 48u64 && vs.length == 48u64 && ins.length == 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                let c_id: u64 = i + 1u64;
+                let commit: [u8; 32] = fill32((i + 1u64) as u8);
+                vs[i] = |stc|::TerminalAccessViewPlan {
+                    carrier: c_id,
+                    view_identity: (200u64 + i) as u32,
+                    policy_identity: (300u64 + i) as u32,
+                    policy_plan_machine_identity: (400u64 + i) as u32,
+                    schema_identity: (500u64 + i) as u32,
+                    placement_commitment: commit
+                };
+                ins[i] = |stc|::TerminalAccessViewInput {
+                    machine_id: 1000u64 + c_id,
+                    runtime_position: 2u32,
+                    carrier_identity: (100u64 + i) as u32,
+                    access: |stc|::ACCESS_SHARED_BORROW,
+                    view_identity: (200u64 + i) as u32,
+                    policy_identity: (300u64 + i) as u32,
+                    policy_plan_machine_identity: (400u64 + i) as u32,
+                    schema_identity: (500u64 + i) as u32,
+                    placement_commitment: commit
+                };
+                fill_views_and_inputs(vs, ins, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

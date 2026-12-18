@@ -256,6 +256,9 @@ impl StructuralTypeCatalog {
     }
 
     pub fn with_disable_x86_64_internal_vector128(mut self, disable: bool) -> Self {
+        if self.6.disable_x86_64_internal_vector128 == disable {
+            return self;
+        }
         Arc::make_mut(&mut self.6).disable_x86_64_internal_vector128 = disable;
         self
     }
@@ -433,9 +436,15 @@ mod tests {
             .with_owned_sequence_bounds(Vec::new())
             .with_execution_owners(Vec::new())
             .with_access_views(Vec::new())
-            .with_access_view_inputs(Vec::new());
+            .with_access_view_inputs(Vec::new())
+            .with_disable_x86_64_internal_vector128(false);
         assert!(a.ptr_eq(&c));
         assert_eq!(c, Vec::new());
+        let d = c.clone().with_disable_x86_64_internal_vector128(true);
+        assert!(d.storage_inputs().disable_x86_64_internal_vector128);
+        assert!(d.ptr_eq(&d.clone().with_disable_x86_64_internal_vector128(true)));
+        let e = d.with_disable_x86_64_internal_vector128(false);
+        assert!(!e.storage_inputs().disable_x86_64_internal_vector128);
     }
 
     #[test]
