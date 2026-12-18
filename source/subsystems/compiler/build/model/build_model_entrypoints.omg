@@ -2,6 +2,7 @@
 // `accounting`, `admission`, `behavior_exclusions`, `contracts`, `receipts`,
 // `values`, and `work`.
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use accounting.omg as acc;
 use admission.omg as adm;
 use behavior_exclusions.omg as be;
@@ -48,10 +49,34 @@ public machine bm_preparations_add(
     |rec|::preparations_add(preps, item)
 }
 
+public machine bm_preparations_write_identity_slice(
+    items: @[|rec|::DependencyPreparation],
+    enc: @mutable |dde|::DomainDigestEncoder
+) {
+    |rec|::preparations_write_identity_slice(items, enc)
+}
+
+public machine bm_native_build_evaluation_identity_digest_slice(
+    header: @|rec|::NativeBuildEvaluationHeader,
+    preparations: @[|rec|::DependencyPreparation],
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> |rec|::NativeBuildEvaluationDigestResult {
+    |rec|::native_build_evaluation_identity_digest_slice(header, preparations, enc)
+}
+
 public machine bm_behavior_exclusion_publish(
     authored: |val|::AuthoredBehaviorExclusion
 ) -> |val|::PublishBehaviorExclusionResult {
     |val|::behavior_exclusion_publish(authored)
+}
+
+public machine bm_value_retained_counts_slice(
+    nodes: @[|val|::BuildTimeValueNode],
+    children: @[u32],
+    root: u32,
+    stack: @mutable [u32]
+) -> |val|::RetainedCountsResult {
+    |val|::value_retained_counts_slice(nodes, children, root, stack)
 }
 
 public machine bm_unsponsored_meter(

@@ -127,76 +127,61 @@ machine node_own_text_bytes(
     }
 }
 
-public machine value_retained_counts(
-    tree: @BuildTimeValueTree,
-    root: u32
+public machine value_retained_counts_slice(
+    nodes: @[BuildTimeValueNode],
+    children: @[u32],
+    root: u32,
+    stack: @mutable [u32]
 ) -> RetainedCountsResult {
     let r: u64 = root as u64;
-    match r < tree.node_count && tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN {
+    match r < nodes.length && stack.length >= 1u64 {
         false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
         _ -> {
-            mutable stack: [u32; 64];
             stack[0u64] = root;
-            walk(tree, @mutable stack[..], 1u64, 0u64, 0u64, 0u64)
+            walk(nodes, children, stack, 1u64, 0u64, 0u64, 0u64)
         }
     }
 
-    machine push_children(
-        tree: @BuildTimeValueTree,
-        stack: @mutable [u32],
-        top: u64,
-        c_start: u64,
-        c_len: u64,
+    machine copy_children(
+        src: @[u32],
+        dst: @mutable [u32],
         i: u64
-    ) -> u64
-        requires stack.length == MAX_STACK
-            && top <= MAX_STACK
-            && tree.child_count <= MAX_VALUE_CHILDREN
-            && c_start <= tree.child_count
-            && c_len <= tree.child_count - c_start
-            && i <= c_len
-        ensures result <= MAX_STACK
-        terminates by c_len - i
+    )
+        requires src.length == dst.length && i <= src.length
+        terminates by src.length - i
     {
-        transition i < c_len {
-            true ->
-                match top < MAX_STACK {
-                    true -> {
-                        stack[top] = tree.children[c_start + i];
-                        push_children(tree, stack, top + 1u64, c_start, c_len, i + 1u64)
-                    },
-                    _ -> MAX_STACK
-                },
-            _ -> top
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_children(src, dst, i + 1u64)
+            },
+            _ -> {}
         }
     }
 
     machine walk(
-        tree: @BuildTimeValueTree,
+        nodes: @[BuildTimeValueNode],
+        children: @[u32],
         stack: @mutable [u32],
         top: u64,
         cells: u64,
         text_bytes: u64,
         steps: u64
     ) -> RetainedCountsResult
-        requires stack.length == MAX_STACK
-            && top <= MAX_STACK
-            && tree.node_count <= MAX_VALUE_NODES
-            && tree.child_count <= MAX_VALUE_CHILDREN
-            && steps <= MAX_VALUE_NODES
-        terminates by MAX_VALUE_NODES - steps
+        requires top <= stack.length && steps <= nodes.length
+        terminates by nodes.length - steps
     {
         transition top > 0u64 {
             true ->
-                match steps >= MAX_VALUE_NODES {
+                match steps >= nodes.length {
                     true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                     _ -> {
                         let cur: u64 = stack[top - 1u64] as u64;
                         let next_top: u64 = top - 1u64;
-                        match cur < tree.node_count {
+                        match cur < nodes.length {
                             false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                             _ -> {
-                                let node: BuildTimeValueNode = tree.nodes[cur];
+                                let node: BuildTimeValueNode = nodes[cur];
                                 let own: RetainedCountsResult = node_own_text_bytes(node);
                                 match !own.ok || own.cells > U64_MAX - cells || own.text_bytes > U64_MAX - text_bytes {
                                     true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
@@ -208,15 +193,16 @@ public machine value_retained_counts(
                                             true -> {
                                                 let cs: u64 = node.child_start as u64;
                                                 let cl: u64 = node.child_len as u64;
-                                                match cs <= tree.child_count && cl <= tree.child_count - cs && cl <= MAX_STACK - next_top {
+                                                match cs <= children.length && cl <= children.length - cs && cl <= U64_MAX - next_top && next_top + cl <= stack.length {
                                                     false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                                                     _ -> {
-                                                        let pushed_top: u64 = push_children(tree, stack, next_top, cs, cl, 0u64);
-                                                        walk(tree, stack, pushed_top, new_cells, new_bytes, steps + 1u64)
+                                                        let pushed_top: u64 = next_top + cl;
+                                                        copy_children(@children[cs..cs + cl], @mutable stack[next_top..pushed_top], 0u64);
+                                                        walk(nodes, children, stack, pushed_top, new_cells, new_bytes, steps + 1u64)
                                                     }
                                                 }
                                             },
-                                            _ -> walk(tree, stack, next_top, new_cells, new_bytes, steps + 1u64)
+                                            _ -> walk(nodes, children, stack, next_top, new_cells, new_bytes, steps + 1u64)
                                         }
                                     }
                                 }
@@ -225,6 +211,19 @@ public machine value_retained_counts(
                     }
                 },
             _ -> RetainedCountsResult { ok: true, cells: cells, text_bytes: text_bytes }
+        }
+    }
+}
+
+public machine value_retained_counts(
+    tree: @BuildTimeValueTree,
+    root: u32
+) -> RetainedCountsResult {
+    match tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN {
+        false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+        _ -> {
+            mutable stack: [u32; 64];
+            value_retained_counts_slice(@tree.nodes[0u64..tree.node_count], @tree.children[0u64..tree.child_count], root, @mutable stack[..])
         }
     }
 }
