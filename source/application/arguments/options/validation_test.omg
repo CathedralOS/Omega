@@ -1,7 +1,7 @@
 use validation.omg as cap;
 use build_section.omg as section;
 use compile.omg as comp;
-use options_entrypoints.omg as entry;
+use options.omg as entry;
 use {wire}/record_views.omg as views;
 
 public trait CliArgumentPoliciesTests {
