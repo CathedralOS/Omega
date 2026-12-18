@@ -1,11 +1,11 @@
-use crash_routes_and_bindings.omg as provider_review;
-use inventory_and_calling.omg;
-use native_bindings_and_projection.omg;
-use physical_calling.omg;
-use preparation_and_structural.omg;
-use provider_closure_and_lifetimes.omg as pcl;
-use reference_outputs_and_requirements.omg;
-use provider_review_entrypoints.omg as prv_entry;
+use bindings/crash_routes_and_bindings.omg as provider_review;
+use calling/inventory_and_calling.omg;
+use bindings/native_bindings_and_projection.omg;
+use calling/physical_calling.omg;
+use bindings/preparation_and_structural.omg;
+use bindings/provider_closure_and_lifetimes.omg as pcl;
+use calling/reference_outputs_and_requirements.omg;
+use provider_review.omg as prv_entry;
 
 public trait BuildPlanningProviderReviewTests {
     machine run()
