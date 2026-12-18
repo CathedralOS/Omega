@@ -1,3 +1,5 @@
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
+use {psi_declaration_encoding}/declarations/invocations.omg;
 use codecs/sections/calling/access_and_calling_catalog.omg as access;
 use foundation_validation/foundation_validation.omg as foundation;
 use verification/operation_evidence.omg as seals;
@@ -193,7 +195,7 @@ public machine callable_header(
                 // A boundary supplies its declaration without a machine body.
                 !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, supplies_body_byte) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
                 !byte_is(bytes, pos, 1) -> CallableHeader::OtherShape,
-                _ -> evaluation(bytes, pos, expected, package)
+                _ -> evaluation(bytes, pos, expected, package, supplies_body)
             }
         }
     }
@@ -216,18 +218,39 @@ machine matching_custody(
     }
 }
 
+// Rust's boundary display name may include the source filename. The
+// header's callable ID and package custody are still checked separately.
+machine display_name(
+    bytes: @[u8],
+    name: |record|::ReadSpanResult,
+    expected: |prefix|::IdentitySlot,
+    supplies_body: bool
+) -> bool {
+    let size: u64 = expected.end -| expected.start;
+    let prefix_size: u64 = name.len -| size;
+    let start: u64 = name.start +| prefix_size;
+    let sep: u64 = start -| 2;
+    let colon: u64 = start -| 1;
+    transition {
+        name.status != |error|::CODEC_OK || size == 0 || expected.end > bytes.length || name.len < size -> false,
+        prefix_size == 0 -> same(bytes, expected.start, name.start, size),
+        supplies_body || prefix_size <= 2 || sep >= bytes.length || colon >= bytes.length -> false,
+        _ -> bytes[sep] == 58 && bytes[colon] == 58 && same(bytes, expected.start, start, size)
+    }
+}
+
 machine evaluation(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     expected: |prefix|::IdentitySlot,
-    package: |cursor|::TakeRangeResult
+    package: |cursor|::TakeRangeResult,
+    supplies_body: bool
 ) -> CallableHeader {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: pos.offset };
     let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
     pos.offset = rr.offset;
     transition {
-        name.status != |error|::CODEC_OK || name.len == 0 || expected.start > expected.end || expected.end > bytes.length || expected.end - expected.start != name.len || !same(bytes, expected.start, name.start, name.len) ->
-            CallableHeader::OtherShape,
+        !display_name(bytes, name, expected, supplies_body) -> CallableHeader::OtherShape,
         !matching_custody(bytes, pos, package) -> CallableHeader::OtherShape,
         // No services, suspension or blocking. Check local termination against the body.
         !count_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> CallableHeader::OtherShape,
@@ -475,9 +498,9 @@ public data ScalarGraph {
     has_entry_requirements: bool;
     obligation_owner_count: u32;
     rows: [GraphMachine; CATALOG_MACHINE_CAPACITY];
-    sites: [|body|::CallSite; 1024];
+    sites: [|body|::CallSite; |body|::MAX_CALL_SITES];
     // Closure selection compacts rows, never the spans they own.
-    progress: [bool; 1024];
+    progress: [bool; |body|::MAX_CALL_SITES];
 }
 
 // The wire catalog owns framing and exact EOF. Select the subset whose
@@ -1299,8 +1322,9 @@ machine bind_machines(
                         behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,
                         row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
                         behavior.end > bytes.length -> false,
-                        !behavior_rows(@bytes[..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0, behavior.operation_count) || p.offset != behavior.end ->
+                        !behavior_rows(@bytes[..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, behavior.operation_count) || p.offset != behavior.end ->
                             false,
+                        row.call_count > 1 && !|body|::distinct_call_sites(@graph.sites[row.first_call..row.first_call + row.call_count]) -> false,
                         _ -> {
                             graph.rows[index].decl.structural_parameters = match tables.machines[slot].contract.structural_parameter_count == 0 {
                                 true -> 0,
@@ -1324,7 +1348,6 @@ machine behavior_rows(
     graph: @mutable ScalarGraph,
     site_index: u64,
     end: u64,
-    previous: u64,
     remaining: u64
 ) -> bool
     requires site_index <= end
@@ -1341,22 +1364,32 @@ machine behavior_rows(
                         true -> false,
                         _ -> {
                             let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
-                            transition !block.ok || block.value == 0 || !byte_is(bytes, p, 0) {
-                                true -> false,
+                            mutable reader: |record|::WireReader = |record|::WireReader { offset: p.offset };
+                            let decoded: |invocations|::ReadInvocationSiteResult = |invocations|::decode_invocation_site(@mutable reader, bytes);
+                            p.offset = reader.offset;
+                            let site: |body|::CallSite = graph.sites[site_index];
+                            let target: u64 = match site.boundary != 0 {
+                                true -> site.boundary,
+                                false -> site.callee
+                            };
+                            let id: u64 = decoded.value.identity;
+                            let edge: bool = decoded.value.tag == |invocations|::ISITE_INVOKE_NO_NORMAL;
+                            transition {
+                                !block.ok || block.value == 0 || decoded.status != |error|::CODEC_OK || id == 0 -> false,
+                                (tag.value == 1) != (site.boundary != 0) || target == 0 || !id_is(bytes, p, target) -> false,
+                                edge && site.boundary != 0 -> false,
+                                !edge && decoded.value.tag != |invocations|::ISITE_OPERATION -> false,
                                 _ -> {
-                                    let operation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                                    // InvokeNoNormal is a direct call on an edge.
                                     graph.sites[site_index].block = block.value;
-                                    graph.sites[site_index].operation = operation.value;
-                                    let site: |body|::CallSite = graph.sites[site_index];
-                                    let target: u64 = match site.boundary != 0 {
-                                        true -> site.boundary,
-                                        false -> site.callee
+                                    graph.sites[site_index].location = |formation|::CallSiteRecord {
+                                        tag: match edge {
+                                            true -> |formation|::TAG_CALL_SITE_EDGE,
+                                            false -> |formation|::TAG_CALL_SITE_OPERATION
+                                        },
+                                        id: id
                                     };
-                                    transition operation.ok && operation.value > previous && (tag.value == 1) == (site.boundary != 0) && target != 0
-                                            && id_is(bytes, p, target) {
-                                        true -> behavior_rows(bytes, p, graph, site_index + 1, end, operation.value, remaining - 1),
-                                        _ -> false
-                                    }
+                                    behavior_rows(bytes, p, graph, site_index + 1, end, remaining - 1)
                                 }
                             }
                         }
@@ -1366,7 +1399,7 @@ machine behavior_rows(
                     let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
                     let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, p);
                     transition block.ok && block.value != 0 && cause.ok && cause.value <= 1 {
-                        true -> behavior_rows(bytes, p, graph, site_index, end, previous, remaining - 1),
+                        true -> behavior_rows(bytes, p, graph, site_index, end, remaining - 1),
                         _ -> false
                     }
                 },

@@ -34,6 +34,13 @@ public machine test_identities_demands_and_registrars()
     require_true(|fv|::require_unique_nonempty_identities(@unsorted_dup[..], @mutable u64_scratch[..]) == |fv|::ERR_IDENTITY_DUPLICATE);
     require_true(|fv|::require_unique_nonempty_identities(@absent_id[..], @mutable u64_scratch[..]) == |fv|::ERR_IDENTITY_ABSENT);
 
+    mutable ids: [u64; 3] = [9, 1, 5];
+    require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_OK && ids[0] == 1 && ids[1] == 5 && ids[2] == 9);
+    ids[2] = 1;
+    require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_IDENTITY_DUPLICATE);
+    ids[2] = 0;
+    require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_IDENTITY_ABSENT);
+
     // Boundary application operations
     mutable flags: [bool; 4];
     let demands: [u64; 3] = [10u64, 20u64, 30u64];

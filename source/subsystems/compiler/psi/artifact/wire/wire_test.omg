@@ -1,3 +1,5 @@
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
+use {psi_declaration_encoding}/declarations/invocations.omg;
 use codecs/sections/calling/access_and_calling_catalog.omg as access;
 use codecs/sections/calling/callable_and_contract_catalog.omg as ccat;
 use verification/operation_evidence.omg as seals;
@@ -733,13 +735,22 @@ machine same_prefix(
     }
 }
 
-machine header_matches(
+machine machine_header_matches(
     record: @[u8],
     requires_entry: bool,
     terminates_locally: bool
 ) -> bool {
+    matches_header(record, true, requires_entry, terminates_locally)
+}
+
+machine matches_header(
+    record: @[u8],
+    supplies_body: bool,
+    requires_entry: bool,
+    terminates_locally: bool
+) -> bool {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
-    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, true, |prefix|::IdentitySlot { start: 4, end: 5 }) {
+    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, supplies_body, |prefix|::IdentitySlot { start: 4, end: 5 }) {
         |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates } ->
             pos.offset == record.length && entry_requires == requires_entry && local_terminates == terminates_locally,
         _ -> false
@@ -766,28 +777,28 @@ public machine test_toolchain_callable_header()
     row[34] = 1;
     row[38] = 1;
     row[43] = 1;
-    require_true(header_matches(@row[..], false, true));
-    require_true(!header_matches(@row[0..47], false, true));
+    require_true(machine_header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[0..47], false, true));
     row[34] = 0;
-    require_true(header_matches(@row[..], false, false));
+    require_true(machine_header_matches(@row[..], false, false));
     row[34] = 2;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
     row[34] = 1;
     row[35] = 1;
-    require_true(header_matches(@row[..], true, true));
+    require_true(machine_header_matches(@row[..], true, true));
     row[35] = 2;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
     row[35] = 0;
     row[27] = 4; // Missing custody cannot stand in for a toolchain contract.
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
     row[27] = 1;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
     row[27] = 5;
     row[14] = 2;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
     row[14] = 0;
     row[26] = 121;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
 }
 
 public machine test_package_callable_header()
@@ -814,11 +825,40 @@ public machine test_package_callable_header()
     row[99] = 1;
     row[103] = 1;
     row[108] = 1;
-    require_true(header_matches(@row[..], false, true));
+    require_true(machine_header_matches(@row[..], false, true));
+    // The same declaration, now a boundary, has Rust's file-qualified
+    // evaluation name but retains the original callable ID and custody.
+    mutable boundary: [u8; 123];
+    require_true(|bytes|::write_bytes(@mutable boundary[..], 0, @row[..58]).ok);
+    require_true(|bytes|::write_bytes(@mutable boundary[..], 58, "main.omg::").ok);
+    require_true(|bytes|::write_bytes(@mutable boundary[..], 68, @row[58..]).ok);
+    boundary[48] = 0;
+    boundary[54] = 11;
+    require_true(boundary_header_matches(@boundary[..]));
+    boundary[48] = 1;
+    require_true(!machine_header_matches(@boundary[..], false, true));
+    boundary[48] = 0;
+    boundary[68] = 121;
+    require_true(!boundary_header_matches(@boundary[..]));
+    boundary[68] = 120;
+    boundary[67] = 46;
+    require_true(!boundary_header_matches(@boundary[..]));
+    boundary[67] = 58;
+    boundary[10] = 1;
+    require_true(!boundary_header_matches(@boundary[..]));
+    boundary[10] = 2;
+    boundary[102] = 0;
+    require_true(!boundary_header_matches(@boundary[..]));
     row[92] = 0;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
     row[46] = 0;
-    require_true(!header_matches(@row[..], false, true));
+    require_true(!machine_header_matches(@row[..], false, true));
+
+    machine boundary_header_matches(
+        record: @[u8]
+    ) -> bool {
+        matches_header(record, false, false, true)
+    }
 }
 
 public machine test_declaration_graph_obligation_owners()
@@ -919,6 +959,8 @@ public machine test_declaration_graph_obligation_owners()
     data [309] = 0;
     require_true(read_scope(@data [..317], @mutable graph) && !graph.progress[0]);
 
+    check_call_location(@data [..317], @mutable graph);
+
     machine read_scope(
         input: @[u8],
         output: @mutable |scalar_scope|::ScalarGraph
@@ -931,6 +973,76 @@ public machine test_declaration_graph_obligation_owners()
         ];
         mutable none: [|access|::BoundaryMachineRow; 0];
         |scalar_scope|::decode_declaration_graph(input, @mutable pos, @names[..], @mutable parameters[..], @none[..], output) && pos.offset == input.length
+    }
+}
+
+// Append an unoptimized behavior to the direct self-call scope. The
+// operation and edge namespaces may both contain the same number.
+machine check_call_location(
+    proof: @[u8],
+    graph: @mutable |scalar_scope|::ScalarGraph
+)
+    requires proof.length == 317
+    crashes? Trap
+{
+    mutable raw: [u8; 343];
+    require_true(|bytes|::write_bytes(@mutable raw[..], 0, proof).ok);
+    raw[318] = 1; // block
+    raw[326] = |invocations|::ISITE_INVOKE_NO_NORMAL;
+    raw[327] = 9;
+    raw[335] = 1; // callee
+    mutable tables: |catalog|::ModuleCatalogTables;
+    tables.proof_scope_end = 317;
+    tables.machines[0].start = 1;
+    tables.machines[0].end = 2;
+    tables.machines[0].body.machine_id = 1;
+    tables.machine_envelopes[0].present = true;
+    tables.machine_envelopes[0].owner_id = 1;
+    tables.unoptimized_behavior[0].machine_id = 1;
+    tables.unoptimized_behavior[0].operation_count = 1;
+    tables.unoptimized_behavior[0].operations_start = 317;
+    tables.unoptimized_behavior[0].end = raw.length;
+    require_true(bind(@raw[..], @tables, graph));
+    require_true(graph.sites[0].location.tag == |formation|::TAG_CALL_SITE_EDGE && graph.sites[0].location.id == 9);
+    raw[327] = 0;
+    require_true(!bind(@raw[..], @tables, graph));
+    raw[327] = 9;
+    raw[326] = |invocations|::ISITE_EXTERNAL_COMPLETION;
+    require_true(!bind(@raw[..], @tables, graph));
+    raw[326] = |invocations|::ISITE_OPERATION;
+    require_true(bind(@raw[..], @tables, graph));
+    require_true(graph.sites[0].location.tag == |formation|::TAG_CALL_SITE_OPERATION && graph.sites[0].location.id == 9);
+    // Rust can emit operation 10 in block 3 before operation 9 in
+    // block 5. Only duplicate coordinates in the same namespace conflict.
+    graph.sites[1] = graph.sites[0];
+    graph.sites[0].location.id = 10;
+    require_true(|scalar_values|::distinct_call_sites(@graph.sites[..2]));
+    graph.sites[0].location.id = 9;
+    require_true(!|scalar_values|::distinct_call_sites(@graph.sites[..2]));
+    graph.sites[0].location.tag = |formation|::TAG_CALL_SITE_EDGE;
+    require_true(|scalar_values|::distinct_call_sites(@graph.sites[..2]));
+    graph.sites[1].location.tag = |formation|::TAG_CALL_SITE_EDGE;
+    require_true(!|scalar_values|::distinct_call_sites(@graph.sites[..2]));
+    raw[317] = 1;
+    require_true(!bind(@raw[..], @tables, graph));
+
+    machine bind(
+        input: @[u8],
+        catalog_tables: @|catalog|::ModuleCatalogTables,
+        output: @mutable |scalar_scope|::ScalarGraph
+    ) -> bool {
+        mutable parameters: [u32; 1];
+        let names: [|prefix|::IdentitySlot; 2] = [
+            |prefix|::IdentitySlot { start: 4, end: 4 },
+            |prefix|::IdentitySlot { start: 8, end: 9 }
+        ];
+        let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
+            machine_count: 1,
+            machine_envelope_count: 1,
+            unoptimized_behavior_count: 1,
+            ..
+        };
+        |scalar_scope|::bind_graph(input, 9, @names[..], @mutable parameters[..], catalog_tables, @counts, 0, @names[..0], output)
     }
 }
 

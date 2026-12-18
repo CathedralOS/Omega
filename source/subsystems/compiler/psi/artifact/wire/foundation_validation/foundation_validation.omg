@@ -221,14 +221,7 @@ public machine require_unique_nonempty_identities(
         terminates by identities.length - idx
     {
         match idx >= identities.length {
-            true ->
-                match identities.length < 2u64 {
-                    true -> ERR_OK,
-                    false -> {
-                        sort_u64_heapsort(scratch, identities.length);
-                        check_adj(scratch, identities.length, 1u64)
-                    }
-                },
+            true -> order_unique_identities(@mutable scratch[..identities.length]),
             false -> {
                 let cur: u64 = identities[idx];
                 match cur == 0u64 {
@@ -240,6 +233,19 @@ public machine require_unique_nonempty_identities(
                 }
             }
         }
+    }
+}
+
+// When a consumer needs the canonical order as well as uniqueness,
+// sort its own ID buffer without copying or moving the source rows.
+public machine order_unique_identities(
+    ids: @mutable [u64]
+) -> u32 {
+    sort_u64_heapsort(ids, ids.length);
+    transition {
+        ids.length == 0 -> ERR_OK,
+        ids[0] == 0 -> ERR_IDENTITY_ABSENT,
+        _ -> check_adj(ids, ids.length, 1)
     }
 
     machine check_adj(

@@ -1,3 +1,4 @@
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/sections/structure/structural_catalog.omg as catalog;
@@ -1056,7 +1057,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
         mutable args: [u64; 1];
         mutable table: |body|::ScalarBlocks;
         mutable heads: [u64; 2];
-        let sites: [|body|::CallSite; 1] = [|body|::CallSite { block: 1, operation: 3, callee: 1, boundary: 0 }];
+        let sites: [|body|::CallSite; 1] = [|body|::CallSite { block: 1, location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 3 }, callee: 1, boundary: 0 }];
         transition caller {
             true ->
                 |body|::read_with_records(
