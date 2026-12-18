@@ -171,6 +171,12 @@ public machine symt_call_route_is_selection(
     |side|::is_selection(route)
 }
 
+public machine symt_call_route_is_data_layout_query(
+    route: |side|::CallRoute
+) -> bool {
+    |side|::is_data_layout_query(route)
+}
+
 public machine symt_build_call_from_member(
     member_name: @[u8]
 ) -> |side|::BuildCallResult {

@@ -64,3 +64,19 @@ public machine resolve_canonical_declaration_identity(
 ) -> u64 {
     |r|::resolve_canonical_declaration_identity(carrier_declaration_identity, fallback_record_identity)
 }
+
+public machine resolve_boundary_requirement_declaration_identity(
+    declared_state_identity: u64,
+    fallback_entry_identity: u64
+) -> u64 {
+    |r|::resolve_boundary_requirement_declaration_identity(declared_state_identity, fallback_entry_identity)
+}
+
+public machine build_boundary_requirement_route(
+    declared_state_identity: u64,
+    fallback_entry_identity: u64,
+    requirement_identity: u64,
+    original_ordinal: u64
+) -> |r|::EstablishmentRouteRow {
+    |r|::build_boundary_requirement_route(declared_state_identity, fallback_entry_identity, requirement_identity, original_ordinal)
+}

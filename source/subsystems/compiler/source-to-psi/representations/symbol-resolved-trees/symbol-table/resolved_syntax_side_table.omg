@@ -96,11 +96,30 @@ public const CALL_ROOT_DESCRIPTION: u8 = 3;
 public const CALL_PRODUCT: u8 = 4;
 // A proof projection selects the callback binder without demanding its body.
 public const CALL_CALLBACK_RELATION: u8 = 5;
+// A resolved built-in `size_of::<T>()` or `align_of::<T>()` layout query.
+public const CALL_DATA_LAYOUT: u8 = 6;
+
+public const DATA_LAYOUT_SIZE_OF: u8 = 1;
+public const DATA_LAYOUT_ALIGN_OF: u8 = 2;
 
 public machine is_selection(
     route: CallRoute
 ) -> bool {
     route.kind == CALL_ROOT_PATH || route.kind == CALL_ROOT_DESCRIPTION || route.kind == CALL_PRODUCT
+}
+
+// Mirrors `PackageDeclarations::data_layout_query` (PR #22106):
+// matches resolved built-in `size_of` / `align_of` routes and fails closed
+// for any unknown layout operation or non-layout call route.
+public machine is_data_layout_query(
+    route: CallRoute
+) -> bool {
+    let route_kind: u8 = route.kind;
+    let route_operation: u8 = route.operation;
+    match route_kind == CALL_DATA_LAYOUT {
+        false -> false,
+        true -> route_operation == DATA_LAYOUT_SIZE_OF || route_operation == DATA_LAYOUT_ALIGN_OF
+    }
 }
 
 // Fail-closed refusal kinds.

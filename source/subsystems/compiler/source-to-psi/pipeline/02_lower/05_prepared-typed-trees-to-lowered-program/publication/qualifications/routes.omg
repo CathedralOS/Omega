@@ -407,3 +407,32 @@ public machine resolve_canonical_declaration_identity(
         false -> fallback_record_identity
     }
 }
+
+// Mirrors PR #22018 `publication/qualifications.rs::boundary_route`:
+// an access grant (reader or writer) must resolve to the same declared
+// boundary state identity as an issuance grant for that requirement,
+// preferring the explicit declaring source owner over the `name::entry`
+// fallback identity.
+public machine resolve_boundary_requirement_declaration_identity(
+    declared_state_identity: u64,
+    fallback_entry_identity: u64
+) -> u64 {
+    match declared_state_identity != 0u64 {
+        true -> declared_state_identity,
+        false -> fallback_entry_identity
+    }
+}
+
+public machine build_boundary_requirement_route(
+    declared_state_identity: u64,
+    fallback_entry_identity: u64,
+    requirement_identity: u64,
+    original_ordinal: u64
+) -> EstablishmentRouteRow {
+    EstablishmentRouteRow {
+        kind: ROUTE_KIND_BOUNDARY_REQUIREMENT,
+        declaration_id: resolve_boundary_requirement_declaration_identity(declared_state_identity, fallback_entry_identity),
+        callable_identity_id: requirement_identity,
+        original_ordinal: original_ordinal
+    }
+}
