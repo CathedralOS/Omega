@@ -1685,3 +1685,194 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     );
     assert_true(bad_dep.status == |lim|::CMP_ERR_CAPACITY);
 }
+
+machine init_reverse_eighty_projection_step(
+    idx: u64,
+    prod_ctx: |mrg|::CheckedContextSummary,
+    reviews: @mutable [|prj|::CandidateReviewHeader],
+    custodies: @mutable [|prj|::CustodyHeader],
+    sorted_roster: @mutable [|prj|::RosterOccurrence],
+    unsorted_roster: @mutable [|prj|::RosterOccurrence]
+)
+    requires 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= sorted_roster.length && 80u64 <= unsorted_roster.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            let rev_seed: u8 = (80u64 - idx) as u8;
+            let fwd_seed: u8 = (idx + 1u64) as u8;
+            let rkd: [u8; 32] = make_digest(rev_seed);
+            let rrd: [u8; 32] = make_digest((180u64 - idx) as u8);
+            let fkd: [u8; 32] = make_digest(fwd_seed);
+            reviews[idx] = |prj|::CandidateReviewHeader {
+                key_digest: rkd,
+                policy_owner_digest: rkd,
+                resolution_digest: rrd,
+                context: prod_ctx,
+                policy_target_len: 5u64,
+                policy_target: prod_ctx.target,
+                build_machine_id_len: 4u64
+            };
+            custodies[idx] = |prj|::CustodyHeader { key_digest: rkd, resolution_digest: rrd };
+            sorted_roster[idx] = |prj|::RosterOccurrence { key_digest: fkd, purpose: |mrg|::PURPOSE_PRODUCT };
+            unsorted_roster[idx] = |prj|::RosterOccurrence { key_digest: rkd, purpose: |mrg|::PURPOSE_PRODUCT };
+            init_reverse_eighty_projection_step(idx + 1u64, prod_ctx, reviews, custodies, sorted_roster, unsorted_roster)
+        }
+    }
+}
+
+machine verify_reverse_order_sorted_step(
+    order: @[u64],
+    idx: u64
+) -> bool
+    requires 80u64 <= order.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> true,
+        false ->
+            match order[idx] == 79u64 - idx {
+                true -> verify_reverse_order_sorted_step(order, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine init_reverse_eighty_deps_step(
+    idx: u64,
+    root_digest: [u8; 32],
+    old_deps: @mutable [|rep|::DependencySelectionRecord],
+    new_deps: @mutable [|rep|::DependencySelectionRecord]
+)
+    requires 80u64 <= old_deps.length && 80u64 <= new_deps.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            let rev_rank: u64 = 79u64 - idx;
+            mutable alias_bytes: [u8; 32];
+            alias_bytes[0u64] = (65u64 + (rev_rank / 26u64)) as u8;
+            alias_bytes[1u64] = (65u64 + (rev_rank % 26u64)) as u8;
+            let old_sel: [u8; 32] = make_digest((rev_rank + 10u64) as u8);
+            let changed: bool = rev_rank == 5u64 || rev_rank == 40u64 || rev_rank == 75u64;
+            let new_sel: [u8; 32] = match changed {
+                true -> make_digest((rev_rank + 110u64) as u8),
+                false -> old_sel
+            };
+            old_deps[idx] = |rep|::DependencySelectionRecord {
+                requester_digest: root_digest,
+                purpose: |mrg|::PURPOSE_PRODUCT,
+                alias_len: 2u64,
+                alias: alias_bytes,
+                selected_digest: old_sel
+            };
+            new_deps[idx] = |rep|::DependencySelectionRecord {
+                requester_digest: root_digest,
+                purpose: |mrg|::PURPOSE_PRODUCT,
+                alias_len: 2u64,
+                alias: alias_bytes,
+                selected_digest: new_sel
+            };
+            init_reverse_eighty_deps_step(idx + 1u64, root_digest, old_deps, new_deps)
+        }
+    }
+}
+
+public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    mutable prod_ctx: |mrg|::CheckedContextSummary = |mrg|::empty_context();
+    prod_ctx.present = true;
+    prod_ctx.purpose = |mrg|::PURPOSE_PRODUCT;
+    prod_ctx.target_len = 5u64;
+    prod_ctx.target [0u64] = 108u8;
+    prod_ctx.target [1u64] = 105u8;
+    prod_ctx.target [2u64] = 110u8;
+    prod_ctx.target [3u64] = 117u8;
+    prod_ctx.target [4u64] = 120u8;
+
+    mutable reviews: [|prj|::CandidateReviewHeader; 80];
+    mutable custodies: [|prj|::CustodyHeader; 80];
+    mutable sorted_roster: [|prj|::RosterOccurrence; 80];
+    mutable unsorted_roster: [|prj|::RosterOccurrence; 80];
+    init_reverse_eighty_projection_step(0u64, prod_ctx, @mutable reviews[..], @mutable custodies[..], @mutable sorted_roster[..], @mutable unsorted_roster[..]);
+
+    // 1. Reverse-ordered reviews & custodies + sorted roster (O(N log N) heapsort + O(log N) binary search).
+    mutable rev_ord: [u64; 80];
+    mutable cust_ord: [u64; 80];
+    mutable b1: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let r_sorted: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+        @reviews[..],
+        @custodies[..],
+        @sorted_roster[..],
+        "linux",
+        @mutable b1,
+        @mutable rev_ord[..],
+        @mutable cust_ord[..]
+    );
+    assert_true(r_sorted.status == |lim|::CMP_OK && r_sorted.count == 80u64);
+    assert_true(verify_reverse_order_sorted_step(@rev_ord[..], 0u64));
+    assert_true(verify_reverse_order_sorted_step(@cust_ord[..], 0u64));
+
+    // 2. Same reverse-ordered reviews & custodies + unsorted roster (linear fallback).
+    mutable b2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let r_unsorted: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+        @reviews[..],
+        @custodies[..],
+        @unsorted_roster[..],
+        "linux",
+        @mutable b2,
+        @mutable rev_ord[..],
+        @mutable cust_ord[..]
+    );
+    assert_true(r_unsorted.status == |lim|::CMP_OK && r_unsorted.count == 80u64);
+    assert_true(verify_reverse_order_sorted_step(@rev_ord[..], 0u64));
+
+    // 3. Negative twin: missing purpose in sorted roster fails closed via binary search with PROJ_ERR_PURPOSE_MISMATCH.
+    sorted_roster[42u64].purpose = |mrg|::PURPOSE_BUILD;
+    mutable b3: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let r_miss: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+        @reviews[..],
+        @custodies[..],
+        @sorted_roster[..],
+        "linux",
+        @mutable b3,
+        @mutable rev_ord[..],
+        @mutable cust_ord[..]
+    );
+    assert_true(r_miss.status == |prj|::PROJ_ERR_PURPOSE_MISMATCH);
+
+    // 4. Reverse-ordered 80 dependency selections force O(N log N) heapsort in replacements.omg
+    // and emit the 3 changed selections in canonical ascending order (ranks 5, 40, 75).
+    let root_d: [u8; 32] = make_digest(1u8);
+    let cmp_fp: [u8; 32] = make_digest(0x77u8);
+    mutable old_deps: [|rep|::DependencySelectionRecord; 80];
+    mutable new_deps: [|rep|::DependencySelectionRecord; 80];
+    init_reverse_eighty_deps_step(0u64, root_d, @mutable old_deps[..], @mutable new_deps[..]);
+
+    mutable old_ord: [u32; 80];
+    mutable new_ord: [u32; 80];
+    mutable b4: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        true,
+        root_d,
+        root_d,
+        @old_deps[..],
+        @new_deps[..],
+        @cmp_fp,
+        @mutable b4,
+        @mutable bufs.enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
+        @mutable bufs.replacements[..]
+    );
+    assert_true(rep_res.status == |lim|::CMP_OK && rep_res.count == 3u64);
+    assert_true(bufs.replacements[0u64].baseline_digest[0u64] == 15u8 && bufs.replacements[0u64].candidate_digest[0u64] == 115u8);
+    assert_true(bufs.replacements[1u64].baseline_digest[0u64] == 50u8 && bufs.replacements[1u64].candidate_digest[0u64] == 150u8);
+    assert_true(bufs.replacements[2u64].baseline_digest[0u64] == 85u8 && bufs.replacements[2u64].candidate_digest[0u64] == 185u8);
+}
