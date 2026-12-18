@@ -827,3 +827,221 @@ public machine test_exclusions_and_receipts_unbounded_slices(
         ]
     }
 }
+
+public machine test_closure_and_semantic_scope_unbounded_slices(
+    _bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+{
+    // Build a 72-machine call chain (exceeding old 64-entry visited/queue/remaining caps):
+    // machine 100 -> 101 -> ... -> 171, where machine 171 executes an instruction using service 0.
+    // Build a 40-deep service parent chain (exceeding old 32-entry svc_visited/svc_stack caps):
+    // service 0 -> parent 1 -> ... -> parent 39, where service 39 is excluded (in a 20-service excluded slice > 16 cap).
+    mutable machines: [|clo|::MachineBehaviorNode; 72] = zero_value::<[|clo|::MachineBehaviorNode; 72]>();
+    mutable ops: [|clo|::BehaviorOpNode; 72] = zero_value::<[|clo|::BehaviorOpNode; 72]>();
+    init_machine_chain_72(@mutable machines[..], @mutable ops[..], 0u64);
+
+    mutable services: [|clo|::ServiceParentsNode; 40] = zero_value::<[|clo|::ServiceParentsNode; 40]>();
+    mutable parent_edges: [u64; 39] = zero_value::<[u64; 39]>();
+    init_service_chain_40(@mutable services[..], @mutable parent_edges[..], 0u64);
+
+    // 20 sorted excluded services: 20..39 (includes root ancestor 39!).
+    mutable excl_svcs: [u64; 20] = zero_value::<[u64; 20]>();
+    init_excluded_20(@mutable excl_svcs[..], 0u64);
+    let excl_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: 0u8,
+        physical_mask: 0u16,
+        service_count: 20u64,
+        absent_service_count: 0u64
+    };
+
+    let empty_bounds: [|clo|::BoundaryNode; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let entries: [u64; 1] = [100u64];
+
+    mutable visited: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable queue: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable svc_visited: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable svc_stack: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable remaining_buf: [u64; 80] = zero_value::<[u64; 80]>();
+
+    // 1. Full 72-machine + 40-service-ancestor traversal detects prohibited service 39 at depth 72 + 40:
+    let rep_prohib: |clo|::ClosureReport = |entry|::behavior_exclusions_establish_into(
+        @machines[..],
+        @ops[..],
+        @empty_bounds[..],
+        @services[..],
+        @parent_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entries[..],
+        excl_counts,
+        @excl_svcs[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable svc_visited[..],
+        @mutable svc_stack[..]
+    );
+    require_true(|entry|::behavior_exclusions_closure_verdict(rep_prohib) == |clo|::VERDICT_PROHIBITED);
+    require_true(rep_prohib.prohibited_count == 1u64 && rep_prohib.gap_count == 0u64);
+
+    // 2. Undersized queue (16 < 72) fails closed with GAP_SCRATCH_CAPACITY -> VERDICT_INSUFFICIENT_EVIDENCE:
+    mutable small_queue: [u64; 16] = zero_value::<[u64; 16]>();
+    let rep_q_fail: |clo|::ClosureReport = |entry|::behavior_exclusions_establish_into(
+        @machines[..],
+        @ops[..],
+        @empty_bounds[..],
+        @services[..],
+        @parent_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entries[..],
+        excl_counts,
+        @excl_svcs[..],
+        @mutable visited[..],
+        @mutable small_queue[..],
+        @mutable svc_visited[..],
+        @mutable svc_stack[..]
+    );
+    require_true(|entry|::behavior_exclusions_closure_verdict(rep_q_fail) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(rep_q_fail.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+
+    // 3. Undersized service DFS scratch (16 < 40) fails closed with GAP_SCRATCH_CAPACITY:
+    mutable small_svc: [u64; 16] = zero_value::<[u64; 16]>();
+    let rep_svc_fail: |clo|::ClosureReport = |entry|::behavior_exclusions_establish_into(
+        @machines[..],
+        @ops[..],
+        @empty_bounds[..],
+        @services[..],
+        @parent_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @entries[..],
+        excl_counts,
+        @excl_svcs[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable small_svc[..],
+        @mutable svc_stack[..]
+    );
+    require_true(|entry|::behavior_exclusions_closure_verdict(rep_svc_fail) == |clo|::VERDICT_INSUFFICIENT_EVIDENCE);
+    require_true(rep_svc_fail.first_gap_kind == |clo|::GAP_SCRATCH_CAPACITY);
+
+    // 4. Clean 72-machine program (excluding service 999 not in parent chain) passes validate_semantic_scope_into
+    // without selected scope (> 64 remaining machines!), and fails closed with undersized remaining_buf:
+    let clean_excl_svcs: [u64; 1] = [999u64];
+    let clean_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: 0u8,
+        physical_mask: 0u16,
+        service_count: 1u64,
+        absent_service_count: 0u64
+    };
+    require_true(|entry|::behavior_exclusions_validate_semantic_scope_into(
+        @machines[..],
+        @ops[..],
+        @empty_bounds[..],
+        @services[..],
+        @parent_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        100u64,
+        false,
+        @empty_u64[..],
+        clean_counts,
+        @clean_excl_svcs[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable svc_visited[..],
+        @mutable svc_stack[..],
+        @mutable remaining_buf[..]
+    ) == |clo|::SCOPE_OK);
+
+    mutable small_rem: [u64; 32] = zero_value::<[u64; 32]>();
+    require_true(|entry|::behavior_exclusions_validate_semantic_scope_into(
+        @machines[..],
+        @ops[..],
+        @empty_bounds[..],
+        @services[..],
+        @parent_edges[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        100u64,
+        false,
+        @empty_u64[..],
+        clean_counts,
+        @clean_excl_svcs[..],
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable svc_visited[..],
+        @mutable svc_stack[..],
+        @mutable small_rem[..]
+    ) == |clo|::SCOPE_ERR_INSUFFICIENT_EVIDENCE);
+
+    machine init_machine_chain_72(
+        machines: @mutable [|clo|::MachineBehaviorNode],
+        ops: @mutable [|clo|::BehaviorOpNode],
+        i: u64
+    )
+        requires machines.length >= 72u64 && ops.length >= 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            true -> {
+                machines[i] = |clo|::MachineBehaviorNode {
+                    machine_id: 100u64 + i,
+                    has_unoptimized_behavior: true,
+                    ops_start: i,
+                    ops_len: 1u64
+                };
+                ops[i] = match i < 71u64 {
+                    true -> |clo|::BehaviorOpNode { kind: |clo|::BOP_INVOCATION, target_id: 101u64 + i },
+                    false -> |clo|::BehaviorOpNode { kind: |clo|::BOP_INSTRUCTION_SERVICE, target_id: 0u64 }
+                };
+                init_machine_chain_72(machines, ops, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_service_chain_40(
+        services: @mutable [|clo|::ServiceParentsNode],
+        parent_edges: @mutable [u64],
+        i: u64
+    )
+        requires services.length >= 40u64 && parent_edges.length >= 39u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                match i < 39u64 {
+                    true -> {
+                        parent_edges[i] = i + 1u64;
+                        services[i] = |clo|::ServiceParentsNode { service_id: i, parents_start: i, parents_len: 1u64 };
+                    },
+                    false -> {
+                        services[i] = |clo|::ServiceParentsNode { service_id: i, parents_start: 0u64, parents_len: 0u64 };
+                    }
+                };
+                init_service_chain_40(services, parent_edges, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_excluded_20(
+        out: @mutable [u64],
+        i: u64
+    )
+        requires out.length >= 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                out[i] = 20u64 + i;
+                init_excluded_20(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

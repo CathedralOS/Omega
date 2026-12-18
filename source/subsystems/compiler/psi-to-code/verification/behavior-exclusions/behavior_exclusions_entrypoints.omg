@@ -13,6 +13,80 @@ public machine behavior_exclusions_closure_verdict(
     |clo|::closure_verdict(report)
 }
 
+public machine behavior_exclusions_establish_into(
+    machines: @[|clo|::MachineBehaviorNode],
+    ops: @[|clo|::BehaviorOpNode],
+    boundaries: @[|clo|::BoundaryNode],
+    services: @[|clo|::ServiceParentsNode],
+    parent_edges: @[u64],
+    service_pool: @[u64],
+    realization_pool: @[u64],
+    entries: @[u64],
+    exclusion_counts: |ex|::ExclusionCounts,
+    excluded_services: @[u64],
+    visited: @mutable [u64],
+    queue: @mutable [u64],
+    svc_visited: @mutable [u64],
+    svc_stack: @mutable [u64]
+) -> |clo|::ClosureReport {
+    |clo|::establish_behavior_exclusions_into(
+        machines,
+        ops,
+        boundaries,
+        services,
+        parent_edges,
+        service_pool,
+        realization_pool,
+        entries,
+        exclusion_counts,
+        excluded_services,
+        visited,
+        queue,
+        svc_visited,
+        svc_stack
+    )
+}
+
+public machine behavior_exclusions_validate_semantic_scope_into(
+    machines: @[|clo|::MachineBehaviorNode],
+    ops: @[|clo|::BehaviorOpNode],
+    boundaries: @[|clo|::BoundaryNode],
+    services: @[|clo|::ServiceParentsNode],
+    parent_edges: @[u64],
+    service_pool: @[u64],
+    realization_pool: @[u64],
+    entry: u64,
+    has_selected_scope: bool,
+    selected_machines: @[u64],
+    exclusion_counts: |ex|::ExclusionCounts,
+    excluded_services: @[u64],
+    visited: @mutable [u64],
+    queue: @mutable [u64],
+    svc_visited: @mutable [u64],
+    svc_stack: @mutable [u64],
+    remaining_buf: @mutable [u64]
+) -> u8 {
+    |clo|::validate_semantic_scope_into(
+        machines,
+        ops,
+        boundaries,
+        services,
+        parent_edges,
+        service_pool,
+        realization_pool,
+        entry,
+        has_selected_scope,
+        selected_machines,
+        exclusion_counts,
+        excluded_services,
+        visited,
+        queue,
+        svc_visited,
+        svc_stack,
+        remaining_buf
+    )
+}
+
 public machine behavior_exclusions_empty(
 ) -> |ex|::BehaviorExclusions {
     |ex|::exclusions_empty()
