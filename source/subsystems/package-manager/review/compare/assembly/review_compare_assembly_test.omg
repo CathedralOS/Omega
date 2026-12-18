@@ -748,3 +748,153 @@ public machine test_wired_review_compare_assembly_entrypoints()
     let diff_u: |pca|::UnionCountOutcome = |ep|::assembly_count_shared_sorted_packages(@old_pkgs, 1u64, @new_pkgs, 1u64);
     assert_true(diff_u.shared_count == 0u64 && diff_u.union_count == 2u64);
 }
+
+machine init_rev_cust_reverse(
+    reviews: @mutable [|cp|::CandidateReviewRow],
+    custodies: @mutable [|cp|::CustodyRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64 && count <= custodies.length && count * 2u64 <= reviews.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let key: u64 = 1000u64 + (count - idx);
+            custodies[idx] = |cp|::CustodyRow { key_id: key, resolution_id: key * 3u64 };
+            // Insert BUILD before PRODUCT in descending key order to exercise heapsort across both key and purpose.
+            let pos: u64 = idx * 2u64;
+            match pos < reviews.length && pos + 1u64 < reviews.length {
+                true -> {
+                    reviews[pos] = |cp|::CandidateReviewRow {
+                        key_id: key,
+                        purpose: |cp|::PURPOSE_BUILD,
+                        policy_owner_id: key,
+                        context_target_id: 77u64,
+                        policy_target_id: 77u64,
+                        has_exec_profile: true,
+                        exec_profile_id: 77u64,
+                        resolution_id: key * 3u64,
+                        in_roster: true
+                    };
+                    reviews[pos + 1u64] = |cp|::CandidateReviewRow {
+                        key_id: key,
+                        purpose: |cp|::PURPOSE_PRODUCT,
+                        policy_owner_id: key,
+                        context_target_id: 5u64,
+                        policy_target_id: 5u64,
+                        has_exec_profile: true,
+                        exec_profile_id: 77u64,
+                        resolution_id: key * 3u64,
+                        in_roster: true
+                    };
+                },
+                false -> {}
+            };
+            init_rev_cust_reverse(reviews, custodies, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_snaps_step(
+    snaps: @mutable [|pca|::PackageSnapshotRow],
+    start_key: u64,
+    step: u64,
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64 && start_key <= 10000u64 && step <= 10u64 && count <= snaps.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let k: u64 = start_key + (idx * step);
+            snaps[idx] = |pca|::PackageSnapshotRow {
+                key_id: k,
+                resolution_id: k * 2u64,
+                path_hash: k,
+                nav_hash: k,
+                dep_proj_hash: k,
+                occ_context_hash: k,
+                audit_present: false,
+                row_audit_changed: false
+            };
+            init_snaps_step(snaps, start_key, step, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_review_compare_assembly_above_32()
+    satisfies ReviewCompareAssemblyTests::run
+    crashes? Trap
+{
+    // 1. 40 custodies and 80 reviews (> old 16-entry cap & > old 64-step merge cap), reverse-ordered.
+    mutable reviews: [|cp|::CandidateReviewRow; 80];
+    mutable custodies: [|cp|::CustodyRow; 40];
+    init_rev_cust_reverse(@mutable reviews[..], @mutable custodies[..], 40u64, 0u64);
+
+    let ok_proj: |cp|::ProjectionOutcome = |ep|::assembly_validate_candidate_reviews_in_slice(
+        @mutable reviews[..],
+        80u64,
+        @mutable custodies[..],
+        40u64,
+        80u64,
+        5u64,
+        40u64
+    );
+    assert_true(ok_proj.status == |cp|::PROJ_OK && ok_proj.review_sorts == 1u64 && ok_proj.custody_sorts == 1u64 && ok_proj.merge_steps == 80u64);
+    assert_true(custodies[0u64].key_id == 1001u64 && custodies[39u64].key_id == 1040u64);
+    assert_true(reviews[0u64].key_id == 1001u64 && reviews[0u64].purpose == |cp|::PURPOSE_PRODUCT);
+    assert_true(reviews[1u64].key_id == 1001u64 && reviews[1u64].purpose == |cp|::PURPOSE_BUILD);
+    assert_true(reviews[79u64].key_id == 1040u64 && reviews[79u64].purpose == |cp|::PURPOSE_BUILD);
+
+    // Negative twin: mismatch at the 80th review (index 79) fails closed with ERR_RESOLUTION_DIFFERS.
+    reviews[79u64].resolution_id = 0u64;
+    let bad_res: |cp|::ProjectionOutcome = |ep|::assembly_validate_candidate_reviews_in_slice(
+        @mutable reviews[..],
+        80u64,
+        @mutable custodies[..],
+        40u64,
+        80u64,
+        5u64,
+        40u64
+    );
+    assert_true(bad_res.status == |cp|::ERR_RESOLUTION_DIFFERS && bad_res.offending_key == 1040u64);
+
+    // 2. Unbounded shared counting and union assembly across 30 old + 30 new snapshots (union = 45 > 32).
+    // old keys: 0, 2, 4, ..., 58 (30 keys); new keys: 0, 4, 8, ..., 116 (30 keys; 15 shared: 0, 4, ..., 56 -> union = 45).
+    mutable old_snaps: [|pca|::PackageSnapshotRow; 30];
+    mutable new_snaps: [|pca|::PackageSnapshotRow; 30];
+    init_snaps_step(@mutable old_snaps[..], 0u64, 2u64, 30u64, 0u64);
+    init_snaps_step(@mutable new_snaps[..], 0u64, 4u64, 30u64, 0u64);
+
+    let counts: |pca|::UnionCountOutcome = |ep|::assembly_count_shared_sorted_packages_in_slice(@old_snaps[..], 30u64, @new_snaps[..], 30u64);
+    assert_true(counts.shared_count == 15u64 && counts.union_count == 45u64);
+
+    mutable union_out: [|pca|::PackageChangeSummary; 45];
+    let written: u64 = |ep|::assembly_assemble_package_changes_into(@old_snaps[..], 30u64, @new_snaps[..], 30u64, true, @mutable union_out[..]);
+    assert_true(written == 45u64 && union_out[0u64].key_id == 0u64 && union_out[0u64].in_baseline && union_out[0u64].in_candidate);
+    assert_true(union_out[44u64].key_id == 116u64 && !union_out[44u64].in_baseline && union_out[44u64].in_candidate);
+
+    // Fail-closed negative twin: undersized output (44 < 45) returns 0 without mutating out.
+    union_out[0u64].key_id = 99999u64;
+    let short_written: u64 = |ep|::assembly_assemble_package_changes_into(@old_snaps[..], 30u64, @new_snaps[..], 30u64, true, @mutable union_out[0u64..44u64]);
+    assert_true(short_written == 0u64 && union_out[0u64].key_id == 99999u64);
+
+    // 3. Same-source-subject fast path beyond 16 packages (30 packages with 1 context change at index 29).
+    mutable same_new: [|pca|::PackageSnapshotRow; 30];
+    init_snaps_step(@mutable same_new[..], 0u64, 2u64, 30u64, 0u64);
+    same_new[29u64].occ_context_hash = 9999u64;
+    let fast_n: u64 = |ep|::assembly_assemble_package_changes_with_subject_fast_path_into(
+        @old_snaps[..],
+        30u64,
+        @same_new[..],
+        30u64,
+        true,
+        true,
+        @mutable union_out[..]
+    );
+    assert_true(fast_n == 30u64 && !union_out[28u64].occurrence_contexts_changed && union_out[29u64].occurrence_contexts_changed && union_out[29u64].audit_recommended);
+}
