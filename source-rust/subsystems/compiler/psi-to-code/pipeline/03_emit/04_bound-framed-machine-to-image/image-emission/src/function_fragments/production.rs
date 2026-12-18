@@ -37,7 +37,7 @@ pub fn prepare_object_for_image(
     let text = source.text_section();
     let fragments = source::fragments(source);
     let temporary_stack_bytes = if locations.is_empty() {
-        Vec::new()
+        std::borrow::Cow::Borrowed(&[][..])
     } else {
         source::temporary_stack_bytes_by_function(source)?
     };
