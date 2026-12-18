@@ -16,6 +16,14 @@ public data CallingAbiSignatureRow [copy] {
     extent_len: u64;
 }
 
+public data CallingAbiStorageDemandHeader [copy] {
+    terminal_hash: u64;
+    target_hash: u64;
+    declaration_id: u64;
+    declaration_key_hash: u64;
+    application_count: u64;
+}
+
 public data CallingAbiStorageDemand [copy] {
     terminal_hash: u64;
     target_hash: u64;
@@ -25,17 +33,19 @@ public data CallingAbiStorageDemand [copy] {
     applications: [u64; 32];
 }
 
-// Mirrors `CallingAbiStorageDemand::new`: verifies that the requested calling ABI declaration
-// is retained in the published artifact with its complete canonical key, then records its
-// target-specific storage extent scalar application dependencies.
-public machine new_calling_abi_storage_demand(
+// Mirrors `CallingAbiStorageDemand::new` over caller-owned unbounded extent storage: verifies
+// that the requested calling ABI declaration is retained in the published artifact with its
+// complete canonical key, then copies its target-specific storage extent scalar application
+// dependencies into `out_applications`.
+public machine new_calling_abi_storage_demand_slice(
     terminal_hash: u64,
     target_hash: u64,
     declaration_id: u64,
     declaration_key_hash: u64,
     signatures: @[CallingAbiSignatureRow],
     extent_pool: @[u64],
-    out: @mutable CallingAbiStorageDemand
+    out_header: @mutable CallingAbiStorageDemandHeader,
+    out_applications: @mutable [u64]
 ) -> u8 {
     let signature_index: u64 = find_signature(signatures, declaration_id, 0u64);
     match signature_index < signatures.length {
@@ -45,15 +55,15 @@ public machine new_calling_abi_storage_demand(
             match row.key_hash != declaration_key_hash {
                 true -> ABI_ERR_DECLARATION_KEY_MISMATCH,
                 _ ->
-                    match row.extent_len > MAX_ABI_APPLICATIONS || row.extent_start > extent_pool.length || row.extent_len > extent_pool.length - row.extent_start {
+                    match row.extent_len > out_applications.length || row.extent_start > extent_pool.length || row.extent_len > extent_pool.length - row.extent_start {
                         true -> ABI_ERR_EXTENT_CAPACITY_EXCEEDED,
                         _ -> {
-                            out.terminal_hash = terminal_hash;
-                            out.target_hash = target_hash;
-                            out.declaration_id = declaration_id;
-                            out.declaration_key_hash = declaration_key_hash;
-                            out.application_count = row.extent_len;
-                            copy_extents(extent_pool, row.extent_start, row.extent_len, @mutable out.applications[..], 0u64);
+                            out_header.terminal_hash = terminal_hash;
+                            out_header.target_hash = target_hash;
+                            out_header.declaration_id = declaration_id;
+                            out_header.declaration_key_hash = declaration_key_hash;
+                            out_header.application_count = row.extent_len;
+                            copy_extents(extent_pool, row.extent_start, row.extent_len, out_applications, 0u64);
                             ABI_OK
                         }
                     }
@@ -94,9 +104,59 @@ public machine new_calling_abi_storage_demand(
                 dst[extent_index] = pool[start + extent_index];
                 copy_extents(pool, start, extent_count, dst, extent_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
+    }
+}
+
+// Fixed-capacity compatibility wrapper over `new_calling_abi_storage_demand_slice`.
+public machine new_calling_abi_storage_demand(
+    terminal_hash: u64,
+    target_hash: u64,
+    declaration_id: u64,
+    declaration_key_hash: u64,
+    signatures: @[CallingAbiSignatureRow],
+    extent_pool: @[u64],
+    out: @mutable CallingAbiStorageDemand
+) -> u8 {
+    mutable header: CallingAbiStorageDemandHeader = CallingAbiStorageDemandHeader {
+        terminal_hash: 0u64,
+        target_hash: 0u64,
+        declaration_id: 0u64,
+        declaration_key_hash: 0u64,
+        application_count: 0u64
+    };
+    let status: u8 = new_calling_abi_storage_demand_slice(
+        terminal_hash,
+        target_hash,
+        declaration_id,
+        declaration_key_hash,
+        signatures,
+        extent_pool,
+        @mutable header,
+        @mutable out.applications[..]
+    );
+    match status == ABI_OK {
+        true -> {
+            out.terminal_hash = header.terminal_hash;
+            out.target_hash = header.target_hash;
+            out.declaration_id = header.declaration_id;
+            out.declaration_key_hash = header.declaration_key_hash;
+            out.application_count = header.application_count;
+            ABI_OK
+        },
+        _ -> status
+    }
+}
+
+// Mirrors `CallingAbiStorageDemand::require_artifact` over `CallingAbiStorageDemandHeader`.
+public machine require_artifact_header(
+    header: @CallingAbiStorageDemandHeader,
+    artifact_terminal_hash: u64
+) -> u8 {
+    match header.terminal_hash == artifact_terminal_hash {
+        true -> ABI_OK,
+        _ -> ABI_ERR_ARTIFACT_MISMATCH
     }
 }
 
@@ -105,8 +165,12 @@ public machine require_artifact(
     demand: @CallingAbiStorageDemand,
     artifact_terminal_hash: u64
 ) -> u8 {
-    match demand.terminal_hash == artifact_terminal_hash {
-        true -> ABI_OK,
-        _ -> ABI_ERR_ARTIFACT_MISMATCH
-    }
+    let header: CallingAbiStorageDemandHeader = CallingAbiStorageDemandHeader {
+        terminal_hash: demand.terminal_hash,
+        target_hash: demand.target_hash,
+        declaration_id: demand.declaration_id,
+        declaration_key_hash: demand.declaration_key_hash,
+        application_count: demand.application_count
+    };
+    require_artifact_header(@header, artifact_terminal_hash)
 }

@@ -97,3 +97,118 @@ public machine sa_build_completed_scalar_conditions(
 ) -> bool {
     |sa|::build_completed_scalar_conditions(ranges, predicates, completions, out)
 }
+
+public machine sa_new_calling_abi_storage_demand_slice(
+    terminal_hash: u64,
+    target_hash: u64,
+    declaration_id: u64,
+    declaration_key_hash: u64,
+    signatures: @[|abi|::CallingAbiSignatureRow],
+    extent_pool: @[u64],
+    out_header: @mutable |abi|::CallingAbiStorageDemandHeader,
+    out_applications: @mutable [u64]
+) -> u8 {
+    |abi|::new_calling_abi_storage_demand_slice(
+        terminal_hash,
+        target_hash,
+        declaration_id,
+        declaration_key_hash,
+        signatures,
+        extent_pool,
+        out_header,
+        out_applications
+    )
+}
+
+public machine sa_build_completed_scalar_conditions_slices(
+    ranges: @[u64],
+    predicates: @[u64],
+    completions: @[u64],
+    out_ranges: @mutable [u64],
+    out_predicates: @mutable [u64],
+    out_completions: @mutable [u64],
+    out_header: @mutable |sa|::CompletedScalarConditionsHeader
+) -> bool {
+    |sa|::build_completed_scalar_conditions_slices(ranges, predicates, completions, out_ranges, out_predicates, out_completions, out_header)
+}
+
+public machine sa_find_entry_result_slice(
+    results: @[|sa|::EntryResult],
+    result_value_id: u64
+) -> |sa|::EntryResult {
+    |sa|::find_entry_result_slice(results, result_value_id)
+}
+
+public machine sa_init_observations_slices(
+    artifact_hash: u64,
+    custody_hash: u64,
+    has_target: bool,
+    target_terminal_hash: u64,
+    target_hash: u64,
+    provider_custody_hash: u64,
+    has_folded_target: bool,
+    folded_target_hash: u64,
+    provider_folded_has_target: bool,
+    provider_folded_target_hash: u64,
+    has_target_layout: bool,
+    app_count: u64,
+    out_header: @mutable |obs|::ScalarObservationsHeader,
+    out_apps: @mutable [|sa|::ApplicationObservationsHeader],
+    out_inherited_has_value: @mutable [bool],
+    out_inherited_value: @mutable [i64],
+    out_reexecuted: @mutable [bool]
+) -> u8 {
+    |obs|::init_observations_slices(
+        artifact_hash,
+        custody_hash,
+        has_target,
+        target_terminal_hash,
+        target_hash,
+        provider_custody_hash,
+        has_folded_target,
+        folded_target_hash,
+        provider_folded_has_target,
+        provider_folded_target_hash,
+        has_target_layout,
+        app_count,
+        out_header,
+        out_apps,
+        out_inherited_has_value,
+        out_inherited_value,
+        out_reexecuted
+    )
+}
+
+public machine sa_set_invocation_roots_slice(
+    header: @mutable |obs|::ScalarObservationsHeader,
+    roots_buf: @mutable [u64],
+    roots: @[u64]
+) -> u8 {
+    |obs|::set_invocation_roots_slice(header, roots_buf, roots)
+}
+
+public machine sa_record_entry_result_value_slices(
+    header: @|obs|::ScalarObservationsHeader,
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    entry_results: @mutable [|sa|::EntryResult],
+    inherited_has_value: @[bool],
+    reexecuted: @[bool],
+    app_idx: u64,
+    result_value_id: u64,
+    expected_tag: u8,
+    actual_tag: u8,
+    value: i64
+) -> u8 {
+    |obs|::record_entry_result_value_slices(
+        header,
+        apps,
+        entry_results,
+        inherited_has_value,
+        reexecuted,
+        app_idx,
+        result_value_id,
+        expected_tag,
+        actual_tag,
+        value
+    )
+}

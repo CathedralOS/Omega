@@ -722,4 +722,352 @@ public machine test_wired_all_scalar_applications_entrypoints()
     mutable completed: |sa|::CompletedScalarConditions;
     require_true(|sa_ep|::sa_build_completed_scalar_conditions(@s_ok[..], @empty_ext[..], @empty_ext[..], @mutable completed));
     require_true(completed.range_count == 3u64);
+
+    // Wire checks for unbounded slice entrypoints.
+    mutable demand_hdr: |abi|::CallingAbiStorageDemandHeader;
+    mutable demand_apps: [u64; 4];
+    require_true(|sa_ep|::sa_new_calling_abi_storage_demand_slice(
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        @empty_sigs[..],
+        @empty_ext[..],
+        @mutable demand_hdr,
+        @mutable demand_apps[..]
+    ) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
+    mutable cond_hdr: |sa|::CompletedScalarConditionsHeader;
+    mutable out_r: [u64; 4];
+    mutable out_p: [u64; 4];
+    mutable out_c: [u64; 4];
+    require_true(|sa_ep|::sa_build_completed_scalar_conditions_slices(
+        @s_ok[..],
+        @empty_ext[..],
+        @empty_ext[..],
+        @mutable out_r[..],
+        @mutable out_p[..],
+        @mutable out_c[..],
+        @mutable cond_hdr
+    ));
+    require_true(cond_hdr.range_count == 3u64);
+    let empty_er: [|sa|::EntryResult; 0] = [];
+    require_true(!|sa_ep|::sa_find_entry_result_slice(@empty_er[..], 1u64).observed);
+    mutable obs_hdr: |obs|::ScalarObservationsHeader;
+    mutable obs_apps: [|sa|::ApplicationObservationsHeader; 2];
+    mutable obs_inh_has: [bool; 2];
+    mutable obs_inh_val: [i64; 2];
+    mutable obs_reexec: [bool; 2];
+    require_true(|sa_ep|::sa_init_observations_slices(
+        10u64,
+        20u64,
+        false,
+        0u64,
+        0u64,
+        20u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        2u64,
+        @mutable obs_hdr,
+        @mutable obs_apps[..],
+        @mutable obs_inh_has[..],
+        @mutable obs_inh_val[..],
+        @mutable obs_reexec[..]
+    ) == |obs|::OBS_OK);
+    mutable roots_buf: [u64; 4];
+    require_true(|sa_ep|::sa_set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf[..], @s_ok[..]) == |obs|::OBS_OK);
+    require_true(obs_hdr.root_count == 3u64);
+    mutable er_pool: [|sa|::EntryResult; 4];
+    require_true(|obs|::configure_uniform_entry_result_spans_slice(@mutable obs_apps[..], 2u64, 2u64, 4u64) == |obs|::OBS_OK);
+    require_true(|sa_ep|::sa_record_entry_result_value_slices(
+        @obs_hdr,
+        @mutable obs_apps[..],
+        @mutable er_pool[..],
+        @obs_inh_has[..],
+        @obs_reexec[..],
+        0u64,
+        9u64,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        123i64
+    ) == |obs|::OBS_OK);
+}
+
+machine fill_descending_u64(
+    dst: @mutable [u64],
+    base: u64,
+    idx: u64
+)
+    requires dst.length == 40u64 && base <= 1000u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        true -> {
+            dst[idx] = base + (40u64 - idx);
+            fill_descending_u64(dst, base, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_roots_with_dups(
+    dst: @mutable [u64],
+    idx: u64
+)
+    requires dst.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        true -> {
+            dst[idx] = match idx < 20u64 {
+                true -> 100u64 + idx,
+                _ -> 100u64 + (idx - 20u64)
+            };
+            fill_roots_with_dups(dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine record_twelve_results(
+    header: @|obs|::ScalarObservationsHeader,
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    entry_results: @mutable [|sa|::EntryResult],
+    inherited_has_value: @[bool],
+    reexecuted: @[bool],
+    app_idx: u64,
+    idx: u64
+) -> u8
+    requires idx <= 12u64
+    terminates by 12u64 - idx
+{
+    transition idx < 12u64 {
+        true -> {
+            let rc: u8 = |obs|::record_entry_result_value_slices(
+                header,
+                apps,
+                entry_results,
+                inherited_has_value,
+                reexecuted,
+                app_idx,
+                500u64 + idx,
+                |sa|::SCALAR_TYPE_SIGNED_INT,
+                |sa|::SCALAR_TYPE_SIGNED_INT,
+                (idx as i64) * 10i64 - 50i64
+            );
+            match rc != |obs|::OBS_OK {
+                true -> rc,
+                _ -> record_twelve_results(header, apps, entry_results, inherited_has_value, reexecuted, app_idx, idx + 1u64)
+            }
+        },
+        _ -> |obs|::OBS_OK
+    }
+}
+
+public machine test_unbounded_abi_storage_completed_conditions_and_observations_slices()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+{
+    // 1. CallingAbiStorageDemand past MAX_ABI_APPLICATIONS = 32 (40 extents).
+    mutable pool40: [u64; 40];
+    fill_descending_u64(@mutable pool40[..], 100u64, 0u64);
+    let sig40: [|abi|::CallingAbiSignatureRow; 1] = [|abi|::CallingAbiSignatureRow { id: 77u64, key_hash: 999u64, extent_start: 0u64, extent_len: 40u64 }];
+    mutable demand_hdr: |abi|::CallingAbiStorageDemandHeader;
+    mutable out_apps40: [u64; 40];
+    require_true(|abi|::new_calling_abi_storage_demand_slice(
+        111u64,
+        222u64,
+        77u64,
+        999u64,
+        @sig40[..],
+        @pool40[..],
+        @mutable demand_hdr,
+        @mutable out_apps40[..]
+    ) == |abi|::ABI_OK);
+    require_true(demand_hdr.application_count == 40u64 && out_apps40[0u64] == 140u64 && out_apps40[39u64] == 101u64);
+    require_true(|abi|::require_artifact_header(@demand_hdr, 111u64) == |abi|::ABI_OK);
+    require_true(|abi|::require_artifact_header(@demand_hdr, 112u64) == |abi|::ABI_ERR_ARTIFACT_MISMATCH);
+    // Negative twin: undersized caller output slice fails closed.
+    mutable out_apps39: [u64; 39];
+    require_true(|abi|::new_calling_abi_storage_demand_slice(
+        111u64,
+        222u64,
+        77u64,
+        999u64,
+        @sig40[..],
+        @pool40[..],
+        @mutable demand_hdr,
+        @mutable out_apps39[..]
+    ) == |abi|::ABI_ERR_EXTENT_CAPACITY_EXCEEDED);
+
+    // 2. CompletedScalarConditions past MAX_COMPLETED_POSITIONS = 32 (40 unsorted entries).
+    mutable r_in40: [u64; 40];
+    mutable p_in40: [u64; 40];
+    mutable c_in40: [u64; 40];
+    fill_descending_u64(@mutable r_in40[..], 0u64, 0u64);
+    fill_descending_u64(@mutable p_in40[..], 200u64, 0u64);
+    fill_descending_u64(@mutable c_in40[..], 400u64, 0u64);
+    mutable r_out40: [u64; 40];
+    mutable p_out40: [u64; 40];
+    mutable c_out40: [u64; 40];
+    mutable cond_hdr: |sa|::CompletedScalarConditionsHeader;
+    require_true(|sa|::build_completed_scalar_conditions_slices(
+        @r_in40[..],
+        @p_in40[..],
+        @c_in40[..],
+        @mutable r_out40[..],
+        @mutable p_out40[..],
+        @mutable c_out40[..],
+        @mutable cond_hdr
+    ));
+    require_true(cond_hdr.range_count == 40u64 && r_out40[0u64] == 1u64 && r_out40[39u64] == 40u64 && cond_hdr.predicate_count == 40u64 && p_out40[0u64] == 201u64
+        && p_out40[39u64] == 240u64 && cond_hdr.completion_count == 40u64 && c_out40[0u64] == 401u64 && c_out40[39u64] == 440u64);
+    // Negative twin: undersized output slice fails closed.
+    mutable r_out39: [u64; 39];
+    require_true(!|sa|::build_completed_scalar_conditions_slices(
+        @r_in40[..],
+        @p_in40[..],
+        @c_in40[..],
+        @mutable r_out39[..],
+        @mutable p_out40[..],
+        @mutable c_out40[..],
+        @mutable cond_hdr
+    ));
+
+    // 3. ScalarObservations past MAX_APPLICATIONS = 16 (24 apps), MAX_ROOTS = 16 (20 unique roots),
+    // and MAX_ENTRY_RESULTS = 8 (12 entry results on app 23 via flat CSR spans).
+    mutable obs_hdr: |obs|::ScalarObservationsHeader;
+    mutable apps24: [|sa|::ApplicationObservationsHeader; 24];
+    mutable inh_has24: [bool; 24];
+    mutable inh_val24: [i64; 24];
+    mutable reexec24: [bool; 24];
+    require_true(|obs|::init_observations_slices(
+        10u64,
+        20u64,
+        true,
+        10u64,
+        30u64,
+        20u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        true,
+        24u64,
+        @mutable obs_hdr,
+        @mutable apps24[..],
+        @mutable inh_has24[..],
+        @mutable inh_val24[..],
+        @mutable reexec24[..]
+    ) == |obs|::OBS_OK);
+    // Negative twin: init with undersized backing slice fails closed.
+    mutable apps23: [|sa|::ApplicationObservationsHeader; 23];
+    require_true(|obs|::init_observations_slices(
+        10u64,
+        20u64,
+        true,
+        10u64,
+        30u64,
+        20u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        true,
+        24u64,
+        @mutable obs_hdr,
+        @mutable apps23[..],
+        @mutable inh_has24[..],
+        @mutable inh_val24[..],
+        @mutable reexec24[..]
+    ) == |obs|::OBS_ERR_CAPACITY);
+
+    // 20 unique roots out of 24 input roots (exceeds MAX_ROOTS = 16).
+    mutable roots_in24: [u64; 24];
+    fill_roots_with_dups(@mutable roots_in24[..], 0u64);
+    mutable roots_buf20: [u64; 20];
+    require_true(|obs|::set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf20[..], @roots_in24[..]) == |obs|::OBS_OK);
+    require_true(obs_hdr.root_count == 20u64 && obs_hdr.condition_scope == |cond|::SCOPE_INVOCATION && roots_buf20[0u64] == 100u64 && roots_buf20[19u64] == 119u64);
+    // Negative twin: 19-slot root buffer fails closed on 20 unique roots.
+    mutable roots_buf19: [u64; 19];
+    require_true(|obs|::set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf19[..], @roots_in24[..]) == |obs|::OBS_ERR_CAPACITY);
+
+    // Layout observation and extent on app 23 (past MAX_APPLICATIONS = 16).
+    require_true(|obs|::observe_layout_measurement_slices(
+        @obs_hdr,
+        @mutable apps24[..],
+        @inh_has24[..],
+        @inh_val24[..],
+        @mutable reexec24[..],
+        23u64,
+        |obs|::LAYOUT_SEMANTICS_VERSION,
+        128u64,
+        16u64,
+        true,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT
+    ) == |obs|::OBS_OK);
+    let ext23: |obs|::ExtentResult = |obs|::extent_u64_slices(@obs_hdr, @apps24[..], 23u64);
+    require_true(ext23.status == |obs|::OBS_OK && ext23.has_value && ext23.value == 128u64);
+
+    // Flat CSR entry-result span with 12 results on app 23 (past MAX_ENTRY_RESULTS = 8).
+    mutable er_pool24: [|sa|::EntryResult; 24];
+    require_true(|obs|::configure_entry_result_span_slice(@mutable apps24[..], 23u64, 12u64, 12u64, 24u64) == |obs|::OBS_OK);
+    // Negative twin: span out of pool bounds fails closed.
+    require_true(|obs|::configure_entry_result_span_slice(@mutable apps24[..], 22u64, 20u64, 5u64, 24u64) == |obs|::OBS_ERR_CAPACITY);
+    require_true(record_twelve_results(@obs_hdr, @mutable apps24[..], @mutable er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 0u64) == |obs|::OBS_OK);
+    require_true(apps24[23u64].result_count == 12u64);
+    let hit11: |sa|::EntryResult = |sa|::find_entry_result_slice(@er_pool24[12u64..24u64], 511u64);
+    require_true(hit11.observed && hit11.int_value == 60i64);
+    // Negative twin: 13th entry result exceeds the configured 12-slot CSR span.
+    require_true(|obs|::record_entry_result_value_slices(
+        @obs_hdr,
+        @mutable apps24[..],
+        @mutable er_pool24[..],
+        @inh_has24[..],
+        @reexec24[..],
+        23u64,
+        999u64,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        1i64
+    ) == |obs|::OBS_ERR_CAPACITY);
+
+    // Inherited extension workflow on app 23 past MAX_APPLICATIONS = 16.
+    obs_hdr.has_inherited = true;
+    inh_has24[23u64] = true;
+    inh_val24[23u64] = 128i64;
+    require_true(|obs|::extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
+    // Already-observed result_value_id 511 cannot request additional re-execution.
+    require_true(|obs|::request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 511u64) == |obs|::OBS_ERR_NO_ADDITIONAL_RESULT);
+    // Unobserved result_value_id 777 unlocks re-execution; re-recording mismatched value fails closed; matching value succeeds.
+    require_true(|obs|::request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 777u64) == |obs|::OBS_OK);
+    require_true(|obs|::record_application_value_slices(
+        @obs_hdr,
+        @mutable apps24[..],
+        @inh_has24[..],
+        @inh_val24[..],
+        @mutable reexec24[..],
+        23u64,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT,
+        129i64,
+        0i64,
+        1000i64
+    ) == |obs|::OBS_ERR_EXTENSION_CHANGED_VALUE);
+    require_true(|obs|::record_application_value_slices(
+        @obs_hdr,
+        @mutable apps24[..],
+        @inh_has24[..],
+        @inh_val24[..],
+        @mutable reexec24[..],
+        23u64,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT,
+        128i64,
+        0i64,
+        1000i64
+    ) == |obs|::OBS_OK);
+    require_true(reexec24[23u64] && !|obs|::extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
 }
