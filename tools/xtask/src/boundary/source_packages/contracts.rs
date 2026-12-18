@@ -184,6 +184,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         }
         (WIRE, SCALARS) => reads(&["proof_bearing_scalar.omg"]),
         (CODEC, SCALARS) => reads(&["canonical_goal.omg"]),
+        (CODEC, "psi/semantics/supply/logical-providers") => reads_from(
+            "/inspection/selected_providers.omg",
+            "logical_providers.omg",
+        ),
         (CODEC, "psi/interfaces/service-surface") => {
             reads_from("/publication/provider_surface.omg", "commitment.omg")
                 || reads_from("/publication/provider_surface.omg", "identities.omg")
@@ -478,6 +482,27 @@ mod tests {
             assert!(permits(&owner, &provider, "read.omg", Some(allowed)));
             assert!(!permits(&owner, &provider, "read.omg", Some(forbidden)));
         }
+    }
+
+    #[test]
+    fn provider_selection_reads_only_logical_realizations() {
+        let owner = format!("{COMPILER}{CODEC}");
+        let provider = format!("{COMPILER}psi/semantics/supply/logical-providers");
+        let file = format!("{owner}/inspection/selected_providers.omg");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        assert!(permits(
+            &owner,
+            &provider,
+            &file,
+            Some("logical_providers.omg")
+        ));
+        assert!(!permits(&owner, &provider, &file, Some("conservation.omg")));
+        assert!(!permits(
+            &owner,
+            &provider,
+            &format!("{owner}/publication/provider_candidates.omg"),
+            Some("logical_providers.omg")
+        ));
     }
 
     #[test]

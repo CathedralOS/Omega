@@ -492,7 +492,14 @@ const CATALOG_MACHINE_CAPACITY: u64 = 512;
 // The catalog admits up to 512 machine rows and 512 boundary rows.
 const CATALOG_DECLARATION_CAPACITY: u64 = 1024;
 
+public data ProviderBody [copy] {
+    boundary: u64;
+    callee: u64;
+    callable: u32;
+}
+
 public data ScalarGraph {
+    boundary_call_count: u64;
     count: u64;
     call_count: u64;
     has_entry_requirements: bool;
@@ -508,7 +515,7 @@ public data ScalarGraph {
 public machine scalar_shape(
     c: @|catalog|::ModuleSectionCounts
 ) -> bool {
-    admissible_tables(c, false, false)
+    admissible_tables(c, false, false, false)
 }
 
 // A target-bound body may share its catalog with installed declarations.
@@ -517,20 +524,21 @@ public machine scalar_shape(
 machine admissible_tables(
     c: @|catalog|::ModuleSectionCounts,
     selected: bool,
+    installed: bool,
     local_records: bool
 ) -> bool {
     // Only packed records own native layout rows. For a mixed inventory
     // natural_layouts checks every record in order and consumes all rows.
-    let declarations: bool = c.boundary_machine_count == 0 && c.boundary_envelope_count == 0 && (c.structural_type_count == 0 || local_records)
-        && c.structural_referent_count == 0 && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.service_count == 0 && c.service_parent_count == 0
-        && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0 && c.service_schema_count == 0 && c.program_entry_contract_count == 0
-        && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0 && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0
-        && c.declaration_contract_count == 0 && c.native_layout_record_count <= c.structural_type_count;
+    let uninstalled: bool = c.boundary_machine_count == 0 && c.boundary_envelope_count == 0 && c.service_count == 0 && c.service_schema_count == 0;
+    let declarations: bool = (installed || uninstalled) && (c.structural_type_count == 0 || local_records) && c.structural_referent_count == 0
+        && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0
+        && c.calling_policy_request_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
+        && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count <= c.structural_type_count;
     (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
         && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0 && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0
-        && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0 && c.calling_signature_count == 0 && c.provider_selection_count == 0
-        && c.provider_export_count == 0 && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0
-        && c.provider_candidate_count == 0 && c.provider_instance_requirements_count == 0 && c.callable_contract_count == 0 && c.callable_descriptor_count == 0
+        && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0 && c.calling_signature_count == 0 && (installed || (c.provider_selection_count == 0
+        && c.provider_candidate_count == 0)) && c.provider_export_count == 0 && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count
+        && c.external_provider_count == 0 && c.provider_instance_requirements_count == 0 && c.callable_contract_count == 0 && c.callable_descriptor_count == 0
         && c.machine_envelope_count == c.machine_count && c.float_meaning_projection_count == 0 && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0
         && c.proposition_application_count == 0 && c.evidence_term_count == 0 && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0
         && c.proof_recursive_component_catalog_count == 0 && c.suspension_call_plan_declared_count == 0 && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0
@@ -586,7 +594,8 @@ public machine bind_graph(
     graph: @mutable ScalarGraph
 ) -> bool {
     mutable none: [|seals|::GoalLink; 1];
-    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, @none[..0], graph, false) && !graph.has_entry_requirements
+    mutable empty: [ProviderBody; 1];
+    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, @none[..0], graph, false, @empty[..0]) && !graph.has_entry_requirements
 }
 
 public machine natural_layouts(
@@ -614,13 +623,15 @@ public machine bind_program_graph(
     evidence: @[|prefix|::IdentitySlot],
     checked: @[|seals|::GoalLink],
     graph: @mutable ScalarGraph,
-    local_records: bool
+    local_records: bool,
+    bodies: @[ProviderBody]
 ) -> bool {
     let count: u64 = counts.machine_count;
     mutable all: Selection;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
-        !admissible_tables(counts, root != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
+        bodies.length != 0 && (root != 0 || bodies.length != counts.boundary_machine_count) -> false,
+        !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
         counts.boundary_machine_count > tables.boundary_machines.length || counts.boundary_envelope_count > tables.boundary_envelopes.length -> false,
         !boundary_declarations(@tables.boundary_machines[..counts.boundary_machine_count], @tables.boundary_envelopes[..counts.boundary_envelope_count], identities.length) ->
             false,
@@ -628,6 +639,8 @@ public machine bind_program_graph(
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, @tables.boundary_machines[..counts.boundary_machine_count], graph) ->
             false,
         graph.count != count || p.offset != tables.proof_scope_end -> false,
+        bodies.length != 0 && (!checked_installation(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0) || !link_calls(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0)) ->
+            false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
         root != 0 && !select_closure(graph, root, evidence, checked) -> false,
         _ -> bind_machines(bytes, tables, graph, 0)
@@ -815,6 +828,7 @@ public machine decode_declaration_graph(
     mutable declared: [u64; CATALOG_DECLARATION_CAPACITY];
     mutable scratch: [u64; CATALOG_DECLARATION_CAPACITY];
     graph.call_count = 0;
+    graph.boundary_call_count = 0;
     graph.has_entry_requirements = false;
     graph.obligation_owner_count = 0;
     transition {
@@ -1069,7 +1083,7 @@ machine associations(
                 machine = id;
                 true
             },
-            ordinal > graph.count && kind == 2 && boundary_owner(boundaries, id, callable, 0) && slot < boundary_ids.length -> {
+            ordinal > graph.count && kind == 2 && boundary_owner(boundaries, id, callable) && slot < boundary_ids.length -> {
                 boundary_ids[slot] = id;
                 true
             },
@@ -1080,16 +1094,78 @@ machine associations(
     machine boundary_owner(
         rows: @[|access|::BoundaryMachineRow],
         id: u64,
-        callable: u64,
-        at: u64
-    ) -> bool
-        requires at <= rows.length
-        terminates by rows.length - at
-    {
-        transition {
-            at == rows.length || rows[at].boundary_id > id -> false,
-            rows[at].boundary_id == id -> rows[at].identity as u64 == callable,
-            _ -> boundary_owner(rows, id, callable, at + 1)
+        callable: u64
+    ) -> bool {
+        let slot: u64 = boundary_index(rows, id, 0);
+        slot < rows.length && rows[slot].identity as u64 == callable
+    }
+}
+
+public machine boundary_index(
+    rows: @[|access|::BoundaryMachineRow],
+    id: u64,
+    at: u64
+) -> u64
+    requires at <= rows.length
+    terminates by rows.length - at
+{
+    transition {
+        at == rows.length || rows[at].boundary_id > id -> rows.length,
+        rows[at].boundary_id == id -> at,
+        _ -> boundary_index(rows, id, at + 1)
+    }
+}
+
+// The provider table is in boundary catalog order. Verify the checked
+// declaration against the proof owner, including unused installations.
+machine checked_installation(
+    graph: @ScalarGraph,
+    rows: @[|access|::BoundaryMachineRow],
+    bodies: @[ProviderBody],
+    i: u64
+) -> bool
+    requires i <= bodies.length
+    terminates by bodies.length - i
+{
+    transition i == bodies.length {
+        true -> true,
+        false -> {
+            let body: ProviderBody = bodies[i];
+            transition {
+                i >= rows.length || body.boundary != rows[i].boundary_id || body.boundary == 0 -> false,
+                body.callee == 0 || body.callee > graph.count || body.callee > graph.rows.length -> false,
+                body.callable == 0 || graph.rows[body.callee - 1].callable != body.callable -> false,
+                _ -> checked_installation(graph, rows, bodies, i + 1)
+            }
+        }
+    }
+}
+
+// Keep the logical boundary for matching behavior and executable sites.
+// Only the call graph and native lowering follow the installed callee.
+machine link_calls(
+    graph: @mutable ScalarGraph,
+    rows: @[|access|::BoundaryMachineRow],
+    bodies: @[ProviderBody],
+    i: u64
+) -> bool
+    requires i <= graph.sites.length
+    terminates by graph.sites.length - i
+{
+    transition {
+        i == graph.call_count -> true,
+        i == graph.sites.length -> false,
+        graph.sites[i].boundary == 0 -> link_calls(graph, rows, bodies, i + 1),
+        _ -> {
+            let slot: u64 = boundary_index(rows, graph.sites[i].boundary, 0);
+            transition slot < bodies.length && graph.sites[i].callee == 0 {
+                false -> false,
+                true -> {
+                    graph.sites[i].callee = bodies[slot].callee;
+                    graph.boundary_call_count = graph.boundary_call_count +| 1;
+                    link_calls(graph, rows, bodies, i + 1)
+                }
+            }
         }
     }
 }

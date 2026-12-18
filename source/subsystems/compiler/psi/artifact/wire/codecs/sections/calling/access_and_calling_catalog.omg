@@ -192,6 +192,8 @@ public data BoundaryMachineRow [copy] {
     structural_parameter_count: u64;
     result_tag: u8;
     has_result_lifetimes: bool;
+    has_contract_clauses: bool;
+    has_crash_routes: bool;
     service_reach_is_installation_bound: bool;
     has_owning_service: bool;
     owning_service: u64;
@@ -1825,7 +1827,7 @@ machine read_boundary_machine_signature_and_contracts(
                                 true -> scalar_params_status,
                                 false -> {
                                     row.crash_routes_start = reader.offset;
-                                    let crash_routes_status: u8 = skip_crash_route_buckets(reader, bytes);
+                                    let crash_routes_status: u8 = read_crash_route_buckets(reader, bytes, row);
                                     match crash_routes_status != |codec|::CODEC_OK {
                                         true -> crash_routes_status,
                                         false -> {
@@ -1889,6 +1891,7 @@ machine read_boundary_machine_tail(
     bytes: @[u8],
     row: @mutable BoundaryMachineRow
 ) -> u8 {
+    let clauses_start: u64 = reader.offset;
     let requires_status: u8 = skip_domain_requirements(reader, bytes);
     let normal_quals_status: u8 = match requires_status == |codec|::CODEC_OK {
         true -> skip_domain_requirements(reader, bytes),
@@ -1933,6 +1936,10 @@ machine read_boundary_machine_tail(
     match fixed_reach_status != |codec|::CODEC_OK {
         true -> fixed_reach_status,
         false -> {
+            // Each of the eleven validated lists above has a u32 count.
+            // Any payload means a qualification, membership, proposition,
+            // output, content guarantee or fixed reach must be discharged.
+            row.has_contract_clauses = reader.offset -| clauses_start != 11 * 4;
             let installation_bound: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             match installation_bound.status != |codec|::CODEC_OK {
                 true -> installation_bound.status,
@@ -2411,11 +2418,13 @@ public machine skip_one_crash_route_bucket(
     }
 }
 
-machine skip_crash_route_buckets(
+machine read_crash_route_buckets(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable BoundaryMachineRow
 ) -> u8 {
     let bucket_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    row.has_crash_routes = bucket_count.value != 0;
     match bucket_count.status != |codec|::CODEC_OK {
         true -> bucket_count.status,
         false -> skip_crash_route_bucket_entries(reader, bytes, bucket_count.value, false, 0u8)

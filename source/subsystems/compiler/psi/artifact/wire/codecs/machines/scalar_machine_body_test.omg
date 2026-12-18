@@ -1053,6 +1053,17 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     let installed: |body|::ScalarBodyResult = decode(@request[..], @rows[..], @mutable ops[..], bound);
     require_true(installed.ok && installed.next_offset +| 12 == caller.next_offset && installed.argument_end == caller.argument_end);
     require_true(ops[2].kind == |body|::SCALAR_CALL && ops[2].callee == 1 && ops[2].record_arguments.count == 1);
+    require_true(installed.has_installed_call && !caller.has_installed_call);
+    mutable opaque: |body|::ScalarBodyResult = installed;
+    opaque.has_empty_write_frame = false;
+    opaque.frame.precise = false;
+    opaque.frame.writable = false;
+    require_true(|body|::supports_native_output(@opaque, false) && !|body|::supports_scalar_output(@opaque));
+    opaque.has_safety_obligations = true;
+    require_true(!|body|::supports_native_output(@opaque, false));
+    opaque.has_safety_obligations = false;
+    opaque.has_installed_call = false;
+    require_true(!|body|::supports_native_output(@opaque, false));
     bound.callee = 0;
     require_true(!decode(@request[..], @rows[..], @mutable ops[..], bound).ok);
     bound.callee = 1;

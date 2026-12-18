@@ -15,6 +15,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi_artifact_codec" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../types/portable-propositions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/scalars/proof-bearing-scalar" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/supply/logical-providers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/structural/projections" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../identities/applications" }));

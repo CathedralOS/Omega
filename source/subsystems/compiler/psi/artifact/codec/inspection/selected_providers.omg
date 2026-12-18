@@ -1,0 +1,413 @@
+// ClosedLogicalProviders::select for a complete local machine inventory.
+// Installation consumes the inspected catalog. The proof graph checks the
+// bound body again against its own declaration before linking any call.
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {psi_wire_service_schema_wire}/schema.omg;
+use {psi_wire_service_schema_wire}/receiver.omg;
+use {psi_wire_service_schema_wire}/method_body.omg as method;
+use {psi_semantics_logical_providers}/logical_providers.omg as logical;
+use {wire}/record_views.omg as views;
+
+data Surface {
+    names: [|wire|::ByteSpan; 256];
+    methods: [|logical|::CandidateRow; 512];
+    package_offset: u64;
+    package_key: u32;
+    has_method: bool;
+}
+
+// Only fused, checked providers can close calls in this reader. Independent
+// components, external implementations and instance partitions need their
+// own admission. IDs may be sparse so the result follows catalog slots.
+public machine install(
+    bytes: @[u8],
+    target: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    bodies: @mutable [|scope|::ProviderBody]
+) -> bool {
+    let candidates: u64 = counts.provider_candidate_count;
+    let choices: u64 = counts.provider_selection_count;
+    let schemas: u64 = counts.service_schema_count;
+    mutable surface: Surface;
+    transition {
+        target.length == 0 || bodies.length == 0 || bodies.length != counts.boundary_machine_count || bodies.length > tables.boundary_machines.length -> false,
+        choices == 0 || choices > tables.provider_selections.length || schemas == 0 || schemas > tables.service_schemas.length -> false,
+        candidates < bodies.length || candidates > tables.provider_candidates.length || candidates > surface.methods.length -> false,
+        counts.machine_count > tables.machines.length || counts.service_count > tables.services.length -> false,
+        counts.provider_export_count != 0 || counts.external_provider_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
+        !checked_bodies(@tables.provider_candidates[..candidates], @tables.machines[..counts.machine_count], 0) -> false,
+        _ -> {
+            clear(bodies, 0);
+            choices_for_target(bytes, target, names, counts, tables, @tables.provider_selections[..choices], @mutable surface, bodies, 0)
+        }
+    }
+}
+
+machine clear(
+    bodies: @mutable [|scope|::ProviderBody],
+    i: u64
+)
+    requires i <= bodies.length
+    terminates by bodies.length - i
+{
+    transition i < bodies.length {
+        true -> {
+            bodies[i] = |scope|::ProviderBody { .. };
+            clear(bodies, i + 1)
+        },
+        false -> {}
+    }
+}
+
+// Match candidates() even for declarations not selected on this target.
+machine checked_bodies(
+    rows: @[|providers|::ProviderCandidateRow],
+    machines: @[|catalog|::MachineEntryRow],
+    i: u64
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition i == rows.length {
+        true -> true,
+        false -> {
+            let row: |providers|::ProviderCandidateRow = rows[i];
+            let slot: u64 = |catalog|::retained_machine_index(machines, row.candidate);
+            transition {
+                slot >= machines.length || row.candidate_identity == 0 -> false,
+                !machines[slot].contract.has_declaration || machines[slot].contract.declaration_callable != row.candidate_identity -> false,
+                _ -> checked_bodies(rows, machines, i + 1)
+            }
+        }
+    }
+}
+
+machine choices_for_target(
+    bytes: @[u8],
+    target: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    choices: @[|providers|::ProviderSelectionRow],
+    surface: @mutable Surface,
+    bodies: @mutable [|scope|::ProviderBody],
+    i: u64
+) -> bool
+    requires i <= choices.length
+    terminates by choices.length - i
+{
+    transition i == choices.length {
+        true -> covered(@bodies[..], 0),
+        false -> {
+            let choice: |providers|::ProviderSelectionRow = choices[i];
+            let label: |views|::FieldSpan = |views|::FieldSpan { offset: choice.target_start, length: choice.target_length };
+            transition {
+                !|views|::view_bytes_equal(bytes, label, target) -> choices_for_target(bytes, target, names, counts, tables, choices, surface, bodies, i + 1),
+                choice.composition_mode != |wire|::TAG_COMPOSITION_FUSED -> false,
+                counts.service_schema_count > tables.service_schemas.length -> false,
+                _ -> {
+                    let at: u64 = schema_slot(@tables.service_schemas[..counts.service_schema_count], choice, 0);
+                    transition at < counts.service_schema_count && at < tables.service_schemas.length {
+                        false -> false,
+                        true -> {
+                            let row: |providers|::ServiceSchemaRow = tables.service_schemas[at];
+                            let decoded: |schema|::Decoded = |schema|::decode(bytes, row.start, @mutable surface.names[..]);
+                            surface.package_offset = 0;
+                            surface.package_key = |logical|::NO_PACKAGE;
+                            surface.has_method = false;
+                            transition {
+                                decoded.status != 0 || decoded.offset != row.end || decoded.header.identity_count as u64 > surface.names.length -> false,
+                                !methods(bytes, names, counts, tables, choice, decoded, surface, bodies, decoded.first_method, decoded.method_count as u64) ->
+                                    false,
+                                _ -> choices_for_target(bytes, target, names, counts, tables, choices, surface, bodies, i + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine covered(
+    bodies: @[|scope|::ProviderBody],
+    i: u64
+) -> bool
+    requires i <= bodies.length
+    terminates by bodies.length - i
+{
+    transition {
+        i == bodies.length -> true,
+        bodies[i].callee == 0 -> false,
+        _ -> covered(bodies, i + 1)
+    }
+}
+
+machine schema_slot(
+    rows: @[|providers|::ServiceSchemaRow],
+    choice: |providers|::ProviderSelectionRow,
+    i: u64
+) -> u64
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition {
+        i == rows.length -> i,
+        rows[i].declaration == choice.schema_declaration && rows[i].application == choice.schema_application -> i,
+        _ -> schema_slot(rows, choice, i + 1)
+    }
+}
+
+// Schema identities are one-based and local to the service surface.
+// Compare their retained text to module identities, never the ordinals.
+machine same_name(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    id: u32,
+    local: @[|wire|::ByteSpan],
+    key: u32
+) -> bool {
+    let index: u64 = id as u64;
+    let slot: u64 = (key as u64) -| 1;
+    transition id != 0 && index < names.length && key != 0 && slot < local.length {
+        false -> false,
+        true -> {
+            let name: |prefix|::IdentitySlot = names[index];
+            let text: |wire|::ByteSpan = local[slot];
+            name.start < name.end && name.end - name.start == text.len && |wire|::spans_equal_loop(bytes, name.start, text.start, text.len)
+        }
+    }
+}
+
+machine methods(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    choice: |providers|::ProviderSelectionRow,
+    schema_row: |schema|::Decoded,
+    surface: @mutable Surface,
+    bodies: @mutable [|scope|::ProviderBody],
+    cursor: u64,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 -> cursor == schema_row.offset,
+        counts.provider_candidate_count > tables.provider_candidates.length -> false,
+        _ -> {
+            let item: |method|::Decoded = |method|::decode(bytes, cursor);
+            let key: u32 = item.header.value.requirement_identity;
+            let count: u64 = match item.status == 0 && key != 0 && key <= schema_row.header.identity_count {
+                false -> surface.methods.length +| 1,
+                true ->
+                    collect(
+                        bytes,
+                        names,
+                        counts,
+                        tables,
+                        choice,
+                        schema_row,
+                        key,
+                        surface,
+                        bodies,
+                        @tables.provider_candidates[..counts.provider_candidate_count],
+                        0,
+                        0
+                    )
+            };
+            transition {
+                count > surface.methods.length -> false,
+                _ -> {
+                    let selected: |logical|::MethodSelectionResult = |logical|::select_method_realization(
+                        @surface.methods[..count],
+                        |logical|::SliceRange { begin: 0, end: count },
+                        false,
+                        0,
+                        |logical|::NO_PACKAGE,
+                        surface.has_method,
+                        surface.package_key,
+                        false,
+                        true,
+                        false,
+                        false
+                    );
+                    surface.has_method = true;
+                    surface.package_key = selected.chosen_package;
+                    transition selected.status == |logical|::SEL_OK_CHECKED {
+                        true -> methods(bytes, names, counts, tables, choice, schema_row, surface, bodies, item.offset, left - 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    choice: |providers|::ProviderSelectionRow,
+    schema_row: |schema|::Decoded,
+    key: u32,
+    surface: @mutable Surface,
+    bodies: @mutable [|scope|::ProviderBody],
+    rows: @[|providers|::ProviderCandidateRow],
+    i: u64,
+    count: u64
+) -> u64
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    let used: u64 = schema_row.header.identity_count as u64;
+    let failed: u64 = surface.methods.length +| 1;
+    transition {
+        i == rows.length -> count,
+        used > surface.names.length || count >= surface.methods.length -> failed,
+        _ -> {
+            let row: |providers|::ProviderCandidateRow = rows[i];
+            transition {
+                row.provider_identity != choice.provider_identity || row.provider_declaration != choice.provider_declaration || row.receiving_application != choice.schema_application || !same_name(bytes, names, row.source_requirement_identity, @surface.names[..used], key) ->
+                    collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count),
+                counts.boundary_machine_count > tables.boundary_machines.length || counts.machine_count > tables.machines.length -> failed,
+                _ -> {
+                    let slot: u64 = |scope|::boundary_index(@tables.boundary_machines[..counts.boundary_machine_count], row.boundary, 0);
+                    let body: u64 = |catalog|::retained_machine_index(@tables.machines[..counts.machine_count], row.candidate);
+                    transition {
+                        slot >= counts.boundary_machine_count || slot >= tables.boundary_machines.length || slot >= bodies.length || slot >= 512 -> failed,
+                        body >= counts.machine_count || body >= tables.machines.length -> failed,
+                        !belongs(bytes, names, counts, tables, tables.boundary_machines[slot], schema_row, @surface.names[..used]) ->
+                            collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count),
+                        row.has_source_candidate_package && (row.source_candidate_package_offset == 0 || row.source_candidate_package_offset > bytes.length || bytes.length - row.source_candidate_package_offset < 32) ->
+                            failed,
+                        bodies[slot].callee != 0 || !local_body(bytes, row, tables.boundary_machines[slot], tables.machines[body].contract) -> failed,
+                        _ -> {
+                            let package_key: u32 = package_identity(bytes, row, surface);
+                            surface.methods[count] = |logical|::CandidateRow {
+                                provider: row.provider_identity,
+                                owner: row.provider_declaration,
+                                requirement: row.source_requirement_identity,
+                                source_callable: row.source_candidate_identity,
+                                source_package: package_key,
+                                boundary_id: (slot + 1) as u32,
+                                belongs_to_schema: true
+                            };
+                            bodies[slot] = |scope|::ProviderBody {
+                                boundary: row.boundary,
+                                callee: row.candidate,
+                                callable: row.candidate_identity
+                            };
+                            collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only equality with the first package matters. A second distinct digest
+// already conflicts either within this method or with a previous method.
+machine package_identity(
+    bytes: @[u8],
+    row: |providers|::ProviderCandidateRow,
+    surface: @mutable Surface
+) -> u32 {
+    let at: u64 = row.source_candidate_package_offset;
+    transition {
+        !row.has_source_candidate_package -> |logical|::NO_PACKAGE,
+        surface.package_offset == 0 -> {
+            surface.package_offset = at;
+            1u32
+        },
+        |wire|::spans_equal_loop(bytes, surface.package_offset, at, 32) -> 1u32,
+        _ -> 2u32
+    }
+}
+
+machine local_body(
+    bytes: @[u8],
+    row: |providers|::ProviderCandidateRow,
+    boundary: |calling|::BoundaryMachineRow,
+    body: |contracts|::MachineContractSummary
+) -> bool {
+    // The signature verifier compares each lane. Check the interleave here
+    // before substituting a native machine for the boundary call.
+    boundary.parameter_count == body.parameter_order_count && |wire|::spans_equal_loop(
+        bytes,
+        boundary.parameter_order_start,
+        body.parameter_order_start,
+        boundary.parameter_count +| 4
+    ) && !boundary.has_contract_clauses && !boundary.has_crash_routes && !boundary.has_attachment && !boundary.has_numeric_intrinsic && !body.has_result_lifetimes
+        && body.crash_route_count == 0 && !body.declared_must_crash && row.declaration_application == row.receiving_application && row.required_domain_count == 0
+        && row.receiving_region_count == 0 && row.realized_service_ceiling_count == 0 && boundary.has_declaration && boundary.identity == row.requirement_identity
+        && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
+        && !boundary.declaration_suspends && !boundary.declaration_blocks && !boundary.has_result_lifetimes && (!boundary.unconditional_termination
+        || body.termination == |contracts|::TERMINATION_TERMINATES) && body.membership_requires_count == 0 && body.membership_ensures_count == 0
+        && body.requires_count == 0 && body.published_service_ceiling_count == 0 && body.published_synchronous_entry_count == 0 && !body.published_may_suspend
+        && !body.published_may_block
+}
+
+machine belongs(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary: |calling|::BoundaryMachineRow,
+    schema_row: |schema|::Decoded,
+    local: @[|wire|::ByteSpan]
+) -> bool {
+    let receivers: u64 = schema_row.header.value.receiver_count as u64;
+    transition {
+        receivers == 0 || !boundary.has_owning_service -> true,
+        _ -> matches_receiver(bytes, names, service_identity(tables, boundary.owning_service, counts.service_count), local, schema_row.header.offset, receivers)
+    }
+
+    machine service_identity(
+        tables: @|catalog|::ModuleCatalogTables,
+        id: u64,
+        left: u64
+    ) -> u32
+        terminates by left
+    {
+        transition {
+            left == 0 || left > tables.services.length -> 0,
+            tables.services[left - 1].service_id == id -> tables.services[left - 1].identity,
+            _ -> service_identity(tables, id, left - 1)
+        }
+    }
+
+    machine matches_receiver(
+        bytes: @[u8],
+        names: @[|prefix|::IdentitySlot],
+        id: u32,
+        local: @[|wire|::ByteSpan],
+        cursor: u64,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition left == 0 || id == 0 {
+            true -> false,
+            false -> {
+                let item: |receiver|::Decoded = |receiver|::decode(bytes, cursor);
+                transition {
+                    item.code != |wire|::OK -> false,
+                    same_name(bytes, names, id, local, item.value.application) || same_name(bytes, names, id, local, item.value.trait_name) -> true,
+                    _ -> matches_receiver(bytes, names, id, local, item.offset, left - 1)
+                }
+            }
+        }
+    }
+}
