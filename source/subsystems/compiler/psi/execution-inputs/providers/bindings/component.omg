@@ -2,7 +2,7 @@
 // published artifact, retaining artifact-local membership mappings and progress scope.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/component/component.rs` 1:1.
 
-use providers.omg as prov;
+use bindings/provider_model.omg as prov;
 
 public const MAX_MEMBERSHIPS: u64 = 64u64;
 

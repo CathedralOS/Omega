@@ -1,7 +1,7 @@
 // Dependency reach ceiling and Unsafe admission checks across package call boundaries.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/dependency_reach.rs` 1:1.
 
-use call_paths.omg as cp;
+use reach/call_paths.omg as cp;
 
 public const DEP_OK: u8 = 0u8;
 public const DEP_ERR_UNSAFE_PRODUCT: u8 = 1u8;
