@@ -1,0 +1,1154 @@
+// Portable bounded-process invariants ported from `source-rust/foundation/bounded-process`:
+// - `BoundedCaptureBudget` (`bounded_process/budget.rs`): fail-closed byte ceiling accounting
+// - `BoundedProcessLimits` & command preparation ceilings (`preparation.rs`)
+// - `intersect_rlimit` (`process_child/limits.rs`): never-loosening parent/child limit intersection
+// - `BoundedProcessExitStatus` (`process_child/completion.rs`): platform-neutral Unix wait decoding
+// - `rusage_timeval_to_ns` / `rusage_maxrss_bytes` (`process_child/resource_usage.rs`)
+// - `validate_private_relative_path` & `validate_private_root_contents`
+//   (`private_root/observations.rs`): single-pass canonical byte path validation, 64 MiB capacity,
+//   parent-directory conflict detection, and read-only input vs writable output classification.
+
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
+
+public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
+public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
+public const PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
+
+public const MAXIMUM_COMMAND_ARGUMENTS: u64 = 4096u64;
+public const MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES: u64 = 1024u64;
+public const MAXIMUM_COMMAND_CONFIGURATION_BYTES: u64 = 4194304u64;
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_INVALID_LIMITS: u8 = 1u8;
+public const PREP_ERR_UNCONFIGURED_STREAMS: u8 = 2u8;
+public const PREP_ERR_TOO_MANY_ARGUMENTS: u8 = 3u8;
+public const PREP_ERR_TOO_MANY_ENV_ENTRIES: u8 = 4u8;
+public const PREP_ERR_CONFIG_BYTES_EXCEEDED: u8 = 5u8;
+public const PREP_ERR_RETAINED_FD_STANDARD_STREAM: u8 = 6u8;
+public const PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT: u8 = 7u8;
+
+public const ROOT_OK: u8 = 0u8;
+public const ROOT_ERR_INVALID_PATH: u8 = 1u8;
+public const ROOT_ERR_CAPACITY: u8 = 2u8;
+public const ROOT_ERR_FILE_IS_PARENT: u8 = 3u8;
+public const ROOT_ERR_UNSORTED: u8 = 4u8;
+
+public const CAPTURE_OK: u8 = 0u8;
+public const CAPTURE_ERR_INVALID_LIMITS: u8 = 1u8;
+public const CAPTURE_ERR_OVERFLOW: u8 = 2u8;
+public const CAPTURE_ERR_AGGREGATE_OVERFLOW: u8 = 3u8;
+
+// --- Command preparation limits and ceilings ---
+
+public data BoundedProcessLimits [copy] {
+    cpu_seconds: u64;
+    address_space_bytes: u64;
+    file_size_bytes: u64;
+    open_files: u64;
+    active_processes: u64;
+    process_memory_bytes: u64;
+    aggregate_memory_bytes: u64;
+}
+
+public machine validate_process_limits(
+    limits: BoundedProcessLimits
+) -> u8
+    reaches none
+{
+    let inconsistent: bool = limits.cpu_seconds == 0u64 || limits.address_space_bytes == 0u64 || limits.file_size_bytes == 0u64 || limits.open_files < 3u64
+        || limits.active_processes == 0u64 || limits.process_memory_bytes == 0u64 || limits.aggregate_memory_bytes < limits.process_memory_bytes;
+    match inconsistent {
+        true -> PREP_ERR_INVALID_LIMITS,
+        false -> PREP_OK
+    }
+}
+
+public machine validate_retained_descriptor(
+    raw_descriptor: i32,
+    has_private_root: bool
+) -> u8
+    reaches none
+{
+    match raw_descriptor < 3i32 {
+        true -> PREP_ERR_RETAINED_FD_STANDARD_STREAM,
+        false ->
+            match has_private_root {
+                true -> PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT,
+                false -> PREP_OK
+            }
+    }
+}
+
+public machine validate_prepared_command_budget(
+    streams_configured: bool,
+    argument_count: u64,
+    environment_entry_count: u64,
+    configuration_bytes: u64
+) -> u8
+    reaches none
+{
+    match !streams_configured {
+        true -> PREP_ERR_UNCONFIGURED_STREAMS,
+        false ->
+            match argument_count > MAXIMUM_COMMAND_ARGUMENTS {
+                true -> PREP_ERR_TOO_MANY_ARGUMENTS,
+                false ->
+                    match environment_entry_count > MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES {
+                        true -> PREP_ERR_TOO_MANY_ENV_ENTRIES,
+                        false ->
+                            match configuration_bytes > MAXIMUM_COMMAND_CONFIGURATION_BYTES {
+                                true -> PREP_ERR_CONFIG_BYTES_EXCEEDED,
+                                false -> PREP_OK
+                            }
+                    }
+            }
+    }
+}
+
+// --- Bounded capture budget ---
+
+public data BoundedCaptureBudget [copy] {
+    ceiling: u64;
+    observed: u64;
+}
+
+public data BoundedCaptureChargeResult [copy] {
+    ok: bool;
+    ceiling: u64;
+    attempted: u64;
+}
+
+public machine budget_init(
+    ceiling: u64
+) -> BoundedCaptureBudget
+    reaches none
+{
+    BoundedCaptureBudget { ceiling: ceiling, observed: 0u64 }
+}
+
+public machine budget_charge(
+    budget: @mutable BoundedCaptureBudget,
+    count: u64
+) -> BoundedCaptureChargeResult
+    reaches none
+{
+    let cur: u64 = budget.observed;
+    let ceil: u64 = budget.ceiling;
+    match count == 0u64 {
+        true -> BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: cur },
+        false ->
+            match count > 18446744073709551615u64 - cur {
+                true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
+                false -> {
+                    let attempted: u64 = cur + count;
+                    match attempted > ceil {
+                        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
+                        false -> {
+                            budget.observed = attempted;
+                            BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: attempted }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// --- Process resource limits ---
+
+public data RlimitPair [copy] {
+    has_current: bool;
+    current: u64;
+    has_maximum: bool;
+    maximum: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    match a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine intersect_rlimit(
+    inherited: RlimitPair,
+    ceiling: u64
+) -> RlimitPair
+    reaches none
+{
+    let maximum: u64 = match inherited.has_maximum {
+        true -> min_u64(inherited.maximum, ceiling),
+        false -> ceiling
+    };
+    let current: u64 = match inherited.has_current {
+        true -> min_u64(inherited.current, maximum),
+        false -> maximum
+    };
+    RlimitPair {
+        has_current: true,
+        current: current,
+        has_maximum: true,
+        maximum: maximum
+    }
+}
+
+// --- Platform-neutral exit status ---
+
+public data BoundedProcessExitStatus [copy] {
+    success: bool;
+    has_code: bool;
+    code: i32;
+    has_unix_signal: bool;
+    unix_signal: i32;
+    abnormal_termination: bool;
+}
+
+public machine exit_status_from_unix_wait(
+    raw_status: u32,
+    observed_abnormal: bool
+) -> BoundedProcessExitStatus
+    reaches none
+{
+    let sig: u32 = raw_status & 127u32;
+    let exited_normally: bool = sig == 0u32;
+    let exit_code_u32: u32 = (raw_status >> 8u32) & 255u32;
+    let has_signal: bool = sig != 0u32 && sig != 127u32;
+    let abnormal: bool = has_signal || observed_abnormal;
+    let success: bool = !abnormal && exited_normally && exit_code_u32 == 0u32;
+    let code_i32: i32 = match exited_normally {
+        true -> exit_code_u32 as i32,
+        false -> 0i32
+    };
+    let sig_i32: i32 = match has_signal {
+        true -> sig as i32,
+        false -> 0i32
+    };
+    BoundedProcessExitStatus {
+        success: success,
+        has_code: exited_normally,
+        code: code_i32,
+        has_unix_signal: has_signal,
+        unix_signal: sig_i32,
+        abnormal_termination: abnormal
+    }
+}
+
+// --- Kernel resource-usage conversions ---
+
+public data OptionU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+machine none_u64(
+) -> OptionU64
+    reaches none
+{
+    OptionU64 { some: false, value: 0u64 }
+}
+
+machine some_u64(
+    v: u64
+) -> OptionU64
+    reaches none
+{
+    OptionU64 { some: true, value: v }
+}
+
+// Exact checked u64 multiplication (avoids overflow without unchecked casts).
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> OptionU64
+    reaches none
+{
+    step(a, b, 0u64)
+
+    machine step(
+        x: u64,
+        y: u64,
+        acc: u64
+    ) -> OptionU64
+        terminates by y
+    {
+        transition y > 0u64 {
+            false -> some_u64(acc),
+            true -> {
+                let odd: bool = (y & 1u64) != 0u64;
+                let overflow_add: bool = odd && x > 18446744073709551615u64 - acc;
+                match overflow_add {
+                    true -> none_u64(),
+                    false -> {
+                        let next_acc: u64 = match odd {
+                            true -> acc + x,
+                            false -> acc
+                        };
+                        let next_y: u64 = y / 2u64;
+                        match next_y == 0u64 {
+                            true -> some_u64(next_acc),
+                            false ->
+                                match x > 9223372036854775807u64 {
+                                    true -> none_u64(),
+                                    false -> step(x << 1u64, next_y, next_acc)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rusage_timeval_to_ns(
+    tv_sec: i64,
+    tv_usec: i64
+) -> OptionU64
+    reaches none
+{
+    match tv_sec < 0i64 || tv_usec < 0i64 {
+        true -> none_u64(),
+        false -> {
+            let sec_u: u64 = tv_sec as u64;
+            let usec_u: u64 = tv_usec as u64;
+            let sec_ns: OptionU64 = checked_mul_u64(sec_u, 1000000000u64);
+            match sec_ns.some {
+                false -> none_u64(),
+                true -> {
+                    let usec_ns: OptionU64 = checked_mul_u64(usec_u, 1000u64);
+                    match usec_ns.some {
+                        false -> none_u64(),
+                        true ->
+                            match usec_ns.value > 18446744073709551615u64 - sec_ns.value {
+                                true -> none_u64(),
+                                false -> some_u64(sec_ns.value + usec_ns.value)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rusage_maxrss_bytes(
+    ru_maxrss: i64,
+    is_macos: bool
+) -> OptionU64
+    reaches none
+{
+    match ru_maxrss < 0i64 {
+        true -> none_u64(),
+        false -> {
+            let rss_u: u64 = ru_maxrss as u64;
+            match is_macos {
+                true -> some_u64(rss_u),
+                false -> checked_mul_u64(rss_u, 1024u64)
+            }
+        }
+    }
+}
+
+// --- Single-pass private relative byte path validation ---
+
+machine is_dot_or_dotdot(
+    seg: @[u8]
+) -> bool
+    reaches none
+{
+    match seg.length == 1u64 {
+        true -> seg[0u64] == 46u8,
+        false ->
+            match seg.length == 2u64 {
+                true -> seg[0u64] == 46u8 && seg[1u64] == 46u8,
+                false -> false
+            }
+    }
+}
+
+machine is_valid_segment(
+    seg: @[u8]
+) -> bool
+    reaches none
+{
+    match seg.length == 0u64 || seg.length > PRIVATE_SEGMENT_MAX_LEN {
+        true -> false,
+        false -> !is_dot_or_dotdot(seg)
+    }
+}
+
+public machine validate_private_relative_path(
+    path: @[u8]
+) -> bool
+    reaches none
+{
+    match path.length == 0u64 || path.length > PRIVATE_PATH_MAX_LEN {
+        true -> false,
+        false -> scan(path, 0u64, 0u64)
+    }
+
+    machine scan(
+        p: @[u8],
+        idx: u64,
+        seg_start: u64
+    ) -> bool
+        requires idx <= p.length && seg_start <= idx
+        terminates by p.length - idx
+    {
+        match idx == p.length {
+            true -> is_valid_segment(@p[seg_start..p.length]),
+            false -> {
+                let b: u8 = p[idx];
+                match b == 0u8 {
+                    true -> false,
+                    false ->
+                        match b == 47u8 {
+                            true ->
+                                match is_valid_segment(@p[seg_start..idx]) {
+                                    false -> false,
+                                    true -> scan(p, idx + 1u64, idx + 1u64)
+                                },
+                            false -> scan(p, idx + 1u64, seg_start)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// --- Private root contents validation & read-only classification ---
+
+// Flat slice descriptor into a shared byte pool (mark3 style, zero per-path heap allocs).
+public data PathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data InitialFileSpec [copy] {
+    path: PathSpan;
+    byte_len: u64;
+}
+
+public data PrivateRootSummary [copy] {
+    status: u8;
+    total_bytes: u64;
+    read_only_count: u64;
+    writable_count: u64;
+}
+
+machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    reaches none
+{
+    step(a, b, 0u64)
+
+    machine step(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= x.length && i <= y.length
+        terminates by x.length - i
+    {
+        match i == x.length || i == y.length {
+            true ->
+                match x.length < y.length {
+                    true -> -1i8,
+                    false ->
+                        match x.length > y.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                },
+            false -> {
+                let bx: u8 = x[i];
+                let by: u8 = y[i];
+                match bx < by {
+                    true -> -1i8,
+                    false ->
+                        match bx > by {
+                            true -> 1i8,
+                            false -> step(x, y, i + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_initial(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    upper_bound: u64,
+    needle: @[u8]
+) -> bool
+    requires upper_bound <= files.length
+    reaches none
+{
+    match upper_bound == 0u64 {
+        true -> false,
+        false -> {
+            let first: PathSpan = files[0u64].path;
+            match first.start <= pool.length && first.len <= pool.length - first.start {
+                false -> false,
+                true -> {
+                    let first_cmp: i8 = bytes_cmp(@pool[first.start..first.start + first.len], needle);
+                    match first_cmp == 0i8 {
+                        true -> true,
+                        false ->
+                            match first_cmp > 0i8 {
+                                true -> false,
+                                false -> {
+                                    let last_idx: u64 = upper_bound - 1u64;
+                                    match last_idx == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last: PathSpan = files[last_idx].path;
+                                            match last.start <= pool.length && last.len <= pool.length - last.start {
+                                                false -> false,
+                                                true -> {
+                                                    let last_cmp: i8 = bytes_cmp(@pool[last.start..last.start + last.len], needle);
+                                                    match last_cmp == 0i8 {
+                                                        true -> true,
+                                                        false ->
+                                                            match last_cmp < 0i8 {
+                                                                true -> false,
+                                                                false ->
+                                                                    match last_idx > 1u64 {
+                                                                        true -> bsearch(pool, files, needle, 1u64, last_idx),
+                                                                        false -> false
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch(
+        p: @[u8],
+        fs: @[InitialFileSpec],
+        n: @[u8],
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= fs.length
+        terminates by hi - lo
+    {
+        match lo < hi {
+            false -> false,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let sp: PathSpan = fs[mid].path;
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= p.length && ln <= p.length - st {
+                    false -> false,
+                    true -> {
+                        let cand: @[u8] = @p[st..st + ln];
+                        let cmp: i8 = bytes_cmp(cand, n);
+                        match cmp == 0i8 {
+                            true -> true,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        transition hi - next_lo < hi - lo {
+                                            true -> bsearch(p, fs, n, next_lo, hi),
+                                            _ -> false
+                                        }
+                                    },
+                                    false -> {
+                                        transition mid - lo < hi - lo {
+                                            true -> bsearch(p, fs, n, lo, mid),
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data OutputMatchResult [copy] {
+    matched: bool;
+    next_cursor: u64;
+}
+
+// Advances a monotonic cursor over sorted `outputs` in O(F + O) total time.
+machine match_output_cursor(
+    pool: @[u8],
+    outputs: @[PathSpan],
+    cursor: u64,
+    needle: @[u8]
+) -> OutputMatchResult
+    requires cursor <= outputs.length
+    ensures result.next_cursor <= outputs.length
+    terminates by outputs.length - cursor
+    reaches none
+{
+    transition cursor < outputs.length {
+        false -> OutputMatchResult { matched: false, next_cursor: cursor },
+        true -> {
+            let sp: PathSpan = outputs[cursor];
+            let st: u64 = sp.start;
+            let ln: u64 = sp.len;
+            match st <= pool.length && ln <= pool.length - st {
+                false -> OutputMatchResult { matched: false, next_cursor: cursor },
+                true -> {
+                    let cmp: i8 = bytes_cmp(@pool[st..st + ln], needle);
+                    match cmp < 0i8 {
+                        true -> match_output_cursor(pool, outputs, cursor + 1u64, needle),
+                        false -> OutputMatchResult { matched: cmp == 0i8, next_cursor: cursor }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Checks whether any ancestor prefix of `path` exists as an earlier entry in sorted `files[0..file_index]`.
+machine has_parent_in_initial(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    file_index: u64,
+    path: @[u8]
+) -> bool
+    requires file_index <= files.length
+    reaches none
+{
+    match file_index == 0u64 {
+        true -> false,
+        false -> scan(pool, files, file_index, path, 0u64)
+    }
+
+    machine scan(
+        p: @[u8],
+        fs: @[InitialFileSpec],
+        upper: u64,
+        s: @[u8],
+        idx: u64
+    ) -> bool
+        requires upper <= fs.length && idx <= s.length
+        terminates by s.length - idx
+    {
+        match idx == s.length {
+            true -> false,
+            false ->
+                match s[idx] == 47u8 {
+                    true ->
+                        match binary_search_initial(p, fs, upper, @s[0u64..idx]) {
+                            true -> true,
+                            false -> scan(p, fs, upper, s, idx + 1u64)
+                        },
+                    false -> scan(p, fs, upper, s, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine verify_outputs_sorted_and_valid(
+    pool: @[u8],
+    outputs: @[PathSpan]
+) -> u8
+    reaches none
+{
+    step(pool, outputs, 0u64)
+
+    machine step(
+        p: @[u8],
+        outs: @[PathSpan],
+        idx: u64
+    ) -> u8
+        requires idx <= outs.length
+        terminates by outs.length - idx
+    {
+        match idx == outs.length {
+            true -> ROOT_OK,
+            false -> {
+                let sp: PathSpan = outs[idx];
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st <= p.length && ln <= p.length - st {
+                    false -> ROOT_ERR_INVALID_PATH,
+                    true -> {
+                        let cur: @[u8] = @p[st..st + ln];
+                        match validate_private_relative_path(cur) {
+                            false -> ROOT_ERR_INVALID_PATH,
+                            true ->
+                                match idx > 0u64 {
+                                    false -> step(p, outs, idx + 1u64),
+                                    true -> {
+                                        let prev_sp: PathSpan = outs[idx - 1u64];
+                                        let pst: u64 = prev_sp.start;
+                                        let pln: u64 = prev_sp.len;
+                                        match pst <= p.length && pln <= p.length - pst {
+                                            false -> ROOT_ERR_INVALID_PATH,
+                                            true -> {
+                                                let prev: @[u8] = @p[pst..pst + pln];
+                                                match bytes_cmp(prev, cur) <= 0i8 {
+                                                    false -> ROOT_ERR_UNSORTED,
+                                                    true -> step(p, outs, idx + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates strictly-sorted initial files and non-decreasing outputs in a flat byte pool,
+// enforces the 64 MiB capacity ceiling and no-file-as-parent invariant, and counts read-only
+// vs writable initial files under `protect_inputs`.
+public machine validate_private_root_contents(
+    pool: @[u8],
+    files: @[InitialFileSpec],
+    outputs: @[PathSpan],
+    protect_inputs: bool
+) -> PrivateRootSummary
+    reaches none
+{
+    let out_status: u8 = verify_outputs_sorted_and_valid(pool, outputs);
+    match out_status != ROOT_OK {
+        true -> PrivateRootSummary {
+                status: out_status,
+                total_bytes: 0u64,
+                read_only_count: 0u64,
+                writable_count: 0u64
+            },
+        false -> step(pool, files, outputs, protect_inputs, 0u64, 0u64, 0u64, 0u64, 0u64)
+    }
+
+    machine step(
+        pool_bytes: @[u8],
+        initial_files: @[InitialFileSpec],
+        declared_outputs: @[PathSpan],
+        protect: bool,
+        file_index: u64,
+        output_cursor: u64,
+        total_bytes: u64,
+        read_only_count: u64,
+        writable_count: u64
+    ) -> PrivateRootSummary
+        requires file_index <= initial_files.length
+        requires output_cursor <= declared_outputs.length
+        requires read_only_count <= file_index
+        requires writable_count <= file_index
+        terminates by initial_files.length - file_index
+    {
+        transition file_index < initial_files.length {
+            false -> PrivateRootSummary {
+                    status: ROOT_OK,
+                    total_bytes: total_bytes,
+                    read_only_count: read_only_count,
+                    writable_count: writable_count
+                },
+            true -> {
+                let entry: InitialFileSpec = initial_files[file_index];
+                let path_span: PathSpan = entry.path;
+                let path_start: u64 = path_span.start;
+                let path_length: u64 = path_span.len;
+                match path_start <= pool_bytes.length && path_length <= pool_bytes.length - path_start {
+                    false ->
+                        PrivateRootSummary {
+                            status: ROOT_ERR_INVALID_PATH,
+                            total_bytes: total_bytes,
+                            read_only_count: read_only_count,
+                            writable_count: writable_count
+                        },
+                    true -> {
+                        let current_path: @[u8] = @pool_bytes[path_start..path_start + path_length];
+                        match validate_private_relative_path(current_path) {
+                            false ->
+                                PrivateRootSummary {
+                                    status: ROOT_ERR_INVALID_PATH,
+                                    total_bytes: total_bytes,
+                                    read_only_count: read_only_count,
+                                    writable_count: writable_count
+                                },
+                            true -> {
+                                let order_ok: bool = match file_index > 0u64 {
+                                    false -> true,
+                                    true -> {
+                                        let previous_span: PathSpan = initial_files[file_index - 1u64].path;
+                                        let previous_start: u64 = previous_span.start;
+                                        let previous_length: u64 = previous_span.len;
+                                        match previous_start <= pool_bytes.length && previous_length <= pool_bytes.length - previous_start {
+                                            false -> false,
+                                            true -> bytes_cmp(@pool_bytes[previous_start..previous_start + previous_length], current_path) < 0i8
+                                        }
+                                    }
+                                };
+                                match order_ok {
+                                    false ->
+                                        PrivateRootSummary {
+                                            status: ROOT_ERR_UNSORTED,
+                                            total_bytes: total_bytes,
+                                            read_only_count: read_only_count,
+                                            writable_count: writable_count
+                                        },
+                                    true ->
+                                        match entry.byte_len > PRIVATE_ROOT_MAX_BYTES || total_bytes > PRIVATE_ROOT_MAX_BYTES - entry.byte_len {
+                                            true ->
+                                                PrivateRootSummary {
+                                                    status: ROOT_ERR_CAPACITY,
+                                                    total_bytes: total_bytes,
+                                                    read_only_count: read_only_count,
+                                                    writable_count: writable_count
+                                                },
+                                            false ->
+                                                match has_parent_in_initial(pool_bytes, initial_files, file_index, current_path) {
+                                                    true ->
+                                                        PrivateRootSummary {
+                                                            status: ROOT_ERR_FILE_IS_PARENT,
+                                                            total_bytes: total_bytes,
+                                                            read_only_count: read_only_count,
+                                                            writable_count: writable_count
+                                                        },
+                                                    false -> {
+                                                        let out_match: OutputMatchResult = match protect {
+                                                            true -> match_output_cursor(pool_bytes, declared_outputs, output_cursor, current_path),
+                                                            false -> OutputMatchResult { matched: false, next_cursor: output_cursor }
+                                                        };
+                                                        let is_read_only: bool = protect && !out_match.matched;
+                                                        match is_read_only {
+                                                            true ->
+                                                                step(
+                                                                    pool_bytes,
+                                                                    initial_files,
+                                                                    declared_outputs,
+                                                                    protect,
+                                                                    file_index + 1u64,
+                                                                    out_match.next_cursor,
+                                                                    total_bytes + entry.byte_len,
+                                                                    read_only_count + 1u64,
+                                                                    writable_count
+                                                                ),
+                                                            false ->
+                                                                step(
+                                                                    pool_bytes,
+                                                                    initial_files,
+                                                                    declared_outputs,
+                                                                    protect,
+                                                                    file_index + 1u64,
+                                                                    out_match.next_cursor,
+                                                                    total_bytes + entry.byte_len,
+                                                                    read_only_count,
+                                                                    writable_count + 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Stream capture limits, cleanup reserve & chunk accounting (`bounded_process.rs`) ---
+
+public data BoundedCaptureLimits [copy] {
+    stdout_bytes: u64;
+    stderr_bytes: u64;
+    timeout_ns: u64;
+    cleanup_timeout_ns: u64;
+    poll_interval_ns: u64;
+}
+
+public data CaptureChunkOutcome [copy] {
+    status: u8;
+    new_len: u64;
+    kept_bytes: u64;
+    truncated: bool;
+}
+
+public machine validate_capture_limits(
+    limits: BoundedCaptureLimits
+) -> u8
+    reaches none
+{
+    match limits.timeout_ns == 0u64 || limits.cleanup_timeout_ns == 0u64 || limits.poll_interval_ns == 0u64 {
+        true -> CAPTURE_ERR_INVALID_LIMITS,
+        false -> CAPTURE_OK
+    }
+}
+
+// Mirrors `limits.cleanup_timeout.min(limits.timeout / 4)` in `capture_child_inner`.
+public machine compute_cleanup_reserve_ns(
+    limits: BoundedCaptureLimits
+) -> u64
+    reaches none
+{
+    min_u64(limits.cleanup_timeout_ns, limits.timeout_ns / 4u64)
+}
+
+// Mirrors `capture_stream` chunk accounting in both strict (`truncate == false`)
+// and truncating (`truncate == true`) modes.
+public machine capture_stream_chunk_step(
+    current_len: u64,
+    stream_limit: u64,
+    chunk_bytes: u64,
+    truncate: bool,
+    budget: @mutable BoundedCaptureBudget
+) -> CaptureChunkOutcome
+    reaches none
+{
+    match truncate {
+        true -> {
+            let charged: BoundedCaptureChargeResult = budget_charge(budget, chunk_bytes);
+            match charged.ok {
+                false -> CaptureChunkOutcome {
+                        status: CAPTURE_ERR_AGGREGATE_OVERFLOW,
+                        new_len: current_len,
+                        kept_bytes: 0u64,
+                        truncated: false
+                    },
+                true ->
+                    match stream_limit > current_len {
+                        false -> CaptureChunkOutcome {
+                                status: CAPTURE_OK,
+                                new_len: current_len,
+                                kept_bytes: 0u64,
+                                truncated: chunk_bytes > 0u64
+                            },
+                        true -> {
+                            let remaining: u64 = stream_limit - current_len;
+                            match chunk_bytes <= remaining {
+                                true ->
+                                    CaptureChunkOutcome {
+                                        status: CAPTURE_OK,
+                                        new_len: current_len + chunk_bytes,
+                                        kept_bytes: chunk_bytes,
+                                        truncated: false
+                                    },
+                                false -> CaptureChunkOutcome {
+                                        status: CAPTURE_OK,
+                                        new_len: stream_limit,
+                                        kept_bytes: remaining,
+                                        truncated: true
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        false ->
+            match chunk_bytes > 18446744073709551615u64 - current_len {
+                true -> CaptureChunkOutcome {
+                        status: CAPTURE_ERR_OVERFLOW,
+                        new_len: current_len,
+                        kept_bytes: 0u64,
+                        truncated: false
+                    },
+                false -> {
+                    let next_len: u64 = current_len + chunk_bytes;
+                    match next_len > stream_limit {
+                        true -> CaptureChunkOutcome {
+                                status: CAPTURE_ERR_OVERFLOW,
+                                new_len: current_len,
+                                kept_bytes: 0u64,
+                                truncated: false
+                            },
+                        false -> {
+                            let charged: BoundedCaptureChargeResult = budget_charge(budget, chunk_bytes);
+                            match charged.ok {
+                                false ->
+                                    CaptureChunkOutcome {
+                                        status: CAPTURE_ERR_AGGREGATE_OVERFLOW,
+                                        new_len: current_len,
+                                        kept_bytes: 0u64,
+                                        truncated: false
+                                    },
+                                true -> CaptureChunkOutcome {
+                                        status: CAPTURE_OK,
+                                        new_len: next_len,
+                                        kept_bytes: chunk_bytes,
+                                        truncated: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public const CHILD_POLICY_OK: u8 = 0u8;
+public const CHILD_POLICY_ERR_INVALID_LIMITS: u8 = 1u8;
+public const CHILD_POLICY_ERR_CAPTURE_OVERFLOW: u8 = 2u8;
+public const CHILD_POLICY_ERR_SECCOMP_DENIED: u8 = 3u8;
+public const CHILD_POLICY_ERR_AMBIENT_FD_LEAK: u8 = 4u8;
+
+public data BoundedChildPolicyRequest [copy] {
+    timeout_ns: u64;
+    cleanup_timeout_ns: u64;
+    poll_interval_ns: u64;
+    chunk_len: u64;
+    now_ns: u64;
+    deadline_ns: u64;
+    status_complete: bool;
+    input_complete: bool;
+    stdout_ready: bool;
+    stderr_ready: bool;
+    channel_disconnected: bool;
+    purpose: u8;
+    expected_arch: u32;
+    actual_arch: u32;
+    syscall_nr: u32;
+    probe_fd: u32;
+    expect_probe_fd_closed: bool;
+}
+
+public data BoundedChildPolicyVerdict [copy] {
+    status: u8;
+    execution_budget_ns: u64;
+    capture_code: u8;
+    kept_bytes: u64;
+    poll_state: u8;
+    requires_seccomp: bool;
+    synthetic_argv0: bool;
+    seccomp_verdict: u32;
+    probe_fd_survives: bool;
+}
+
+// Fail-closed combined policy gate composing `bounded_process_capture_and_syscalls`:
+// validates capture timeouts and execution reserve, steps bounded stream capture,
+// classifies run poll completion, evaluates Linux seccomp BPF filter allowlists
+// when required by the private-root purpose, and verifies CLOEXEC containment for
+// ambient file descriptors.
+public machine admit_bounded_child_capture_and_syscall_policy(
+    req: BoundedChildPolicyRequest,
+    capture_state: @mutable |cas|::StreamCaptureState,
+    allowed_syscalls: @[u32; 16],
+    allowed_syscall_count: u64,
+    retained_fds: @[u32; 16],
+    retained_fd_count: u64
+) -> BoundedChildPolicyVerdict
+    requires capture_state.captured_bytes <= capture_state.stream_limit
+    requires capture_state.aggregate_used <= capture_state.aggregate_ceiling
+    requires allowed_syscall_count <= |cas|::MAX_SYSCALLS
+    requires retained_fd_count <= |cas|::MAX_FDS
+    ensures capture_state.captured_bytes <= capture_state.stream_limit
+    ensures capture_state.aggregate_used <= capture_state.aggregate_ceiling
+{
+    match !|cas|::validate_capture_limits(req.timeout_ns, req.cleanup_timeout_ns, req.poll_interval_ns) {
+        true ->
+            BoundedChildPolicyVerdict {
+                status: CHILD_POLICY_ERR_INVALID_LIMITS,
+                execution_budget_ns: 0u64,
+                capture_code: |cas|::CAPTURE_OK,
+                kept_bytes: 0u64,
+                poll_state: |cas|::POLL_CONTINUE,
+                requires_seccomp: false,
+                synthetic_argv0: false,
+                seccomp_verdict: |cas|::SECCOMP_KILL_PROCESS,
+                probe_fd_survives: false
+            },
+        false -> {
+            let exec_budget_ns: u64 = |cas|::compute_execution_budget_ns(req.timeout_ns, req.cleanup_timeout_ns);
+            let step: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(capture_state, req.chunk_len);
+            let poll_state: u8 = |cas|::classify_poll_state(
+                req.now_ns,
+                req.deadline_ns,
+                exec_budget_ns,
+                req.status_complete,
+                req.input_complete,
+                req.stdout_ready,
+                req.stderr_ready,
+                req.channel_disconnected
+            );
+            match step.code != |cas|::CAPTURE_OK {
+                true ->
+                    BoundedChildPolicyVerdict {
+                        status: CHILD_POLICY_ERR_CAPTURE_OVERFLOW,
+                        execution_budget_ns: exec_budget_ns,
+                        capture_code: step.code,
+                        kept_bytes: step.kept_bytes,
+                        poll_state: poll_state,
+                        requires_seccomp: false,
+                        synthetic_argv0: false,
+                        seccomp_verdict: |cas|::SECCOMP_KILL_PROCESS,
+                        probe_fd_survives: false
+                    },
+                false -> {
+                    let req_seccomp: bool = |cas|::purpose_requires_seccomp(req.purpose);
+                    let synth_argv0: bool = |cas|::purpose_uses_synthetic_argv0(req.purpose);
+                    let seccomp_verdict: u32 = |cas|::evaluate_seccomp_filter(
+                        req.expected_arch,
+                        req.actual_arch,
+                        allowed_syscalls,
+                        allowed_syscall_count,
+                        req.syscall_nr
+                    );
+                    match req_seccomp && seccomp_verdict != |cas|::SECCOMP_ALLOW {
+                        true ->
+                            BoundedChildPolicyVerdict {
+                                status: CHILD_POLICY_ERR_SECCOMP_DENIED,
+                                execution_budget_ns: exec_budget_ns,
+                                capture_code: step.code,
+                                kept_bytes: step.kept_bytes,
+                                poll_state: poll_state,
+                                requires_seccomp: req_seccomp,
+                                synthetic_argv0: synth_argv0,
+                                seccomp_verdict: seccomp_verdict,
+                                probe_fd_survives: false
+                            },
+                        false -> {
+                            let survives: bool = |cas|::descriptor_survives_exec(req.probe_fd, retained_fds, retained_fd_count);
+                            match req.expect_probe_fd_closed && survives {
+                                true ->
+                                    BoundedChildPolicyVerdict {
+                                        status: CHILD_POLICY_ERR_AMBIENT_FD_LEAK,
+                                        execution_budget_ns: exec_budget_ns,
+                                        capture_code: step.code,
+                                        kept_bytes: step.kept_bytes,
+                                        poll_state: poll_state,
+                                        requires_seccomp: req_seccomp,
+                                        synthetic_argv0: synth_argv0,
+                                        seccomp_verdict: seccomp_verdict,
+                                        probe_fd_survives: survives
+                                    },
+                                false ->
+                                    BoundedChildPolicyVerdict {
+                                        status: CHILD_POLICY_OK,
+                                        execution_budget_ns: exec_budget_ns,
+                                        capture_code: step.code,
+                                        kept_bytes: step.kept_bytes,
+                                        poll_state: poll_state,
+                                        requires_seccomp: req_seccomp,
+                                        synthetic_argv0: synth_argv0,
+                                        seccomp_verdict: seccomp_verdict,
+                                        probe_fd_survives: survives
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
