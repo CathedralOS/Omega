@@ -521,6 +521,7 @@ impl<'a> BlockDisjointInfo<'a> {
                     | SelectedInstructionKind::StoreIndexed { .. }
                     | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
                     | SelectedInstructionKind::PackedStore32Indexed
+                    | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
                     | SelectedInstructionKind::PackedLoad128Indexed { .. }
                     | SelectedInstructionKind::PackedStore128Indexed { .. }
                     | SelectedInstructionKind::PackedLoad256Indexed { .. }

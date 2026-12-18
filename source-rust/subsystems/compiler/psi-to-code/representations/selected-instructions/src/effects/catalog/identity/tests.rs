@@ -150,6 +150,7 @@ fn keys() -> SelectedConstraintKeys {
             load_float64_frame: Some(instruction(1259)),
             store_float64_frame: Some(instruction(1260)),
             packed_load32_indexed: Some(instruction(1235)),
+            packed_load64_zero_extend_indexed: Some(instruction(1235)),
             packed_store32_indexed: Some(instruction(1236)),
             packed_store64_indexed: Some(instruction(1236)),
             load64_pair: Some(instruction(1261)),
@@ -206,6 +207,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_mul_f32x4_reg: Some(instruction(972)),
             packed_fma_f32x4_reg: Some(instruction(973)),
             packed_mul_add_i16x8_reg: Some(instruction(1258)),
+            packed_widen_mul_add_i16x4_to_i32x4_reg: Some(instruction(1258)),
             packed_abs_diff_i16x8: Some(instruction(974)),
             packed_mul_i16x8: Some(instruction(975)),
             packed_tbl_u8x16: Some(instruction(976)),
@@ -216,6 +218,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_narrow_i32x4_to_i16x4_saturating: Some(instruction(981)),
             packed_abs_diff_i16x8_reg: Some(instruction(982)),
             packed_difference_reg: Some(instruction(982)),
+            packed_widen_mul_i16x4_to_i32x4_reg: Some(instruction(982)),
             packed_bit_select_i16x8_reg: Some(instruction(983)),
             packed_mul_i16x8_reg: Some(instruction(984)),
             packed_tbl_u8x16_reg: Some(instruction(985)),
@@ -1144,7 +1147,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 642] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 645] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1742,6 +1745,18 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 642] = [
     (MachineAlternativeFamily::PackedLoad256Indexed, 1960),
     (MachineAlternativeFamily::PackedStore256Indexed, 1961),
     (MachineAlternativeFamily::PackedStore64Indexed, 1953),
+    (
+        MachineAlternativeFamily::PackedLoad64ZeroExtendIndexed,
+        1971,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulI16x4ToI32x4Reg,
+        1972,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddI16x4ToI32x4Reg,
+        1973,
+    ),
     (MachineAlternativeFamily::Load64Pair, 647),
     (MachineAlternativeFamily::Store64Pair, 648),
     (MachineAlternativeFamily::PackedLoad128Pair, 649),

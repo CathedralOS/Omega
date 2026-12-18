@@ -525,6 +525,7 @@ pub(super) fn validate_encoded_effects(
             true,
         )),
         MachineSemanticKind::PackedLoad64ZeroExtend
+        | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
         | MachineSemanticKind::PackedBroadcastLoad64To256 => Some((
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
             true,

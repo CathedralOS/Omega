@@ -319,6 +319,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
         | MachineSemanticKind::PackedLoad128Indexed
         | MachineSemanticKind::PackedLoad256Indexed
         | MachineSemanticKind::PackedLoad128Pair
@@ -594,6 +595,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
         | MachineSemanticKind::PackedLoad128Indexed
         | MachineSemanticKind::PackedLoad256Indexed
         | MachineSemanticKind::PackedLoad128Pair

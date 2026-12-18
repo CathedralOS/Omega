@@ -2073,6 +2073,48 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0x2e21_2820],
         ),
         (
+            Kind::PackedLoad64ZeroExtendIndexed {
+                byte_offset: 0,
+                scale: 1,
+            },
+            Fam::PackedLoad64ZeroExtendIndexed,
+            &["x1", "x2", "q0"],
+            &[0xfc62_6820],
+        ),
+        (
+            Kind::PackedLoad64ZeroExtendIndexed {
+                byte_offset: 0,
+                scale: 8,
+            },
+            Fam::PackedLoad64ZeroExtendIndexed,
+            &["x1", "x2", "q0"],
+            &[0xfc62_7820],
+        ),
+        (
+            Kind::PackedWidenMulI16x4ToI32x4Reg,
+            Fam::PackedWidenMulI16x4ToI32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x0e62_c020],
+        ),
+        (
+            Kind::PackedWidenMulAddI16x4ToI32x4Reg,
+            Fam::PackedWidenMulAddI16x4ToI32x4Reg,
+            &["q1", "q2", "q0", "q0"],
+            &[0x0e62_8020],
+        ),
+        (
+            Kind::PackedWidenMulAddI16x4ToI32x4Reg,
+            Fam::PackedWidenMulAddI16x4ToI32x4Reg,
+            &["q1", "q2", "q3", "q0"],
+            &[0x4ea3_1c60, 0x0e62_8020],
+        ),
+        (
+            Kind::PackedWidenMulAddI16x4ToI32x4Reg,
+            Fam::PackedWidenMulAddI16x4ToI32x4Reg,
+            &["q1", "q2", "q3", "q1"],
+            &[0x4ea3_1c7f, 0x0e62_803f, 0x4ebf_1fe1],
+        ),
+        (
             Kind::PackedStore64Indexed {
                 byte_offset: 0,
                 scale: 1,
@@ -2522,15 +2564,21 @@ fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
     }
 
     for (byte_offset, scale) in [(8, 1), (0, 2), (0, 4), (0, 16)] {
-        assert_eq!(
-            encode_aarch64_selected_form(
-                p,
+        for (kind, family) in [
+            (
                 Kind::PackedStore64Indexed { byte_offset, scale },
-                key(Fam::PackedStore64Indexed),
-                &vs(p, &["x1", "x2", "q0"]),
+                Fam::PackedStore64Indexed,
             ),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
-        );
+            (
+                Kind::PackedLoad64ZeroExtendIndexed { byte_offset, scale },
+                Fam::PackedLoad64ZeroExtendIndexed,
+            ),
+        ] {
+            assert_eq!(
+                encode_aarch64_selected_form(p, kind, key(family), &vs(p, &["x1", "x2", "q0"])),
+                Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+            );
+        }
     }
 
     for offset in [257, 65536] {

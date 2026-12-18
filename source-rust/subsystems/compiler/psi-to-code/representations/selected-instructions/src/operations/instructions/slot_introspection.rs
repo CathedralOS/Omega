@@ -251,6 +251,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedStore32 { .. }
         | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
         | SelectedInstructionKind::PackedStore32Indexed
+        | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
         | SelectedInstructionKind::PackedLoad128Indexed { .. }
         | SelectedInstructionKind::PackedStore128Indexed { .. }
         | SelectedInstructionKind::PackedLoad256Indexed { .. }
@@ -484,6 +485,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
         | SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
         | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
         | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
         | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
         | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg

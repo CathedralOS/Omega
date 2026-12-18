@@ -266,7 +266,7 @@ fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
 pub(super) struct GroupLoop<'a> {
     pub(super) memory: VectorMemory,
     pub(super) candidate: &'a VectorizableLoop,
-    pub(super) bases: &'a SmallMap<BasePointerSource, VirtualRegisterId>,
+    pub(super) bases: &'a SmallMap<(BasePointerSource, u8), VirtualRegisterId>,
     pub(super) dag_vregs: &'a [VirtualRegisterId],
     pub(super) last_use: &'a [usize],
     pub(super) place_index: &'a MemoryPlaceIndex,
@@ -696,10 +696,12 @@ impl GroupLoop<'_> {
             let mut values = [self.dag_vregs[position]; 4];
             match *node {
                 VecDagNode::Broadcast(_) => {}
+                VecDagNode::Widening(_) => return Err(VectorizationError::MalformedLoop),
                 VecDagNode::Load {
                     base,
                     place,
                     instruction,
+                    ..
                 } => {
                     self.transfer(
                         emit,
@@ -810,7 +812,7 @@ impl GroupLoop<'_> {
         let keys = &emit.constraints.keys;
         let base_register = *self
             .bases
-            .get(&base)
+            .get(&(base, self.candidate.domain.elem_size()))
             .ok_or(VectorizationError::MalformedLoop)?;
         if self.memory.x86 {
             let scale = self.candidate.domain.elem_size();

@@ -1,0 +1,17 @@
+use tests.omg as suite;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "widening_tests" };
+    Build::bind(builder, macos_arm64::ProgramEntry, |suite|::main);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::LoopFusion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::AutoVectorize);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::InvariantBlockParameterElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::PgoBlockLayout);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::PostAllocPeephole);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedBoundedExactExtraction);
+    _ = builder.tests.group::<|suite|::Widening::run>();
+}

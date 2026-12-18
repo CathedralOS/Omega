@@ -165,6 +165,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedStore32 { .. }
             | Kind::PackedLoad32ZeroExtendIndexed
             | Kind::PackedStore32Indexed
+            | Kind::PackedLoad64ZeroExtendIndexed { .. }
             | Kind::PackedLoad128Indexed { .. }
             | Kind::PackedStore128Indexed { .. }
             | Kind::PackedStore64Indexed { .. }
@@ -316,6 +317,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedWidenAddHighU8x16ToI16x8Reg
             | Kind::PackedWidenMulU8x8ToU16x8Reg
             | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+            | Kind::PackedWidenMulI16x4ToI32x4Reg
+            | Kind::PackedWidenMulAddI16x4ToI32x4Reg
             | Kind::PackedUdotAddU8x16ToU32x4Reg
             | Kind::PackedSdotAddI8x16ToI32x4Reg
             | Kind::PackedUsdotAddU8I8x16ToI32x4Reg

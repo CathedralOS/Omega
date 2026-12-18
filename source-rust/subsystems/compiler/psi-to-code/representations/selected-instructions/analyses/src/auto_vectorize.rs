@@ -5,16 +5,21 @@
 //! original scalar tail. Independent integer maps can process two or four
 //! vectors per backedge before single-vector cleanup. Hosted x86 uses scaled
 //! element indices and selects 32-byte integer vectors only with guaranteed
-//! AVX2. NEON shares a byte offset, or a group counter for narrowing, and
+//! AVX2. NEON shares a byte offset, or a group counter for mixed widths, and
 //! also unrolls independent f32 maps and wrapping word reductions.
 //! See [`reduction`] for the scalar recurrence proof.
+//! Mixed-width maps count groups from zero. Each base absorbs the
+//! starting element once, leaving scales 4, 8 or 16.
+//! A widening map can accumulate the old destination at the exact same
+//! index and width. Other input places must be disjoint.
 //!
 //! Every transformation is strictly fail-closed on four Stage-03 proof
 //! guarantees:
 //! 1. **Disjointness / non-aliasing:** Reductions have no output stores and
 //!    can read overlapping inputs. A map's single written slice (`dst`) is a
-//!    Stage-03 exclusive parameter. Loads use distinct places, or indexed
-//!    array fields proved disjoint over the full fixed trip range.
+//!    Stage-03 exclusive parameter. Inputs use distinct places, indexed
+//!    fields proved disjoint for the full fixed trip range, or the same
+//!    destination element read before its widening-map store.
 //! 2. **Proved bounds:** Every load and store in the loop body is a unit-stride
 //!    `slice[i]` access with zero inner-loop bounds traps, guarded by the
 //!    overflow-free vector condition `i < n && (n - i) >= VL`.
@@ -50,6 +55,7 @@ mod narrow_integer_tests;
 mod reduction;
 mod saturating;
 mod unroll;
+mod widening;
 mod x86;
 
 /// Dense bitset indexed by `VirtualRegisterId`.
@@ -446,7 +452,9 @@ struct BroadcastClasses {
 #[derive(Debug, Clone)]
 enum VecDagNode {
     Broadcast(UniformScalar),
+    Widening(widening::Operation),
     Load {
+        lane_bytes: u8,
         base: BasePointerSource,
         place: PlaceId,
         instruction: SelectedInstructionId,
@@ -532,6 +540,7 @@ struct VectorizableLoop {
     dag: Vec<VecDagNode>,
     root: usize,
     narrow: Option<NarrowStore>,
+    widening: bool,
 }
 
 impl VectorizableLoop {
@@ -544,6 +553,11 @@ impl VectorizableLoop {
                 VecDagNode::Binary { lhs, rhs, .. } => {
                     last_use[lhs] = position;
                     last_use[rhs] = position;
+                }
+                VecDagNode::Widening(mut operation) => {
+                    for &input in operation.operands().iter() {
+                        last_use[input] = position;
+                    }
                 }
                 VecDagNode::SignExtend { input, .. } => last_use[input] = position,
                 VecDagNode::Broadcast(_) | VecDagNode::Load { .. } => {}
@@ -825,7 +839,7 @@ impl MemoryPlaceIndex {
         None
     }
 
-    fn narrow_destination(
+    fn mixed_width_parameter(
         &self,
         function: &SelectedFunction,
         entry: &SelectedBlock,
@@ -852,7 +866,16 @@ impl MemoryPlaceIndex {
         else {
             return None;
         };
-        let (place, 0) = self.projected_parameter(function, descriptor.virtual_register)? else {
+        self.view_data_parameter(function, structural, descriptor.virtual_register)
+    }
+
+    fn view_data_parameter(
+        &self,
+        function: &SelectedFunction,
+        structural: &target_vocabulary::LegalizedStructuralContract,
+        descriptor: VirtualRegisterId,
+    ) -> Option<PlaceId> {
+        let (place, 0) = self.projected_parameter(function, descriptor)? else {
             return None;
         };
         let parameter = structural
@@ -1053,6 +1076,7 @@ pub fn vectorize_scalar_loops(
                 signed_lane_width(instruction.kind).is_some()
                     || is_narrow_store(instruction.kind)
                     || matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. })
+                    || matches!(unit_stride_load_bytes(instruction.kind, true), Some(1 | 2))
             }))
     {
         return Ok(());
@@ -1310,6 +1334,29 @@ fn resolve_memory_place(
     None
 }
 
+/// The selected memory opcode determines the bytes fetched. The arithmetic
+/// width can differ after the load, including when selection folded a cast.
+fn unit_stride_load_bytes(kind: SelectedInstructionKind, promoted: bool) -> Option<u8> {
+    use SelectedInstructionKind as Kind;
+    match kind {
+        Kind::Load8Indexed | Kind::Load8 { byte_offset: 0 } => Some(1),
+        Kind::Load16Indexed | Kind::Load16 { byte_offset: 0 } => Some(2),
+        Kind::Load32Indexed | Kind::Load32 { byte_offset: 0 } => Some(4),
+        Kind::LoadIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+            ..
+        } if (byte_offset == 0 || promoted && byte_offset > 0)
+            && byte_size == scale
+            && matches!(byte_size, 1 | 2 | 4) =>
+        {
+            Some(byte_size)
+        }
+        _ => None,
+    }
+}
+
 fn is_narrow_store(kind: SelectedInstructionKind) -> bool {
     matches!(kind, SelectedInstructionKind::StoreIndexed {
             byte_offset: 0, byte_size, scale
@@ -1524,10 +1571,11 @@ fn analyze_loop_at_header(
     // Require a unit-stride load and identify the output (store or carried
     // sum) before allocating register tables. Track only observed auxiliaries.
     let mut has_select = false;
+    let mut smallest_load = u8::MAX;
+    let mut largest_load = 0;
+    let mut destination_bytes = 0;
     let mut has_conversion = false;
     let mut has_narrow_store = false;
-    let mut has_unit_stride_store = false;
-    let mut has_unit_stride_load = false;
     let mut has_local_slot_op = false;
     let mut has_uniform_definition = false;
     let mut has_desc_load = false;
@@ -1542,8 +1590,8 @@ fn analyze_loop_at_header(
             match inst.kind {
                 SelectedInstructionKind::Store {
                     byte_offset,
-                    byte_size: 1 | 2 | 4,
-                } if byte_offset == 0 || promoted => has_unit_stride_store = true,
+                    byte_size: byte_size @ (1 | 2 | 4),
+                } if byte_offset == 0 || promoted => destination_bytes = byte_size,
                 SelectedInstructionKind::StoreIndexed {
                     byte_offset,
                     byte_size,
@@ -1552,26 +1600,7 @@ fn analyze_loop_at_header(
                     && byte_size == scale
                     && matches!(byte_size, 1 | 2 | 4) =>
                 {
-                    has_unit_stride_store = true;
-                }
-                SelectedInstructionKind::Load8Indexed
-                | SelectedInstructionKind::Load16Indexed
-                | SelectedInstructionKind::Load32Indexed
-                | SelectedInstructionKind::Load8 { byte_offset: 0 }
-                | SelectedInstructionKind::Load16 { byte_offset: 0 }
-                | SelectedInstructionKind::Load32 { byte_offset: 0 } => {
-                    has_unit_stride_load = true;
-                }
-                SelectedInstructionKind::LoadIndexed {
-                    byte_offset,
-                    byte_size,
-                    scale,
-                    ..
-                } if (byte_offset == 0 || promoted && byte_offset > 0)
-                    && byte_size == scale
-                    && matches!(byte_size, 1 | 2 | 4) =>
-                {
-                    has_unit_stride_load = true;
+                    destination_bytes = byte_size;
                 }
                 SelectedInstructionKind::MaterializeI64 { .. } => has_uniform_definition = true,
                 SelectedInstructionKind::CopyI64
@@ -1599,7 +1628,12 @@ fn analyze_loop_at_header(
                     slot: FrameStorageSlotId::Local(_),
                     ..
                 } => has_local_slot_op = true,
-                _ => {}
+                kind => {
+                    if let Some(bytes) = unit_stride_load_bytes(kind, promoted) {
+                        smallest_load = smallest_load.min(bytes);
+                        largest_load = largest_load.max(bytes);
+                    }
+                }
             }
         }
     }
@@ -1622,7 +1656,7 @@ fn analyze_loop_at_header(
     if has_select
         && neon
         && reloads == 0
-        && has_unit_stride_load
+        && largest_load != 0
         && let Some(candidate) = absolute_difference::recognize(
             function,
             structural,
@@ -1634,13 +1668,23 @@ fn analyze_loop_at_header(
     {
         return Ok(candidate);
     }
-    if promoted && !has_conversion && !can_narrow {
+    let widening = (smallest_load < destination_bytes && largest_load <= destination_bytes)
+        .then_some(destination_bytes);
+    if widening.is_some()
+        && (!neon
+            || broadcast_classes.is_none()
+            || constraints.keys.packed_load32_indexed.is_none()
+            || constraints.keys.packed_store32_indexed.is_none())
+    {
+        return Err("missing_neon_indexed_memory");
+    }
+    if promoted && !has_conversion && !can_narrow && widening.is_none() {
         return Err("no_new_conversion");
     }
-    if !has_unit_stride_load {
+    if largest_load == 0 {
         return Err("no_load");
     }
-    let recurrence = if has_unit_stride_store {
+    let recurrence = if destination_bytes != 0 {
         if reloads != 0 {
             return Err("store_with_base_reload");
         }
@@ -1677,6 +1721,13 @@ fn analyze_loop_at_header(
         |edge: &SelectedSuccessor| {
             edge.structural_case.is_some()
             || (promoted && !edge.structural_bindings.is_empty())
+            || (widening.is_some()
+                && edge.structural_bindings.iter().any(|binding| {
+                    !matches!(
+                        binding.transport,
+                        selected_instructions::SelectedStructuralTransport::Unused
+                    )
+                }))
             || (recurrence.is_some()
                 && edge.structural_bindings.iter().any(|binding| !bases.preserves(binding)))
             || (edge.block != header.id && edge.bindings.iter().any(|binding| {
@@ -1737,6 +1788,9 @@ fn analyze_loop_at_header(
         }
     }
 
+    if widening.is_some() && !stable_inputs {
+        return Err("unstable_widening_input");
+    }
     if recurrence.is_some() && !stable_inputs {
         return Err("unstable_reduction_input");
     }
@@ -1757,7 +1811,9 @@ fn analyze_loop_at_header(
         if loop_blocks.contains(&block.id) {
             continue;
         }
-        if recurrence.is_some() {
+        // An exact number of groups skips the scalar body entirely. An
+        // outgoing edge must not observe its last scalar temporary.
+        if recurrence.is_some() || widening.is_some() {
             for edge in terminator_successors(&block.terminator) {
                 let mut escapes = false;
                 selected_instructions::compaction::successor_registers(edge, |_, register| {
@@ -1856,7 +1912,7 @@ fn analyze_loop_at_header(
     let mut dag: Vec<VecDagNode> = Vec::new();
     let mut dag_of: VregTable<usize> = VregTable::new(vreg_len);
     let mut broadcasts = SmallMap::<UniformScalar, usize>::new();
-    let mut inferred_elem_size: Option<u8> = None;
+    let mut inferred_elem_size = widening;
     let mut saw_float_op = false;
     let mut saw_int_op = false;
 
@@ -1884,6 +1940,21 @@ fn analyze_loop_at_header(
         } else {
             None
         }
+    };
+
+    let access_place = |base: BasePointerSource, known: Option<PlaceId>, instruction| {
+        if widening.is_some() {
+            // Only a view's first word is a proved data pointer, whether
+            // the descriptor load is inside the loop or already hoisted.
+            if let BasePointerSource::Descriptor { desc_vreg } = base {
+                return place_index.view_data_parameter(function, structural?, desc_vreg);
+            }
+            if promoted {
+                // A callee's memory row can name an unrelated caller parameter.
+                return place_index.mixed_width_parameter(function, entry?, structural?, base);
+            }
+        }
+        known.or_else(|| resolve_memory_place(function, place_index, instruction, base))
     };
 
     let check_elem_size = |inferred: &mut Option<u8>, size: u8| -> bool {
@@ -2248,61 +2319,56 @@ fn analyze_loop_at_header(
                         indexed_addr.insert(dst, entry);
                     }
 
-                    // 8. Unit-stride element loads.
-                    SelectedInstructionKind::Load8Indexed
-                    | SelectedInstructionKind::Load16Indexed
-                    | SelectedInstructionKind::Load32Indexed => {
-                        if inst.operands.len() != 3 {
+                    // 8. Unit-stride element loads. The width comes from the
+                    // transfer even when the result is already sign-extended.
+                    kind if unit_stride_load_bytes(kind, promoted).is_some() => {
+                        let lane_bytes = unit_stride_load_bytes(kind, promoted)?;
+                        if let Some(width) = widening {
+                            if store_info.is_some() || lane_bytes > width {
+                                return None;
+                            }
+                        } else if !check_elem_size(&mut inferred_elem_size, lane_bytes) {
                             return None;
                         }
-                        let elem_size = match inst.kind {
-                            SelectedInstructionKind::Load8Indexed => 1,
-                            SelectedInstructionKind::Load16Indexed => 2,
-                            SelectedInstructionKind::Load32Indexed => 4,
-                            _ => unreachable!(),
+                        let (base, known_place, result) = match (kind, inst.operands.as_slice()) {
+                            (
+                                SelectedInstructionKind::Load8 { .. }
+                                | SelectedInstructionKind::Load16 { .. }
+                                | SelectedInstructionKind::Load32 { .. },
+                                [address, result],
+                            ) => {
+                                let (base, place, shift) =
+                                    *indexed_addr.get(&address.virtual_register)?;
+                                if Some(shift) != shift_for_size(lane_bytes) {
+                                    return None;
+                                }
+                                (base, place, result)
+                            }
+                            (_, [pointer, index, result]) => {
+                                if !iv_aliases.contains(&index.virtual_register) {
+                                    let (source_index, offset) = offset_index?;
+                                    if source_index != index.virtual_register
+                                        || !matches!(
+                                            kind,
+                                            SelectedInstructionKind::LoadIndexed {
+                                                byte_size: 4,
+                                                ..
+                                            }
+                                        )
+                                    {
+                                        return None;
+                                    }
+                                    source_offset = Some(offset);
+                                }
+                                let (base, place) =
+                                    resolve_base(pointer.virtual_register, &desc_loads)?;
+                                (base, place, result)
+                            }
+                            _ => return None,
                         };
-                        if !check_elem_size(&mut inferred_elem_size, elem_size) {
-                            return None;
-                        }
-                        let base_reg = inst.operands[0].virtual_register;
-                        let idx_reg = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if !iv_aliases.contains(&idx_reg) {
-                            return None;
-                        }
-                        let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
-                        let place = desc_place.or_else(|| {
-                            resolve_memory_place(function, place_index, inst.id, base)
-                        })?;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Load {
-                            base,
-                            place,
-                            instruction: inst.id,
-                        });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::LoadIndexed {
-                        byte_offset,
-                        byte_size,
-                        scale,
-                        ..
-                    } if (byte_offset == 0 || promoted && byte_offset > 0)
-                        && byte_size == scale
-                        && matches!(byte_size, 1 | 2 | 4) =>
-                    {
-                        if inst.operands.len() != 3 {
-                            return None;
-                        }
-                        if !check_elem_size(&mut inferred_elem_size, byte_size) {
-                            return None;
-                        }
-                        let base_reg = inst.operands[0].virtual_register;
-                        let idx_reg = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
                         if can_narrow
                             && matches!(
-                                inst.kind,
+                                kind,
                                 SelectedInstructionKind::LoadIndexed {
                                     byte_size: 4,
                                     signed: true,
@@ -2310,59 +2376,25 @@ fn analyze_loop_at_header(
                                 }
                             )
                         {
-                            signed_word = Some(dst);
+                            signed_word = Some(result.virtual_register);
                         }
-                        if !iv_aliases.contains(&idx_reg) {
-                            let (index, offset) = offset_index?;
-                            if index != idx_reg || byte_size != 4 {
-                                return None;
+                        let base = match kind {
+                            SelectedInstructionKind::LoadIndexed { byte_offset, .. } => {
+                                base.indexed_field(byte_offset)?
                             }
-                            source_offset = Some(offset);
-                        }
-                        let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
-                        let base = base.indexed_field(byte_offset)?;
-                        let place = desc_place.or_else(|| {
-                            resolve_memory_place(function, place_index, inst.id, base)
-                        })?;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Load {
-                            base,
-                            place,
-                            instruction: inst.id,
-                        });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::Load8 { byte_offset: 0 }
-                    | SelectedInstructionKind::Load16 { byte_offset: 0 }
-                    | SelectedInstructionKind::Load32 { byte_offset: 0 } => {
-                        if inst.operands.len() != 2 {
-                            return None;
-                        }
-                        let elem_size = match inst.kind {
-                            SelectedInstructionKind::Load8 { .. } => 1,
-                            SelectedInstructionKind::Load16 { .. } => 2,
-                            SelectedInstructionKind::Load32 { .. } => 4,
-                            _ => unreachable!(),
+                            _ => base,
                         };
-                        if !check_elem_size(&mut inferred_elem_size, elem_size) {
-                            return None;
-                        }
-                        let addr = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let (base, addr_place, shift) = *indexed_addr.get(&addr)?;
-                        if Some(shift) != shift_for_size(elem_size) {
-                            return None;
-                        }
-                        let place = addr_place.or_else(|| {
-                            resolve_memory_place(function, place_index, inst.id, base)
-                        })?;
-                        let node_idx = dag.len();
+                        let place = access_place(base, known_place, inst.id)?;
                         dag.push(VecDagNode::Load {
+                            lane_bytes,
                             base,
                             place,
                             instruction: inst.id,
                         });
-                        dag_of.insert(dst, node_idx);
+                        dag_of.insert(
+                            result.virtual_register,
+                            widening::load(&mut dag, kind, lane_bytes, widening)?,
+                        );
                     }
 
                     // 9. Transparent extensions and float register bridges.
@@ -2418,6 +2450,16 @@ fn analyze_loop_at_header(
                         }
                         let mut node = *dag_of.get(&input.virtual_register)?;
                         if preserved < inferred_elem_size? * 8 {
+                            if widening.is_some() {
+                                let normalized = widening::normalize(
+                                    &mut dag,
+                                    node,
+                                    preserved,
+                                    signed_lane_width(inst.kind).is_some(),
+                                )?;
+                                dag_of.insert(output.virtual_register, normalized);
+                                continue;
+                            }
                             if !promoted || inferred_elem_size != Some(4) {
                                 return None;
                             }
@@ -2470,6 +2512,14 @@ fn analyze_loop_at_header(
                         let (result, range) =
                             saturating::clamp(input, inst, &mut instructions, literal)?;
                         clamped = Some((result, range, *dag_of.get(&input)?));
+                    }
+                    SelectedInstructionKind::BitwiseAndI64Mask { width } if widening.is_some() => {
+                        let [input, output] = inst.operands.as_slice() else {
+                            return None;
+                        };
+                        let node = *dag_of.get(&input.virtual_register)?;
+                        let normalized = widening::normalize(&mut dag, node, width, false)?;
+                        dag_of.insert(output.virtual_register, normalized);
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width: 5 } if can_narrow => {
                         let [input, result] = inst.operands.as_slice() else {
@@ -2702,11 +2752,14 @@ fn analyze_loop_at_header(
                             && matches!(byte_size, 1 | 2)
                             && inferred_elem_size == Some(4);
                         let place = if narrowing {
-                            place_index.narrow_destination(function, entry?, structural?, base)?
+                            place_index.mixed_width_parameter(
+                                function,
+                                entry?,
+                                structural?,
+                                base,
+                            )?
                         } else {
-                            desc_place.or_else(|| {
-                                resolve_memory_place(function, place_index, inst.id, base)
-                            })?
+                            access_place(base, desc_place, inst.id)?
                         };
                         let val_node = if narrowing {
                             let (node, conversion) = if let Some((result, range, node)) = clamped {
@@ -2801,9 +2854,7 @@ fn analyze_loop_at_header(
                         if Some(shift) != shift_for_size(byte_size) {
                             return None;
                         }
-                        let place = addr_place.or_else(|| {
-                            resolve_memory_place(function, place_index, inst.id, base)
-                        })?;
+                        let place = access_place(base, addr_place, inst.id)?;
                         let val_node = *dag_of.get(&val_reg)?;
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
@@ -2870,6 +2921,7 @@ fn analyze_loop_at_header(
         dag,
         root,
         narrow,
+        widening: widening.is_some(),
     };
     if let Some(sum) = recurrence {
         if inferred_elem_size != Some(4) || saw_float_op || store_info.is_some() {
@@ -2911,7 +2963,7 @@ fn analyze_loop_at_header(
         return Err("unproved_narrow_store");
     }
     let elem_size = if narrow.is_some() { 4 } else { store_size };
-    if saw_float_op && saw_int_op {
+    if saw_float_op && (saw_int_op || widening.is_some()) {
         return Err("mixed_float_int");
     }
     let domain = if saw_float_op {
@@ -2929,16 +2981,44 @@ fn analyze_loop_at_header(
 
     // A single, disjoint load and store is an identity copy. Its promotion
     // requires the separate vector-copy policy at candidate selection.
+    let store_root = if let Some(width) = widening {
+        widening::select(&mut dag, store_root, width, constraints).ok_or("unproved_widening")?
+    } else {
+        store_root
+    };
     let mut src_places = Vec::new();
     let mut has_binary_op = false;
     let mut has_signed_map = false;
     for node in &dag {
         match node {
+            VecDagNode::Widening(operation) => {
+                operation
+                    .instruction(constraints)
+                    .ok_or("missing_widening_key")?;
+            }
             VecDagNode::Load {
                 base,
                 place,
                 instruction,
+                lane_bytes,
             } => {
+                if widening.is_some() {
+                    if *lane_bytes < elem_size
+                        && u64::from(*lane_bytes) * domain.vector_lanes() == 8
+                        && constraints.keys.packed_load64_zero_extend_indexed.is_none()
+                    {
+                        return Err("missing_indexed_half_vector_load");
+                    }
+                    // Every widening load precedes the single store and uses
+                    // the unmodified induction index. Only the exact same
+                    // address and width may read the old destination lane.
+                    if *base == dst_base && *place == dst_place && *lane_bytes == store_size {
+                        continue;
+                    }
+                    if *place == dst_place || base.root_vreg() == dst_base.root_vreg() {
+                        return Err("overlapping_widening_input");
+                    }
+                }
                 if narrow.is_some() && *place == dst_place {
                     return Err("overlapping_narrow_store");
                 }
@@ -2973,10 +3053,14 @@ fn analyze_loop_at_header(
             }
         }
     }
-    if promoted && !has_signed_map && narrow.is_none() {
+    if promoted && !has_signed_map && narrow.is_none() && widening.is_none() {
         return Err("no_signed_map");
     }
-    if !has_binary_op && !has_signed_map && !matches!(dag.as_slice(), [VecDagNode::Load { .. }]) {
+    if widening.is_none()
+        && !has_binary_op
+        && !has_signed_map
+        && !matches!(dag.as_slice(), [VecDagNode::Load { .. }])
+    {
         return Err("not_an_identity_copy");
     }
 
@@ -3138,10 +3222,10 @@ fn transform_loop(
     // without ever forming a possibly overflowing index + lanes in the guard.
     // A dynamic bound still needs the initial index < end test before subtraction.
     let needs_remaining = matches!(lp.limit, LoopLimit::Register(_));
-    // A narrowing map uses four-word groups. Base pointers absorb the
-    // (possibly unaligned) initial index, so one group counter indexes
-    // both the 16-byte read and 8-byte write at their native scales.
-    let group_index = lp.narrow.is_some() && !memory.x86;
+    // For mixed widths, bias each base by the starting element once.
+    // A single group counter then addresses every transfer at its own scale.
+    let group_index = !memory.x86 && (lp.narrow.is_some() || lp.widening);
+    let group_shift = vl.trailing_zeros() as u8;
     let byte_output = lp.narrow.is_some_and(NarrowStore::is_byte);
     let single_vector =
         !group_index && matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
@@ -3431,7 +3515,7 @@ fn transform_loop(
     // Compare against the first *invalid* vector start. The incoming index
     // need not be a multiple of the lane count, even for a fixed-size array.
     let backedge_cutoff = if group_index || batch {
-        // The entry test proved at least four elements remain. Subtract
+        // The entry test proved at least one vector remains. Subtract
         // before dividing so that a nonzero start preserves the tail.
         let remaining = match lp.limit {
             LoopLimit::Register(_) => {
@@ -3466,7 +3550,7 @@ fn transform_loop(
             let groups = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
             preheader_insts.push(build_inst(
                 instruction,
-                SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 },
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: group_shift },
                 constraints.keys.extend_integer_word,
                 &[remaining, groups],
                 catalog,
@@ -3514,27 +3598,34 @@ fn transform_loop(
         vl
     };
     let step_register = materialize(function, &mut preheader_insts, step, next_inst_id)?;
-    let mut base_ptr_map: SmallMap<BasePointerSource, VirtualRegisterId> = SmallMap::new();
-    let mut needed_bases: Vec<BasePointerSource> = Vec::new();
+    let mut base_ptr_map = SmallMap::new();
+    let store_bytes = if byte_output {
+        1
+    } else if lp.narrow.is_some() {
+        2
+    } else {
+        lp.domain.elem_size()
+    };
+    let mut needed_bases = Vec::new();
     for node in &lp.dag {
-        if let VecDagNode::Load { base, .. } = node
-            && !needed_bases.contains(base)
+        if let VecDagNode::Load {
+            base, lane_bytes, ..
+        } = node
+            && !needed_bases.contains(&(*base, *lane_bytes))
         {
-            needed_bases.push(*base);
+            needed_bases.push((*base, *lane_bytes));
         }
     }
     if let LoopOutput::Store { base, .. } = lp.output
-        && !needed_bases.contains(&base)
+        && !needed_bases.contains(&(base, store_bytes))
     {
-        needed_bases.push(base);
+        needed_bases.push((base, store_bytes));
     }
-    for base in needed_bases {
-        match base {
-            BasePointerSource::Direct { ptr_vreg } => {
-                base_ptr_map.insert(base, ptr_vreg);
-            }
+    for (base, lane_bytes) in needed_bases {
+        let mut address = match base {
+            BasePointerSource::Direct { ptr_vreg } => ptr_vreg,
             BasePointerSource::Field { root, .. } if memory.x86 && base.sib_displacement() != 0 => {
-                base_ptr_map.insert(base, root);
+                root
             }
             BasePointerSource::Field { root, byte_offset } => {
                 let instruction = alloc_inst(next_inst_id);
@@ -3550,7 +3641,7 @@ fn transform_loop(
                     catalog,
                     op_prov.clone(),
                 )?);
-                base_ptr_map.insert(base, projected);
+                projected
             }
             BasePointerSource::Descriptor { desc_vreg } => {
                 let load64_key = constraints
@@ -3568,33 +3659,15 @@ fn transform_loop(
                     op_prov.clone(),
                 )?;
                 preheader_insts.push(ld_inst);
-                base_ptr_map.insert(base, ptr_vreg);
+                ptr_vreg
             }
-        }
-    }
-    if let (
-        Some(narrow),
-        LoopOutput::Store {
-            base: destination_base,
-            ..
-        },
-    ) = (lp.narrow, lp.output)
-    {
-        for base in [destination_base, narrow.source] {
-            let destination = base == destination_base;
-            let address_shift = if destination {
-                u8::from(!byte_output)
-            } else {
-                2
-            };
-            let mut address = *base_ptr_map
-                .get(&base)
-                .ok_or(VectorizationError::MalformedLoop)?;
-            let offset = if destination {
-                None
-            } else {
-                narrow.source_offset
-            };
+        };
+        if group_index || lp.narrow.is_some() {
+            let address_shift = lane_bytes.trailing_zeros() as u8;
+            let offset = lp
+                .narrow
+                .filter(|narrow| narrow.source == base)
+                .and_then(|narrow| narrow.source_offset);
             for index in offset.into_iter().chain(group_index.then_some(lp.iv)) {
                 let instruction = alloc_inst(next_inst_id);
                 let adjusted = push_vreg(function, gpr_class, u64_ty, instruction, 2)?;
@@ -3614,8 +3687,8 @@ fn transform_loop(
                 )?);
                 address = adjusted;
             }
-            base_ptr_map.insert(base, address);
         }
+        base_ptr_map.insert((base, lane_bytes), address);
     }
     let preheader_jmp_id = alloc_inst(next_inst_id);
     let preheader_jmp = build_inst(
@@ -3653,11 +3726,12 @@ fn transform_loop(
                        base: BasePointerSource,
                        place: PlaceId,
                        original: SelectedInstructionId,
+                       lane_bytes: u8,
                        store_value: Option<VirtualRegisterId>,
                        next_inst_id: &mut u32|
      -> Result<VirtualRegisterId, VectorizationError> {
         let base_register = *base_ptr_map
-            .get(&base)
+            .get(&(base, lane_bytes))
             .ok_or(VectorizationError::MalformedLoop)?;
         let address = if memory.indexed {
             base_register
@@ -3675,12 +3749,34 @@ fn transform_loop(
             address
         };
         let instruction = alloc_inst(next_inst_id);
+        let byte_count = u32::from(lane_bytes) * vl as u32;
         let byte_offset = if memory.x86 {
             base.sib_displacement()
         } else {
             0
         };
         let (value, role, key, kind) = match store_value {
+            None if byte_count == 4 || byte_count == 8 => {
+                let loaded = push_vreg(function, vec128_class, vec128_ty, instruction, 2)?;
+                let (key, kind) = if byte_count == 4 {
+                    (
+                        memory.load,
+                        SelectedInstructionKind::PackedLoad32ZeroExtendIndexed,
+                    )
+                } else {
+                    (
+                        constraints
+                            .keys
+                            .packed_load64_zero_extend_indexed
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        SelectedInstructionKind::PackedLoad64ZeroExtendIndexed {
+                            byte_offset: 0,
+                            scale: 8,
+                        },
+                    )
+                };
+                (loaded, SelectedMemoryAccessRole::ReadPlace, key, kind)
+            }
             None => {
                 let operand = if memory.indexed { 2 } else { 1 };
                 let loaded = push_vreg(function, vector_class, vector_ty, instruction, operand)?;
@@ -3725,7 +3821,13 @@ fn transform_loop(
                 } else if memory.indexed {
                     SelectedInstructionKind::PackedStore128Indexed {
                         byte_offset,
-                        scale: if lp.narrow.is_some() { 2 } else { scale },
+                        scale: if group_index {
+                            16
+                        } else if lp.narrow.is_some() {
+                            2
+                        } else {
+                            scale
+                        },
                     }
                 } else {
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
@@ -3760,11 +3862,7 @@ fn transform_loop(
             origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
             place,
             byte_offset,
-            byte_count: if lp.narrow.is_some() && store_value.is_some() {
-                if byte_output { 4 } else { vector_bytes / 2 }
-            } else {
-                vector_bytes
-            },
+            byte_count,
             role,
         });
         Ok(value)
@@ -3796,10 +3894,39 @@ fn transform_loop(
                 }
                 dag_vregs.push(source);
             }
+            VecDagNode::Widening(operation) => {
+                let (kind, key) = operation
+                    .instruction(constraints)
+                    .ok_or(VectorizationError::MalformedLoop)?;
+                let mut operation = *operation;
+                let inputs = operation.operands();
+                let instruction = alloc_inst(next_inst_id);
+                let result = push_vreg(
+                    function,
+                    vec128_class,
+                    vec128_ty,
+                    instruction,
+                    inputs.len() as u16,
+                )?;
+                let mut operands = [result; 4];
+                for (slot, &input) in operands.iter_mut().zip(inputs.iter()) {
+                    *slot = dag_vregs[input];
+                }
+                body_insts.push(build_inst(
+                    instruction,
+                    kind,
+                    key,
+                    &operands[..=inputs.len()],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                dag_vregs.push(result);
+            }
             VecDagNode::Load {
                 base,
                 place,
                 instruction,
+                lane_bytes,
             } => {
                 dag_vregs.push(emit_access(
                     function,
@@ -3807,6 +3934,7 @@ fn transform_loop(
                     *base,
                     *place,
                     *instruction,
+                    *lane_bytes,
                     None,
                     next_inst_id,
                 )?);
@@ -4168,6 +4296,7 @@ fn transform_loop(
             base,
             place,
             instruction,
+            store_bytes,
             Some(stored),
             next_inst_id,
         )?;
@@ -4272,7 +4401,7 @@ fn transform_loop(
         if group_index {
             recovery.push(build_inst(
                 alloc_inst(next_inst_id),
-                SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 },
+                SelectedInstructionKind::AddShiftedLeftI64 { shift: group_shift },
                 constraints.keys.add_i64,
                 &[lp.iv, counter, lp.iv],
                 catalog,

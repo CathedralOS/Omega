@@ -273,6 +273,7 @@ pub(super) fn encode(
             ))
         }
         Kind::PackedLoad128Indexed { byte_offset, scale }
+        | Kind::PackedLoad64ZeroExtendIndexed { byte_offset, scale }
         | Kind::PackedStore128Indexed { byte_offset, scale }
         | Kind::PackedStore64Indexed { byte_offset, scale } => {
             // Register offsets are unscaled or shifted by log2(access bytes).
@@ -282,6 +283,9 @@ pub(super) fn encode(
                 }
                 Kind::PackedStore128Indexed { .. } => {
                     (Fam::PackedStore128Indexed, 16, 0x3ca0_6800_u32)
+                }
+                Kind::PackedLoad64ZeroExtendIndexed { .. } => {
+                    (Fam::PackedLoad64ZeroExtendIndexed, 8, 0xfc60_6800_u32)
                 }
                 Kind::PackedStore64Indexed { .. } => {
                     (Fam::PackedStore64Indexed, 8, 0xfc20_6800_u32)
@@ -304,7 +308,10 @@ pub(super) fn encode(
                 | (u32::from(idx) << 16)
                 | (u32::from(base) << 5)
                 | u32::from(vec);
-            let (reads, writes, mem) = if matches!(kind, Kind::PackedLoad128Indexed { .. }) {
+            let (reads, writes, mem) = if matches!(
+                kind,
+                Kind::PackedLoad128Indexed { .. } | Kind::PackedLoad64ZeroExtendIndexed { .. }
+            ) {
                 (
                     vec![0, 1],
                     vec![2],
@@ -805,6 +812,7 @@ pub(super) fn encode(
         | Kind::PackedWidenAddU8x8ToI16x8Reg
         | Kind::PackedWidenAddHighU8x16ToI16x8Reg
         | Kind::PackedWidenMulU8x8ToU16x8Reg
+        | Kind::PackedWidenMulI16x4ToI32x4Reg
         | Kind::PackedCmpGeU16x8Reg
         | Kind::PackedCmpGtU16x8Reg
         | Kind::PackedSubHalvingU16x8Reg
@@ -886,6 +894,7 @@ pub(super) fn encode(
                 Kind::PackedWidenAddU8x8ToI16x8Reg => Fam::PackedWidenAddU8x8ToI16x8Reg,
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => Fam::PackedWidenAddHighU8x16ToI16x8Reg,
                 Kind::PackedWidenMulU8x8ToU16x8Reg => Fam::PackedWidenMulU8x8ToU16x8Reg,
+                Kind::PackedWidenMulI16x4ToI32x4Reg => Fam::PackedWidenMulI16x4ToI32x4Reg,
                 Kind::PackedCmpGeU16x8Reg => Fam::PackedCmpGeU16x8Reg,
                 Kind::PackedCmpGtU16x8Reg => Fam::PackedCmpGtU16x8Reg,
                 Kind::PackedSubHalvingU16x8Reg => Fam::PackedSubHalvingU16x8Reg,
@@ -986,6 +995,8 @@ pub(super) fn encode(
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => neon_rrr(0x6e20_0000, d, l, r),
                 // umull.8h vd, vl.8b, vr.8b
                 Kind::PackedWidenMulU8x8ToU16x8Reg => neon_rrr(0x2e20_c000, d, l, r),
+                // smull vd.4s, vl.4h, vr.4h
+                Kind::PackedWidenMulI16x4ToI32x4Reg => neon_rrr(0x0e60_c000, d, l, r),
                 // cmhs.8h vd, vl.8h, vr.8h
                 Kind::PackedCmpGeU16x8Reg => neon_rrr(0x6e60_3c00, d, l, r),
                 // cmhi.8h vd, vl.8h, vr.8h
@@ -1056,11 +1067,15 @@ pub(super) fn encode(
         | Kind::PackedMulAddI32x4Reg
         | Kind::PackedMulAddI16x8Reg
         | Kind::PackedMulSubI16x8Reg
-        | Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
+        | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+        | Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
             let (fam, acc_op) = match kind {
                 Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
                 Kind::PackedMulAddI16x8Reg => (Fam::PackedMulAddI16x8Reg, 0x4e60_9400_u32), // mla vd.8h, va.8h, vb.8h
                 Kind::PackedMulSubI16x8Reg => (Fam::PackedMulSubI16x8Reg, 0x6e60_9400_u32), // mls vd.8h, va.8h, vb.8h
+                Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
+                    (Fam::PackedWidenMulAddI16x4ToI32x4Reg, 0x0e60_8000_u32) // smlal vd.4s, va.4h, vb.4h
+                }
                 Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
                     (Fam::PackedWidenMulAddU8x8ToU16x8Reg, 0x2e20_8000_u32) // umlal vd.8h, va.8b, vb.8b
                 }
