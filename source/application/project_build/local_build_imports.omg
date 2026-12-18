@@ -65,9 +65,9 @@ machine checked_canonical(
     }
 }
 
-public machine read_member(
+public machine read_member<'library>(
     graph: @|packages|::Closure,
-    library: @|bundled|::Workspace,
+    library: |bundled|::View<'library>,
     owner: u64,
     name: @[u8],
     pool: @mutable [u8],

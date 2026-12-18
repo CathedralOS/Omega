@@ -106,24 +106,28 @@ machine copy_into(
 
 // Registered sources are available only to an ordinary bound Product.
 // A frozen successor never obtains new filesystem grants.
-// A bound Product always reads its own members through the issuing
-// Build. Only a registered Product also borrows the command's library.
+// The command owns the inventory throughout Product capture. An entry
+// lookup or test capture on its own has no such source of package files.
 public data Access<'library> [copy] {
-    case Local(frozen: bool);
-    case Registered(library: @'library |bundled|::Workspace, author: |custody|::SourceFile);
+    case Local;
+    case Application(registered: bool, library: |bundled|::View<'library>);
 }
 
 public data Origin<'stage, 'library> [copy] {
     case Build;
     case Product;
-    case Bound(inputs: @'stage Workspace, access: Access<'library>);
+    case Bound(inputs: @'stage Workspace, frozen: bool, access: Access<'library>, author: |custody|::SourceFile);
 }
 
 machine has_packages<'stage, 'library>(
     origin: Origin<'stage, 'library>
 ) -> bool {
     match origin {
-        Origin::Bound { access,.. } -> access in Access::Registered,
+        Origin::Bound { access, frozen,.. } ->
+            match access {
+                Access::Application { registered,.. } -> registered && !frozen,
+                Access::Local -> false
+            },
         _ -> false
     }
 }
@@ -132,11 +136,7 @@ machine owner_file<'stage, 'library>(
     origin: Origin<'stage, 'library>
 ) -> |custody|::SourceFile {
     match origin {
-        Origin::Bound { inputs, access } ->
-            match access {
-                Access::Local { .. } -> inputs.files[0],
-                Access::Registered { author,.. } -> author
-            },
+        Origin::Bound { author,.. } -> author,
         _ -> |custody|::SourceFile { .. }
     }
 }
@@ -274,13 +274,14 @@ public machine read<'stage, 'library>(
                     let name: @[u8] = @imports.paths[first..end];
                     let owner: u64 = imports.owners[slot];
                     let stored: bool = match origin {
-                        Origin::Bound { inputs, access } ->
-                            match access {
-                                Access::Local { frozen } -> owner == 0 && blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
-                                Access::Registered { library,.. } ->
-                                    match owner == 0 {
-                                        true -> blocks? bound_file(inputs, false, name, inventory, prefix, pool, captured, slot),
-                                        false -> blocks? |local|::read_member(graph, library, owner, name, pool, captured, slot)
+                        Origin::Bound { inputs, frozen, access,.. } ->
+                            match owner == 0 {
+                                true -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                                false ->
+                                    match access {
+                                        Access::Application { registered, library } ->
+                                            registered && !frozen && blocks? |local|::read_member(graph, library, owner, name, pool, captured, slot),
+                                        Access::Local -> false
                                     }
                             },
                         _ -> owner == 0 && blocks? |local|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present

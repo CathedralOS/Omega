@@ -3244,19 +3244,32 @@ public machine prepare_application(
                 child.library_count != 0 && planned in |local|::PlanResult::Planned && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
-                    let access: |build_sources|::Access = match registered {
-                        true ->
-                            |build_sources|::Access::Registered {
-                                library: children,
-                                author: |custody|::SourceFile {
-                                    has_package_identity: true,
-                                    package_identity: |packages|::identity(@child.query.inputs.packages, 0),
-                                    ..
-                                }
+                    // Select the identity separately. Both views always borrow
+                    // the same command storage, independent of registration.
+                    let author: |custody|::SourceFile = match registered {
+                        true -> |custody|::SourceFile {
+                                has_package_identity: true,
+                                package_identity: |packages|::identity(@child.query.inputs.packages, 0),
+                                ..
                             },
-                        false -> |build_sources|::Access::Local { frozen: child.library_count != 0 }
+                        false -> inputs.files[0]
                     };
-                    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound { inputs: inputs, access: access };
+                    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+                        inputs: inputs,
+                        frozen: child.library_count != 0,
+                        author: author,
+                        access: |build_sources|::Access::Application {
+                            registered: registered,
+                            library: |bundled|::View {
+                                snapshot: match registered && children.opened {
+                                    true -> children.library,
+                                    false -> |toolchain|::Snapshot::Unavailable
+                                },
+                                bytes: @children.bytes[..],
+                                records: @children.audit.records[..]
+                            }
+                        }
+                    };
                     let ready: bool = match stage.is_successor {
                         true ->
                             blocks? finish_application(
@@ -3580,7 +3593,9 @@ machine prepare_registered_test_product(
                 _ -> {
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
                         inputs: inputs,
-                        access: |build_sources|::Access::Local { frozen: frozen }
+                        author: inputs.files[0],
+                        frozen: frozen,
+                        access: |build_sources|::Access::Local
                     };
                     product.files.used = 0;
                     product.files.product = true;
