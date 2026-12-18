@@ -5,7 +5,6 @@
 
 public const SCRATCH_MAX_DENSE: u64 = 256u64;
 public const SCRATCH_MAX_OVERFLOW: u64 = 64u64;
-const SCRATCH_OVERFLOW_MASK: u64 = 63u64;
 public const SCRATCH_MAX_SORTED: u64 = 128u64;
 public const SCRATCH_LINEAR_THRESHOLD: u64 = 8u64;
 public const SCRATCH_U32_MAX: u32 = 4294967295u32;
@@ -21,14 +20,16 @@ data OverflowProbeResult [copy] {
     slot_index: u64;
 }
 
-// --- StampSet ---
+// --- Unbounded caller-slice state types ---
 
-public data StampSet {
+public data StampSetState [copy] {
     dense_len: u64;
-    stamps: [u32; 256];
-    generation: u32;
     overflow_occupied: u64;
-    overflow_keys: [u32; 64];
+    generation: u32;
+}
+
+public data SortedScratchCursor [copy] {
+    len: u64;
 }
 
 machine zero_u32_range(
@@ -48,98 +49,71 @@ machine zero_u32_range(
     }
 }
 
-public machine stamp_set_init(
-    s: @mutable StampSet
-) {
-    s.dense_len = 0u64;
-    s.generation = 1u32;
-    s.overflow_occupied = 0u64;
-    zero_u32_range(@mutable s.overflow_keys[..], 0u64, SCRATCH_MAX_OVERFLOW);
-}
-
-public machine stamp_set_clear(
-    s: @mutable StampSet
-) {
-    match s.overflow_occupied > 0u64 {
-        true -> {
-            zero_u32_range(@mutable s.overflow_keys[..], 0u64, SCRATCH_MAX_OVERFLOW);
-            s.overflow_occupied = 0u64;
-        },
-        _ -> {}
-    };
-    match s.generation == SCRATCH_U32_MAX {
-        true -> {
-            let dlen: u64 = s.dense_len;
-            match dlen <= SCRATCH_MAX_DENSE {
-                true -> zero_u32_range(@mutable s.stamps[..], 0u64, dlen),
-                _ -> zero_u32_range(@mutable s.stamps[..], 0u64, SCRATCH_MAX_DENSE)
-            };
-            s.generation = 1u32;
-        },
-        _ -> {
-            s.generation = s.generation + 1u32;
-        }
-    }
-}
-
-public machine stamp_set_prepare_len(
-    s: @mutable StampSet,
-    len: u64
-) {
-    let clamped: u64 = match len < SCRATCH_MAX_DENSE {
-        true -> len,
-        _ -> SCRATCH_MAX_DENSE
-    };
-    let dlen: u64 = s.dense_len;
-    match dlen < clamped {
-        true -> {
-            zero_u32_range(@mutable s.stamps[..], dlen, clamped);
-            s.dense_len = clamped;
-        },
-        _ -> {}
-    }
-}
-
-machine next_pow2_clamped(
+machine next_pow2_clamped_to(
     val: u64,
     cur: u64,
     limit: u64,
     remaining: u64
 ) -> u64
-    requires cur >= 1u64 && cur <= limit && limit <= SCRATCH_MAX_DENSE
+    requires cur >= 1u64 && cur <= limit
     ensures result <= limit
     terminates by remaining
 {
     transition cur >= val {
         true -> cur,
         _ -> {
-            transition remaining > 0u64 && cur * 2u64 <= limit {
-                true -> next_pow2_clamped(val, cur * 2u64, limit, remaining - 1u64),
+            transition remaining > 0u64 && cur <= limit - cur {
+                true -> next_pow2_clamped_to(val, cur + cur, limit, remaining - 1u64),
                 _ -> limit
             }
         }
     }
 }
 
-machine overflow_slot_home(
-    id: u32
+machine grow_dense_len_into(
+    stamps: @mutable [u32],
+    dlen: u64,
+    idx: u64
 ) -> u64
-    ensures result < SCRATCH_MAX_OVERFLOW
+    requires dlen <= stamps.length && idx < stamps.length
+    ensures result <= stamps.length
+{
+    match idx >= dlen {
+        true -> {
+            let next_len: u64 = next_pow2_clamped_to(idx + 1u64, 1u64, stamps.length, 64u64);
+            match dlen < next_len {
+                true -> {
+                    zero_u32_range(stamps, dlen, next_len);
+                    next_len
+                },
+                _ -> dlen
+            }
+        },
+        _ -> dlen
+    }
+}
+
+machine overflow_slot_home_mod(
+    id: u32,
+    cap: u64
+) -> u64
+    requires cap > 0u64
+    ensures result < cap
 {
     let low: u64 = (id as u64) & 4294967295u64;
     let folded: u64 = (low ^ (low >> 16u64)) & 4294967295u64;
     let mixed: u64 = folded * 16777619u64;
-    (mixed ^ (mixed >> 13u64)) & SCRATCH_OVERFLOW_MASK
+    (mixed ^ (mixed >> 13u64)) % cap
 }
 
-machine probe_overflow_keys(
+machine probe_overflow_keys_slice(
     keys: @[u32],
     target: u32,
     slot_index: u64,
     remaining: u64
 ) -> OverflowProbeResult
-    requires keys.length == SCRATCH_MAX_OVERFLOW && slot_index < SCRATCH_MAX_OVERFLOW && remaining <= SCRATCH_MAX_OVERFLOW
-    ensures result.slot_index < SCRATCH_MAX_OVERFLOW
+    requires keys.length > 0u64 && slot_index < keys.length
+    ensures result.slot_index < keys.length
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -150,7 +124,13 @@ machine probe_overflow_keys(
                 _ ->
                     match existing == 0u32 {
                         true -> OverflowProbeResult { found: false, has_empty: true, slot_index: slot_index },
-                        _ -> probe_overflow_keys(keys, target, (slot_index + 1u64) & SCRATCH_OVERFLOW_MASK, remaining - 1u64)
+                        _ -> {
+                            let next_slot: u64 = match slot_index + 1u64 < keys.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_overflow_keys_slice(keys, target, next_slot, remaining - 1u64)
+                        }
                     }
             }
         },
@@ -158,15 +138,14 @@ machine probe_overflow_keys(
     }
 }
 
-machine backward_shift_overflow(
+machine backward_shift_overflow_slice(
     keys: @mutable [u32],
     vals: @mutable [u64],
     hole_index: u64,
     probe_index: u64,
     remaining: u64
 )
-    requires keys.length == SCRATCH_MAX_OVERFLOW && vals.length == SCRATCH_MAX_OVERFLOW
-    requires hole_index < SCRATCH_MAX_OVERFLOW && probe_index < SCRATCH_MAX_OVERFLOW && remaining < SCRATCH_MAX_OVERFLOW
+    requires keys.length > 0u64 && keys.length == vals.length && hole_index < keys.length && probe_index < keys.length
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -175,18 +154,28 @@ machine backward_shift_overflow(
             match moved_key == 0u32 {
                 true -> {},
                 _ -> {
-                    let home_index: u64 = overflow_slot_home(moved_key);
-                    let probe_distance: u64 = (probe_index + SCRATCH_MAX_OVERFLOW - home_index) & SCRATCH_OVERFLOW_MASK;
-                    let hole_distance: u64 = (hole_index + SCRATCH_MAX_OVERFLOW - home_index) & SCRATCH_OVERFLOW_MASK;
-                    let next_probe: u64 = (probe_index + 1u64) & SCRATCH_OVERFLOW_MASK;
+                    let cap: u64 = keys.length;
+                    let home_index: u64 = overflow_slot_home_mod(moved_key, cap);
+                    let probe_distance: u64 = match probe_index >= home_index {
+                        true -> probe_index - home_index,
+                        false -> cap - (home_index - probe_index)
+                    };
+                    let hole_distance: u64 = match hole_index >= home_index {
+                        true -> hole_index - home_index,
+                        false -> cap - (home_index - hole_index)
+                    };
+                    let next_probe: u64 = match probe_index + 1u64 < cap {
+                        true -> probe_index + 1u64,
+                        false -> 0u64
+                    };
                     match hole_distance < probe_distance {
                         true -> {
                             keys[hole_index] = moved_key;
                             vals[hole_index] = vals[probe_index];
                             keys[probe_index] = 0u32;
-                            backward_shift_overflow(keys, vals, probe_index, next_probe, remaining - 1u64)
+                            backward_shift_overflow_slice(keys, vals, probe_index, next_probe, remaining - 1u64)
                         },
-                        _ -> backward_shift_overflow(keys, vals, hole_index, next_probe, remaining - 1u64)
+                        _ -> backward_shift_overflow_slice(keys, vals, hole_index, next_probe, remaining - 1u64)
                     }
                 }
             }
@@ -195,71 +184,401 @@ machine backward_shift_overflow(
     }
 }
 
-public machine stamp_set_insert(
-    s: @mutable StampSet,
-    id: u32
-) -> bool {
-    let idx: u64 = id as u64;
-    match idx < SCRATCH_MAX_DENSE {
+// --- Unbounded caller-slice StampSet ---
+
+public machine stamp_set_state_init(
+    overflow_keys: @mutable [u32]
+) -> StampSetState
+    ensures result.dense_len == 0u64 && result.overflow_occupied == 0u64 && result.generation == 1u32
+{
+    zero_u32_range(overflow_keys, 0u64, overflow_keys.length);
+    StampSetState { dense_len: 0u64, overflow_occupied: 0u64, generation: 1u32 }
+}
+
+public machine stamp_set_clear_into(
+    state: @mutable StampSetState,
+    stamps: @mutable [u32],
+    overflow_keys: @mutable [u32]
+)
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied == 0u64
+{
+    match state.overflow_occupied > 0u64 {
         true -> {
-            let dlen: u64 = s.dense_len;
-            match idx >= dlen && dlen <= SCRATCH_MAX_DENSE {
-                true -> {
-                    let next_len: u64 = next_pow2_clamped(idx + 1u64, 1u64, SCRATCH_MAX_DENSE, 9u64);
-                    match dlen < next_len {
-                        true -> {
-                            zero_u32_range(@mutable s.stamps[..], dlen, next_len);
-                            s.dense_len = next_len;
-                        },
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
-            match s.stamps[idx] == s.generation {
+            zero_u32_range(overflow_keys, 0u64, overflow_keys.length);
+        },
+        _ -> {}
+    };
+    state.overflow_occupied = 0u64;
+    match state.generation == SCRATCH_U32_MAX {
+        true -> {
+            let dlen: u64 = state.dense_len;
+            zero_u32_range(stamps, 0u64, dlen);
+            state.generation = 1u32;
+        },
+        _ -> {
+            state.generation = state.generation + 1u32;
+        }
+    }
+}
+
+public machine stamp_set_prepare_len_into(
+    state: @mutable StampSetState,
+    stamps: @mutable [u32],
+    len: u64
+)
+    requires state.dense_len <= stamps.length
+    ensures state.dense_len <= stamps.length
+{
+    let clamped: u64 = match len < stamps.length {
+        true -> len,
+        _ -> stamps.length
+    };
+    let dlen: u64 = state.dense_len;
+    match dlen < clamped {
+        true -> {
+            zero_u32_range(stamps, dlen, clamped);
+            state.dense_len = clamped;
+        },
+        _ -> {}
+    }
+}
+
+public machine stamp_set_insert_into(
+    state: @mutable StampSetState,
+    stamps: @mutable [u32],
+    overflow_keys: @mutable [u32],
+    id: u32
+) -> bool
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+{
+    let idx: u64 = id as u64;
+    match idx < stamps.length {
+        true -> {
+            state.dense_len = grow_dense_len_into(stamps, state.dense_len, idx);
+            match stamps[idx] == state.generation {
                 true -> false,
                 _ -> {
-                    s.stamps[idx] = s.generation;
+                    stamps[idx] = state.generation;
                     true
                 }
             }
         },
-        _ -> {
-            let home: u64 = overflow_slot_home(id);
-            let probe: OverflowProbeResult = probe_overflow_keys(@s.overflow_keys[..], id, home, SCRATCH_MAX_OVERFLOW);
-            match probe.found {
-                true -> false,
-                _ ->
-                    match probe.has_empty && s.overflow_occupied < SCRATCH_MAX_OVERFLOW {
-                        true -> {
-                            s.overflow_keys[probe.slot_index] = id;
-                            s.overflow_occupied = s.overflow_occupied + 1u64;
-                            true
-                        },
-                        _ -> false
+        _ ->
+            match overflow_keys.length > 0u64 && id != 0u32 {
+                false -> false,
+                true -> {
+                    let home: u64 = overflow_slot_home_mod(id, overflow_keys.length);
+                    let probe: OverflowProbeResult = probe_overflow_keys_slice(@overflow_keys[..], id, home, overflow_keys.length);
+                    match probe.found {
+                        true -> false,
+                        _ ->
+                            match probe.has_empty && state.overflow_occupied < overflow_keys.length {
+                                true -> {
+                                    overflow_keys[probe.slot_index] = id;
+                                    state.overflow_occupied = state.overflow_occupied + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
                     }
+                }
             }
+    }
+}
+
+public machine stamp_set_contains_from(
+    state: @StampSetState,
+    stamps: @[u32],
+    overflow_keys: @[u32],
+    id: u32
+) -> bool
+    requires state.dense_len <= stamps.length
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = state.dense_len;
+    match idx < dlen {
+        true -> stamps[idx] == state.generation,
+        _ ->
+            match idx >= stamps.length && state.overflow_occupied > 0u64 && overflow_keys.length > 0u64 && id != 0u32 {
+                true -> probe_overflow_keys_slice(overflow_keys, id, overflow_slot_home_mod(id, overflow_keys.length), overflow_keys.length).found,
+                _ -> false
+            }
+    }
+}
+
+// --- Unbounded caller-slice StampMap (SoA layout: stamps + values) ---
+
+public machine stamp_map_insert_into(
+    state: @mutable StampSetState,
+    stamps: @mutable [u32],
+    values: @mutable [u64],
+    overflow_keys: @mutable [u32],
+    overflow_vals: @mutable [u64],
+    id: u32,
+    value: u64
+) -> ScratchOptionalU64
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+{
+    let idx: u64 = id as u64;
+    match idx < stamps.length {
+        true -> {
+            state.dense_len = grow_dense_len_into(stamps, state.dense_len, idx);
+            match stamps[idx] == state.generation {
+                true -> {
+                    let prev: u64 = values[idx];
+                    values[idx] = value;
+                    ScratchOptionalU64 { present: true, value: prev }
+                },
+                _ -> {
+                    stamps[idx] = state.generation;
+                    values[idx] = value;
+                    ScratchOptionalU64 { present: false, value: 0u64 }
+                }
+            }
+        },
+        _ ->
+            match overflow_keys.length > 0u64 && id != 0u32 {
+                false -> ScratchOptionalU64 { present: false, value: 0u64 },
+                true -> {
+                    let home: u64 = overflow_slot_home_mod(id, overflow_keys.length);
+                    let probe: OverflowProbeResult = probe_overflow_keys_slice(@overflow_keys[..], id, home, overflow_keys.length);
+                    match probe.found {
+                        true -> {
+                            let prev: u64 = overflow_vals[probe.slot_index];
+                            overflow_vals[probe.slot_index] = value;
+                            ScratchOptionalU64 { present: true, value: prev }
+                        },
+                        _ ->
+                            match probe.has_empty && state.overflow_occupied < overflow_keys.length {
+                                true -> {
+                                    overflow_keys[probe.slot_index] = id;
+                                    overflow_vals[probe.slot_index] = value;
+                                    state.overflow_occupied = state.overflow_occupied + 1u64;
+                                    ScratchOptionalU64 { present: false, value: 0u64 }
+                                },
+                                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine stamp_map_contains_key_from(
+    state: @StampSetState,
+    stamps: @[u32],
+    overflow_keys: @[u32],
+    id: u32
+) -> bool
+    requires state.dense_len <= stamps.length
+{
+    stamp_set_contains_from(state, stamps, overflow_keys, id)
+}
+
+public machine stamp_map_get_from(
+    state: @StampSetState,
+    stamps: @[u32],
+    values: @[u64],
+    overflow_keys: @[u32],
+    overflow_vals: @[u64],
+    id: u32
+) -> ScratchOptionalU64
+    requires stamps.length == values.length && overflow_keys.length == overflow_vals.length && state.dense_len <= stamps.length
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = state.dense_len;
+    match idx < dlen {
+        true ->
+            match stamps[idx] == state.generation {
+                true -> ScratchOptionalU64 { present: true, value: values[idx] },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            },
+        _ ->
+            match idx >= stamps.length && state.overflow_occupied > 0u64 && overflow_keys.length > 0u64 && id != 0u32 {
+                true -> {
+                    let probe: OverflowProbeResult = probe_overflow_keys_slice(
+                        overflow_keys,
+                        id,
+                        overflow_slot_home_mod(id, overflow_keys.length),
+                        overflow_keys.length
+                    );
+                    match probe.found {
+                        true -> ScratchOptionalU64 { present: true, value: overflow_vals[probe.slot_index] },
+                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                    }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            }
+    }
+}
+
+public machine stamp_map_get_or_insert_into(
+    state: @mutable StampSetState,
+    stamps: @mutable [u32],
+    values: @mutable [u64],
+    overflow_keys: @mutable [u32],
+    overflow_vals: @mutable [u64],
+    id: u32,
+    default_value: u64
+) -> u64
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+{
+    let existing: ScratchOptionalU64 = stamp_map_get_from(state, @stamps[..], @values[..], @overflow_keys[..], @overflow_vals[..], id);
+    match existing.present {
+        true -> existing.value,
+        _ -> {
+            _ = stamp_map_insert_into(state, stamps, values, overflow_keys, overflow_vals, id, default_value);
+            default_value
         }
     }
+}
+
+public machine stamp_map_remove_into(
+    state: @mutable StampSetState,
+    stamps: @mutable [u32],
+    values: @[u64],
+    overflow_keys: @mutable [u32],
+    overflow_vals: @mutable [u64],
+    id: u32
+) -> ScratchOptionalU64
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+{
+    let idx: u64 = id as u64;
+    let dlen: u64 = state.dense_len;
+    match idx < dlen {
+        true ->
+            match stamps[idx] == state.generation {
+                true -> {
+                    stamps[idx] = 0u32;
+                    ScratchOptionalU64 { present: true, value: values[idx] }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            },
+        _ ->
+            match idx >= stamps.length && state.overflow_occupied > 0u64 && overflow_keys.length > 0u64 && id != 0u32 {
+                true -> {
+                    let cap: u64 = overflow_keys.length;
+                    let probe: OverflowProbeResult = probe_overflow_keys_slice(@overflow_keys[..], id, overflow_slot_home_mod(id, cap), cap);
+                    match probe.found {
+                        true -> {
+                            let prev: u64 = overflow_vals[probe.slot_index];
+                            overflow_keys[probe.slot_index] = 0u32;
+                            state.overflow_occupied = state.overflow_occupied - 1u64;
+                            let next_probe: u64 = match probe.slot_index + 1u64 < cap {
+                                true -> probe.slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            backward_shift_overflow_slice(overflow_keys, overflow_vals, probe.slot_index, next_probe, cap - 1u64);
+                            ScratchOptionalU64 { present: true, value: prev }
+                        },
+                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                    }
+                },
+                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+            }
+    }
+}
+
+// --- Legacy fixed-capacity StampSet (delegates to caller-slice machines) ---
+
+public data StampSet {
+    dense_len: u64;
+    stamps: [u32; 256];
+    generation: u32;
+    overflow_occupied: u64;
+    overflow_keys: [u32; 64];
+}
+
+machine clamp_cap(
+    v: u64,
+    cap: u64
+) -> u64
+    ensures result <= cap
+{
+    match v <= cap {
+        true -> v,
+        false -> cap
+    }
+}
+
+public machine stamp_set_init(
+    s: @mutable StampSet
+) {
+    let st: StampSetState = stamp_set_state_init(@mutable s.overflow_keys[..]);
+    s.dense_len = st.dense_len;
+    s.overflow_occupied = st.overflow_occupied;
+    s.generation = st.generation;
+}
+
+public machine stamp_set_clear(
+    s: @mutable StampSet
+) {
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(s.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(s.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: s.generation
+    };
+    stamp_set_clear_into(@mutable st, @mutable s.stamps[..], @mutable s.overflow_keys[..]);
+    s.dense_len = st.dense_len;
+    s.overflow_occupied = st.overflow_occupied;
+    s.generation = st.generation;
+}
+
+public machine stamp_set_prepare_len(
+    s: @mutable StampSet,
+    len: u64
+) {
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(s.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(s.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: s.generation
+    };
+    stamp_set_prepare_len_into(@mutable st, @mutable s.stamps[..], len);
+    s.dense_len = st.dense_len;
+}
+
+public machine stamp_set_insert(
+    s: @mutable StampSet,
+    id: u32
+) -> bool {
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(s.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(s.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: s.generation
+    };
+    let inserted: bool = stamp_set_insert_into(@mutable st, @mutable s.stamps[..], @mutable s.overflow_keys[..], id);
+    s.dense_len = st.dense_len;
+    s.overflow_occupied = st.overflow_occupied;
+    inserted
 }
 
 public machine stamp_set_contains(
     s: @StampSet,
     id: u32
 ) -> bool {
-    let idx: u64 = id as u64;
-    let dlen: u64 = s.dense_len;
-    match idx < dlen && idx < SCRATCH_MAX_DENSE {
-        true -> s.stamps[idx] == s.generation,
-        _ ->
-            match idx >= SCRATCH_MAX_DENSE && s.overflow_occupied > 0u64 {
-                true -> probe_overflow_keys(@s.overflow_keys[..], id, overflow_slot_home(id), SCRATCH_MAX_OVERFLOW).found,
-                _ -> false
-            }
-    }
+    let st: StampSetState = StampSetState {
+        dense_len: clamp_cap(s.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(s.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: s.generation
+    };
+    stamp_set_contains_from(@st, @s.stamps[..], @s.overflow_keys[..], id)
 }
 
-// --- StampMap (SoA layout: stamps + values) ---
+// --- Legacy fixed-capacity StampMap (delegates to caller-slice machines) ---
 
 public data StampMap {
     dense_len: u64;
@@ -274,53 +593,37 @@ public data StampMap {
 public machine stamp_map_init(
     m: @mutable StampMap
 ) {
-    m.dense_len = 0u64;
-    m.generation = 1u32;
-    m.overflow_occupied = 0u64;
-    zero_u32_range(@mutable m.overflow_keys[..], 0u64, SCRATCH_MAX_OVERFLOW);
+    let st: StampSetState = stamp_set_state_init(@mutable m.overflow_keys[..]);
+    m.dense_len = st.dense_len;
+    m.overflow_occupied = st.overflow_occupied;
+    m.generation = st.generation;
 }
 
 public machine stamp_map_clear(
     m: @mutable StampMap
 ) {
-    match m.overflow_occupied > 0u64 {
-        true -> {
-            zero_u32_range(@mutable m.overflow_keys[..], 0u64, SCRATCH_MAX_OVERFLOW);
-            m.overflow_occupied = 0u64;
-        },
-        _ -> {}
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
     };
-    match m.generation == SCRATCH_U32_MAX {
-        true -> {
-            let dlen: u64 = m.dense_len;
-            match dlen <= SCRATCH_MAX_DENSE {
-                true -> zero_u32_range(@mutable m.stamps[..], 0u64, dlen),
-                _ -> zero_u32_range(@mutable m.stamps[..], 0u64, SCRATCH_MAX_DENSE)
-            };
-            m.generation = 1u32;
-        },
-        _ -> {
-            m.generation = m.generation + 1u32;
-        }
-    }
+    stamp_set_clear_into(@mutable st, @mutable m.stamps[..], @mutable m.overflow_keys[..]);
+    m.dense_len = st.dense_len;
+    m.overflow_occupied = st.overflow_occupied;
+    m.generation = st.generation;
 }
 
 public machine stamp_map_prepare_len(
     m: @mutable StampMap,
     len: u64
 ) {
-    let clamped: u64 = match len < SCRATCH_MAX_DENSE {
-        true -> len,
-        _ -> SCRATCH_MAX_DENSE
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
     };
-    let dlen: u64 = m.dense_len;
-    match dlen < clamped {
-        true -> {
-            zero_u32_range(@mutable m.stamps[..], dlen, clamped);
-            m.dense_len = clamped;
-        },
-        _ -> {}
-    }
+    stamp_set_prepare_len_into(@mutable st, @mutable m.stamps[..], len);
+    m.dense_len = st.dense_len;
 }
 
 public machine stamp_map_insert(
@@ -328,100 +631,47 @@ public machine stamp_map_insert(
     id: u32,
     value: u64
 ) -> ScratchOptionalU64 {
-    let idx: u64 = id as u64;
-    match idx < SCRATCH_MAX_DENSE {
-        true -> {
-            let dlen: u64 = m.dense_len;
-            match idx >= dlen && dlen <= SCRATCH_MAX_DENSE {
-                true -> {
-                    let next_len: u64 = next_pow2_clamped(idx + 1u64, 1u64, SCRATCH_MAX_DENSE, 9u64);
-                    match dlen < next_len {
-                        true -> {
-                            zero_u32_range(@mutable m.stamps[..], dlen, next_len);
-                            m.dense_len = next_len;
-                        },
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
-            match m.stamps[idx] == m.generation {
-                true -> {
-                    let prev: u64 = m.values[idx];
-                    m.values[idx] = value;
-                    ScratchOptionalU64 { present: true, value: prev }
-                },
-                _ -> {
-                    m.stamps[idx] = m.generation;
-                    m.values[idx] = value;
-                    ScratchOptionalU64 { present: false, value: 0u64 }
-                }
-            }
-        },
-        _ -> {
-            let home: u64 = overflow_slot_home(id);
-            let probe: OverflowProbeResult = probe_overflow_keys(@m.overflow_keys[..], id, home, SCRATCH_MAX_OVERFLOW);
-            match probe.found {
-                true -> {
-                    let prev: u64 = m.overflow_vals[probe.slot_index];
-                    m.overflow_vals[probe.slot_index] = value;
-                    ScratchOptionalU64 { present: true, value: prev }
-                },
-                _ ->
-                    match probe.has_empty && m.overflow_occupied < SCRATCH_MAX_OVERFLOW {
-                        true -> {
-                            m.overflow_keys[probe.slot_index] = id;
-                            m.overflow_vals[probe.slot_index] = value;
-                            m.overflow_occupied = m.overflow_occupied + 1u64;
-                            ScratchOptionalU64 { present: false, value: 0u64 }
-                        },
-                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-                    }
-            }
-        }
-    }
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
+    };
+    let out: ScratchOptionalU64 = stamp_map_insert_into(
+        @mutable st,
+        @mutable m.stamps[..],
+        @mutable m.values[..],
+        @mutable m.overflow_keys[..],
+        @mutable m.overflow_vals[..],
+        id,
+        value
+    );
+    m.dense_len = st.dense_len;
+    m.overflow_occupied = st.overflow_occupied;
+    out
 }
 
 public machine stamp_map_contains_key(
     m: @StampMap,
     id: u32
 ) -> bool {
-    let idx: u64 = id as u64;
-    let dlen: u64 = m.dense_len;
-    match idx < dlen && idx < SCRATCH_MAX_DENSE {
-        true -> m.stamps[idx] == m.generation,
-        _ ->
-            match idx >= SCRATCH_MAX_DENSE && m.overflow_occupied > 0u64 {
-                true -> probe_overflow_keys(@m.overflow_keys[..], id, overflow_slot_home(id), SCRATCH_MAX_OVERFLOW).found,
-                _ -> false
-            }
-    }
+    let st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
+    };
+    stamp_map_contains_key_from(@st, @m.stamps[..], @m.overflow_keys[..], id)
 }
 
 public machine stamp_map_get(
     m: @StampMap,
     id: u32
 ) -> ScratchOptionalU64 {
-    let idx: u64 = id as u64;
-    let dlen: u64 = m.dense_len;
-    match idx < dlen && idx < SCRATCH_MAX_DENSE {
-        true ->
-            match m.stamps[idx] == m.generation {
-                true -> ScratchOptionalU64 { present: true, value: m.values[idx] },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-            },
-        _ ->
-            match idx >= SCRATCH_MAX_DENSE && m.overflow_occupied > 0u64 {
-                true -> {
-                    let probe: OverflowProbeResult = probe_overflow_keys(@m.overflow_keys[..], id, overflow_slot_home(id), SCRATCH_MAX_OVERFLOW);
-                    match probe.found {
-                        true -> ScratchOptionalU64 { present: true, value: m.overflow_vals[probe.slot_index] },
-                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-                    }
-                },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-            }
-    }
+    let st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
+    };
+    stamp_map_get_from(@st, @m.stamps[..], @m.values[..], @m.overflow_keys[..], @m.overflow_vals[..], id)
 }
 
 public machine stamp_map_get_or_insert(
@@ -429,92 +679,77 @@ public machine stamp_map_get_or_insert(
     id: u32,
     default_value: u64
 ) -> u64 {
-    let existing: ScratchOptionalU64 = stamp_map_get(m, id);
-    match existing.present {
-        true -> existing.value,
-        _ -> {
-            _ = stamp_map_insert(m, id, default_value);
-            default_value
-        }
-    }
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
+    };
+    let out: u64 = stamp_map_get_or_insert_into(
+        @mutable st,
+        @mutable m.stamps[..],
+        @mutable m.values[..],
+        @mutable m.overflow_keys[..],
+        @mutable m.overflow_vals[..],
+        id,
+        default_value
+    );
+    m.dense_len = st.dense_len;
+    m.overflow_occupied = st.overflow_occupied;
+    out
 }
 
 public machine stamp_map_remove(
     m: @mutable StampMap,
     id: u32
 ) -> ScratchOptionalU64 {
-    let idx: u64 = id as u64;
-    let dlen: u64 = m.dense_len;
-    match idx < dlen && idx < SCRATCH_MAX_DENSE {
-        true ->
-            match m.stamps[idx] == m.generation {
-                true -> {
-                    m.stamps[idx] = 0u32;
-                    ScratchOptionalU64 { present: true, value: m.values[idx] }
-                },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-            },
-        _ ->
-            match idx >= SCRATCH_MAX_DENSE && m.overflow_occupied > 0u64 {
-                true -> {
-                    let probe: OverflowProbeResult = probe_overflow_keys(@m.overflow_keys[..], id, overflow_slot_home(id), SCRATCH_MAX_OVERFLOW);
-                    match probe.found {
-                        true -> {
-                            let prev: u64 = m.overflow_vals[probe.slot_index];
-                            m.overflow_keys[probe.slot_index] = 0u32;
-                            m.overflow_occupied = m.overflow_occupied - 1u64;
-                            let next_probe: u64 = (probe.slot_index + 1u64) & SCRATCH_OVERFLOW_MASK;
-                            backward_shift_overflow(
-                                @mutable m.overflow_keys[..],
-                                @mutable m.overflow_vals[..],
-                                probe.slot_index,
-                                next_probe,
-                                SCRATCH_MAX_OVERFLOW - 1u64
-                            );
-                            ScratchOptionalU64 { present: true, value: prev }
-                        },
-                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-                    }
-                },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
-            }
-    }
+    mutable st: StampSetState = StampSetState {
+        dense_len: clamp_cap(m.dense_len, SCRATCH_MAX_DENSE),
+        overflow_occupied: clamp_cap(m.overflow_occupied, SCRATCH_MAX_OVERFLOW),
+        generation: m.generation
+    };
+    let out: ScratchOptionalU64 = stamp_map_remove_into(
+        @mutable st,
+        @mutable m.stamps[..],
+        @m.values[..],
+        @mutable m.overflow_keys[..],
+        @mutable m.overflow_vals[..],
+        id
+    );
+    m.dense_len = st.dense_len;
+    m.overflow_occupied = st.overflow_occupied;
+    out
 }
 
-// --- SortedScratchSet ---
+// --- Unbounded caller-slice SortedScratchSet ---
 
-public data SortedScratchSet {
-    len: u64;
-    items: [u64; 128];
+public machine sorted_scratch_cursor_init(
+) -> SortedScratchCursor
+    ensures result.len == 0u64
+{
+    SortedScratchCursor { len: 0u64 }
 }
 
-public machine sorted_scratch_init(
-    s: @mutable SortedScratchSet
-) {
-    s.len = 0u64;
+public machine sorted_scratch_clear_cursor(
+    cursor: @mutable SortedScratchCursor
+)
+    ensures cursor.len == 0u64
+{
+    cursor.len = 0u64;
 }
 
-public machine sorted_scratch_clear(
-    s: @mutable SortedScratchSet
-) {
-    s.len = 0u64;
-}
-
-public machine sorted_scratch_is_empty(
-    s: @SortedScratchSet
-) -> bool {
-    s.len == 0u64
-}
-
-public machine sorted_scratch_push_raw(
-    s: @mutable SortedScratchSet,
+public machine sorted_scratch_push_raw_into(
+    items: @mutable [u64],
+    cursor: @mutable SortedScratchCursor,
     item: u64
-) -> bool {
-    let n: u64 = s.len;
-    match n < SCRATCH_MAX_SORTED {
+) -> bool
+    requires cursor.len <= items.length
+    ensures cursor.len <= items.length
+{
+    let n: u64 = cursor.len;
+    match n < items.length {
         true -> {
-            s.items[n] = item;
-            s.len = n + 1u64;
+            items[n] = item;
+            cursor.len = n + 1u64;
             true
         },
         _ -> false
@@ -632,15 +867,17 @@ machine sort_u64_heapsort(
     }
 }
 
-public machine sorted_scratch_finalize(
-    s: @mutable SortedScratchSet
-) {
-    let n: u64 = s.len;
-    match n > SCRATCH_LINEAR_THRESHOLD && n <= SCRATCH_MAX_SORTED {
+public machine sorted_scratch_finalize_into(
+    items: @mutable [u64],
+    len: u64
+)
+    requires len <= items.length
+{
+    match len > SCRATCH_LINEAR_THRESHOLD {
         true ->
-            match is_sorted_u64_rec(@s.items[..], 0u64, n) {
+            match is_sorted_u64_rec(@items[..], 0u64, len) {
                 true -> {},
-                _ -> sort_u64_heapsort(@mutable s.items[..], n)
+                _ -> sort_u64_heapsort(items, len)
             },
         _ -> {}
     }
@@ -693,17 +930,76 @@ machine bsearch_u64_rec(
     }
 }
 
+public machine sorted_scratch_contains_from(
+    items: @[u64],
+    len: u64,
+    needle: u64
+) -> bool
+    requires len <= items.length
+{
+    match len <= SCRATCH_LINEAR_THRESHOLD {
+        true -> linear_contains_u64(items, 0u64, len, needle),
+        _ -> bsearch_u64_rec(items, 0u64, len, len, needle, len)
+    }
+}
+
+// --- Legacy fixed-capacity SortedScratchSet (delegates to caller-slice machines) ---
+
+public data SortedScratchSet {
+    len: u64;
+    items: [u64; 128];
+}
+
+public machine sorted_scratch_init(
+    s: @mutable SortedScratchSet
+) {
+    s.len = 0u64;
+}
+
+public machine sorted_scratch_clear(
+    s: @mutable SortedScratchSet
+) {
+    s.len = 0u64;
+}
+
+public machine sorted_scratch_is_empty(
+    s: @SortedScratchSet
+) -> bool {
+    s.len == 0u64
+}
+
+public machine sorted_scratch_push_raw(
+    s: @mutable SortedScratchSet,
+    item: u64
+) -> bool {
+    let n: u64 = s.len;
+    match n < SCRATCH_MAX_SORTED {
+        true -> {
+            s.items[n] = item;
+            s.len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine sorted_scratch_finalize(
+    s: @mutable SortedScratchSet
+) {
+    let n: u64 = s.len;
+    match n <= SCRATCH_MAX_SORTED {
+        true -> sorted_scratch_finalize_into(@mutable s.items[..], n),
+        _ -> {}
+    }
+}
+
 public machine sorted_scratch_contains(
     s: @SortedScratchSet,
     needle: u64
 ) -> bool {
     let n: u64 = s.len;
     match n <= SCRATCH_MAX_SORTED {
-        true ->
-            match n <= SCRATCH_LINEAR_THRESHOLD {
-                true -> linear_contains_u64(@s.items[..], 0u64, n, needle),
-                _ -> bsearch_u64_rec(@s.items[..], 0u64, n, n, needle, n)
-            },
+        true -> sorted_scratch_contains_from(@s.items[..], n, needle),
         _ -> false
     }
 }

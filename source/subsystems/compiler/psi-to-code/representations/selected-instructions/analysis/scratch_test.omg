@@ -247,3 +247,234 @@ public machine test_stamp_set_map_and_sorted_scratch(
     require_true(check_range_contains(@bufs.sorted, 0u64, 32u64));
     require_true(!|sc|::sorted_scratch_contains(@bufs.sorted, 32u64));
 }
+
+machine insert_dense_set_batch(
+    state: @mutable |sc|::StampSetState,
+    stamps: @mutable [u32],
+    overflow_keys: @mutable [u32],
+    idx: u64,
+    limit: u64
+)
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length && idx <= limit && limit <= 512u64
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+    terminates by limit - idx
+    crashes? Trap
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            require_true(|sc|::stamp_set_insert_into(state, stamps, overflow_keys, idx as u32));
+            insert_dense_set_batch(state, stamps, overflow_keys, idx + 1u64, limit)
+        }
+    }
+}
+
+machine insert_overflow_map_slice_batch(
+    state: @mutable |sc|::StampSetState,
+    stamps: @mutable [u32],
+    values: @mutable [u64],
+    overflow_keys: @mutable [u32],
+    overflow_vals: @mutable [u64],
+    idx: u64,
+    limit: u64
+)
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && state.overflow_occupied <= overflow_keys.length
+        && idx <= limit
+        && limit <= 200u64
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+    terminates by limit - idx
+    crashes? Trap
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            let key: u32 = (20000u64 + idx * 11u64) as u32;
+            let prev: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert_into(state, stamps, values, overflow_keys, overflow_vals, key, idx * 5u64);
+            require_true(!prev.present);
+            insert_overflow_map_slice_batch(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit)
+        }
+    }
+}
+
+machine remove_even_overflow_slice_batch(
+    state: @mutable |sc|::StampSetState,
+    stamps: @mutable [u32],
+    values: @[u64],
+    overflow_keys: @mutable [u32],
+    overflow_vals: @mutable [u64],
+    idx: u64,
+    limit: u64
+) -> bool
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && state.overflow_occupied <= overflow_keys.length
+        && idx <= limit
+        && limit <= 200u64
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> true,
+        true -> {
+            let key: u32 = (20000u64 + idx * 11u64) as u32;
+            match (idx & 1u64) == 0u64 {
+                true -> {
+                    let removed: |sc|::ScratchOptionalU64 = |sc|::stamp_map_remove_into(state, stamps, values, overflow_keys, overflow_vals, key);
+                    match removed.present && removed.value == idx * 5u64 {
+                        true -> remove_even_overflow_slice_batch(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit),
+                        _ -> false
+                    }
+                },
+                _ -> remove_even_overflow_slice_batch(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine verify_overflow_slice_after_remove(
+    state: @|sc|::StampSetState,
+    stamps: @[u32],
+    values: @[u64],
+    overflow_keys: @[u32],
+    overflow_vals: @[u64],
+    idx: u64,
+    limit: u64
+) -> bool
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && idx <= limit
+        && limit <= 200u64
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> true,
+        true -> {
+            let key: u32 = (20000u64 + idx * 11u64) as u32;
+            let got: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get_from(state, stamps, values, overflow_keys, overflow_vals, key);
+            let ok: bool = match (idx & 1u64) == 0u64 {
+                true -> !got.present && !|sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key),
+                _ -> got.present && got.value == idx * 5u64 && |sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key)
+            };
+            match ok {
+                true -> verify_overflow_slice_after_remove(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine push_rev_sorted_slice(
+    items: @mutable [u64],
+    cursor: @mutable |sc|::SortedScratchCursor,
+    rem: u64
+)
+    requires cursor.len <= items.length
+    ensures cursor.len <= items.length
+    terminates by rem
+    crashes? Trap
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            require_true(|sc|::sorted_scratch_push_raw_into(items, cursor, rem - 1u64));
+            push_rev_sorted_slice(items, cursor, rem - 1u64)
+        }
+    }
+}
+
+machine check_sorted_slice_range(
+    items: @[u64],
+    len: u64,
+    idx: u64,
+    limit: u64
+) -> bool
+    requires len <= items.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> true,
+        true ->
+            match |sc|::sorted_scratch_contains_from(items, len, idx) {
+                true -> check_sorted_slice_range(items, len, idx + 1u64, limit),
+                _ -> false
+            }
+    }
+}
+
+public machine test_unbounded_scratch_slices_past_caps(
+    bufs: @mutable ScratchTestBufs
+)
+    satisfies ScratchTests::run
+    crashes? Trap
+{
+    // 1. StampSet past legacy SCRATCH_MAX_DENSE = 256 (300 dense entries) and SCRATCH_MAX_OVERFLOW = 64.
+    mutable set_stamps: [u32; 300];
+    mutable set_overflow: [u32; 128];
+    mutable set_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable set_overflow[..]);
+    insert_dense_set_batch(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..], 0u64, 300u64);
+    require_true(set_state.dense_len == 300u64);
+    require_true(|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 299u32));
+    require_true(!|sc|::stamp_set_insert_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..], 299u32));
+    require_true(|sc|::stamp_set_insert_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..], 50000u32));
+    require_true(|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 50000u32));
+    |sc|::stamp_set_clear_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..]);
+    require_true(!|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 299u32));
+    require_true(!|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 50000u32));
+
+    // 2. StampMap past legacy SCRATCH_MAX_DENSE = 256 and SCRATCH_MAX_OVERFLOW = 64 (80 overflow entries + backward-shift remove).
+    mutable map_stamps: [u32; 300];
+    mutable map_values: [u64; 300];
+    mutable map_ov_keys: [u32; 128];
+    mutable map_ov_vals: [u64; 128];
+    mutable map_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable map_ov_keys[..]);
+    _ = |sc|::stamp_map_insert_into(
+        @mutable map_state,
+        @mutable map_stamps[..],
+        @mutable map_values[..],
+        @mutable map_ov_keys[..],
+        @mutable map_ov_vals[..],
+        280u32,
+        2800u64
+    );
+    let dense_hit: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get_from(@map_state, @map_stamps[..], @map_values[..], @map_ov_keys[..], @map_ov_vals[..], 280u32);
+    require_true(dense_hit.present && dense_hit.value == 2800u64);
+    insert_overflow_map_slice_batch(
+        @mutable map_state,
+        @mutable map_stamps[..],
+        @mutable map_values[..],
+        @mutable map_ov_keys[..],
+        @mutable map_ov_vals[..],
+        0u64,
+        80u64
+    );
+    require_true(map_state.overflow_occupied == 80u64);
+    require_true(remove_even_overflow_slice_batch(
+        @mutable map_state,
+        @mutable map_stamps[..],
+        @map_values[..],
+        @mutable map_ov_keys[..],
+        @mutable map_ov_vals[..],
+        0u64,
+        80u64
+    ));
+    require_true(map_state.overflow_occupied == 40u64);
+    require_true(verify_overflow_slice_after_remove(@map_state, @map_stamps[..], @map_values[..], @map_ov_keys[..], @map_ov_vals[..], 0u64, 80u64));
+
+    // 3. SortedScratchSet past legacy SCRATCH_MAX_SORTED = 128 (160 reversed items + capacity-full refusal).
+    mutable sorted_items: [u64; 160];
+    mutable sorted_cursor: |sc|::SortedScratchCursor = |sc|::sorted_scratch_cursor_init();
+    push_rev_sorted_slice(@mutable sorted_items[..], @mutable sorted_cursor, 160u64);
+    require_true(sorted_cursor.len == 160u64);
+    require_true(!|sc|::sorted_scratch_push_raw_into(@mutable sorted_items[..], @mutable sorted_cursor, 999u64));
+    |sc|::sorted_scratch_finalize_into(@mutable sorted_items[..], sorted_cursor.len);
+    require_true(check_sorted_slice_range(@sorted_items[..], sorted_cursor.len, 0u64, 160u64));
+    require_true(!|sc|::sorted_scratch_contains_from(@sorted_items[..], sorted_cursor.len, 160u64));
+    |sc|::sorted_scratch_clear_cursor(@mutable sorted_cursor);
+    require_true(sorted_cursor.len == 0u64);
+    |sc|::stamp_set_init(@mutable bufs.set);
+}
