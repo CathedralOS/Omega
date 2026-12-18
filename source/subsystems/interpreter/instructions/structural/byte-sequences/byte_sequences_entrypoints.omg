@@ -105,6 +105,46 @@ public machine bs_budget_grow(
     |bs_st|::budget_grow(ledger, delta)
 }
 
+public machine bs_storage_copy_into(
+    ledger: |bs_st|::BudgetLedger,
+    src: @[u8],
+    src_len: u64,
+    dst: @mutable [u8]
+) -> |bs_st|::StorageCopyResult
+    requires src_len <= src.length
+    ensures result.new_len <= dst.length
+{
+    |bs_st|::storage_copy_into(ledger, src, src_len, dst)
+}
+
+public machine bs_storage_concat_into(
+    ledger: |bs_st|::BudgetLedger,
+    capacity: u64,
+    left: @[u8],
+    left_len: u64,
+    right: @[u8],
+    right_len: u64,
+    dst: @mutable [u8]
+) -> |bs_st|::StorageCopyResult
+    requires left_len <= left.length && right_len <= right.length
+    ensures result.new_len <= dst.length
+{
+    |bs_st|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, dst)
+}
+
+public machine bs_storage_replace_into(
+    ledger: |bs_st|::BudgetLedger,
+    current_len: u64,
+    replacement: @[u8],
+    replacement_len: u64,
+    buf: @mutable [u8]
+) -> |bs_st|::StorageCopyResult
+    requires current_len <= buf.length && replacement_len <= replacement.length
+    ensures result.new_len <= buf.length
+{
+    |bs_st|::storage_replace_into(ledger, current_len, replacement, replacement_len, buf)
+}
+
 public machine bs_write_width_for_bits(
     is_unsigned: bool,
     is_address: bool,
