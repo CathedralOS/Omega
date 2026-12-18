@@ -6,17 +6,117 @@ use super::{
     integer_value_to_u64,
 };
 
+const INLINE_DESTINATIONS: usize = 16;
+const SOURCE_NONE: u8 = 0;
+const SOURCE_INPUT: u8 = 1;
+const SOURCE_LITERAL: u8 = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
     Input(u32),
     Literal(u64),
 }
 
+#[derive(Clone, Copy, Default)]
 struct Destination {
+    orig_value: u64,
+    repl_value: u64,
     register: u32,
     external_uses: u32,
-    original: Option<Source>,
-    replacement: Option<Source>,
+    orig_kind: u8,
+    repl_kind: u8,
+}
+
+impl Destination {
+    #[inline]
+    fn decode_source(kind: u8, value: u64) -> Option<Source> {
+        match kind {
+            SOURCE_INPUT => Some(Source::Input(value as u32)),
+            SOURCE_LITERAL => Some(Source::Literal(value)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn encode_source(source: Source) -> (u8, u64) {
+        match source {
+            Source::Input(register) => (SOURCE_INPUT, u64::from(register)),
+            Source::Literal(word) => (SOURCE_LITERAL, word),
+        }
+    }
+
+    #[inline]
+    fn original(&self) -> Option<Source> {
+        Self::decode_source(self.orig_kind, self.orig_value)
+    }
+
+    #[inline]
+    fn replacement(&self) -> Option<Source> {
+        Self::decode_source(self.repl_kind, self.repl_value)
+    }
+
+    #[inline]
+    fn set_original(&mut self, source: Source) -> bool {
+        if self.orig_kind != SOURCE_NONE {
+            return false;
+        }
+        let (kind, value) = Self::encode_source(source);
+        self.orig_kind = kind;
+        self.orig_value = value;
+        true
+    }
+
+    #[inline]
+    fn set_replacement(&mut self, source: Source) -> bool {
+        if self.repl_kind != SOURCE_NONE {
+            return false;
+        }
+        let (kind, value) = Self::encode_source(source);
+        self.repl_kind = kind;
+        self.repl_value = value;
+        true
+    }
+}
+
+enum DestinationBuf {
+    Inline {
+        len: usize,
+        slots: [Destination; INLINE_DESTINATIONS],
+    },
+    Heap(Vec<Destination>),
+}
+
+impl DestinationBuf {
+    #[inline]
+    fn with_capacity(count: usize) -> Self {
+        if count <= INLINE_DESTINATIONS {
+            Self::Inline {
+                len: 0,
+                slots: [Destination::default(); INLINE_DESTINATIONS],
+            }
+        } else {
+            Self::Heap(Vec::with_capacity(count))
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, entry: Destination) {
+        match self {
+            Self::Inline { len, slots } => {
+                slots[*len] = entry;
+                *len += 1;
+            }
+            Self::Heap(vec) => vec.push(entry),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [Destination] {
+        match self {
+            Self::Inline { len, slots } => &mut slots[..*len],
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
 }
 
 #[allow(clippy::wildcard_enum_match_arm)]
@@ -74,6 +174,7 @@ fn decode(instruction: &SelectedInstruction, rows: &EmitRows<'_>) -> Option<(u32
     Some((instruction.operands.last()?.virtual_register.0, source))
 }
 
+#[inline]
 fn index(destinations: &[Destination], register: u32) -> Option<usize> {
     destinations
         .binary_search_by_key(&register, |entry| entry.register)
@@ -98,22 +199,40 @@ pub(super) fn check(
         return Some(());
     }
 
-    // Size the index to this region, not the function's register space.
-    let mut destinations = Vec::with_capacity(before.len());
-    for instruction in before {
+    // Size the index to this region, not the function's register space, keeping
+    // small regions inline on the stack with zero heap allocations.
+    let mut storage = DestinationBuf::with_capacity(before.len());
+    let mut strictly_sorted = true;
+    let mut prev_register = 0u32;
+    for (i, instruction) in before.iter().enumerate() {
         let register = instruction.operands.last()?.virtual_register.0;
         let external_uses = *total_uses.get(register as usize)?;
         if external_uses == u32::MAX {
             return None;
         }
-        destinations.push(Destination {
+        if i > 0 && register <= prev_register {
+            strictly_sorted = false;
+        }
+        prev_register = register;
+        storage.push(Destination {
+            orig_value: 0,
+            repl_value: 0,
             register,
             external_uses,
-            original: None,
-            replacement: None,
+            orig_kind: SOURCE_NONE,
+            repl_kind: SOURCE_NONE,
         });
     }
-    destinations.sort_unstable_by_key(|entry| entry.register);
+    let destinations = storage.as_mut_slice();
+    if !strictly_sorted {
+        destinations.sort_unstable_by_key(|entry| entry.register);
+        if destinations
+            .windows(2)
+            .any(|pair| pair[0].register == pair[1].register)
+        {
+            return None;
+        }
+    }
 
     // Evaluate forward in definition order. Each original register has a
     // unique definition by region admission. Reject forward references,
@@ -123,24 +242,24 @@ pub(super) fn check(
             let (register, mut source) = decode(instruction, rows)?;
             if let Source::Input(input) = source {
                 total_uses.get(input as usize)?;
-                if let Some(position) = index(&destinations, input) {
+                if let Some(position) = index(destinations, input) {
                     let entry = &mut destinations[position];
                     source = if original {
                         entry.external_uses = entry.external_uses.checked_sub(1)?;
-                        entry.original?
+                        entry.original()?
                     } else {
-                        entry.replacement?
+                        entry.replacement()?
                     };
                 }
             }
-            let position = index(&destinations, register)?;
+            let position = index(destinations, register)?;
             let entry = &mut destinations[position];
-            let slot = if original {
-                &mut entry.original
+            let recorded = if original {
+                entry.set_original(source)
             } else {
-                &mut entry.replacement
+                entry.set_replacement(source)
             };
-            if slot.replace(source).is_some() {
+            if !recorded {
                 return None;
             }
         }
@@ -150,15 +269,17 @@ pub(super) fn check(
     destinations
         .iter()
         .all(|entry| {
-            entry.original.is_some()
+            let orig = entry.original();
+            let repl = entry.replacement();
+            orig.is_some()
                 && if entry.external_uses == 0 {
-                    entry.replacement.is_none()
+                    repl.is_none()
                 } else {
-                    match (entry.original, entry.replacement) {
+                    match (orig, repl) {
                         (Some(Source::Input(input)), Some(Source::Literal(word))) => {
                             known_constants.get(input as usize) == Some(&Some(word))
                         }
-                        _ => entry.original == entry.replacement,
+                        _ => orig == repl,
                     }
                 }
         })
@@ -380,5 +501,37 @@ mod tests {
         invalid.operands[0].access = RegisterOperandAccess::Def;
         assert!(check(&before, &[invalid], &census, &rows).is_none());
         check(&before, &before, &[1, 0, 2, 1], &rows).unwrap();
+    }
+
+    #[test]
+    fn compact_destination_layout_and_80_register_chain() {
+        assert_eq!(std::mem::size_of::<super::Destination>(), 32);
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+
+        // 80-register copy chain (> INLINE_DESTINATIONS = 16) in non-ascending register IDs:
+        // r0 -> r81 -> r80 -> ... -> r2 (only r2 externally visible).
+        let mut before = Vec::with_capacity(80);
+        let mut census = vec![0u32; 82];
+        census[0] = 1;
+        before.push(copy(&rows, 0, 81));
+        census[81] = 1;
+        for reg in (2u32..=80).rev() {
+            before.push(copy(&rows, reg + 1, reg));
+            census[reg as usize] = 1;
+        }
+        let collapsed = [copy(&rows, 0, 2)];
+        check(&before, &collapsed, &census, &rows).unwrap();
+
+        // Extra dead private write must be rejected.
+        let extra_dead = [copy(&rows, 0, 81), copy(&rows, 81, 2)];
+        assert!(check(&before, &extra_dead, &census, &rows).is_none());
+
+        // Duplicate destination register in `before` fails closed immediately after sorting.
+        let mut dup_before = before.clone();
+        dup_before[79] = copy(&rows, 0, 81);
+        assert!(check(&dup_before, &collapsed, &census, &rows).is_none());
     }
 }
