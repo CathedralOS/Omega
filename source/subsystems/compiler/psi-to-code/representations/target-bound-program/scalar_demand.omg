@@ -281,23 +281,38 @@ machine shift_right_u32_loop(
     }
 }
 
-machine find_insert_pos_u32_loop(
+machine find_insert_pos_u32_bsearch(
     buf: @[u32],
     count: u64,
     val: u32,
-    idx: u64
+    lo: u64,
+    span: u64
 ) -> u64
-    requires count <= buf.length && idx <= count
+    requires count <= buf.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by count - idx
+    terminates by span
 {
-    match idx < count {
-        false -> count,
-        true ->
-            match buf[idx] < val {
-                true -> find_insert_pos_u32_loop(buf, count, val, idx + 1u64),
-                false -> idx
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < count - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match buf[mid] < val {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> find_insert_pos_u32_bsearch(buf, count, val, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> find_insert_pos_u32_bsearch(buf, count, val, lo, half)
+                    }
+                }
             }
+        }
     }
 }
 
@@ -309,7 +324,7 @@ public machine insert_unique_sorted_u32(
     requires count <= buf.length
     ensures result.count <= buf.length
 {
-    let pos: u64 = find_insert_pos_u32_loop(buf, count, val, 0u64);
+    let pos: u64 = find_insert_pos_u32_bsearch(@buf[..], count, val, 0u64, count);
     match pos < count {
         true ->
             match buf[pos] == val {
@@ -732,23 +747,38 @@ machine shift_right_u64_loop(
     }
 }
 
-machine find_insert_pos_u64_loop(
+machine find_insert_pos_u64_bsearch(
     buf: @[u64],
     count: u64,
     val: u64,
-    idx: u64
+    lo: u64,
+    span: u64
 ) -> u64
-    requires count <= buf.length && idx <= count
+    requires count <= buf.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by count - idx
+    terminates by span
 {
-    match idx < count {
-        false -> count,
-        true ->
-            match buf[idx] < val {
-                true -> find_insert_pos_u64_loop(buf, count, val, idx + 1u64),
-                false -> idx
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < count - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match buf[mid] < val {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> find_insert_pos_u64_bsearch(buf, count, val, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> find_insert_pos_u64_bsearch(buf, count, val, lo, half)
+                    }
+                }
             }
+        }
     }
 }
 
@@ -760,7 +790,7 @@ public machine insert_unique_sorted_u64(
     requires count <= buf.length
     ensures result.count <= buf.length
 {
-    let pos: u64 = find_insert_pos_u64_loop(buf, count, val, 0u64);
+    let pos: u64 = find_insert_pos_u64_bsearch(@buf[..], count, val, 0u64, count);
     match pos < count {
         true ->
             match buf[pos] == val {
