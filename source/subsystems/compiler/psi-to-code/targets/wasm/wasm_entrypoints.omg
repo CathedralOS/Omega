@@ -25,6 +25,7 @@ use lowering/memory_layout.omg as mlay;
 use lowering/peephole.omg as peep;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
+use lowering/vectorize_diff.omg as vdiff;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
 use core_module.omg as coremod;
@@ -486,4 +487,21 @@ public machine wasm_rewrite_arithmetic_calls_into(
     ensures result.written <= out_ops.length
 {
     |arith|::rewrite_arithmetic_calls_into(ops, op_count, ranges, func_count, imported, pool, pool_len, out_ops)
+}
+
+public machine wasm_match_vectorize_diff_diamond(
+    blocks: @[|ir|::AbstractBlockEntry],
+    terminators: @[|ir|::AbstractTerminatorEntry],
+    block_count: u64,
+    operations: @[|ir|::AbstractOperationEntry],
+    op_count: u64,
+    bindings: @[|ir|::ScalarBinding],
+    binding_count: u64,
+    body_block_index: u64
+) -> |vdiff|::DiamondMatchResult
+    requires block_count <=
+    blocks.length && block_count <= terminators.length
+    requires op_count <= operations.length && binding_count <= bindings.length
+{
+    |vdiff|::match_vectorize_diff_diamond(blocks, terminators, block_count, operations, op_count, bindings, binding_count, body_block_index)
 }
