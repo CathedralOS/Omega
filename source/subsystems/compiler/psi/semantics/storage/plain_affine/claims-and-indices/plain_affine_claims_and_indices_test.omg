@@ -704,3 +704,163 @@ public machine test_wired_all_claims_and_indices_entrypoints()
     let a: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
     assert_true(|entry|::claims_and_indices_atom_eq(a, a));
 }
+
+public machine test_bounds_table_and_csr_closure_unbounded_slices()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    // 1. 70-edge equality chain (exceeding old 16-entry cap & 64-bit visited_mask):
+    // v_70 == v_69 == ... == v_1 == literal(7) -> representative(v_70) == literal(7) and compare(v_70, v_0) == 0.
+    mutable eqs: [|irt|::AtomPair; 80] = zero_value::<[|irt|::AtomPair; 80]>();
+    mutable weak: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
+    mutable strict: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
+    mutable ne: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
+    mutable counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
+
+    let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
+    let v1: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable eqs[..], @mutable counts, v1, lit7));
+    add_eq_chain(@mutable eqs[..], @mutable counts, 1u64, 70u64);
+    assert_true(counts.eq_len == 70u64);
+
+    let v70: |irt|::Atom = |irt|::Atom { is_literal: false, val: 70u64 };
+    let rep70: |irt|::Atom = |irt|::representative_slice(@eqs[..], counts.eq_len, v70);
+    assert_true(|irt|::atom_eq(rep70, lit7));
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@eqs[..], @ne[..], counts, v70, lit7) == 0u64);
+
+    // 2. Disjoint multi-component CSR order closure exceeding old 16-pair & 64-atom caps:
+    // 24 independent 3-node triples (72 distinct atoms, 48 initial weak edges, 24 initial strict edges):
+    // For k in 0..24: a_k < b_k (strict+weak) and b_k <= c_k (weak) -> closure derives a_k < c_k, a_k <= c_k, a_k != c_k!
+    // Plus 1 antisymmetry cycle: d0 <= d1 <= d2 <= d0 -> closure derives d0 == d1 == d2!
+    mutable c_eqs: [|irt|::AtomPair; 16] = zero_value::<[|irt|::AtomPair; 16]>();
+    mutable c_weak: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
+    mutable c_strict: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
+    mutable c_ne: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
+    mutable c_counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
+
+    add_triples(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_strict[..], @mutable c_ne[..], @mutable c_counts, 0u64, 24u64);
+    let d0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 500u64 };
+    let d1: |irt|::Atom = |irt|::Atom { is_literal: false, val: 501u64 };
+    let d2: |irt|::Atom = |irt|::Atom { is_literal: false, val: 502u64 };
+    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, d0, d1));
+    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, d1, d2));
+    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, d2, d0));
+
+    mutable unique_atoms: [|irt|::Atom; 200] = zero_value::<[|irt|::Atom; 200]>();
+    mutable weak_pairs: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
+    mutable strict_pairs: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
+    mutable weak_out_offsets: [u64; 96] = zero_value::<[u64; 96]>();
+    mutable weak_in_offsets: [u64; 96] = zero_value::<[u64; 96]>();
+    mutable weak_in_sources: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable weak_in_cursor: [u64; 96] = zero_value::<[u64; 96]>();
+    mutable strict_out_offsets: [u64; 96] = zero_value::<[u64; 96]>();
+    mutable pending_weak: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
+    mutable pending_strict: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
+
+    // Fail-closed when unique_atoms scratch is undersized (< (weak_len + strict_len) * 2):
+    mutable small_atoms: [|irt|::Atom; 16] = zero_value::<[|irt|::Atom; 16]>();
+    assert_true(!|entry|::claims_and_indices_close_bounds_into(
+        @mutable c_eqs[..],
+        @mutable c_weak[..],
+        @mutable c_strict[..],
+        @mutable c_ne[..],
+        @mutable c_counts,
+        @mutable small_atoms[..],
+        @mutable weak_pairs[..],
+        @mutable strict_pairs[..],
+        @mutable weak_out_offsets[..],
+        @mutable weak_in_offsets[..],
+        @mutable weak_in_sources[..],
+        @mutable weak_in_cursor[..],
+        @mutable strict_out_offsets[..],
+        @mutable pending_weak[..],
+        @mutable pending_strict[..],
+        16u64
+    ));
+
+    // Full unbounded CSR closure succeeds across all 75 distinct atoms and 48+24 derived pairs:
+    assert_true(|entry|::claims_and_indices_close_bounds_into(
+        @mutable c_eqs[..],
+        @mutable c_weak[..],
+        @mutable c_strict[..],
+        @mutable c_ne[..],
+        @mutable c_counts,
+        @mutable unique_atoms[..],
+        @mutable weak_pairs[..],
+        @mutable strict_pairs[..],
+        @mutable weak_out_offsets[..],
+        @mutable weak_in_offsets[..],
+        @mutable weak_in_sources[..],
+        @mutable weak_in_cursor[..],
+        @mutable strict_out_offsets[..],
+        @mutable pending_weak[..],
+        @mutable pending_strict[..],
+        16u64
+    ));
+
+    // Verify derived strict + ne facts for first and last triple (triple 0 and triple 23):
+    let a0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 100u64 };
+    let c0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 102u64 };
+    let a23: |irt|::Atom = |irt|::Atom { is_literal: false, val: 169u64 };
+    let c23: |irt|::Atom = |irt|::Atom { is_literal: false, val: 171u64 };
+    assert_true(|irt|::bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, a0, c0));
+    assert_true(|irt|::bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, a23, c23));
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, a23, c23) == 1u64);
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, a0, a23) == 2u64);
+    // Antisymmetry cycle collapsed d0 == d1 == d2:
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, d0, d2) == 0u64);
+
+    // Fail-closed on undersized equality table:
+    mutable tiny_eqs: [|irt|::AtomPair; 1] = zero_value::<[|irt|::AtomPair; 1]>();
+    mutable tiny_counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
+    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable tiny_eqs[..], @mutable tiny_counts, d0, d1));
+    assert_true(!|entry|::claims_and_indices_add_equal_into(@mutable tiny_eqs[..], @mutable tiny_counts, d1, d2));
+
+    machine add_eq_chain(
+        eqs: @mutable [|irt|::AtomPair],
+        counts: @mutable |irt|::BoundsCounts,
+        cur: u64,
+        limit: u64
+    )
+        requires cur <= limit && limit <= 70u64
+        crashes? Trap
+        terminates by limit - cur
+    {
+        transition cur == limit {
+            true -> {},
+            false -> {
+                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: cur + 1u64 };
+                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: cur };
+                assert_true(|entry|::claims_and_indices_add_equal_into(eqs, counts, left, right));
+                add_eq_chain(eqs, counts, cur + 1u64, limit)
+            }
+        }
+    }
+
+    machine add_triples(
+        eqs: @mutable [|irt|::AtomPair],
+        weak: @mutable [|irt|::AtomPair],
+        strict: @mutable [|irt|::AtomPair],
+        ne: @mutable [|irt|::AtomPair],
+        counts: @mutable |irt|::BoundsCounts,
+        k: u64,
+        limit: u64
+    )
+        requires k <= limit && limit <= 24u64
+        crashes? Trap
+        terminates by limit - k
+    {
+        transition k == limit {
+            true -> {},
+            false -> {
+                let base: u64 = 100u64 + (k * 3u64);
+                let ak: |irt|::Atom = |irt|::Atom { is_literal: false, val: base };
+                let bk: |irt|::Atom = |irt|::Atom { is_literal: false, val: base + 1u64 };
+                let ck: |irt|::Atom = |irt|::Atom { is_literal: false, val: base + 2u64 };
+                assert_true(|entry|::claims_and_indices_add_strict_into(eqs, weak, strict, ne, counts, ak, bk));
+                assert_true(|entry|::claims_and_indices_add_weak_into(eqs, weak, counts, bk, ck));
+                add_triples(eqs, weak, strict, ne, counts, k + 1u64, limit)
+            }
+        }
+    }
+}
