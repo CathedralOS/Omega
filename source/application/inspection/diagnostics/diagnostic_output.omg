@@ -609,16 +609,34 @@ machine rehash_insert_all_loop(
 machine next_pow2_slot_count_loop(
     needed: u64,
     current: u64,
-    max_cap: u64,
-    steps: u64
+    max_cap: u64
 ) -> u64
-    requires current >= 16u64
-    requires steps <= 64u64
-    terminates by 64u64 - steps
+    requires current >= 16u64 && current <= needed
+    terminates by needed - current
 {
-    match current >= needed || current > max_cap / 2u64 || current > 4611686018427387904u64 || steps == 64u64 {
+    match current >= needed || current > max_cap / 2u64 || current > 4611686018427387904u64 {
         true -> current,
-        false -> next_pow2_slot_count_loop(needed, current * 2u64, max_cap, steps + 1u64)
+        false -> {
+            let doubled: u64 = current + current;
+            match doubled >= needed {
+                true -> doubled,
+                false ->
+                    match doubled > current && needed - doubled < needed - current {
+                        true -> next_pow2_slot_count_loop(needed, doubled, max_cap),
+                        false -> current
+                    }
+            }
+        }
+    }
+}
+
+machine next_pow2_slot_count(
+    needed: u64,
+    max_cap: u64
+) -> u64 {
+    match needed <= 16u64 {
+        true -> 16u64,
+        false -> next_pow2_slot_count_loop(needed, 16u64, max_cap)
     }
 }
 
@@ -782,7 +800,7 @@ machine build_cause_groups_loop(
                                                             }
                                                         },
                                                         false -> {
-                                                            let desired: u64 = next_pow2_slot_count_loop(new_count * 2u64, 16u64, cause_slots.length, 0u64);
+                                                            let desired: u64 = next_pow2_slot_count(new_count * 2u64, cause_slots.length);
                                                             match desired >= 16u64 && desired <= cause_slots.length && desired >= new_count * 2u64
                                                                     && is_power_of_two_at_least_16(desired) {
                                                                 false -> GroupBuildResult { ok: false, cause_count: new_count },
@@ -835,7 +853,7 @@ machine build_cause_groups_loop(
                                                                 position + 1u64
                                                             ),
                                                         true -> {
-                                                            let desired: u64 = next_pow2_slot_count_loop(new_count * 2u64, 16u64, cause_slots.length, 0u64);
+                                                            let desired: u64 = next_pow2_slot_count(new_count * 2u64, cause_slots.length);
                                                             match desired >= 16u64 && desired <= cause_slots.length && desired >= new_count * 2u64
                                                                     && is_power_of_two_at_least_16(desired) {
                                                                 false -> GroupBuildResult { ok: false, cause_count: new_count },

@@ -341,27 +341,39 @@ machine lr_compact_supplies(
 
 machine lr_supply_contains_sorted(
     arr: @[SupplyPair],
-    lo: u64,
-    hi: u64,
-    target: SupplyPair,
-    fuel: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: SupplyPair
 ) -> bool
-    requires lo <= hi && hi <= arr.length
+    requires low_index <= arr.length && remaining_span <= arr.length - low_index
     reaches none
-    terminates by fuel
+    terminates by remaining_span
 {
-    transition fuel > 0u64 && lo < hi {
+    transition remaining_span > 0u64 {
         false -> false,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let cur: SupplyPair = arr[mid];
-            match lr_supply_eq(cur, target) {
-                true -> true,
-                false ->
-                    match lr_supply_lt(cur, target) {
-                        true -> lr_supply_contains_sorted(arr, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> lr_supply_contains_sorted(arr, lo, mid, target, fuel - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < arr.length - low_index {
+                false -> false,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let cur: SupplyPair = arr[mid];
+                    match lr_supply_eq(cur, target) {
+                        true -> true,
+                        false ->
+                            match lr_supply_lt(cur, target) {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= arr.length && next_span <= arr.length - next_low && next_span < remaining_span {
+                                        true -> lr_supply_contains_sorted(arr, next_low, next_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> lr_supply_contains_sorted(arr, low_index, half_span, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -379,7 +391,7 @@ public machine lr_has_captured_supply_slice(
         true -> len,
         false -> captured_supplies.length
     };
-    lr_supply_contains_sorted(captured_supplies, 0u64, lim, SupplyPair { supplying_application: supply_app, conformance_app_sig: app_sig }, 64u64)
+    lr_supply_contains_sorted(captured_supplies, 0u64, lim, SupplyPair { supplying_application: supply_app, conformance_app_sig: app_sig })
 }
 
 public machine lr_has_captured_supply(
@@ -425,7 +437,7 @@ machine lr_push_supply_slice(
                             PushSupplyResult { status: LR_OK, len: compacted + 1u64 }
                         },
                         false ->
-                            match lr_supply_contains_sorted(@captured_supplies_out[..], 0u64, compacted, pair, 64u64) {
+                            match lr_supply_contains_sorted(@captured_supplies_out[..], 0u64, compacted, pair) {
                                 true -> PushSupplyResult { status: LR_OK, len: compacted },
                                 false -> PushSupplyResult { status: LR_ERR_OVERFLOW, len: compacted }
                             }
