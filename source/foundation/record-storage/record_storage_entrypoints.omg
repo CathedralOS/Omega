@@ -29,3 +29,98 @@ public machine rw_init(
 ) {
     |writer|::rw_init(w, lim)
 }
+
+public machine rr_begin_shared_slice(
+    h: @mutable |reader|::RecordReaderHeader,
+    shared_slots: @mutable [|reader|::SharedSlot],
+    identity: u64
+) -> |limits|::RecordStatus
+    reaches none
+{
+    |reader|::rr_begin_shared_slice(h, shared_slots, identity)
+}
+
+public machine rr_finish_shared_slice(
+    h: @mutable |reader|::RecordReaderHeader,
+    shared_slots: @mutable [|reader|::SharedSlot],
+    identity: u64,
+    type_tag: u64,
+    value_id: u64,
+    value_bytes: u64
+) -> |limits|::RecordStatus
+    reaches none
+{
+    |reader|::rr_finish_shared_slice(h, shared_slots, identity, type_tag, value_id, value_bytes)
+}
+
+public machine rr_shared_slice(
+    h: @|reader|::RecordReaderHeader,
+    shared_slots: @[|reader|::SharedSlot],
+    identity: u64,
+    expected_type_tag: u64
+) -> |reader|::ReadU64Res
+    reaches none
+{
+    |reader|::rr_shared_slice(h, shared_slots, identity, expected_type_tag)
+}
+
+public machine rr_define_generation_slice(
+    h: @mutable |reader|::RecordReaderHeader,
+    gen_domains: @mutable [u64],
+    gen_entries: @mutable [|reader|::GenRemapEntry],
+    domain_tag: u64,
+    original: u32,
+    restored: u32,
+    payload_hash: u64
+) -> |reader|::ReadU32Res
+    reaches none
+{
+    |reader|::rr_define_generation_slice(h, gen_domains, gen_entries, domain_tag, original, restored, payload_hash)
+}
+
+public machine rr_generation_slice(
+    h: @|reader|::RecordReaderHeader,
+    gen_domains: @[u64],
+    gen_entries: @[|reader|::GenRemapEntry],
+    domain_tag: u64,
+    original: u32
+) -> |reader|::ReadU32Res
+    reaches none
+{
+    |reader|::rr_generation_slice(h, gen_domains, gen_entries, domain_tag, original)
+}
+
+public machine rw_shared_identity_slice(
+    h: @mutable |writer|::RecordWriterHeader,
+    shared_keys: @mutable [|writer|::SharedKeyEntry],
+    type_tag: u64,
+    ptr_id: u64,
+    len: u64
+) -> |writer|::SharedIdentityResult
+    reaches none
+{
+    |writer|::rw_shared_identity_slice(h, shared_keys, type_tag, ptr_id, len)
+}
+
+public machine rw_install_renumbering_slice(
+    h: @mutable |writer|::RecordWriterHeader,
+    renumber_numbers: @mutable [u32],
+    type_tag: u64,
+    owner: u64,
+    numbers: @[u32]
+) -> |limits|::RecordStatus
+    reaches none
+{
+    |writer|::rw_install_renumbering_slice(h, renumber_numbers, type_tag, owner, numbers)
+}
+
+public machine rw_renumbered_slice(
+    h: @|writer|::RecordWriterHeader,
+    renumber_numbers: @[u32],
+    type_tag: u64,
+    slot: u64
+) -> |writer|::RenumberResult
+    reaches none
+{
+    |writer|::rw_renumbered_slice(h, renumber_numbers, type_tag, slot)
+}

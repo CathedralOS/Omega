@@ -29,6 +29,21 @@ public data RenumberResult [copy] {
     mapped: u64;
 }
 
+public data RecordWriterHeader [copy] {
+    limits: |lim|::RecordLimits;
+    pos: u64;
+    remaining_elements: u64;
+    remaining_depth: u64;
+    shared_count: u64;
+    has_external: bool;
+    external_type_tag: u64;
+    external_ptr_id: u64;
+    has_renumber: bool;
+    renumber_type_tag: u64;
+    renumber_owner: u64;
+    renumber_len: u64;
+}
+
 public data RecordWriter {
     limits: |lim|::RecordLimits;
     pos: u64;
@@ -46,22 +61,105 @@ public data RecordWriter {
     renumber_numbers: [u32; 256];
 }
 
+public machine rw_header_of(
+    w: @RecordWriter
+) -> RecordWriterHeader
+    reaches none
+{
+    RecordWriterHeader {
+        limits: w.limits,
+        pos: w.pos,
+        remaining_elements: w.remaining_elements,
+        remaining_depth: w.remaining_depth,
+        shared_count: w.shared_count,
+        has_external: w.has_external,
+        external_type_tag: w.external_type_tag,
+        external_ptr_id: w.external_ptr_id,
+        has_renumber: w.has_renumber,
+        renumber_type_tag: w.renumber_type_tag,
+        renumber_owner: w.renumber_owner,
+        renumber_len: w.renumber_len
+    }
+}
+
+machine rw_header_write(
+    w: @mutable RecordWriter,
+    h: RecordWriterHeader
+)
+    reaches none
+{
+    w.limits = h.limits;
+    w.pos = h.pos;
+    w.remaining_elements = h.remaining_elements;
+    w.remaining_depth = h.remaining_depth;
+    w.shared_count = h.shared_count;
+    w.has_external = h.has_external;
+    w.external_type_tag = h.external_type_tag;
+    w.external_ptr_id = h.external_ptr_id;
+    w.has_renumber = h.has_renumber;
+    w.renumber_type_tag = h.renumber_type_tag;
+    w.renumber_owner = h.renumber_owner;
+    w.renumber_len = h.renumber_len;
+}
+
+public machine rw_init_header(
+    h: @mutable RecordWriterHeader,
+    limits: |lim|::RecordLimits
+)
+    reaches none
+{
+    h.limits = limits;
+    h.pos = 0u64;
+    h.remaining_elements = limits.elements;
+    h.remaining_depth = limits.depth;
+    h.shared_count = 0u64;
+    h.has_external = false;
+    h.external_type_tag = 0u64;
+    h.external_ptr_id = 0u64;
+    h.has_renumber = false;
+    h.renumber_type_tag = 0u64;
+    h.renumber_owner = 0u64;
+    h.renumber_len = 0u64;
+}
+
 public machine rw_init(
     w: @mutable RecordWriter,
     limits: |lim|::RecordLimits
-) {
-    w.limits = limits;
-    w.pos = 0;
-    w.remaining_elements = limits.elements;
-    w.remaining_depth = limits.depth;
-    w.shared_count = 0;
-    w.has_external = false;
-    w.external_type_tag = 0;
-    w.external_ptr_id = 0;
-    w.has_renumber = false;
-    w.renumber_type_tag = 0;
-    w.renumber_owner = 0;
-    w.renumber_len = 0;
+)
+    reaches none
+{
+    mutable h: RecordWriterHeader = rw_header_of(w);
+    rw_init_header(@mutable h, limits);
+    rw_header_write(w, h);
+}
+
+// Reserve shared identity 1 for an externally supplied object over a caller-owned slice (`encode_beside`).
+public machine rw_init_beside_slice(
+    h: @mutable RecordWriterHeader,
+    shared_keys: @mutable [SharedKeyEntry],
+    limits: |lim|::RecordLimits,
+    external_type_tag: u64,
+    external_ptr_id: u64
+) -> |lim|::RecordStatus
+    reaches none
+{
+    rw_init_header(h, limits);
+    match shared_keys.length > 0u64 {
+        true -> {
+            shared_keys[0u64] = SharedKeyEntry {
+                type_tag: external_type_tag,
+                ptr_id: external_ptr_id,
+                len: 0u64,
+                identity: 1u64
+            };
+            h.shared_count = 1u64;
+            h.has_external = true;
+            h.external_type_tag = external_type_tag;
+            h.external_ptr_id = external_ptr_id;
+            |lim|::status_ok(0u64)
+        },
+        _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, 0u64)
+    }
 }
 
 // Reserve shared identity 1 for an externally supplied object (`encode_beside`).
@@ -70,18 +168,52 @@ public machine rw_init_beside(
     limits: |lim|::RecordLimits,
     external_type_tag: u64,
     external_ptr_id: u64
-) {
-    rw_init(w, limits);
-    w.shared_keys[0] = SharedKeyEntry {
-        type_tag: external_type_tag,
-        ptr_id: external_ptr_id,
-        len: 0,
-        identity: 1
-    };
-    w.shared_count = 1;
-    w.has_external = true;
-    w.external_type_tag = external_type_tag;
-    w.external_ptr_id = external_ptr_id;
+)
+    reaches none
+{
+    mutable h: RecordWriterHeader = rw_header_of(w);
+    _ = rw_init_beside_slice(@mutable h, @mutable w.shared_keys[..], limits, external_type_tag, external_ptr_id);
+    rw_header_write(w, h);
+}
+
+public machine rw_install_renumbering_slice(
+    h: @mutable RecordWriterHeader,
+    renumber_numbers: @mutable [u32],
+    type_tag: u64,
+    owner: u64,
+    numbers: @[u32]
+) -> |lim|::RecordStatus
+    reaches none
+{
+    match numbers.length <= renumber_numbers.length {
+        true -> {
+            copy_numbers_slice(renumber_numbers, numbers, 0u64);
+            h.has_renumber = true;
+            h.renumber_type_tag = type_tag;
+            h.renumber_owner = owner;
+            h.renumber_len = numbers.length;
+            |lim|::status_ok(h.pos)
+        },
+        _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, h.pos)
+    }
+
+    machine copy_numbers_slice(
+        dst: @mutable [u32],
+        numbers: @[u32],
+        slot_index: u64
+    )
+        requires numbers.length <= dst.length && slot_index <= numbers.length
+        reaches none
+        terminates by numbers.length - slot_index
+    {
+        transition slot_index < numbers.length {
+            true -> {
+                dst[slot_index] = numbers[slot_index];
+                copy_numbers_slice(dst, numbers, slot_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine rw_install_renumbering(
@@ -89,34 +221,36 @@ public machine rw_install_renumbering(
     type_tag: u64,
     owner: u64,
     numbers: @[u32]
-) -> |lim|::RecordStatus {
-    match numbers.length <= RW_MAX_RENUMBER {
-        true -> {
-            copy_numbers(w, numbers, 0u64);
-            w.has_renumber = true;
-            w.renumber_type_tag = type_tag;
-            w.renumber_owner = owner;
-            w.renumber_len = numbers.length;
-            |lim|::status_ok(w.pos)
-        },
-        _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
-    }
+) -> |lim|::RecordStatus
+    reaches none
+{
+    mutable h: RecordWriterHeader = rw_header_of(w);
+    let st: |lim|::RecordStatus = rw_install_renumbering_slice(@mutable h, @mutable w.renumber_numbers[..], type_tag, owner, numbers);
+    rw_header_write(w, h);
+    st
+}
 
-    machine copy_numbers(
-        writer: @mutable RecordWriter,
-        numbers: @[u32],
-        slot_index: u64
-    )
-        requires numbers.length <= 256u64 && slot_index <= numbers.length
-        terminates by numbers.length - slot_index
-    {
-        transition slot_index < numbers.length {
-            true -> {
-                writer.renumber_numbers[slot_index] = numbers[slot_index];
-                copy_numbers(writer, numbers, slot_index + 1u64)
+public machine rw_renumbered_slice(
+    h: @RecordWriterHeader,
+    renumber_numbers: @[u32],
+    type_tag: u64,
+    slot: u64
+) -> RenumberResult
+    reaches none
+{
+    match h.has_renumber && h.renumber_type_tag == type_tag {
+        true ->
+            match slot < h.renumber_len && slot < renumber_numbers.length {
+                true -> RenumberResult {
+                        status: |lim|::status_ok(h.pos),
+                        mapped: renumber_numbers[slot] as u64
+                    },
+                _ -> RenumberResult {
+                        status: |lim|::status_err(|lim|::REC_ERR_RENUMBER_OOB, h.pos),
+                        mapped: 0u64
+                    }
             },
-            _ -> {}
-        }
+        _ -> RenumberResult { status: |lim|::status_ok(h.pos), mapped: slot }
     }
 }
 
@@ -124,21 +258,11 @@ public machine rw_renumbered(
     w: @RecordWriter,
     type_tag: u64,
     slot: u64
-) -> RenumberResult {
-    match w.has_renumber && w.renumber_type_tag == type_tag {
-        true ->
-            match slot < w.renumber_len && slot < 256 {
-                true -> RenumberResult {
-                        status: |lim|::status_ok(w.pos),
-                        mapped: w.renumber_numbers[slot] as u64
-                    },
-                _ -> RenumberResult {
-                        status: |lim|::status_err(|lim|::REC_ERR_RENUMBER_OOB, w.pos),
-                        mapped: 0
-                    }
-            },
-        _ -> RenumberResult { status: |lim|::status_ok(w.pos), mapped: slot }
-    }
+) -> RenumberResult
+    reaches none
+{
+    let h: RecordWriterHeader = rw_header_of(w);
+    rw_renumbered_slice(@h, @w.renumber_numbers[..], type_tag, slot)
 }
 
 // Mirrors `RecordWriter::reset_scratch_record` while preserving any installed renumbering.
@@ -420,93 +544,118 @@ public machine rw_write_nonzero_u64(
     }
 }
 
-// Assign or look up the 1-based shared identity for `(type_tag, ptr_id, len)`.
-public machine rw_shared_identity(
-    w: @mutable RecordWriter,
+// Assign or look up the 1-based shared identity for `(type_tag, ptr_id, len)` over a caller-owned slice.
+public machine rw_shared_identity_slice(
+    h: @mutable RecordWriterHeader,
+    shared_keys: @mutable [SharedKeyEntry],
     type_tag: u64,
     ptr_id: u64,
     len: u64
-) -> SharedIdentityResult {
-    let count: u64 = match w.shared_count <= RW_MAX_SHARED {
-        true -> w.shared_count,
-        _ -> RW_MAX_SHARED
-    };
-    find_existing(w, type_tag, ptr_id, len, count, 0u64)
+) -> SharedIdentityResult
+    reaches none
+{
+    match h.shared_count <= shared_keys.length {
+        false -> SharedIdentityResult {
+                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, h.pos),
+                identity: 0u64,
+                first: false
+            },
+        true -> find_existing_slice(h, shared_keys, type_tag, ptr_id, len, h.shared_count, 0u64)
+    }
 
-    machine find_existing(
-        writer: @mutable RecordWriter,
+    machine find_existing_slice(
+        header: @mutable RecordWriterHeader,
+        keys: @mutable [SharedKeyEntry],
         type_tag: u64,
         ptr_id: u64,
         len: u64,
         count: u64,
         entry_index: u64
     ) -> SharedIdentityResult
-        requires count <= 64u64 && entry_index <= count
+        requires count <= keys.length && entry_index <= count
+        reaches none
         terminates by count - entry_index
     {
         transition entry_index < count {
             true -> {
-                let entry: SharedKeyEntry = writer.shared_keys[entry_index];
+                let entry: SharedKeyEntry = keys[entry_index];
                 match entry.type_tag == type_tag && entry.ptr_id == ptr_id && entry.len == len {
                     true -> SharedIdentityResult {
-                            status: |lim|::status_ok(writer.pos),
+                            status: |lim|::status_ok(header.pos),
                             identity: entry.identity,
                             first: false
                         },
-                    _ -> find_existing(writer, type_tag, ptr_id, len, count, entry_index + 1u64)
+                    _ -> find_existing_slice(header, keys, type_tag, ptr_id, len, count, entry_index + 1u64)
                 }
             },
-            _ -> insert_new(writer, type_tag, ptr_id, len, count)
+            _ -> insert_new_slice(header, keys, type_tag, ptr_id, len, count)
         }
     }
 
-    machine insert_new(
-        writer: @mutable RecordWriter,
+    machine insert_new_slice(
+        header: @mutable RecordWriterHeader,
+        keys: @mutable [SharedKeyEntry],
         type_tag: u64,
         ptr_id: u64,
         len: u64,
         count: u64
     ) -> SharedIdentityResult
-        requires count <= 64u64
+        requires count <= keys.length
+        reaches none
     {
-        match writer.has_external && writer.external_type_tag == type_tag {
+        match header.has_external && header.external_type_tag == type_tag {
             true -> SharedIdentityResult {
-                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, writer.pos),
-                    identity: 0,
+                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, header.pos),
+                    identity: 0u64,
                     first: false
                 },
             _ ->
-                match writer.remaining_elements == 0 {
+                match header.remaining_elements == 0u64 {
                     true -> SharedIdentityResult {
-                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos),
-                            identity: 0,
+                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, header.pos),
+                            identity: 0u64,
                             first: false
                         },
                     _ ->
-                        match count < 64u64 {
+                        match count < keys.length && count < 18446744073709551615u64 {
                             true -> {
-                                writer.remaining_elements = writer.remaining_elements - 1u64;
+                                header.remaining_elements = header.remaining_elements - 1u64;
                                 let identity: u64 = count + 1u64;
-                                writer.shared_keys[count] = SharedKeyEntry {
+                                keys[count] = SharedKeyEntry {
                                     type_tag: type_tag,
                                     ptr_id: ptr_id,
                                     len: len,
                                     identity: identity
                                 };
-                                writer.shared_count = identity;
+                                header.shared_count = identity;
                                 SharedIdentityResult {
-                                    status: |lim|::status_ok(writer.pos),
+                                    status: |lim|::status_ok(header.pos),
                                     identity: identity,
                                     first: true
                                 }
                             },
                             _ -> SharedIdentityResult {
-                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos),
-                                    identity: 0,
+                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                                    identity: 0u64,
                                     first: false
                                 }
                         }
                 }
         }
     }
+}
+
+// Assign or look up the 1-based shared identity for `(type_tag, ptr_id, len)`.
+public machine rw_shared_identity(
+    w: @mutable RecordWriter,
+    type_tag: u64,
+    ptr_id: u64,
+    len: u64
+) -> SharedIdentityResult
+    reaches none
+{
+    mutable h: RecordWriterHeader = rw_header_of(w);
+    let res: SharedIdentityResult = rw_shared_identity_slice(@mutable h, @mutable w.shared_keys[..], type_tag, ptr_id, len);
+    rw_header_write(w, h);
+    res
 }

@@ -526,3 +526,166 @@ public machine test_wired_record_storage_entrypoints(
     require_true(|entrypoints|::is_unicode_scalar(65u32));
     require_true(!|entrypoints|::is_unicode_scalar(55296u32));
 }
+
+public machine test_reader_and_writer_unbounded_slices(
+    bufs: @mutable RecordTestBufs
+)
+    satisfies RecordStorageTests::run
+    crashes? Trap
+{
+    let lims: |lim|::RecordLimits = |lim|::record_limits_default();
+
+    // 1. Reader shared slots beyond RR_MAX_SHARED (64): 80 slots.
+    mutable rh: |rd|::RecordReaderHeader;
+    mutable shared_80: [|rd|::SharedSlot; 80];
+    require_true(|rd|::rr_init_beside_slice(@mutable rh, @mutable shared_80[0u64..0u64], 16u64, lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|rd|::rr_init_header(@mutable rh, 16u64, lims).code == |lim|::REC_OK);
+    register_80_reader_shared(@mutable rh, @mutable shared_80[..], 0u64);
+    let r1: |rd|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 1u64, 42u64);
+    let r80: |rd|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 80u64, 42u64);
+    require_true(r1.status.code == |lim|::REC_OK && r1.value == 1001u64);
+    require_true(r80.status.code == |lim|::REC_OK && r80.value == 1080u64);
+    // 81st shared slot exceeds 80-entry slice capacity -> fails closed.
+    require_true(|entrypoints|::rr_begin_shared_slice(@mutable rh, @mutable shared_80[..], 81u64).code == |lim|::REC_ERR_SHARED_ORDER);
+
+    // 2. Reader generation remapping beyond RR_MAX_DOMAINS (16) and RR_MAX_GENS (64):
+    //    20 distinct domains x 4 generations = 80 entries inserted in reverse order.
+    mutable domains_20: [u64; 20];
+    mutable gens_80: [|rd|::GenRemapEntry; 80];
+    register_80_generations(@mutable rh, @mutable domains_20[..], @mutable gens_80[..], 0u64);
+    require_true(rh.gen_domain_count == 20u64 && rh.gen_count == 80u64);
+    let g_first: |rd|::ReadU32Res = |entrypoints|::rr_generation_slice(@rh, @domains_20[..], @gens_80[..], 100u64, 0u32);
+    let g_last: |rd|::ReadU32Res = |entrypoints|::rr_generation_slice(@rh, @domains_20[..], @gens_80[..], 119u64, 3u32);
+    require_true(g_first.status.code == |lim|::REC_OK && g_first.value == 5000u32);
+    require_true(g_last.status.code == |lim|::REC_OK && g_last.value == 5079u32);
+    // Conflicting payload hash on existing generation fails closed with REC_ERR_GEN_CONFLICT.
+    let g_conflict: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(
+        @mutable rh,
+        @mutable domains_20[..],
+        @mutable gens_80[..],
+        119u64,
+        3u32,
+        5079u32,
+        999999u64
+    );
+    require_true(g_conflict.status.code == |lim|::REC_ERR_GEN_CONFLICT);
+    // 81st generation exceeds 80-entry slice -> REC_ERR_ELEM_LIMIT.
+    let g_full: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(
+        @mutable rh,
+        @mutable domains_20[..],
+        @mutable gens_80[..],
+        119u64,
+        9u32,
+        6000u32,
+        123u64
+    );
+    require_true(g_full.status.code == |lim|::REC_ERR_ELEM_LIMIT);
+    // 21st domain exceeds 20-domain slice -> REC_ERR_ELEM_LIMIT.
+    require_true(|rd|::rr_remap_generations_slice(@mutable rh, @mutable domains_20[..], 200u64).code == |lim|::REC_ERR_ELEM_LIMIT);
+
+    // 3. Writer shared keys beyond RW_MAX_SHARED (64): 80 shared identities.
+    mutable wh: |wr|::RecordWriterHeader;
+    mutable keys_80: [|wr|::SharedKeyEntry; 80];
+    require_true(|wr|::rw_init_beside_slice(@mutable wh, @mutable keys_80[0u64..0u64], lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    |wr|::rw_init_header(@mutable wh, lims);
+    register_80_writer_shared(@mutable wh, @mutable keys_80[..], 0u64);
+    let w_dup: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 5079u64, 16u64);
+    require_true(w_dup.status.code == |lim|::REC_OK && !w_dup.first && w_dup.identity == 80u64);
+    let w_full: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 9999u64, 16u64);
+    require_true(w_full.status.code == |lim|::REC_ERR_BUFFER_CAP);
+
+    // 4. Writer renumbering table beyond RW_MAX_RENUMBER (256): 300 entries.
+    mutable src_300: [u32; 300];
+    mutable dst_300: [u32; 300];
+    fill_renum_300(@mutable src_300[..], 0u64);
+    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable dst_300[..], 55u64, 1u64, @src_300[..]).code == |lim|::REC_OK);
+    let m0: |wr|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @dst_300[..], 55u64, 0u64);
+    let m299: |wr|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @dst_300[..], 55u64, 299u64);
+    let m300: |wr|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @dst_300[..], 55u64, 300u64);
+    require_true(m0.status.code == |lim|::REC_OK && m0.mapped == 299u64);
+    require_true(m299.status.code == |lim|::REC_OK && m299.mapped == 0u64);
+    require_true(m300.status.code == |lim|::REC_ERR_RENUMBER_OOB);
+    // Undersized slice (299 < 300) and legacy 256-entry writer both fail closed with REC_ERR_BUFFER_CAP.
+    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable dst_300[0u64..299u64], 55u64, 1u64, @src_300[..]).code == |lim|::REC_ERR_BUFFER_CAP);
+    |wr|::rw_init(@mutable bufs.writer, lims);
+    require_true(|wr|::rw_install_renumbering(@mutable bufs.writer, 55u64, 1u64, @src_300[..]).code == |lim|::REC_ERR_BUFFER_CAP);
+
+    machine register_80_reader_shared(
+        h: @mutable |rd|::RecordReaderHeader,
+        slots: @mutable [|rd|::SharedSlot],
+        i: u64
+    )
+        requires slots.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+        crashes? Trap
+    {
+        transition i < 80u64 {
+            true -> {
+                let id: u64 = i + 1u64;
+                require_true(|entrypoints|::rr_begin_shared_slice(h, slots, id).code == |lim|::REC_OK);
+                require_true(|entrypoints|::rr_finish_shared_slice(h, slots, id, 42u64, 1000u64 + id, 8u64).code == |lim|::REC_OK);
+                register_80_reader_shared(h, slots, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine register_80_generations(
+        h: @mutable |rd|::RecordReaderHeader,
+        domains: @mutable [u64],
+        entries: @mutable [|rd|::GenRemapEntry],
+        i: u64
+    )
+        requires domains.length == 20u64 && entries.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+        crashes? Trap
+    {
+        transition i < 80u64 {
+            true -> {
+                let rev: u64 = 79u64 - i;
+                let dom: u64 = 100u64 + (rev / 4u64);
+                let orig: u32 = (rev % 4u64) as u32;
+                let rest: u32 = (5000u64 + rev) as u32;
+                let res: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(h, domains, entries, dom, orig, rest, 7000u64 + rev);
+                require_true(res.status.code == |lim|::REC_OK && res.value == rest);
+                register_80_generations(h, domains, entries, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine register_80_writer_shared(
+        h: @mutable |wr|::RecordWriterHeader,
+        keys: @mutable [|wr|::SharedKeyEntry],
+        i: u64
+    )
+        requires keys.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+        crashes? Trap
+    {
+        transition i < 80u64 {
+            true -> {
+                let res: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(h, keys, 9u64, 5000u64 + i, 16u64);
+                require_true(res.status.code == |lim|::REC_OK && res.first && res.identity == i + 1u64);
+                register_80_writer_shared(h, keys, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_renum_300(
+        out: @mutable [u32],
+        i: u64
+    )
+        requires out.length == 300u64 && i <= 300u64
+        terminates by 300u64 - i
+    {
+        transition i < 300u64 {
+            true -> {
+                out[i] = (299u64 - i) as u32;
+                fill_renum_300(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
