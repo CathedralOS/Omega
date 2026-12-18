@@ -423,6 +423,35 @@ public machine test_sha1_checked_fips_vectors_and_shambles_collision(
     let r_col_stream: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
     require_true(r_col_stream.has_collision);
     require_true(bytes_eq(@r_col_stream.digest[..], 20u64, @r_col.digest[..]));
+
+    // FIPS 180-4 56-byte two-block padding boundary vector.
+    let v56: [u8; 56] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    let exp56: [u8; 40] = "84983e441c3bd26ebaae4aa1f95129e5e54670f1";
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @v56[..]);
+    let r56: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!r56.has_collision);
+    let h56: |dde|::HexEncodeResult = |dde|::hex_encode(@r56.digest[..], @mutable bufs.hex_out[..]);
+    require_true(h56.ok && bytes_eq(@bufs.hex_out[..], h56.out_len, @exp56[..]));
+
+    // FIPS 180-4 112-byte multi-block vector, one-shot and streamed across partial/full/tail boundaries.
+    let v112: [u8; 112] = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    let exp112: [u8; 40] = "a49b2446a02c645bf419f995b67091253a04a259";
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @v112[..]);
+    let r112: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!r112.has_collision);
+    let h112: |dde|::HexEncodeResult = |dde|::hex_encode(@r112.digest[..], @mutable bufs.hex_out[..]);
+    require_true(h112.ok && bytes_eq(@bufs.hex_out[..], h112.out_len, @exp112[..]));
+
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @v112[0u64..13u64]);
+    |sha1|::sha1_update(@mutable bufs.sha, @v112[13u64..30u64]);
+    |sha1|::sha1_update(@mutable bufs.sha, @v112[30u64..100u64]);
+    |sha1|::sha1_update(@mutable bufs.sha, @v112[100u64..112u64]);
+    let r112_stream: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!r112_stream.has_collision);
+    require_true(bytes_eq(@r112_stream.digest[..], 20u64, @r112.digest[..]));
 }
 
 public machine test_sha256_fips_180_4_vectors_and_streaming(

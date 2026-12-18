@@ -1,6 +1,7 @@
 // Collision-checked SHA-1 (SHA-1DC) based on Marc Stevens' `sha1collisiondetection`.
 // Mirrors `source-rust/foundation/wire/src/crypto/sha1_checked/` 1:1 with zero heap
-// allocations and O(popcount) disturbance-vector dispatch.
+// allocations, branch-free 4-phase 5-step unrolled compression, chunked streaming,
+// and O(popcount) disturbance-vector dispatch.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use hashes/sha1_dv_table.omg as dv_tbl;
@@ -101,70 +102,319 @@ machine be_u32(
     ((b0 as u32) << 24) | ((b1 as u32) << 16) | ((b2 as u32) << 8) | (b3 as u32)
 }
 
-machine round_f(
-    t: u64,
+machine f1(
     b: u32,
     c: u32,
     d: u32
 ) -> u32 {
-    match t < 20 {
-        true -> d ^ (b & (c ^ d)),
-        _ ->
-            match t < 40 {
-                true -> b ^ c ^ d,
-                _ ->
-                    match t < 60 {
-                        true -> wadd(b & c, d & (b ^ c)),
-                        _ -> b ^ c ^ d
-                    }
-            }
-    }
+    d ^ (b & (c ^ d))
 }
 
-machine round_k(
-    t: u64
+machine f2(
+    b: u32,
+    c: u32,
+    d: u32
 ) -> u32 {
-    match t < 20 {
-        true -> K0,
-        _ ->
-            match t < 40 {
-                true -> K1,
-                _ ->
-                    match t < 60 {
-                        true -> K2,
-                        _ -> K3
-                    }
-            }
+    b ^ c ^ d
+}
+
+machine f3(
+    b: u32,
+    c: u32,
+    d: u32
+) -> u32 {
+    wadd(b & c, d & (b ^ c))
+}
+
+machine step_f1(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> u32 {
+    wadd(wadd(wadd(rol32(a, 5u8), f1(b, c, d)), wadd(e, K0)), wt)
+}
+
+machine step_f2(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> u32 {
+    wadd(wadd(wadd(rol32(a, 5u8), f2(b, c, d)), wadd(e, K1)), wt)
+}
+
+machine step_f3(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> u32 {
+    wadd(wadd(wadd(rol32(a, 5u8), f3(b, c, d)), wadd(e, K2)), wt)
+}
+
+machine step_f4(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> u32 {
+    wadd(wadd(wadd(rol32(a, 5u8), f2(b, c, d)), wadd(e, K3)), wt)
+}
+
+// 5-step cyclic register-rotation groups for each branch-free SHA-1 phase.
+// After 5 steps, working variables return to canonical `(a, b, c, d, e)` order.
+machine run_phase1_5(
+    w: @[u32; 80],
+    t: u64,
+    end: u64,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32
+) -> State5
+    requires t <= end && end <= 20u64
+    terminates by end - t
+{
+    transition t + 5u64 <= end {
+        true -> {
+            let e1: u32 = step_f1(a, b, c, d, e, w[t]);
+            let b1: u32 = rol32(b, 30u8);
+            let d1: u32 = step_f1(e1, a, b1, c, d, w[t + 1u64]);
+            let a1: u32 = rol32(a, 30u8);
+            let c1: u32 = step_f1(d1, e1, a1, b1, c, w[t + 2u64]);
+            let e2: u32 = rol32(e1, 30u8);
+            let b2: u32 = step_f1(c1, d1, e2, a1, b1, w[t + 3u64]);
+            let d2: u32 = rol32(d1, 30u8);
+            let a2: u32 = step_f1(b2, c1, d2, e2, a1, w[t + 4u64]);
+            let c2: u32 = rol32(c1, 30u8);
+            run_phase1_5(w, t + 5u64, end, a2, b2, c2, d2, e2)
+        },
+        _ -> State5 { a: a, b: b, c: c, d: d, e: e }
     }
 }
 
-machine fwd_step(
-    s: State5,
+machine run_phase2_5(
+    w: @[u32; 80],
     t: u64,
-    wt: u32
-) -> State5 {
-    let temp: u32 = wadd(wadd(wadd(rol32(s.a, 5u8), round_f(t, s.b, s.c, s.d)), wadd(s.e, round_k(t))), wt);
-    State5 { a: temp, b: s.a, c: rol32(s.b, 30u8), d: s.c, e: s.d }
+    end: u64,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32
+) -> State5
+    requires t >= 20u64 && t <= end && end <= 40u64
+    terminates by end - t
+{
+    transition t + 5u64 <= end {
+        true -> {
+            let e1: u32 = step_f2(a, b, c, d, e, w[t]);
+            let b1: u32 = rol32(b, 30u8);
+            let d1: u32 = step_f2(e1, a, b1, c, d, w[t + 1u64]);
+            let a1: u32 = rol32(a, 30u8);
+            let c1: u32 = step_f2(d1, e1, a1, b1, c, w[t + 2u64]);
+            let e2: u32 = rol32(e1, 30u8);
+            let b2: u32 = step_f2(c1, d1, e2, a1, b1, w[t + 3u64]);
+            let d2: u32 = rol32(d1, 30u8);
+            let a2: u32 = step_f2(b2, c1, d2, e2, a1, w[t + 4u64]);
+            let c2: u32 = rol32(c1, 30u8);
+            run_phase2_5(w, t + 5u64, end, a2, b2, c2, d2, e2)
+        },
+        _ -> State5 { a: a, b: b, c: c, d: d, e: e }
+    }
 }
 
-machine bwd_step(
-    s: State5,
+machine run_phase3_5(
+    w: @[u32; 80],
     t: u64,
-    wt: u32
-) -> State5 {
-    let prev_a: u32 = s.b;
-    let prev_b: u32 = ror32(s.c, 30u8);
-    let prev_c: u32 = s.d;
-    let prev_d: u32 = s.e;
-    let added: u32 = wadd(wadd(rol32(prev_a, 5u8), round_f(t, prev_b, prev_c, prev_d)), wadd(round_k(t), wt));
-    let prev_e: u32 = wsub(s.a, added);
-    State5 { a: prev_a, b: prev_b, c: prev_c, d: prev_d, e: prev_e }
+    end: u64,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32
+) -> State5
+    requires t >= 40u64 && t <= end && end <= 60u64
+    terminates by end - t
+{
+    transition t + 5u64 <= end {
+        true -> {
+            let e1: u32 = step_f3(a, b, c, d, e, w[t]);
+            let b1: u32 = rol32(b, 30u8);
+            let d1: u32 = step_f3(e1, a, b1, c, d, w[t + 1u64]);
+            let a1: u32 = rol32(a, 30u8);
+            let c1: u32 = step_f3(d1, e1, a1, b1, c, w[t + 2u64]);
+            let e2: u32 = rol32(e1, 30u8);
+            let b2: u32 = step_f3(c1, d1, e2, a1, b1, w[t + 3u64]);
+            let d2: u32 = rol32(d1, 30u8);
+            let a2: u32 = step_f3(b2, c1, d2, e2, a1, w[t + 4u64]);
+            let c2: u32 = rol32(c1, 30u8);
+            run_phase3_5(w, t + 5u64, end, a2, b2, c2, d2, e2)
+        },
+        _ -> State5 { a: a, b: b, c: c, d: d, e: e }
+    }
 }
 
-machine state5_from_arr(
-    arr: @[u32; 5]
+machine run_phase4_5(
+    w: @[u32; 80],
+    t: u64,
+    end: u64,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32
+) -> State5
+    requires t >= 60u64 && t <= end && end <= 80u64
+    terminates by end - t
+{
+    transition t + 5u64 <= end {
+        true -> {
+            let e1: u32 = step_f4(a, b, c, d, e, w[t]);
+            let b1: u32 = rol32(b, 30u8);
+            let d1: u32 = step_f4(e1, a, b1, c, d, w[t + 1u64]);
+            let a1: u32 = rol32(a, 30u8);
+            let c1: u32 = step_f4(d1, e1, a1, b1, c, w[t + 2u64]);
+            let e2: u32 = rol32(e1, 30u8);
+            let b2: u32 = step_f4(c1, d1, e2, a1, b1, w[t + 3u64]);
+            let d2: u32 = rol32(d1, 30u8);
+            let a2: u32 = step_f4(b2, c1, d2, e2, a1, w[t + 4u64]);
+            let c2: u32 = rol32(c1, 30u8);
+            run_phase4_5(w, t + 5u64, end, a2, b2, c2, d2, e2)
+        },
+        _ -> State5 { a: a, b: b, c: c, d: d, e: e }
+    }
+}
+
+// Branch-free backward steps for cold disturbance-vector recompression.
+machine bwd_f1(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
 ) -> State5 {
-    State5 { a: arr[0], b: arr[1], c: arr[2], d: arr[3], e: arr[4] }
+    let prev_b: u32 = ror32(c, 30u8);
+    let added: u32 = wadd(wadd(rol32(b, 5u8), f1(prev_b, d, e)), wadd(K0, wt));
+    State5 { a: b, b: prev_b, c: d, d: e, e: wsub(a, added) }
+}
+
+machine bwd_f2(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> State5 {
+    let prev_b: u32 = ror32(c, 30u8);
+    let added: u32 = wadd(wadd(rol32(b, 5u8), f2(prev_b, d, e)), wadd(K1, wt));
+    State5 { a: b, b: prev_b, c: d, d: e, e: wsub(a, added) }
+}
+
+machine bwd_f3(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> State5 {
+    let prev_b: u32 = ror32(c, 30u8);
+    let added: u32 = wadd(wadd(rol32(b, 5u8), f3(prev_b, d, e)), wadd(K2, wt));
+    State5 { a: b, b: prev_b, c: d, d: e, e: wsub(a, added) }
+}
+
+machine bwd_f4(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    wt: u32
+) -> State5 {
+    let prev_b: u32 = ror32(c, 30u8);
+    let added: u32 = wadd(wadd(rol32(b, 5u8), f2(prev_b, d, e)), wadd(K3, wt));
+    State5 { a: b, b: prev_b, c: d, d: e, e: wsub(a, added) }
+}
+
+machine run_bwd_phase1(
+    w: @[u32; 80],
+    rem: u64,
+    s: State5
+) -> State5
+    requires rem <= 20u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let t: u64 = rem - 1u64;
+            run_bwd_phase1(w, t, bwd_f1(s.a, s.b, s.c, s.d, s.e, w[t]))
+        },
+        _ -> s
+    }
+}
+
+machine run_bwd_phase2(
+    w: @[u32; 80],
+    rem: u64,
+    s: State5
+) -> State5
+    requires rem >= 20u64 && rem <= 40u64
+    terminates by rem - 20u64
+{
+    transition rem > 20u64 {
+        true -> {
+            let t: u64 = rem - 1u64;
+            run_bwd_phase2(w, t, bwd_f2(s.a, s.b, s.c, s.d, s.e, w[t]))
+        },
+        _ -> s
+    }
+}
+
+machine run_bwd_phase3(
+    w: @[u32; 80],
+    rem: u64,
+    s: State5
+) -> State5
+    requires rem >= 40u64 && rem <= 60u64
+    terminates by rem - 40u64
+{
+    transition rem > 40u64 {
+        true -> {
+            let t: u64 = rem - 1u64;
+            run_bwd_phase3(w, t, bwd_f3(s.a, s.b, s.c, s.d, s.e, w[t]))
+        },
+        _ -> s
+    }
+}
+
+machine run_bwd_phase4(
+    w: @[u32; 80],
+    rem: u64,
+    s: State5
+) -> State5
+    requires rem >= 60u64 && rem <= 65u64
+    terminates by rem - 60u64
+{
+    transition rem > 60u64 {
+        true -> {
+            let t: u64 = rem - 1u64;
+            run_bwd_phase4(w, t, bwd_f4(s.a, s.b, s.c, s.d, s.e, w[t]))
+        },
+        _ -> s
+    }
 }
 
 machine state5_add_assign(
@@ -229,49 +479,39 @@ machine compress_w(
     h: @mutable [u32; 5],
     w: @[u32; 80]
 ) {
-    let final_s: State5 = run_steps(state5_from_arr(h), w, 0u64);
-    state5_add_assign(h, final_s);
-
-    machine run_steps(
-        s: State5,
-        w: @[u32; 80],
-        t: u64
-    ) -> State5
-        requires t <= 80u64
-        terminates by 80u64 - t
-    {
-        transition t < 80u64 {
-            true -> run_steps(fwd_step(s, t, w[t]), w, t + 1u64),
-            _ -> s
-        }
-    }
+    let s20: State5 = run_phase1_5(w, 0u64, 20u64, h[0], h[1], h[2], h[3], h[4]);
+    let s40: State5 = run_phase2_5(w, 20u64, 40u64, s20.a, s20.b, s20.c, s20.d, s20.e);
+    let s60: State5 = run_phase3_5(w, 40u64, 60u64, s40.a, s40.b, s40.c, s40.d, s40.e);
+    let s80: State5 = run_phase4_5(w, 60u64, 80u64, s60.a, s60.b, s60.c, s60.d, s60.e);
+    state5_add_assign(h, s80);
 }
 
 machine compress_with_states(
     h: @mutable [u32; 5],
     m1: @[u32; 80]
 ) -> SavedStates {
-    let init_s: State5 = state5_from_arr(h);
-    let s58: State5 = run_range(init_s, m1, 0u64, 58u64);
-    let s65: State5 = run_range(s58, m1, 58u64, 65u64);
-    let s80: State5 = run_range(s65, m1, 65u64, 80u64);
+    let s20: State5 = run_phase1_5(m1, 0u64, 20u64, h[0], h[1], h[2], h[3], h[4]);
+    let s40: State5 = run_phase2_5(m1, 20u64, 40u64, s20.a, s20.b, s20.c, s20.d, s20.e);
+    let s55: State5 = run_phase3_5(m1, 40u64, 55u64, s40.a, s40.b, s40.c, s40.d, s40.e);
+
+    // Inline steps 55..59 so `s58` is captured directly from scalar working registers.
+    let e1: u32 = step_f3(s55.a, s55.b, s55.c, s55.d, s55.e, m1[55]);
+    let b1: u32 = rol32(s55.b, 30u8);
+    let d1: u32 = step_f3(e1, s55.a, b1, s55.c, s55.d, m1[56]);
+    let a1: u32 = rol32(s55.a, 30u8);
+    let c1: u32 = step_f3(d1, e1, a1, b1, s55.c, m1[57]);
+    let e2: u32 = rol32(e1, 30u8);
+    let s58: State5 = State5 { a: c1, b: d1, c: e2, d: a1, e: b1 };
+
+    let b2: u32 = step_f3(c1, d1, e2, a1, b1, m1[58]);
+    let d2: u32 = rol32(d1, 30u8);
+    let a2: u32 = step_f3(b2, c1, d2, e2, a1, m1[59]);
+    let c2: u32 = rol32(c1, 30u8);
+
+    let s65: State5 = run_phase4_5(m1, 60u64, 65u64, a2, b2, c2, d2, e2);
+    let s80: State5 = run_phase4_5(m1, 65u64, 80u64, s65.a, s65.b, s65.c, s65.d, s65.e);
     state5_add_assign(h, s80);
     SavedStates { s58: s58, s65: s65 }
-
-    machine run_range(
-        s: State5,
-        w: @[u32; 80],
-        t: u64,
-        end: u64
-    ) -> State5
-        requires t <= end && end <= 80u64
-        terminates by end - t
-    {
-        transition t < end {
-            true -> run_range(fwd_step(s, t, w[t]), w, t + 1u64, end),
-            _ -> s
-        }
-    }
 }
 
 // Recompress backwards from `step_t` (58 or 65) to step 0, then forwards from
@@ -284,8 +524,29 @@ machine recompress_matches(
 ) -> bool
     requires step_t == 58u64 || step_t == 65u64
 {
-    let ihvin: State5 = run_bwd(saved_state, me2, step_t);
-    let end_s: State5 = run_fwd(saved_state, me2, step_t);
+    let ihvin: State5 = match step_t == 58u64 {
+        true -> {
+            let s40: State5 = run_bwd_phase3(me2, 58u64, saved_state);
+            let s20: State5 = run_bwd_phase2(me2, 40u64, s40);
+            run_bwd_phase1(me2, 20u64, s20)
+        },
+        _ -> {
+            let s60: State5 = run_bwd_phase4(me2, 65u64, saved_state);
+            let s40: State5 = run_bwd_phase3(me2, 60u64, s60);
+            let s20: State5 = run_bwd_phase2(me2, 40u64, s40);
+            run_bwd_phase1(me2, 20u64, s20)
+        }
+    };
+    let end_s: State5 = match step_t == 58u64 {
+        true -> {
+            let b2: u32 = step_f3(saved_state.a, saved_state.b, saved_state.c, saved_state.d, saved_state.e, me2[58]);
+            let d2: u32 = rol32(saved_state.b, 30u8);
+            let a2: u32 = step_f3(b2, saved_state.a, d2, saved_state.c, saved_state.d, me2[59]);
+            let c2: u32 = rol32(saved_state.a, 30u8);
+            run_phase4_5(me2, 60u64, 80u64, a2, b2, c2, d2, saved_state.c)
+        },
+        _ -> run_phase4_5(me2, 65u64, 80u64, saved_state.a, saved_state.b, saved_state.c, saved_state.d, saved_state.e)
+    };
     let o0: u32 = wadd(ihvin.a, end_s.a);
     let o1: u32 = wadd(ihvin.b, end_s.b);
     let o2: u32 = wadd(ihvin.c, end_s.c);
@@ -293,37 +554,6 @@ machine recompress_matches(
     let o4: u32 = wadd(ihvin.e, end_s.e);
     let diff: u32 = (o0 ^ target_h[0]) | (o1 ^ target_h[1]) | (o2 ^ target_h[2]) | (o3 ^ target_h[3]) | (o4 ^ target_h[4]);
     diff == 0u32
-
-    machine run_bwd(
-        s: State5,
-        me2: @[u32; 80],
-        rem: u64
-    ) -> State5
-        requires rem <= 65u64
-        terminates by rem
-    {
-        transition rem > 0u64 {
-            true -> {
-                let t: u64 = rem - 1u64;
-                run_bwd(bwd_step(s, t, me2[t]), me2, t)
-            },
-            _ -> s
-        }
-    }
-
-    machine run_fwd(
-        s: State5,
-        me2: @[u32; 80],
-        t: u64
-    ) -> State5
-        requires t <= 80u64
-        terminates by 80u64 - t
-    {
-        transition t < 80u64 {
-            true -> run_fwd(fwd_step(s, t, me2[t]), me2, t + 1u64),
-            _ -> s
-        }
-    }
 }
 
 // Cold collision-verification path: allocates `m2` only when `ubc_mask != 0`.
@@ -400,6 +630,18 @@ machine verify_dvs_cold(
     }
 }
 
+machine compress_expanded_m1(
+    sha: @mutable Sha1,
+    m1: @[u32; 80]
+) {
+    let saved_states: SavedStates = compress_with_states(@mutable sha.h, m1);
+    let ubc_mask: u32 = |ubc|::ubc_check(m1);
+    match ubc_mask != 0u32 {
+        true -> verify_dvs_cold(sha, m1, saved_states, ubc_mask),
+        _ -> {}
+    };
+}
+
 machine compress_one_block(
     sha: @mutable Sha1,
     block: @[u8],
@@ -409,13 +651,7 @@ machine compress_one_block(
 {
     mutable m1: [u32; 80];
     expand_m1_from_block(@mutable m1, block, base);
-    let saved_states: SavedStates = compress_with_states(@mutable sha.h, @m1);
-
-    let ubc_mask: u32 = |ubc|::ubc_check(@m1);
-    match ubc_mask != 0u32 {
-        true -> verify_dvs_cold(sha, @m1, saved_states, ubc_mask),
-        _ -> {}
-    };
+    compress_expanded_m1(sha, @m1);
 }
 
 machine compress_buffered(
@@ -423,13 +659,40 @@ machine compress_buffered(
 ) {
     mutable m1: [u32; 80];
     expand_m1_from_block(@mutable m1, @sha.buffer[..], 0u64);
-    let saved_states: SavedStates = compress_with_states(@mutable sha.h, @m1);
+    compress_expanded_m1(sha, @m1);
+}
 
-    let ubc_mask: u32 = |ubc|::ubc_check(@m1);
-    match ubc_mask != 0u32 {
-        true -> verify_dvs_cold(sha, @m1, saved_states, ubc_mask),
+machine inc_block_count(
+    sha: @mutable Sha1
+) {
+    match sha.block_count < 18446744073709551615u64 {
+        true -> {
+            sha.block_count = sha.block_count + 1u64;
+        },
         _ -> {}
     };
+}
+
+machine copy_chunk_into_buffer(
+    dst: @mutable [u8; 64],
+    dst_base: u64,
+    src: @[u8],
+    src_base: u64,
+    count: u64,
+    idx: u64
+)
+    requires dst_base <= 64u64 && count <= 64u64 - dst_base
+    requires src_base <= src.length && count <= src.length - src_base
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            dst[dst_base + idx] = src[src_base + idx];
+            copy_chunk_into_buffer(dst, dst_base, src, src_base, count, idx + 1u64)
+        },
+        _ -> {}
+    }
 }
 
 public machine sha1_init(
@@ -449,57 +712,58 @@ public machine sha1_update(
     sha: @mutable Sha1,
     data: @[u8]
 ) {
-    feed_loop(sha, data, 0u64)
+    let blen: u64 = sha.buffer_len;
+    let start_pos: u64 = match blen > 0u64 && blen < 64u64 &&
+    data.length > 0u64 {
+        true -> {
+            let need: u64 = 64u64 - blen;
+            let take: u64 = match
+            data.length < need {
+                true -> data.length, _ -> need
+            }
+            ;
+            copy_chunk_into_buffer(@mutable sha.buffer, blen, data, 0u64, take, 0u64);
+            let next_blen: u64 = blen + take;
+            match next_blen == 64u64 {
+                true -> {
+                    sha.buffer_len = 0u64;
+                    compress_buffered(sha);
+                    inc_block_count(sha);
+                },
+                _ -> {
+                    sha.buffer_len = next_blen;
+                }
+            };
+            take
+        }, _ -> 0u64
+    }
+    ;
+    let tail_pos: u64 = compress_full_blocks(sha, data, start_pos);
+    let rem: u64 = data.length - tail_pos;
+    match rem > 0u64 && rem < 64u64 && sha.buffer_len == 0u64 {
+        true -> {
+            copy_chunk_into_buffer(@mutable sha.buffer, 0u64, data, tail_pos, rem, 0u64);
+            sha.buffer_len = rem;
+        },
+        _ -> {}
+    };
 
-    machine feed_loop(
+    machine compress_full_blocks(
         sha: @mutable Sha1,
         data: @[u8],
         pos: u64
-    )
+    ) -> u64
         requires pos <= data.length
+        ensures result <= data.length && data.length - result < 64u64
         terminates by data.length - pos
     {
-        transition pos < data.length {
-            true ->
-                match sha.buffer_len == 0u64 && 64u64 <= data.length - pos {
-                    true -> {
-                        compress_one_block(sha, data, pos);
-                        match sha.block_count < 18446744073709551615u64 {
-                            true -> {
-                                sha.block_count = sha.block_count + 1u64;
-                            },
-                            _ -> {}
-                        };
-                        feed_loop(sha, data, pos + 64u64)
-                    },
-                    _ -> {
-                        let blen: u64 = sha.buffer_len;
-                        match blen < 64u64 {
-                            true -> {
-                                sha.buffer[blen] = data [pos];
-                                let next_blen: u64 = blen + 1u64;
-                                match next_blen == 64u64 {
-                                    true -> {
-                                        sha.buffer_len = 0u64;
-                                        compress_buffered(sha);
-                                        match sha.block_count < 18446744073709551615u64 {
-                                            true -> {
-                                                sha.block_count = sha.block_count + 1u64;
-                                            },
-                                            _ -> {}
-                                        };
-                                    },
-                                    _ -> {
-                                        sha.buffer_len = next_blen;
-                                    }
-                                };
-                                feed_loop(sha, data, pos + 1u64)
-                            },
-                            _ -> {}
-                        }
-                    }
-                },
-            _ -> {}
+        transition 64u64 <= data.length - pos {
+            true -> {
+                compress_one_block(sha, data, pos);
+                inc_block_count(sha);
+                compress_full_blocks(sha, data, pos + 64u64)
+            },
+            _ -> pos
         }
     }
 }
