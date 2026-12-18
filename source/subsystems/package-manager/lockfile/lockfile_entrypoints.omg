@@ -38,6 +38,76 @@ public machine lockfile_derive_occurrence_purpose_masks(
     |oros|::derive_occurrence_purpose_masks(package_key_ids, package_count, root_key_id, requests, request_count, purpose_masks)
 }
 
+public machine lockfile_derive_occurrence_purpose_masks_csr(
+    package_key_ids: @[u64],
+    package_count: u64,
+    root_key_id: u64,
+    requests: @[|oros|::DependencyRequestEdge],
+    request_count: u64,
+    edge_starts: @mutable [u32],
+    edge_ends: @mutable [u32],
+    edge_targets: @mutable [u32],
+    pending: @mutable [u32],
+    purpose_masks: @mutable [u8]
+) -> |oros|::OccurrenceRosterVerdict {
+    |oros|::derive_occurrence_purpose_masks_csr(
+        package_key_ids,
+        package_count,
+        root_key_id,
+        requests,
+        request_count,
+        edge_starts,
+        edge_ends,
+        edge_targets,
+        pending,
+        purpose_masks
+    )
+}
+
+public machine lockfile_validate_lock_target_occurrences_csr(
+    has_workspace_root_catalog_input: bool,
+    has_catalog_preparation: bool,
+    package_key_ids: @[u64],
+    package_identities: @[u64],
+    sorted_package_identities: @[u64],
+    package_count: u64,
+    root_key_id: u64,
+    requests: @[|oros|::DependencyRequestEdge],
+    request_count: u64,
+    occurrences: @[|oros|::LockOccurrenceRow],
+    occurrence_count: u64,
+    target_profile: u64,
+    source_subject_digest: u64,
+    decision_subject_digest: u64,
+    edge_starts: @mutable [u32],
+    edge_ends: @mutable [u32],
+    edge_targets: @mutable [u32],
+    pending: @mutable [u32],
+    purpose_masks: @mutable [u8]
+) -> |oros|::LockTargetVerdict {
+    |oros|::validate_lock_target_occurrences_csr(
+        has_workspace_root_catalog_input,
+        has_catalog_preparation,
+        package_key_ids,
+        package_identities,
+        sorted_package_identities,
+        package_count,
+        root_key_id,
+        requests,
+        request_count,
+        occurrences,
+        occurrence_count,
+        target_profile,
+        source_subject_digest,
+        decision_subject_digest,
+        edge_starts,
+        edge_ends,
+        edge_targets,
+        pending,
+        purpose_masks
+    )
+}
+
 public machine lockfile_binary_search_u64(
     sorted_ids: @[u64],
     count: u64,
