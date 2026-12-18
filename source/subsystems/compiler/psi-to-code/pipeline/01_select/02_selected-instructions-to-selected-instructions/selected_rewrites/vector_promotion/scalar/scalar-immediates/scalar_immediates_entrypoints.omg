@@ -1,3 +1,4 @@
+use {wire}/codec_bytes.omg as cb;
 use bitwise_and_shift_folds.omg as bsf;
 use scalar_immediates.omg as si;
 
@@ -61,4 +62,43 @@ public machine fold_block_scalar_immediates_with_scratch(
         masked_stamps,
         masked_values
     )
+}
+
+public machine stamp_slice_clear(
+    generation: u32,
+    stamps: @mutable [u32]
+) -> u32
+    ensures result != 0u32
+{
+    |si|::stamp_slice_clear(generation, stamps)
+}
+
+public machine stamp_slice_insert(
+    generation: u32,
+    stamps: @mutable [u32],
+    values: @mutable [u64],
+    vreg: u32,
+    val: u64
+)
+    requires stamps.length == values.length
+{
+    |si|::stamp_slice_insert(generation, stamps, values, vreg, val);
+}
+
+public machine stamp_slice_remove(
+    stamps: @mutable [u32],
+    vreg: u32
+) {
+    |si|::stamp_slice_remove(stamps, vreg);
+}
+
+public machine stamp_slice_get(
+    generation: u32,
+    stamps: @[u32],
+    values: @[u64],
+    vreg: u32
+) -> |cb|::OptU64
+    requires stamps.length == values.length
+{
+    |si|::stamp_slice_get(generation, stamps, values, vreg)
 }
