@@ -4,7 +4,7 @@
 
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use cost_model.omg as cm;
+use oracles/cost_model.omg as cm;
 use dp_extract.omg as dp;
 
 public const BOUNDED_LIMIT: u64 = 128u64;

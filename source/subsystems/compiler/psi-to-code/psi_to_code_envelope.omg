@@ -21,7 +21,7 @@ use {image_pe}/headers.omg as ptn_sub_12;
 use {native_image_elf}/dynamic/tables.omg as ptn_sub_13;
 use {selected_instruction_operations}/atomic.omg as ptn_sub_14;
 use {native_encoding_admission}/frame_address.omg as ptn_sub_15;
-use {selected_aegraph_dp_extract}/cost_model.omg as ptn_sub_16;
+use {selected_aegraph_dp_extract}/oracles/cost_model.omg as ptn_sub_16;
 use {allocate_ipra}/ipra.omg as ptn_sub_17;
 use {bound_framed_machine_to_image}/stage04_emit_entrypoints.omg as ptn_sub_18;
 use {native_driver_back_half_pipeline}/back_half_pipeline.omg as ptn_sub_19;

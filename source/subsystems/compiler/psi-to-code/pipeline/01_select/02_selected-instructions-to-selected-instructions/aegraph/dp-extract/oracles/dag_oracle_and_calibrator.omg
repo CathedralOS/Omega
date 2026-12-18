@@ -3,7 +3,7 @@
 // topological E-graph classes, plus deterministic fixed-point hardware cost
 // measurement quantization and calibrated IsaCostTable synthesis.
 
-use cost_model.omg as cm;
+use oracles/cost_model.omg as cm;
 use dp_extract.omg as dp;
 
 public const DAG_ORACLE_MAX_CLASSES: u64 = 32u64;

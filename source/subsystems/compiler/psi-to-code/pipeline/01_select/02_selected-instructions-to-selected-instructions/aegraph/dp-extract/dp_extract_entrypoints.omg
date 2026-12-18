@@ -3,18 +3,18 @@
 // `cost_model`, `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`,
 // `schedule_oracle`, `simd`, `width_elimination`) behind a single package entrypoint.
 
-use bounded.omg as bd;
-use byte_cost.omg as bc;
-use byte_oracle.omg as bo;
-use byte_placement.omg as bp;
-use copy_validation.omg as cv;
-use cost_model.omg as cm;
-use dag_oracle_and_calibrator.omg as doc;
+use bytes/byte_cost.omg as bc;
+use bytes/byte_oracle.omg as bo;
+use bytes/byte_placement.omg as bp;
 use dp_extract.omg as dp;
-use noltis_cover.omg as nc;
-use schedule_oracle.omg as so;
-use simd.omg as sm;
-use width_elimination.omg as we;
+use oracles/cost_model.omg as cm;
+use oracles/dag_oracle_and_calibrator.omg as doc;
+use oracles/schedule_oracle.omg as so;
+use passes/bounded.omg as bd;
+use passes/copy_validation.omg as cv;
+use passes/noltis_cover.omg as nc;
+use passes/simd.omg as sm;
+use passes/width_elimination.omg as we;
 
 public machine dpe_mask128_zero(
 ) -> |bd|::Mask128 {

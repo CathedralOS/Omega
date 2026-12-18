@@ -23,12 +23,12 @@ use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as s2_ab_
 use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as s2_ab_bmr;
 use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as s2_ab_pir;
 use {selected_aegraph_bridge}/aegraph_bridge_entrypoints.omg as s2_ab_entry;
-use {selected_aegraph_dp_extract}/bounded.omg as s2_adp;
-use {selected_aegraph_dp_extract}/byte_placement.omg as s2_adp_bp;
-use {selected_aegraph_dp_extract}/cost_model.omg as s2_adp_cm;
-use {selected_aegraph_dp_extract}/dag_oracle_and_calibrator.omg as s2_adp_doc;
+use {selected_aegraph_dp_extract}/bytes/byte_placement.omg as s2_adp_bp;
 use {selected_aegraph_dp_extract}/dp_extract.omg as s2_adp_dp;
 use {selected_aegraph_dp_extract}/dp_extract_entrypoints.omg as s2_dpe_entry;
+use {selected_aegraph_dp_extract}/oracles/cost_model.omg as s2_adp_cm;
+use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg as s2_adp_doc;
+use {selected_aegraph_dp_extract}/passes/bounded.omg as s2_adp;
 use {selected_aegraph_egraph}/egraph.omg as s2_aeg;
 use {selected_aegraph_rewrites}/capabilities.omg as s2_arw;
 use {selected_aegraph_trial}/trial.omg as s2_atr;
