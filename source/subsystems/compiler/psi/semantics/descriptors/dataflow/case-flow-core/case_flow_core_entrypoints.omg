@@ -94,3 +94,98 @@ public machine loc_overlaps(
 {
     |doi|::loc_overlaps(a, b)
 }
+
+public machine case_set_contains_slice(
+    items: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= items.length
+{
+    |cs|::case_set_contains_slice(items, len, target)
+}
+
+public machine case_set_unique_slice(
+    items: @[u64],
+    len: u64
+) -> |cs|::UniqueCase
+    requires len <= items.length
+{
+    |cs|::case_set_unique_slice(items, len)
+}
+
+public machine case_set_union_slices(
+    a: @[u64],
+    a_len: u64,
+    b: @[u64],
+    b_len: u64,
+    out: @mutable [u64]
+) -> |cs|::CaseSetUnionResult
+    requires a_len <= a.length
+    requires b_len <= b.length
+    ensures result.len <= out.length
+{
+    |cs|::case_set_union_slices(a, a_len, b, b_len, out)
+}
+
+public machine membership_feasibility_slice(
+    has_known_cases: bool,
+    items: @[u64],
+    len: u64,
+    predicate_case: u64
+) -> u64
+    requires len <= items.length
+{
+    |cs|::membership_feasibility_slice(has_known_cases, items, len, predicate_case)
+}
+
+public machine loc_equal_slices(
+    a_root: u64,
+    a_segs: @[|doi|::PathSeg],
+    a_len: u64,
+    b_root: u64,
+    b_segs: @[|doi|::PathSeg],
+    b_len: u64
+) -> bool
+    requires a_len <= a_segs.length
+    requires b_len <= b_segs.length
+{
+    |doi|::loc_equal_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
+}
+
+public machine loc_overlaps_slices(
+    a_root: u64,
+    a_segs: @[|doi|::PathSeg],
+    a_len: u64,
+    b_root: u64,
+    b_segs: @[|doi|::PathSeg],
+    b_len: u64
+) -> bool
+    requires a_len <= a_segs.length
+    requires b_len <= b_segs.length
+{
+    |doi|::loc_overlaps_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
+}
+
+public machine derivation_is_disjoint_slice(
+    pairs: @[|doi|::DerivationPair],
+    len: u64,
+    index: u64
+) -> bool
+    requires len <= pairs.length
+    requires index < len
+{
+    |doi|::derivation_is_disjoint_slice(pairs, len, index)
+}
+
+public machine derivation_is_disjoint_csr(
+    pairs: @[|doi|::DerivationSpan],
+    len: u64,
+    segs: @[|doi|::PathSeg],
+    index: u64
+) -> bool
+    requires len <= pairs.length
+    requires index < len
+{
+    |doi|::derivation_is_disjoint_csr(pairs, len, segs, index)
+}
