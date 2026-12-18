@@ -1,0 +1,1595 @@
+// WebAssembly SIMD128 counted-loop recognizer & expression DAG builder.
+//
+// Mirrors `targets/wasm/src/lower/vectorize.rs` (`Expression` + `CountedLoop::recognize`):
+// recognizes counted integer (`i8`/`i16`/`i32`) and bit-exact IEEE-754 `f32`
+// maps, widening integer loads, wrapping `i32`/`u32` horizontal reductions,
+// and single-diamond absolute difference / SAD loops, emitting a flat
+// `VectorNode` DAG ready for `schedule_counted_loop` and `emit_counted_loop`.
+
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {operation_operands}/integer_arithmetic.omg as int_op;
+use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_emit.omg as vemit;
+use lowering/vectorize_schedule.omg as vs;
+use simd/simd_emit.omg as semit;
+use simd/simd_v128.omg as simd;
+
+public const MAX_REC_VALUES: u64 = 64u64;
+
+// Scalar type tag extension for IEEE-754 f32 (outside integer tags 2..129).
+public const SCALAR_TYPE_F32: u8 = 200u8;
+
+// Recognized loop-body operation kinds.
+public const REC_OP_SCALAR_READ: u8 = 1u8;
+public const REC_OP_INT_CONST: u8 = 2u8;
+public const REC_OP_F32_CONST: u8 = 3u8;
+public const REC_OP_INT_ARITH: u8 = 4u8;
+public const REC_OP_F32_ARITH: u8 = 5u8;
+public const REC_OP_BIT_AND: u8 = 6u8;
+public const REC_OP_INT_SHIFT: u8 = 7u8;
+public const REC_OP_NARROW_CALL: u8 = 8u8;
+public const REC_OP_INT_WIDEN: u8 = 9u8;
+public const REC_OP_SCALAR_STORE: u8 = 10u8;
+public const REC_OP_UNKNOWN: u8 = 255u8;
+
+public const F32_OP_ADD: u8 = 0u8;
+public const F32_OP_SUB: u8 = 1u8;
+public const F32_OP_MUL: u8 = 2u8;
+
+// Abstract expression value kinds (`vectorize.rs::Value`).
+const VAL_SCALAR: u8 = 1u8;
+const VAL_OFFSET_INDEX: u8 = 2u8;
+const VAL_MASKED_COUNT: u8 = 3u8;
+const VAL_LOADED: u8 = 4u8;
+const VAL_VECTOR: u8 = 5u8;
+const VAL_LOW_HALF: u8 = 6u8;
+const VAL_PAIRWISE_REDUCE: u8 = 7u8;
+const VAL_ACCUMULATOR: u8 = 8u8;
+
+public data RecHeaderParam [copy] {
+    value_id: u64;
+    local: u32;
+    val_type: u8;
+    scalar_type: u8;
+}
+
+public data RecOpEntry [copy] {
+    kind: u8;
+    result_value_id: u64;
+    scalar_type: u8;
+    source_type: u8;
+    target_type: u8;
+    left_value_id: u64;
+    right_value_id: u64;
+    arith_policy: u8;
+    arith_operator: u8;
+    f32_op: u8;
+    shift_right: bool;
+    shift_wrapping: bool;
+    imm_bits: u32;
+    array: |vs|::VectorArray;
+    subscript_value_id: u64;
+    callee_is_word_to_halfword: bool;
+}
+
+public data RecLoopInput [copy] {
+    header_index_value_id: u64;
+    body_index_value_id: u64;
+    has_const_bound: bool;
+    const_bound_bits: u32;
+    limit_value_id: u64;
+    next_index_value_id: u64;
+    has_accumulator: bool;
+    header_acc_value_id: u64;
+    body_acc_value_id: u64;
+    next_acc_value_id: u64;
+    has_diamond: bool;
+    diamond: |vdiff|::DiamondMatchResult;
+}
+
+public data RecLoopResult [copy] {
+    found: bool;
+    cfg: |vemit|::VectorEmitConfig;
+    node_count: u64;
+    root: u64;
+}
+
+data ValueSlot [copy] {
+    value_id: u64;
+    kind: u8;
+    uniform: |vs|::VectorUniform;
+    array: |vs|::VectorArray;
+    has_offset: bool;
+    offset: |vs|::VectorUniform;
+    scalar_type: u8;
+    node_index: u64;
+}
+
+data ExprState [copy] {
+    ok: bool;
+    node_count: u64;
+    val_count: u64;
+    lane_bytes: u64;
+    is_float: bool;
+}
+
+data NodePushRes [copy] {
+    state: ExprState;
+    node_index: u64;
+}
+
+data ValueLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+data ShiftCountRes [copy] {
+    found: bool;
+    count: |vs|::VectorUniform;
+}
+
+data IncSearchRes [copy] {
+    found: bool;
+    one_pos: u64;
+    inc_pos: u64;
+}
+
+data TailOutcome [copy] {
+    state: ExprState;
+    has_map_store: bool;
+    map_output: |vs|::VectorArray;
+    map_value_id: u64;
+    map_scalar_type: u8;
+    has_red_term: bool;
+    red_term_value_id: u64;
+}
+
+public machine empty_rec_op(
+) -> RecOpEntry {
+    RecOpEntry {
+        kind: REC_OP_UNKNOWN,
+        result_value_id: 0u64,
+        scalar_type: 0u8,
+        source_type: 0u8,
+        target_type: 0u8,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        arith_policy: 0u8,
+        arith_operator: 0u8,
+        f32_op: 0u8,
+        shift_right: false,
+        shift_wrapping: false,
+        imm_bits: 0u32,
+        array: |vs|::empty_vector_array(),
+        subscript_value_id: 0u64,
+        callee_is_word_to_halfword: false
+    }
+}
+
+machine no_rec_loop(
+) -> RecLoopResult
+    ensures !result.found && result.node_count == 0u64
+{
+    RecLoopResult {
+        found: false,
+        cfg: |vemit|::VectorEmitConfig {
+            index_local: 0u32,
+            index_val_type: 0u8,
+            bound: |vs|::vector_uniform_const(0u32),
+            target: |vs|::VectorLoopTarget {
+                kind: |vs|::TARGET_MAP,
+                output: |vs|::empty_vector_array(),
+                acc_local: 0u32
+            },
+            lane_bytes: 0u64,
+            is_float: false
+        },
+        node_count: 0u64,
+        root: 0u64
+    }
+}
+
+machine fail_expr(
+    st: ExprState
+) -> ExprState
+    ensures !result.ok && result.node_count == st.node_count && result.val_count == st.val_count
+{
+    ExprState {
+        ok: false,
+        node_count: st.node_count,
+        val_count: st.val_count,
+        lane_bytes: st.lane_bytes,
+        is_float: st.is_float
+    }
+}
+
+machine scalar_byte_width(
+    scalar_type: u8
+) -> u64 {
+    transition scalar_type == SCALAR_TYPE_F32 {
+        true -> 4u64,
+        false -> {
+            let bits: u16 = |ir|::integer_bits(scalar_type);
+            match bits == 8u16 {
+                true -> 1u64,
+                false ->
+                    match bits == 16u16 {
+                        true -> 2u64,
+                        false ->
+                            match bits == 32u16 {
+                                true -> 4u64,
+                                false -> 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine expr_set_lane(
+    st: ExprState,
+    bytes: u64,
+    is_float: bool
+) -> ExprState
+    ensures result.node_count == st.node_count && result.val_count == st.val_count
+{
+    transition !st.ok || (bytes != 1u64 && bytes != 2u64 && bytes != 4u64) {
+        true -> fail_expr(st),
+        false -> {
+            transition st.lane_bytes == 0u64 {
+                true -> ExprState {
+                        ok: true,
+                        node_count: st.node_count,
+                        val_count: st.val_count,
+                        lane_bytes: bytes,
+                        is_float: is_float
+                    },
+                false -> {
+                    transition st.lane_bytes == bytes && st.is_float == is_float {
+                        true -> st,
+                        false -> fail_expr(st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expr_push_node(
+    out_nodes: @mutable [|vs|::VectorNode],
+    st: ExprState,
+    node: |vs|::VectorNode
+) -> NodePushRes
+    requires st.node_count <= out_nodes.length
+    ensures result.state.node_count <= out_nodes.length && result.state.val_count == st.val_count
+{
+    transition !st.ok {
+        true -> NodePushRes { state: st, node_index: 0u64 },
+        false -> {
+            transition st.node_count < out_nodes.length && st.node_count < |vs|::MAX_VECTOR_NODES {
+                false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
+                true -> {
+                    let idx: u64 = st.node_count;
+                    out_nodes[idx] = node;
+                    NodePushRes {
+                        state: ExprState {
+                            ok: true,
+                            node_count: idx + 1u64,
+                            val_count: st.val_count,
+                            lane_bytes: st.lane_bytes,
+                            is_float: st.is_float
+                        },
+                        node_index: idx
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_value_loop(
+    vals: @[ValueSlot],
+    val_count: u64,
+    value_id: u64,
+    cursor: u64
+) -> ValueLookup
+    requires val_count <= vals.length && cursor <= val_count
+    ensures !result.found || result.index < val_count
+    terminates by val_count - cursor
+{
+    transition cursor < val_count {
+        false -> ValueLookup { found: false, index: 0u64 },
+        true -> {
+            transition vals[cursor].value_id == value_id {
+                true -> ValueLookup { found: true, index: cursor },
+                false -> find_value_loop(vals, val_count, value_id, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine upsert_value(
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    slot: ValueSlot
+) -> ExprState
+    requires st.val_count <= vals.length
+    ensures result.node_count == st.node_count && result.val_count <= vals.length
+{
+    transition !st.ok {
+        true -> st,
+        false -> {
+            let found: ValueLookup = find_value_loop(@vals[..], st.val_count, slot.value_id, 0u64);
+            transition found.found {
+                true -> {
+                    vals[found.index] = slot;
+                    st
+                },
+                false -> {
+                    transition st.val_count < vals.length {
+                        false -> fail_expr(st),
+                        true -> {
+                            vals[st.val_count] = slot;
+                            ExprState {
+                                ok: true,
+                                node_count: st.node_count,
+                                val_count: st.val_count + 1u64,
+                                lane_bytes: st.lane_bytes,
+                                is_float: st.is_float
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_value_slot(
+    value_id: u64,
+    kind: u8
+) -> ValueSlot {
+    ValueSlot {
+        value_id: value_id,
+        kind: kind,
+        uniform: |vs|::vector_uniform_const(0u32),
+        array: |vs|::empty_vector_array(),
+        has_offset: false,
+        offset: |vs|::vector_uniform_const(0u32),
+        scalar_type: 0u8,
+        node_index: 0u64
+    }
+}
+
+machine expr_as_vector(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    value_id: u64
+) -> NodePushRes
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.state.node_count <= out_nodes.length && result.state.val_count <= vals.length
+{
+    transition !st.ok {
+        true -> NodePushRes { state: st, node_index: 0u64 },
+        false -> {
+            let lk: ValueLookup = find_value_loop(@vals[..], st.val_count, value_id, 0u64);
+            transition lk.found {
+                false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
+                true -> {
+                    let slot: ValueSlot = vals[lk.index];
+                    transition slot.kind == VAL_VECTOR {
+                        true -> NodePushRes { state: st, node_index: slot.node_index },
+                        false -> {
+                            transition slot.kind == VAL_LOADED {
+                                true -> {
+                                    let is_f32: bool = slot.scalar_type == SCALAR_TYPE_F32;
+                                    let bytes: u64 = scalar_byte_width(slot.scalar_type);
+                                    transition bytes > 0u64 && slot.array.stride == bytes {
+                                        false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
+                                        true -> {
+                                            let s1: ExprState = expr_set_lane(st, bytes, is_f32);
+                                            let load_node: |vs|::VectorNode = match slot.has_offset {
+                                                true -> |vs|::vector_node_load_offset(slot.array, slot.offset, |vs|::WIDENING_NONE),
+                                                false -> |vs|::vector_node_load(slot.array, false, |vs|::WIDENING_NONE)
+                                            };
+                                            let pushed: NodePushRes = expr_push_node(out_nodes, s1, load_node);
+                                            let mut_slot: ValueSlot = ValueSlot {
+                                                value_id: value_id,
+                                                kind: VAL_VECTOR,
+                                                uniform: slot.uniform,
+                                                array: slot.array,
+                                                has_offset: false,
+                                                offset: slot.offset,
+                                                scalar_type: slot.scalar_type,
+                                                node_index: pushed.node_index
+                                            };
+                                            let s2: ExprState = upsert_value(vals, pushed.state, mut_slot);
+                                            NodePushRes { state: s2, node_index: pushed.node_index }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition slot.kind == VAL_SCALAR {
+                                        false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
+                                        true -> {
+                                            let u: |vs|::VectorUniform = slot.uniform;
+                                            let u_ok: bool = match st.is_float {
+                                                true ->
+                                                    u.kind == |vs|::UNIFORM_F32_CONSTANT || (u.kind == |vs|::UNIFORM_LOCAL && u.val_type == |vemit|::VALTYPE_F32),
+                                                false ->
+                                                    u.kind == |vs|::UNIFORM_CONSTANT || (u.kind == |vs|::UNIFORM_LOCAL && (u.val_type == |vemit|::VALTYPE_I32
+                                                        || u.val_type == |vemit|::VALTYPE_I64))
+                                            };
+                                            transition u_ok {
+                                                false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
+                                                true -> expr_push_node(out_nodes, st, |vs|::vector_node_broadcast(u))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_shift_count(
+    vals: @[ValueSlot],
+    val_count: u64,
+    lane_bytes: u64,
+    count_value_id: u64,
+    wrapping: bool
+) -> ShiftCountRes
+    requires val_count <= vals.length && lane_bytes <= 8u64
+{
+    let lk: ValueLookup = find_value_loop(vals, val_count, count_value_id, 0u64);
+    transition lk.found {
+        false -> ShiftCountRes { found: false, count: |vs|::vector_uniform_const(0u32) },
+        true -> {
+            let slot: ValueSlot = vals[lk.index];
+            transition slot.kind == VAL_MASKED_COUNT {
+                true -> ShiftCountRes { found: true, count: slot.uniform },
+                false -> {
+                    transition slot.kind == VAL_SCALAR {
+                        false -> ShiftCountRes { found: false, count: |vs|::vector_uniform_const(0u32) },
+                        true -> {
+                            let is_in_range_const: bool = slot.uniform.kind == |vs|::UNIFORM_CONSTANT && (slot.uniform.bits as u64) < lane_bytes * 8u64;
+                            transition is_in_range_const || wrapping {
+                                true -> ShiftCountRes { found: true, count: slot.uniform },
+                                false -> ShiftCountRes { found: false, count: |vs|::vector_uniform_const(0u32) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine wrapping_int_simd_subop(
+    lane_bytes: u64,
+    arith_op: u8
+) -> u32 {
+    transition lane_bytes == 4u64 {
+        true ->
+            match arith_op == |int_op|::OP_ADD {
+                true -> |simd|::SUBOP_I32X4_ADD,
+                false ->
+                    match arith_op == |int_op|::OP_SUBTRACT {
+                        true -> |semit|::SUBOP_I32X4_SUB,
+                        false ->
+                            match arith_op == |int_op|::OP_MULTIPLY {
+                                true -> |semit|::SUBOP_I32X4_MUL,
+                                false -> 0u32
+                            }
+                    }
+            },
+        false -> {
+            transition lane_bytes == 2u64 {
+                true ->
+                    match arith_op == |int_op|::OP_ADD {
+                        true -> |simd|::SUBOP_I16X8_ADD,
+                        false ->
+                            match arith_op == |int_op|::OP_SUBTRACT {
+                                true -> |semit|::SUBOP_I16X8_SUB,
+                                false ->
+                                    match arith_op == |int_op|::OP_MULTIPLY {
+                                        true -> |semit|::SUBOP_I16X8_MUL,
+                                        false -> 0u32
+                                    }
+                            }
+                    },
+                false ->
+                    match lane_bytes == 1u64 && arith_op == |int_op|::OP_ADD {
+                        true -> |simd|::SUBOP_I8X16_ADD,
+                        false ->
+                            match lane_bytes == 1u64 && arith_op == |int_op|::OP_SUBTRACT {
+                                true -> |semit|::SUBOP_I8X16_SUB,
+                                false -> 0u32
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine expr_apply_difference(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    diamond: |vdiff|::DiamondMatchResult
+) -> ExprState
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
+{
+    let bytes: u64 = scalar_byte_width(diamond.scalar_type);
+    let signed: bool = |ir|::signed_integer(diamond.scalar_type);
+    let s1: ExprState = expr_set_lane(st, bytes, false);
+    transition diamond.pattern_kind == |vdiff|::DIFF_PATTERN_ORDERED {
+        true -> {
+            let lv: NodePushRes = expr_as_vector(out_nodes, vals, s1, diamond.left_value_id);
+            let rv: NodePushRes = expr_as_vector(out_nodes, vals, lv.state, diamond.right_value_id);
+            let pushed: NodePushRes = expr_push_node(out_nodes, rv.state, |vs|::vector_node_abs_diff_typed(bytes, signed, lv.node_index, rv.node_index));
+            let mut_slot: ValueSlot = ValueSlot {
+                value_id: diamond.result_value_id,
+                kind: VAL_VECTOR,
+                uniform: |vs|::vector_uniform_const(0u32),
+                array: |vs|::empty_vector_array(),
+                has_offset: false,
+                offset: |vs|::vector_uniform_const(0u32),
+                scalar_type: diamond.scalar_type,
+                node_index: pushed.node_index
+            };
+            upsert_value(vals, pushed.state, mut_slot)
+        },
+        false -> {
+            transition diamond.pattern_kind == |vdiff|::DIFF_PATTERN_WRAPPED_ABS {
+                false -> fail_expr(st),
+                true -> {
+                    let opv: NodePushRes = expr_as_vector(out_nodes, vals, s1, diamond.left_value_id);
+                    let pushed: NodePushRes = expr_push_node(out_nodes, opv.state, |vs|::vector_node_abs(bytes, opv.node_index));
+                    let mut_slot: ValueSlot = ValueSlot {
+                        value_id: diamond.result_value_id,
+                        kind: VAL_VECTOR,
+                        uniform: |vs|::vector_uniform_const(0u32),
+                        array: |vs|::empty_vector_array(),
+                        has_offset: false,
+                        offset: |vs|::vector_uniform_const(0u32),
+                        scalar_type: diamond.scalar_type,
+                        node_index: pushed.node_index
+                    };
+                    upsert_value(vals, pushed.state, mut_slot)
+                }
+            }
+        }
+    }
+}
+
+machine expr_apply_widen(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    op: RecOpEntry
+) -> ExprState
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
+{
+    let lk: ValueLookup = find_value_loop(@vals[..], st.val_count, op.left_value_id, 0u64);
+    transition lk.found {
+        false -> fail_expr(st),
+        true -> {
+            let slot: ValueSlot = vals[lk.index];
+            let src_bits: u16 = |ir|::integer_bits(op.source_type);
+            let dst_bits: u16 = |ir|::integer_bits(op.target_type);
+            let src_signed: bool = |ir|::signed_integer(op.source_type);
+            transition slot.kind == VAL_LOW_HALF {
+                true -> {
+                    transition src_bits == 16u16 && src_signed && dst_bits == 32u16 {
+                        false -> fail_expr(st),
+                        true -> {
+                            let s1: ExprState = expr_set_lane(st, 4u64, false);
+                            let pushed: NodePushRes = expr_push_node(
+                                out_nodes,
+                                s1,
+                                |vs|::vector_node_unary(|vs|::NODE_SIGN_EXTEND_HALF, 0u32, slot.node_index, 0u8)
+                            );
+                            let mut_slot: ValueSlot = ValueSlot {
+                                value_id: op.result_value_id,
+                                kind: VAL_VECTOR,
+                                uniform: |vs|::vector_uniform_const(0u32),
+                                array: |vs|::empty_vector_array(),
+                                has_offset: false,
+                                offset: |vs|::vector_uniform_const(0u32),
+                                scalar_type: op.target_type,
+                                node_index: pushed.node_index
+                            };
+                            upsert_value(vals, pushed.state, mut_slot)
+                        }
+                    }
+                },
+                false -> {
+                    transition slot.kind == VAL_LOADED && slot.scalar_type == op.source_type {
+                        true -> {
+                            let widen_tag: u8 = match src_bits == 16u16 && dst_bits == 32u16 {
+                                true ->
+                                    match src_signed {
+                                        true -> |vs|::WIDENING_I16_TO_I32_S,
+                                        false -> |vs|::WIDENING_I16_TO_I32_U
+                                    },
+                                false ->
+                                    match src_bits == 8u16 && dst_bits == 16u16 {
+                                        true ->
+                                            match src_signed {
+                                                true -> |vs|::WIDENING_I8_TO_I16_S,
+                                                false -> |vs|::WIDENING_I8_TO_I16_U
+                                            },
+                                        false ->
+                                            match src_bits == 8u16 && dst_bits == 32u16 {
+                                                true ->
+                                                    match src_signed {
+                                                        true -> |vs|::WIDENING_I8_TO_I32_S,
+                                                        false -> |vs|::WIDENING_I8_TO_I32_U
+                                                    },
+                                                false -> |vs|::WIDENING_NONE
+                                            }
+                                    }
+                            };
+                            transition widen_tag == |vs|::WIDENING_NONE {
+                                true -> fail_expr(st),
+                                false -> {
+                                    let target_bytes: u64 = match dst_bits == 16u16 {
+                                        true -> 2u64,
+                                        false -> 4u64
+                                    };
+                                    let s1: ExprState = expr_set_lane(st, target_bytes, false);
+                                    let load_node: |vs|::VectorNode = match slot.has_offset {
+                                        true -> |vs|::vector_node_load_offset(slot.array, slot.offset, widen_tag),
+                                        false -> |vs|::vector_node_load(slot.array, false, widen_tag)
+                                    };
+                                    let pushed: NodePushRes = expr_push_node(out_nodes, s1, load_node);
+                                    let mut_slot: ValueSlot = ValueSlot {
+                                        value_id: op.result_value_id,
+                                        kind: VAL_VECTOR,
+                                        uniform: |vs|::vector_uniform_const(0u32),
+                                        array: |vs|::empty_vector_array(),
+                                        has_offset: false,
+                                        offset: |vs|::vector_uniform_const(0u32),
+                                        scalar_type: op.target_type,
+                                        node_index: pushed.node_index
+                                    };
+                                    upsert_value(vals, pushed.state, mut_slot)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition slot.kind == VAL_VECTOR && dst_bits == 32u16 && !st.is_float {
+                                false -> fail_expr(st),
+                                true -> {
+                                    let ok_pw: bool = (st.lane_bytes == 1u64 && src_bits == 8u16) || (st.lane_bytes == 2u64 && src_bits == 16u16);
+                                    transition ok_pw {
+                                        false -> fail_expr(st),
+                                        true -> {
+                                            let pk: u8 = match st.lane_bytes == 1u64 {
+                                                true ->
+                                                    match src_signed {
+                                                        true -> |vs|::PAIRWISE_I8_TO_I32,
+                                                        false -> |vs|::PAIRWISE_U8_TO_I32
+                                                    },
+                                                false ->
+                                                    match src_signed {
+                                                        true -> |vs|::PAIRWISE_I16_TO_I32,
+                                                        false -> |vs|::PAIRWISE_U16_TO_I32
+                                                    }
+                                            };
+                                            let pushed: NodePushRes = expr_push_node(
+                                                out_nodes,
+                                                st,
+                                                |vs|::vector_node_unary(|vs|::NODE_PAIRWISE_SUM, 0u32, slot.node_index, pk)
+                                            );
+                                            let mut_slot: ValueSlot = ValueSlot {
+                                                value_id: op.result_value_id,
+                                                kind: VAL_PAIRWISE_REDUCE,
+                                                uniform: |vs|::vector_uniform_const(0u32),
+                                                array: |vs|::empty_vector_array(),
+                                                has_offset: false,
+                                                offset: |vs|::vector_uniform_const(0u32),
+                                                scalar_type: op.target_type,
+                                                node_index: pushed.node_index
+                                            };
+                                            upsert_value(vals, pushed.state, mut_slot)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expr_apply_arith_or_shift(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    op: RecOpEntry,
+    body_index: u64
+) -> ExprState
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
+{
+    transition op.kind == REC_OP_INT_ARITH {
+        true -> {
+            let is_offset_idx: bool = op.arith_policy == |int_op|::OVERFLOW_EXACT && op.arith_operator == |int_op|::OP_ADD && !|ir|::signed_integer(op.scalar_type)
+                && (op.left_value_id == body_index || op.right_value_id == body_index);
+            transition is_offset_idx {
+                true -> {
+                    let off_id: u64 = match op.left_value_id == body_index {
+                        true -> op.right_value_id,
+                        false -> op.left_value_id
+                    };
+                    let lk: ValueLookup = find_value_loop(@vals[..], st.val_count, off_id, 0u64);
+                    transition lk.found {
+                        false -> fail_expr(st),
+                        true -> {
+                            let found_slot: ValueSlot = vals[lk.index];
+                            transition found_slot.kind == VAL_SCALAR {
+                                false -> fail_expr(st),
+                                true -> {
+                                    let mut_slot: ValueSlot = ValueSlot {
+                                        value_id: op.result_value_id,
+                                        kind: VAL_OFFSET_INDEX,
+                                        uniform: found_slot.uniform,
+                                        array: |vs|::empty_vector_array(),
+                                        has_offset: false,
+                                        offset: |vs|::vector_uniform_const(0u32),
+                                        scalar_type: op.scalar_type,
+                                        node_index: 0u64
+                                    };
+                                    upsert_value(vals, st, mut_slot)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition op.arith_policy == |int_op|::OVERFLOW_WRAPPING {
+                        false -> fail_expr(st),
+                        true -> {
+                            let bytes: u64 = scalar_byte_width(op.scalar_type);
+                            let s1: ExprState = expr_set_lane(st, bytes, false);
+                            let subop: u32 = wrapping_int_simd_subop(bytes, op.arith_operator);
+                            transition subop == 0u32 {
+                                true -> fail_expr(s1),
+                                false -> {
+                                    let lv: NodePushRes = expr_as_vector(out_nodes, vals, s1, op.left_value_id);
+                                    let rv: NodePushRes = expr_as_vector(out_nodes, vals, lv.state, op.right_value_id);
+                                    let pushed: NodePushRes = expr_push_node(out_nodes, rv.state, |vs|::vector_node_binary(subop, lv.node_index, rv.node_index));
+                                    let mut_slot: ValueSlot = ValueSlot {
+                                        value_id: op.result_value_id,
+                                        kind: VAL_VECTOR,
+                                        uniform: |vs|::vector_uniform_const(0u32),
+                                        array: |vs|::empty_vector_array(),
+                                        has_offset: false,
+                                        offset: |vs|::vector_uniform_const(0u32),
+                                        scalar_type: op.scalar_type,
+                                        node_index: pushed.node_index
+                                    };
+                                    upsert_value(vals, pushed.state, mut_slot)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition op.kind == REC_OP_F32_ARITH && op.scalar_type == SCALAR_TYPE_F32 {
+                true -> {
+                    let subop: u32 = match op.f32_op == F32_OP_ADD {
+                        true -> |simd|::SUBOP_F32X4_ADD,
+                        false ->
+                            match op.f32_op == F32_OP_SUB {
+                                true -> |semit|::SUBOP_F32X4_SUB,
+                                false ->
+                                    match op.f32_op == F32_OP_MUL {
+                                        true -> |semit|::SUBOP_F32X4_MUL,
+                                        false -> 0u32
+                                    }
+                            }
+                    };
+                    transition subop == 0u32 {
+                        true -> fail_expr(st),
+                        false -> {
+                            let s1: ExprState = expr_set_lane(st, 4u64, true);
+                            let lv: NodePushRes = expr_as_vector(out_nodes, vals, s1, op.left_value_id);
+                            let rv: NodePushRes = expr_as_vector(out_nodes, vals, lv.state, op.right_value_id);
+                            let pushed: NodePushRes = expr_push_node(out_nodes, rv.state, |vs|::vector_node_binary(subop, lv.node_index, rv.node_index));
+                            let mut_slot: ValueSlot = ValueSlot {
+                                value_id: op.result_value_id,
+                                kind: VAL_VECTOR,
+                                uniform: |vs|::vector_uniform_const(0u32),
+                                array: |vs|::empty_vector_array(),
+                                has_offset: false,
+                                offset: |vs|::vector_uniform_const(0u32),
+                                scalar_type: SCALAR_TYPE_F32,
+                                node_index: pushed.node_index
+                            };
+                            upsert_value(vals, pushed.state, mut_slot)
+                        }
+                    }
+                },
+                false -> {
+                    transition op.kind == REC_OP_BIT_AND {
+                        true -> {
+                            let ll: ValueLookup = find_value_loop(@vals[..], st.val_count, op.left_value_id, 0u64);
+                            let rl: ValueLookup = find_value_loop(@vals[..], st.val_count, op.right_value_id, 0u64);
+                            transition ll.found {
+                                false -> fail_expr(st),
+                                true -> {
+                                    transition rl.found {
+                                        false -> fail_expr(st),
+                                        true -> {
+                                            let lslot: ValueSlot = vals[ll.index];
+                                            let rslot: ValueSlot = vals[rl.index];
+                                            transition lslot.kind == VAL_SCALAR && rslot.kind == VAL_SCALAR {
+                                                false -> fail_expr(st),
+                                                true -> {
+                                                    let lu: |vs|::VectorUniform = lslot.uniform;
+                                                    let ru: |vs|::VectorUniform = rslot.uniform;
+                                                    let l_is_31: bool = lu.kind == |vs|::UNIFORM_CONSTANT && lu.bits == 31u32;
+                                                    let r_is_31: bool = ru.kind == |vs|::UNIFORM_CONSTANT && ru.bits == 31u32;
+                                                    transition l_is_31 || r_is_31 {
+                                                        false -> fail_expr(st),
+                                                        true -> {
+                                                            let src_u: |vs|::VectorUniform = match l_is_31 {
+                                                                true -> ru,
+                                                                false -> lu
+                                                            };
+                                                            let mut_slot: ValueSlot = ValueSlot {
+                                                                value_id: op.result_value_id,
+                                                                kind: VAL_MASKED_COUNT,
+                                                                uniform: src_u,
+                                                                array: |vs|::empty_vector_array(),
+                                                                has_offset: false,
+                                                                offset: |vs|::vector_uniform_const(0u32),
+                                                                scalar_type: op.scalar_type,
+                                                                node_index: 0u64
+                                                            };
+                                                            upsert_value(vals, st, mut_slot)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition op.kind == REC_OP_INT_SHIFT && |ir|::integer_bits(op.scalar_type) == 32u16 {
+                                false -> fail_expr(st),
+                                true -> {
+                                    let s1: ExprState = expr_set_lane(st, 4u64, false);
+                                    let subop: u32 = match op.shift_right {
+                                        false -> |semit|::SUBOP_I32X4_SHL,
+                                        true ->
+                                            match |ir|::signed_integer(op.scalar_type) {
+                                                true -> |semit|::SUBOP_I32X4_SHR_S,
+                                                false -> |semit|::SUBOP_I32X4_SHR_U
+                                            }
+                                    };
+                                    let opv: NodePushRes = expr_as_vector(out_nodes, vals, s1, op.left_value_id);
+                                    let sc: ShiftCountRes = resolve_shift_count(@vals[..], opv.state.val_count, 4u64, op.right_value_id, op.shift_wrapping);
+                                    transition sc.found {
+                                        false -> fail_expr(opv.state),
+                                        true -> {
+                                            let pushed: NodePushRes = expr_push_node(
+                                                out_nodes,
+                                                opv.state,
+                                                |vs|::vector_node_shift(subop, opv.node_index, sc.count)
+                                            );
+                                            let mut_slot: ValueSlot = ValueSlot {
+                                                value_id: op.result_value_id,
+                                                kind: VAL_VECTOR,
+                                                uniform: |vs|::vector_uniform_const(0u32),
+                                                array: |vs|::empty_vector_array(),
+                                                has_offset: false,
+                                                offset: |vs|::vector_uniform_const(0u32),
+                                                scalar_type: op.scalar_type,
+                                                node_index: pushed.node_index
+                                            };
+                                            upsert_value(vals, pushed.state, mut_slot)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expr_apply_operation(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    op: RecOpEntry,
+    body_index: u64
+) -> ExprState
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
+{
+    transition !st.ok {
+        true -> st,
+        false -> {
+            transition op.kind == REC_OP_SCALAR_READ {
+                true -> {
+                    let bytes: u64 = scalar_byte_width(op.scalar_type);
+                    transition bytes > 0u64 && op.array.stride == bytes {
+                        false -> fail_expr(st),
+                        true -> {
+                            transition op.subscript_value_id == body_index {
+                                true -> {
+                                    let slot: ValueSlot = ValueSlot {
+                                        value_id: op.result_value_id,
+                                        kind: VAL_LOADED,
+                                        uniform: |vs|::vector_uniform_const(0u32),
+                                        array: op.array,
+                                        has_offset: false,
+                                        offset: |vs|::vector_uniform_const(0u32),
+                                        scalar_type: op.scalar_type,
+                                        node_index: 0u64
+                                    };
+                                    upsert_value(vals, st, slot)
+                                },
+                                false -> {
+                                    let lk: ValueLookup = find_value_loop(@vals[..], st.val_count, op.subscript_value_id, 0u64);
+                                    transition lk.found {
+                                        false -> fail_expr(st),
+                                        true -> {
+                                            let off_slot: ValueSlot = vals[lk.index];
+                                            transition off_slot.kind == VAL_OFFSET_INDEX {
+                                                false -> fail_expr(st),
+                                                true -> {
+                                                    let slot: ValueSlot = ValueSlot {
+                                                        value_id: op.result_value_id,
+                                                        kind: VAL_LOADED,
+                                                        uniform: |vs|::vector_uniform_const(0u32),
+                                                        array: op.array,
+                                                        has_offset: true,
+                                                        offset: off_slot.uniform,
+                                                        scalar_type: op.scalar_type,
+                                                        node_index: 0u64
+                                                    };
+                                                    upsert_value(vals, st, slot)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition op.kind == REC_OP_INT_CONST {
+                        true -> {
+                            let slot: ValueSlot = ValueSlot {
+                                value_id: op.result_value_id,
+                                kind: VAL_SCALAR,
+                                uniform: |vs|::vector_uniform_const(op.imm_bits),
+                                array: |vs|::empty_vector_array(),
+                                has_offset: false,
+                                offset: |vs|::vector_uniform_const(0u32),
+                                scalar_type: op.scalar_type,
+                                node_index: 0u64
+                            };
+                            upsert_value(vals, st, slot)
+                        },
+                        false -> {
+                            transition op.kind == REC_OP_F32_CONST {
+                                true -> {
+                                    let slot: ValueSlot = ValueSlot {
+                                        value_id: op.result_value_id,
+                                        kind: VAL_SCALAR,
+                                        uniform: |vs|::vector_uniform_f32_const(op.imm_bits),
+                                        array: |vs|::empty_vector_array(),
+                                        has_offset: false,
+                                        offset: |vs|::vector_uniform_const(0u32),
+                                        scalar_type: SCALAR_TYPE_F32,
+                                        node_index: 0u64
+                                    };
+                                    upsert_value(vals, st, slot)
+                                },
+                                false -> {
+                                    transition op.kind == REC_OP_NARROW_CALL && op.callee_is_word_to_halfword {
+                                        true -> {
+                                            let s1: ExprState = expr_set_lane(st, 4u64, false);
+                                            let arg_v: NodePushRes = expr_as_vector(out_nodes, vals, s1, op.left_value_id);
+                                            let slot: ValueSlot = ValueSlot {
+                                                value_id: op.result_value_id,
+                                                kind: VAL_LOW_HALF,
+                                                uniform: |vs|::vector_uniform_const(0u32),
+                                                array: |vs|::empty_vector_array(),
+                                                has_offset: false,
+                                                offset: |vs|::vector_uniform_const(0u32),
+                                                scalar_type: op.scalar_type,
+                                                node_index: arg_v.node_index
+                                            };
+                                            upsert_value(vals, arg_v.state, slot)
+                                        },
+                                        false -> {
+                                            transition op.kind == REC_OP_INT_WIDEN {
+                                                true -> expr_apply_widen(out_nodes, vals, st, op),
+                                                false -> expr_apply_arith_or_shift(out_nodes, vals, st, op, body_index)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_one_const_before(
+    ops: @[RecOpEntry],
+    limit: u64,
+    one_value_id: u64,
+    cursor: u64
+) -> ValueLookup
+    requires limit <= ops.length && cursor <= limit
+    ensures !result.found || result.index < limit
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        false -> ValueLookup { found: false, index: 0u64 },
+        true -> {
+            let op: RecOpEntry = ops[cursor];
+            transition op.kind == REC_OP_INT_CONST && op.result_value_id == one_value_id && op.imm_bits == 1u32 {
+                true -> ValueLookup { found: true, index: cursor },
+                false -> find_one_const_before(ops, limit, one_value_id, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine find_unit_increment(
+    ops: @[RecOpEntry],
+    count: u64,
+    body_index: u64,
+    next_index: u64,
+    cursor: u64
+) -> IncSearchRes
+    requires count <= ops.length && cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> IncSearchRes { found: false, one_pos: 0u64, inc_pos: 0u64 },
+        true -> {
+            let op: RecOpEntry = ops[cursor];
+            let bits: u16 = |ir|::integer_bits(op.scalar_type);
+            let is_inc: bool = op.kind == REC_OP_INT_ARITH && op.result_value_id == next_index && op.arith_policy == |int_op|::OVERFLOW_EXACT
+                && op.arith_operator == |int_op|::OP_ADD && !|ir|::signed_integer(op.scalar_type) && (bits == 32u16 || bits == 64u16) && op.left_value_id == body_index;
+            transition is_inc {
+                false -> find_unit_increment(ops, count, body_index, next_index, cursor + 1u64),
+                true -> {
+                    let one_lk: ValueLookup = find_one_const_before(ops, cursor, op.right_value_id, 0u64);
+                    transition one_lk.found {
+                        true -> IncSearchRes { found: true, one_pos: one_lk.index, inc_pos: cursor },
+                        false -> IncSearchRes { found: false, one_pos: 0u64, inc_pos: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_header_params_loop(
+    params: @[RecHeaderParam],
+    param_count: u64,
+    header_index: u64,
+    vals: @mutable [ValueSlot],
+    cursor: u64,
+    st: ExprState
+) -> ExprState
+    requires param_count <= params.length && cursor <= param_count && st.val_count <= vals.length && st.node_count == 0u64
+    ensures result.node_count == 0u64 && result.val_count <= vals.length
+    terminates by param_count - cursor
+{
+    transition cursor < param_count {
+        false -> st,
+        true -> {
+            let p: RecHeaderParam = params[cursor];
+            let is_scalar: bool = p.value_id != header_index && (|ir|::is_integer(p.scalar_type) || p.scalar_type == SCALAR_TYPE_F32);
+            transition is_scalar {
+                true -> {
+                    let slot: ValueSlot = ValueSlot {
+                        value_id: p.value_id,
+                        kind: VAL_SCALAR,
+                        uniform: |vs|::vector_uniform_local(p.local, p.val_type),
+                        array: |vs|::empty_vector_array(),
+                        has_offset: false,
+                        offset: |vs|::vector_uniform_const(0u32),
+                        scalar_type: p.scalar_type,
+                        node_index: 0u64
+                    };
+                    let s1: ExprState = upsert_value(vals, st, slot);
+                    seed_header_params_loop(params, param_count, header_index, vals, cursor + 1u64, s1)
+                },
+                false -> seed_header_params_loop(params, param_count, header_index, vals, cursor + 1u64, st)
+            }
+        }
+    }
+}
+
+machine find_header_param(
+    params: @[RecHeaderParam],
+    param_count: u64,
+    value_id: u64,
+    cursor: u64
+) -> ValueLookup
+    requires param_count <= params.length && cursor <= param_count
+    ensures !result.found || result.index < param_count
+    terminates by param_count - cursor
+{
+    transition cursor < param_count {
+        false -> ValueLookup { found: false, index: 0u64 },
+        true -> {
+            transition params[cursor].value_id == value_id {
+                true -> ValueLookup { found: true, index: cursor },
+                false -> find_header_param(params, param_count, value_id, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine eval_prefix_ops_loop(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    prefix_ops: @[RecOpEntry],
+    prefix_count: u64,
+    body_index: u64,
+    cursor: u64,
+    st: ExprState
+) -> ExprState
+    requires prefix_count <= prefix_ops.length && cursor <= prefix_count
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
+    terminates by prefix_count - cursor
+{
+    transition cursor < prefix_count {
+        false -> st,
+        true -> {
+            let s1: ExprState = expr_apply_operation(out_nodes, vals, st, prefix_ops[cursor], body_index);
+            eval_prefix_ops_loop(out_nodes, vals, prefix_ops, prefix_count, body_index, cursor + 1u64, s1)
+        }
+    }
+}
+
+machine eval_tail_ops_loop(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    tail_ops: @[RecOpEntry],
+    tail_count: u64,
+    inp: RecLoopInput,
+    inc: IncSearchRes,
+    cursor: u64,
+    out: TailOutcome
+) -> TailOutcome
+    requires tail_count <= tail_ops.length && cursor <= tail_count
+    requires out.state.node_count <= out_nodes.length && out.state.val_count <= vals.length
+    ensures result.state.node_count <= out_nodes.length && result.state.val_count <= vals.length
+    terminates by tail_count - cursor
+{
+    transition cursor < tail_count {
+        false -> out,
+        true -> {
+            transition cursor == inc.one_pos || cursor == inc.inc_pos {
+                true -> eval_tail_ops_loop(out_nodes, vals, tail_ops, tail_count, inp, inc, cursor + 1u64, out),
+                false -> {
+                    let op: RecOpEntry = tail_ops[cursor];
+                    let is_red_add: bool = inp.has_accumulator && op.kind == REC_OP_INT_ARITH && op.result_value_id == inp.next_acc_value_id && op.arith_policy == |int_op|::OVERFLOW_WRAPPING
+                        && op.arith_operator == |int_op|::OP_ADD && |ir|::integer_bits(op.scalar_type) == 32u16;
+                    transition is_red_add {
+                        true -> {
+                            let acc_is_left: bool = op.left_value_id == inp.body_acc_value_id;
+                            let acc_is_right: bool = op.right_value_id == inp.body_acc_value_id;
+                            transition (acc_is_left || acc_is_right) && !out.has_red_term {
+                                false ->
+                                    TailOutcome {
+                                        state: fail_expr(out.state),
+                                        has_map_store: out.has_map_store,
+                                        map_output: out.map_output,
+                                        map_value_id: out.map_value_id,
+                                        map_scalar_type: out.map_scalar_type,
+                                        has_red_term: out.has_red_term,
+                                        red_term_value_id: out.red_term_value_id
+                                    },
+                                true -> {
+                                    let term_id: u64 = match acc_is_left {
+                                        true -> op.right_value_id,
+                                        false -> op.left_value_id
+                                    };
+                                    let next_out: TailOutcome = TailOutcome {
+                                        state: out.state,
+                                        has_map_store: out.has_map_store,
+                                        map_output: out.map_output,
+                                        map_value_id: out.map_value_id,
+                                        map_scalar_type: out.map_scalar_type,
+                                        has_red_term: true,
+                                        red_term_value_id: term_id
+                                    };
+                                    eval_tail_ops_loop(out_nodes, vals, tail_ops, tail_count, inp, inc, cursor + 1u64, next_out)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition !inp.has_accumulator && op.kind == REC_OP_SCALAR_STORE {
+                                true -> {
+                                    transition !out.has_map_store && op.subscript_value_id == inp.body_index_value_id {
+                                        false ->
+                                            TailOutcome {
+                                                state: fail_expr(out.state),
+                                                has_map_store: out.has_map_store,
+                                                map_output: out.map_output,
+                                                map_value_id: out.map_value_id,
+                                                map_scalar_type: out.map_scalar_type,
+                                                has_red_term: out.has_red_term,
+                                                red_term_value_id: out.red_term_value_id
+                                            },
+                                        true -> {
+                                            let next_out: TailOutcome = TailOutcome {
+                                                state: out.state,
+                                                has_map_store: true,
+                                                map_output: op.array,
+                                                map_value_id: op.left_value_id,
+                                                map_scalar_type: op.scalar_type,
+                                                has_red_term: out.has_red_term,
+                                                red_term_value_id: out.red_term_value_id
+                                            };
+                                            eval_tail_ops_loop(out_nodes, vals, tail_ops, tail_count, inp, inc, cursor + 1u64, next_out)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let s1: ExprState = expr_apply_operation(out_nodes, vals, out.state, op, inp.body_index_value_id);
+                                    let next_out: TailOutcome = TailOutcome {
+                                        state: s1,
+                                        has_map_store: out.has_map_store,
+                                        map_output: out.map_output,
+                                        map_value_id: out.map_value_id,
+                                        map_scalar_type: out.map_scalar_type,
+                                        has_red_term: out.has_red_term,
+                                        red_term_value_id: out.red_term_value_id
+                                    };
+                                    eval_tail_ops_loop(out_nodes, vals, tail_ops, tail_count, inp, inc, cursor + 1u64, next_out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_recognized_loop(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    inp: RecLoopInput,
+    index_local: u32,
+    index_val_type: u8,
+    bound: |vs|::VectorUniform,
+    acc_local: u32,
+    tail: TailOutcome
+) -> RecLoopResult
+    requires tail.state.node_count <= out_nodes.length && tail.state.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length
+{
+    transition !tail.state.ok {
+        true -> no_rec_loop(),
+        false -> {
+            transition inp.has_accumulator {
+                true -> {
+                    transition tail.has_red_term {
+                        false -> no_rec_loop(),
+                        true -> {
+                            let lk: ValueLookup = find_value_loop(@vals[..], tail.state.val_count, tail.red_term_value_id, 0u64);
+                            transition lk.found {
+                                false -> no_rec_loop(),
+                                true -> {
+                                    let slot: ValueSlot = vals[lk.index];
+                                    transition slot.kind == VAL_PAIRWISE_REDUCE || (slot.kind == VAL_VECTOR && tail.state.lane_bytes == 4u64 && !tail.state.is_float) {
+                                        true ->
+                                            RecLoopResult {
+                                                found: true,
+                                                cfg: |vemit|::VectorEmitConfig {
+                                                    index_local: index_local,
+                                                    index_val_type: index_val_type,
+                                                    bound: bound,
+                                                    target: |vs|::VectorLoopTarget {
+                                                        kind: |vs|::TARGET_REDUCTION,
+                                                        output: |vs|::empty_vector_array(),
+                                                        acc_local: acc_local
+                                                    },
+                                                    lane_bytes: tail.state.lane_bytes,
+                                                    is_float: tail.state.is_float
+                                                },
+                                                node_count: tail.state.node_count,
+                                                root: slot.node_index
+                                            },
+                                        false -> {
+                                            transition slot.kind == VAL_LOADED {
+                                                false -> no_rec_loop(),
+                                                true -> {
+                                                    let vres: NodePushRes = expr_as_vector(out_nodes, vals, tail.state, tail.red_term_value_id);
+                                                    transition vres.state.ok && vres.state.lane_bytes == 4u64 && !vres.state.is_float {
+                                                        false -> no_rec_loop(),
+                                                        true ->
+                                                            RecLoopResult {
+                                                                found: true,
+                                                                cfg: |vemit|::VectorEmitConfig {
+                                                                    index_local: index_local,
+                                                                    index_val_type: index_val_type,
+                                                                    bound: bound,
+                                                                    target: |vs|::VectorLoopTarget {
+                                                                        kind: |vs|::TARGET_REDUCTION,
+                                                                        output: |vs|::empty_vector_array(),
+                                                                        acc_local: acc_local
+                                                                    },
+                                                                    lane_bytes: vres.state.lane_bytes,
+                                                                    is_float: vres.state.is_float
+                                                                },
+                                                                node_count: vres.state.node_count,
+                                                                root: vres.node_index
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition tail.has_map_store {
+                        false -> no_rec_loop(),
+                        true -> {
+                            let is_float_out: bool = tail.map_scalar_type == SCALAR_TYPE_F32;
+                            let lk: ValueLookup = find_value_loop(@vals[..], tail.state.val_count, tail.map_value_id, 0u64);
+                            transition lk.found {
+                                false -> no_rec_loop(),
+                                true -> {
+                                    let slot: ValueSlot = vals[lk.index];
+                                    let ok_direct: bool = (slot.kind == VAL_VECTOR && tail.map_output.stride == tail.state.lane_bytes) || (slot.kind == VAL_LOW_HALF
+                                        && tail.map_output.stride == 2u64 && !tail.state.is_float);
+                                    transition ok_direct && is_float_out == tail.state.is_float {
+                                        true ->
+                                            RecLoopResult {
+                                                found: true,
+                                                cfg: |vemit|::VectorEmitConfig {
+                                                    index_local: index_local,
+                                                    index_val_type: index_val_type,
+                                                    bound: bound,
+                                                    target: |vs|::VectorLoopTarget {
+                                                        kind: |vs|::TARGET_MAP,
+                                                        output: tail.map_output,
+                                                        acc_local: 0u32
+                                                    },
+                                                    lane_bytes: tail.state.lane_bytes,
+                                                    is_float: tail.state.is_float
+                                                },
+                                                node_count: tail.state.node_count,
+                                                root: slot.node_index
+                                            },
+                                        false -> {
+                                            transition slot.kind == VAL_LOADED {
+                                                false -> no_rec_loop(),
+                                                true -> {
+                                                    let vres: NodePushRes = expr_as_vector(out_nodes, vals, tail.state, tail.map_value_id);
+                                                    transition vres.state.ok && tail.map_output.stride == vres.state.lane_bytes && is_float_out == vres.state.is_float {
+                                                        false -> no_rec_loop(),
+                                                        true ->
+                                                            RecLoopResult {
+                                                                found: true,
+                                                                cfg: |vemit|::VectorEmitConfig {
+                                                                    index_local: index_local,
+                                                                    index_val_type: index_val_type,
+                                                                    bound: bound,
+                                                                    target: |vs|::VectorLoopTarget {
+                                                                        kind: |vs|::TARGET_MAP,
+                                                                        output: tail.map_output,
+                                                                        acc_local: 0u32
+                                                                    },
+                                                                    lane_bytes: vres.state.lane_bytes,
+                                                                    is_float: vres.state.is_float
+                                                                },
+                                                                node_count: vres.state.node_count,
+                                                                root: vres.node_index
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_accumulator_values(
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    has_accumulator: bool,
+    header_acc_value_id: u64,
+    body_acc_value_id: u64
+) -> ExprState
+    requires st.val_count <= vals.length
+    ensures result.node_count == st.node_count && result.val_count <= vals.length
+{
+    transition has_accumulator {
+        false -> st,
+        true -> {
+            let s_h: ExprState = upsert_value(vals, st, empty_value_slot(header_acc_value_id, VAL_ACCUMULATOR));
+            upsert_value(vals, s_h, empty_value_slot(body_acc_value_id, VAL_ACCUMULATOR))
+        }
+    }
+}
+
+machine maybe_apply_difference(
+    out_nodes: @mutable [|vs|::VectorNode],
+    vals: @mutable [ValueSlot],
+    st: ExprState,
+    has_diamond: bool,
+    diamond: |vdiff|::DiamondMatchResult
+) -> ExprState
+    requires st.node_count <= out_nodes.length && st.val_count <= vals.length
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
+{
+    transition has_diamond {
+        false -> st,
+        true -> expr_apply_difference(out_nodes, vals, st, diamond)
+    }
+}
+
+public machine recognize_counted_loop(
+    inp: RecLoopInput,
+    header_params: @[RecHeaderParam],
+    header_param_count: u64,
+    prefix_ops: @[RecOpEntry],
+    prefix_count: u64,
+    tail_ops: @[RecOpEntry],
+    tail_count: u64,
+    out_nodes: @mutable [|vs|::VectorNode]
+) -> RecLoopResult
+    requires header_param_count <= header_params.length
+    requires prefix_count <= prefix_ops.length && tail_count <= tail_ops.length
+    ensures result.node_count <= out_nodes.length
+{
+    transition header_param_count == 0u64 || prefix_count > 64u64 || tail_count > 64u64 || prefix_count + tail_count > 64u64 {
+        true -> no_rec_loop(),
+        false -> {
+            let idx_lk: ValueLookup = find_header_param(header_params, header_param_count, inp.header_index_value_id, 0u64);
+            transition idx_lk.found {
+                false -> no_rec_loop(),
+                true -> {
+                    let idx_param: RecHeaderParam = header_params[idx_lk.index];
+                    let inc: IncSearchRes = find_unit_increment(tail_ops, tail_count, inp.body_index_value_id, inp.next_index_value_id, 0u64);
+                    transition inc.found {
+                        false -> no_rec_loop(),
+                        true -> {
+                            mutable vals: [ValueSlot; 64] = zero_value::<[ValueSlot; 64]>();
+                            let st0: ExprState = ExprState {
+                                ok: true,
+                                node_count: 0u64,
+                                val_count: 0u64,
+                                lane_bytes: 0u64,
+                                is_float: false
+                            };
+                            let st1: ExprState = seed_header_params_loop(
+                                header_params,
+                                header_param_count,
+                                inp.header_index_value_id,
+                                @mutable vals[..],
+                                0u64,
+                                st0
+                            );
+                            let bound_lk: ValueLookup = find_value_loop(@vals[..], st1.val_count, inp.limit_value_id, 0u64);
+                            let bound_ok: bool = inp.has_const_bound || (bound_lk.found && vals[bound_lk.index].kind == VAL_SCALAR);
+                            transition bound_ok {
+                                false -> no_rec_loop(),
+                                true -> {
+                                    let bound: |vs|::VectorUniform = match inp.has_const_bound {
+                                        true -> |vs|::vector_uniform_const(inp.const_bound_bits),
+                                        false ->
+                                            match bound_lk.found {
+                                                true -> vals[bound_lk.index].uniform,
+                                                false -> |vs|::vector_uniform_const(0u32)
+                                            }
+                                    };
+                                    let acc_lk: ValueLookup = find_header_param(header_params, header_param_count, inp.header_acc_value_id, 0u64);
+                                    let acc_ok: bool = !inp.has_accumulator || (acc_lk.found && header_params[acc_lk.index].val_type == |vemit|::VALTYPE_I32
+                                        && |ir|::integer_bits(header_params[acc_lk.index].scalar_type) == 32u16);
+                                    transition acc_ok {
+                                        false -> no_rec_loop(),
+                                        true -> {
+                                            let acc_local: u32 = match inp.has_accumulator && acc_lk.found {
+                                                true -> header_params[acc_lk.index].local,
+                                                false -> 0u32
+                                            };
+                                            let st2: ExprState = seed_accumulator_values(
+                                                @mutable vals[..],
+                                                st1,
+                                                inp.has_accumulator,
+                                                inp.header_acc_value_id,
+                                                inp.body_acc_value_id
+                                            );
+                                            let st3: ExprState = eval_prefix_ops_loop(
+                                                out_nodes,
+                                                @mutable vals[..],
+                                                prefix_ops,
+                                                prefix_count,
+                                                inp.body_index_value_id,
+                                                0u64,
+                                                st2
+                                            );
+                                            let st4: ExprState = maybe_apply_difference(out_nodes, @mutable vals[..], st3, inp.has_diamond, inp.diamond);
+                                            let init_tail: TailOutcome = TailOutcome {
+                                                state: st4,
+                                                has_map_store: false,
+                                                map_output: |vs|::empty_vector_array(),
+                                                map_value_id: 0u64,
+                                                map_scalar_type: 0u8,
+                                                has_red_term: false,
+                                                red_term_value_id: 0u64
+                                            };
+                                            let tail_res: TailOutcome = eval_tail_ops_loop(
+                                                out_nodes,
+                                                @mutable vals[..],
+                                                tail_ops,
+                                                tail_count,
+                                                inp,
+                                                inc,
+                                                0u64,
+                                                init_tail
+                                            );
+                                            finalize_recognized_loop(
+                                                out_nodes,
+                                                @mutable vals[..],
+                                                inp,
+                                                idx_param.local,
+                                                idx_param.val_type,
+                                                bound,
+                                                acc_local,
+                                                tail_res
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

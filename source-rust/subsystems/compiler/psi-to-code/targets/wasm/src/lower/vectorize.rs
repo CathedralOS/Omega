@@ -496,15 +496,14 @@ impl Expression {
                 requirement_obligations,
                 crash_continuations,
                 ..
-            } if requirement_obligations.is_empty()
+            } if arguments.len() == 1
+                && requirement_obligations.is_empty()
                 && crash_continuations.is_empty()
                 && narrow::wraps_word_to_halfword(plan, *callee) =>
             {
-                let [argument] = arguments.as_slice() else {
-                    return None;
-                };
+                let argument = arguments[0];
                 self.set_lane(4, false)?;
-                (*result, Value::LowHalf(self.vector(*argument)?))
+                (*result, Value::LowHalf(self.vector(argument)?))
             }
             Operation::IntegerWiden {
                 result,
@@ -601,7 +600,11 @@ impl CountedLoop {
         else {
             return None;
         };
-        if condition != result || !when_true.cleanup_actions.is_empty() {
+        if condition != result
+            || !when_true.cleanup_actions.is_empty()
+            || header.parameters.is_empty()
+            || constants.len() > 1
+        {
             return None;
         }
         let mut body = function.block(when_true.target)?;
@@ -727,7 +730,9 @@ impl CountedLoop {
 
         // Determine whether the body is straight-line or a single abs-diff diamond.
         let (prefix_ops, diamond, tail_block) =
-            if let Some((prefix, matched)) = match_diamond(function, body) {
+            if matches!(body.operations.last(), Some(Operation::Conditional { .. }))
+                && let Some((prefix, matched)) = match_diamond(function, body)
+            {
                 (prefix, Some(matched), matched.merge)
             } else {
                 (&[][..], None, body)

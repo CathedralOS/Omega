@@ -18,6 +18,7 @@ use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
 use lowering/vectorize_emit.omg as vemit;
 use lowering/vectorize_narrow.omg as vnarrow;
+use lowering/vectorize_recognize.omg as vrec;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
 use {operation_operands}/integer_arithmetic.omg as int_op;
@@ -3976,4 +3977,281 @@ public machine test_wasm_vectorize_emit(
     require_ok(count_simd_subop(@out_ops[..], res3.op_count, |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S, 0u64, 0u64) == 2u64);
     require_ok(count_simd_subop(@out_ops[..], res3.op_count, |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S, 0u64, 0u64) == 2u64);
     require_ok(count_simd_subop(@out_ops[..], res3.op_count, |simd|::SUBOP_V128_LOAD16X4_S, 0u64, 0u64) == 1u64);
+}
+
+public machine test_wasm_vectorize_recognize_end_to_end(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable params: [|vrec|::RecHeaderParam; 4] = zero_value::<[|vrec|::RecHeaderParam; 4]>();
+    mutable prefix_ops: [|vrec|::RecOpEntry; 8] = zero_value::<[|vrec|::RecOpEntry; 8]>();
+    mutable tail_ops: [|vrec|::RecOpEntry; 12] = zero_value::<[|vrec|::RecOpEntry; 12]>();
+    mutable nodes: [|vsched|::VectorNode; 16] = zero_value::<[|vsched|::VectorNode; 16]>();
+    mutable steps: [|vsched|::VectorScheduleStep; 32] = zero_value::<[|vsched|::VectorScheduleStep; 32]>();
+    mutable reused: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable broadcasts: [|vsched|::VectorUniform; 16] = zero_value::<[|vsched|::VectorUniform; 16]>();
+    mutable out_ops: [|am|::WasmOp; 384] = zero_value::<[|am|::WasmOp; 384]>();
+    mutable local_types: [u8; 32] = zero_value::<[u8; 32]>();
+
+    // 1. End-to-end i32 scale-add map: out[i] = x[i] * 3 + x[i] -> recognize -> schedule -> emit.
+    params[0u64] = |vrec|::RecHeaderParam {
+        value_id: 1u64,
+        local: 0u32,
+        val_type: |vemit|::VALTYPE_I64,
+        scalar_type: |ir|::SCALAR_TYPE_U64
+    };
+    let arr_x: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 32u64, stride: 4u64 };
+    let arr_out: |vsched|::VectorArray = |vsched|::VectorArray { base: 2u32, offset: 0u64, count: 32u64, stride: 4u64 };
+
+    // tail_ops: read x[i] (v2), const 3 (v3), mul (v4), add (v5), store out[i]=v5, const 1 (v6), i+1 (v7)
+    tail_ops[0u64] = |vrec|::empty_rec_op();
+    tail_ops[0u64].kind = |vrec|::REC_OP_SCALAR_READ;
+    tail_ops[0u64].result_value_id = 2u64;
+    tail_ops[0u64].scalar_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[0u64].array = arr_x;
+    tail_ops[0u64].subscript_value_id = 1u64;
+
+    tail_ops[1u64] = |vrec|::empty_rec_op();
+    tail_ops[1u64].kind = |vrec|::REC_OP_INT_CONST;
+    tail_ops[1u64].result_value_id = 3u64;
+    tail_ops[1u64].scalar_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[1u64].imm_bits = 3u32;
+
+    tail_ops[2u64] = |vrec|::empty_rec_op();
+    tail_ops[2u64].kind = |vrec|::REC_OP_INT_ARITH;
+    tail_ops[2u64].result_value_id = 4u64;
+    tail_ops[2u64].scalar_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[2u64].arith_policy = |int_op|::OVERFLOW_WRAPPING;
+    tail_ops[2u64].arith_operator = |int_op|::OP_MULTIPLY;
+    tail_ops[2u64].left_value_id = 2u64;
+    tail_ops[2u64].right_value_id = 3u64;
+
+    tail_ops[3u64] = |vrec|::empty_rec_op();
+    tail_ops[3u64].kind = |vrec|::REC_OP_INT_ARITH;
+    tail_ops[3u64].result_value_id = 5u64;
+    tail_ops[3u64].scalar_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[3u64].arith_policy = |int_op|::OVERFLOW_WRAPPING;
+    tail_ops[3u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[3u64].left_value_id = 4u64;
+    tail_ops[3u64].right_value_id = 2u64;
+
+    tail_ops[4u64] = |vrec|::empty_rec_op();
+    tail_ops[4u64].kind = |vrec|::REC_OP_SCALAR_STORE;
+    tail_ops[4u64].scalar_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[4u64].array = arr_out;
+    tail_ops[4u64].subscript_value_id = 1u64;
+    tail_ops[4u64].left_value_id = 5u64;
+
+    tail_ops[5u64] = |vrec|::empty_rec_op();
+    tail_ops[5u64].kind = |vrec|::REC_OP_INT_CONST;
+    tail_ops[5u64].result_value_id = 6u64;
+    tail_ops[5u64].scalar_type = |ir|::SCALAR_TYPE_U64;
+    tail_ops[5u64].imm_bits = 1u32;
+
+    tail_ops[6u64] = |vrec|::empty_rec_op();
+    tail_ops[6u64].kind = |vrec|::REC_OP_INT_ARITH;
+    tail_ops[6u64].result_value_id = 7u64;
+    tail_ops[6u64].scalar_type = |ir|::SCALAR_TYPE_U64;
+    tail_ops[6u64].arith_policy = |int_op|::OVERFLOW_EXACT;
+    tail_ops[6u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[6u64].left_value_id = 1u64;
+    tail_ops[6u64].right_value_id = 6u64;
+
+    let empty_diamond: |vdiff|::DiamondMatchResult = |vdiff|::DiamondMatchResult {
+        found: false,
+        pattern_kind: 0u8,
+        prefix_len: 0u64,
+        merge_block_index: 0u64,
+        result_value_id: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        scalar_type: 0u8
+    };
+    let inp1: |vrec|::RecLoopInput = |vrec|::RecLoopInput {
+        header_index_value_id: 1u64,
+        body_index_value_id: 1u64,
+        has_const_bound: true,
+        const_bound_bits: 16u32,
+        limit_value_id: 0u64,
+        next_index_value_id: 7u64,
+        has_accumulator: false,
+        header_acc_value_id: 0u64,
+        body_acc_value_id: 0u64,
+        next_acc_value_id: 0u64,
+        has_diamond: false,
+        diamond: empty_diamond
+    };
+    let rec1: |vrec|::RecLoopResult = |entry|::wasm_recognize_counted_loop(
+        inp1,
+        @params[..],
+        1u64,
+        @prefix_ops[..],
+        0u64,
+        @tail_ops[..],
+        7u64,
+        @mutable nodes[..]
+    );
+    require_ok(rec1.found && rec1.node_count == 4u64 && rec1.root == 3u64 && rec1.cfg.lane_bytes == 4u64 && !rec1.cfg.is_float);
+
+    let sched1: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @rec1.cfg.target,
+        @rec1.cfg.bound,
+        rec1.cfg.lane_bytes,
+        rec1.root,
+        @nodes[..],
+        rec1.node_count,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(sched1.valid && sched1.reused_count == 1u16 && sched1.width == 2u32);
+
+    let emit1: |vemit|::VectorEmitResult = |entry|::wasm_emit_counted_loop(
+        rec1.cfg,
+        @sched1,
+        @nodes[..],
+        rec1.node_count,
+        @steps[..],
+        @reused[..],
+        @broadcasts[..],
+        3u32,
+        @mutable out_ops[..],
+        0u64,
+        @mutable local_types[..]
+    );
+    require_ok(emit1.ok && count_simd_subop(@out_ops[..], emit1.op_count, |simd|::SUBOP_V128_STORE, 0u64, 0u64) == 3u64);
+
+    // 2. End-to-end u8 SAD reduction with abs-diff diamond: acc += |a[i] - b[i]| as i32.
+    params[1u64] = |vrec|::RecHeaderParam {
+        value_id: 10u64,
+        local: 3u32,
+        val_type: |vemit|::VALTYPE_I32,
+        scalar_type: |ir|::SCALAR_TYPE_I32
+    };
+    params[2u64] = |vrec|::RecHeaderParam {
+        value_id: 11u64,
+        local: 4u32,
+        val_type: |vemit|::VALTYPE_I64,
+        scalar_type: |ir|::SCALAR_TYPE_U64
+    };
+    let arr_a: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 64u64, stride: 1u64 };
+    let arr_b: |vsched|::VectorArray = |vsched|::VectorArray { base: 2u32, offset: 0u64, count: 64u64, stride: 1u64 };
+
+    prefix_ops[0u64] = |vrec|::empty_rec_op();
+    prefix_ops[0u64].kind = |vrec|::REC_OP_SCALAR_READ;
+    prefix_ops[0u64].result_value_id = 20u64;
+    prefix_ops[0u64].scalar_type = |ir|::SCALAR_TYPE_U8;
+    prefix_ops[0u64].array = arr_a;
+    prefix_ops[0u64].subscript_value_id = 1u64;
+
+    prefix_ops[1u64] = |vrec|::empty_rec_op();
+    prefix_ops[1u64].kind = |vrec|::REC_OP_SCALAR_READ;
+    prefix_ops[1u64].result_value_id = 21u64;
+    prefix_ops[1u64].scalar_type = |ir|::SCALAR_TYPE_U8;
+    prefix_ops[1u64].array = arr_b;
+    prefix_ops[1u64].subscript_value_id = 1u64;
+
+    let sad_diamond: |vdiff|::DiamondMatchResult = |vdiff|::DiamondMatchResult {
+        found: true,
+        pattern_kind: |vdiff|::DIFF_PATTERN_ORDERED,
+        prefix_len: 2u64,
+        merge_block_index: 3u64,
+        result_value_id: 22u64,
+        left_value_id: 20u64,
+        right_value_id: 21u64,
+        scalar_type: |ir|::SCALAR_TYPE_U8
+    };
+
+    // tail_ops: widen u8->i32 (v23), acc + v23 (v24), const 1 (v25), i+1 (v26)
+    tail_ops[0u64] = |vrec|::empty_rec_op();
+    tail_ops[0u64].kind = |vrec|::REC_OP_INT_WIDEN;
+    tail_ops[0u64].result_value_id = 23u64;
+    tail_ops[0u64].source_type = |ir|::SCALAR_TYPE_U8;
+    tail_ops[0u64].target_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[0u64].left_value_id = 22u64;
+
+    tail_ops[1u64] = |vrec|::empty_rec_op();
+    tail_ops[1u64].kind = |vrec|::REC_OP_INT_ARITH;
+    tail_ops[1u64].result_value_id = 24u64;
+    tail_ops[1u64].scalar_type = |ir|::SCALAR_TYPE_I32;
+    tail_ops[1u64].arith_policy = |int_op|::OVERFLOW_WRAPPING;
+    tail_ops[1u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[1u64].left_value_id = 10u64;
+    tail_ops[1u64].right_value_id = 23u64;
+
+    tail_ops[2u64] = |vrec|::empty_rec_op();
+    tail_ops[2u64].kind = |vrec|::REC_OP_INT_CONST;
+    tail_ops[2u64].result_value_id = 25u64;
+    tail_ops[2u64].scalar_type = |ir|::SCALAR_TYPE_U64;
+    tail_ops[2u64].imm_bits = 1u32;
+
+    tail_ops[3u64] = |vrec|::empty_rec_op();
+    tail_ops[3u64].kind = |vrec|::REC_OP_INT_ARITH;
+    tail_ops[3u64].result_value_id = 26u64;
+    tail_ops[3u64].scalar_type = |ir|::SCALAR_TYPE_U64;
+    tail_ops[3u64].arith_policy = |int_op|::OVERFLOW_EXACT;
+    tail_ops[3u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[3u64].left_value_id = 1u64;
+    tail_ops[3u64].right_value_id = 25u64;
+
+    let inp2: |vrec|::RecLoopInput = |vrec|::RecLoopInput {
+        header_index_value_id: 1u64,
+        body_index_value_id: 1u64,
+        has_const_bound: false,
+        const_bound_bits: 0u32,
+        limit_value_id: 11u64,
+        next_index_value_id: 26u64,
+        has_accumulator: true,
+        header_acc_value_id: 10u64,
+        body_acc_value_id: 10u64,
+        next_acc_value_id: 24u64,
+        has_diamond: true,
+        diamond: sad_diamond
+    };
+    let rec2: |vrec|::RecLoopResult = |entry|::wasm_recognize_counted_loop(
+        inp2,
+        @params[..],
+        3u64,
+        @prefix_ops[..],
+        2u64,
+        @tail_ops[..],
+        4u64,
+        @mutable nodes[..]
+    );
+    require_ok(rec2.found && rec2.node_count == 4u64 && rec2.root == 3u64 && rec2.cfg.lane_bytes == 1u64);
+
+    let sched2: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @rec2.cfg.target,
+        @rec2.cfg.bound,
+        rec2.cfg.lane_bytes,
+        rec2.root,
+        @nodes[..],
+        rec2.node_count,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(sched2.valid && sched2.width == 4u32 && sched2.has_abs_diff);
+
+    let emit2: |vemit|::VectorEmitResult = |entry|::wasm_emit_counted_loop(
+        rec2.cfg,
+        @sched2,
+        @nodes[..],
+        rec2.node_count,
+        @steps[..],
+        @reused[..],
+        @broadcasts[..],
+        5u32,
+        @mutable out_ops[..],
+        0u64,
+        @mutable local_types[..]
+    );
+    require_ok(emit2.ok && count_simd_subop(@out_ops[..], emit2.op_count, |vemit|::SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U, 0u64, 0u64) == 5u64);
+
+    // Negative twin: non-unit increment (index + 2) must be rejected fail-closed.
+    tail_ops[2u64].imm_bits = 2u32;
+    require_ok(!|entry|::wasm_recognize_counted_loop(inp2, @params[..], 3u64, @prefix_ops[..], 2u64, @tail_ops[..], 4u64, @mutable nodes[..]).found);
+    bufs.bytes_buf[0u64] = 0u8;
 }
