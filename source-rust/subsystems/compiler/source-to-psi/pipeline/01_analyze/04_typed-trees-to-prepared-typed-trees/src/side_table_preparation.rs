@@ -44,25 +44,34 @@ mod tests;
 const MAX_SPECIALIZATION_DEPTH: usize = 16_384;
 
 struct SpecializationWorklist {
-    pending: Vec<(SpecId, usize)>,
-    child_depth: usize,
+    // Parallel LIFO columns avoid padding each dense ID to a pair of words.
+    pending: Vec<SpecId>,
+    depths: Vec<u16>,
+    child_depth: u16,
 }
 
 impl SpecializationWorklist {
     fn with_capacity(capacity: usize) -> Self {
         Self {
             pending: Vec::with_capacity(capacity),
+            depths: Vec::with_capacity(capacity),
             child_depth: 1,
         }
     }
 
     fn push(&mut self, id: SpecId) {
-        self.pending.push((id, self.child_depth));
+        self.pending.push(id);
+        self.depths.push(self.child_depth);
     }
 
     fn pop(&mut self) -> Option<Result<SpecId, PrepareRefusal>> {
-        let (id, depth) = self.pending.pop()?;
-        if depth > MAX_SPECIALIZATION_DEPTH {
+        const { assert!(MAX_SPECIALIZATION_DEPTH < u16::MAX as usize) };
+        let id = self.pending.pop()?;
+        let depth = self
+            .depths
+            .pop()
+            .expect("each pending specialization has a depth");
+        if usize::from(depth) > MAX_SPECIALIZATION_DEPTH {
             return Some(Err(PrepareRefusal {
                 kind: PrepareRefusalKind::SpecializationDepthLimit,
                 span_start: 0,
@@ -1945,9 +1954,9 @@ fn seed_reflection_visitor_specializations(
         let Some(field_ty) = typed.type_reference_type(field_slot) else {
             continue;
         };
-        let visitor_args: Vec<u32> = match visitor_template.generic_param_count {
-            0 => Vec::new(),
-            1 => vec![substitute_type_id(field_ty, typed, subject_arguments)],
+        let visitor_args = match visitor_template.generic_param_count {
+            0 => None,
+            1 => Some(substitute_type_id(field_ty, typed, subject_arguments)),
             _ => continue,
         };
         let before_count = prepared.specialization_count();
@@ -1955,7 +1964,7 @@ fn seed_reflection_visitor_specializations(
             visitor_template.symbol_id,
             visitor_template.declaration_index,
             visitor_template.is_nested,
-            &visitor_args,
+            visitor_args.as_slice(),
             0,
             0,
         ) && prepared.specialization_count() > before_count
@@ -4208,6 +4217,7 @@ fn close_specializations(
         resolved,
         typed,
     } = inputs;
+    let mut spec_const_env = Vec::new();
     let mut active_spec_args: Vec<u32> = Vec::new();
     let mut call_type_args: Vec<u32> = Vec::new();
     let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
@@ -4268,7 +4278,8 @@ fn close_specializations(
         effective_caller_type_params.clear();
         effective_caller_type_params.extend_from_slice(enclosing_conf_params);
         effective_caller_type_params.extend_from_slice(machine_type_params);
-        let spec_const_env = build_spec_const_env(
+        build_spec_const_env(
+            &mut spec_const_env,
             resolved,
             typed,
             prepared,
@@ -4589,7 +4600,7 @@ fn close_specializations(
                     {
                         continue;
                     }
-                    let mut applied = Vec::new();
+                    effective_args.clear();
                     collect_static_call_args(
                         inputs.with_index(index),
                         prepared,
@@ -4598,9 +4609,9 @@ fn close_specializations(
                             call_slot: None,
                         },
                         specialization_scope,
-                        &mut applied,
+                        &mut effective_args,
                     );
-                    if applied.len() != template.generic_param_count {
+                    if effective_args.len() != template.generic_param_count {
                         continue;
                     }
                     let before = prepared.specialization_count();
@@ -4608,7 +4619,7 @@ fn close_specializations(
                         template.symbol_id,
                         template.declaration_index,
                         template.is_nested,
-                        &applied,
+                        &effective_args,
                         0,
                         0,
                     ) {
@@ -4806,7 +4817,7 @@ fn close_specializations(
                             // Match conformance header type/const parameters from the caller's
                             // `const Implementation: Trait<Args...>` constraint against
                             // `Conformance<Params...> satisfies Trait<TraitArgs...>`.
-                            let mut conf_args = Vec::new();
+                            effective_args.clear();
                             if let Item::Conformance(conformance) = syntax.items.item(conf_item) {
                                 let conf_tparams =
                                     syntax.items.type_parameters(conformance.type_parameters);
@@ -4898,14 +4909,14 @@ fn close_specializations(
                                                     })
                                             });
                                         if let Some(arg_val) = matched_arg {
-                                            conf_args.push(arg_val);
+                                            effective_args.push(arg_val);
                                         }
                                     }
                                 }
                             }
-                            if !conf_args.is_empty() {
-                                conf_args.extend(call_type_args.iter().copied());
-                                call_type_args = conf_args;
+                            if !effective_args.is_empty() {
+                                effective_args.extend_from_slice(&call_type_args);
+                                std::mem::swap(&mut call_type_args, &mut effective_args);
                             }
                             direct_or_conformance_template = Some(template);
                         } else if binder.is_none()
@@ -5167,23 +5178,22 @@ fn close_specializations(
                             MachineBodySource::RootItem(_)
                             | MachineBodySource::TraitDefault { .. } => 0,
                         };
-                        let provider_spec_args: Option<Vec<u32>> =
+                        let provider_spec_args: Option<&[u32]> =
                             if provider_template.generic_param_count == call_type_args.len() {
-                                Some(call_type_args.clone())
+                                Some(&call_type_args)
                             } else if provider_template.generic_param_count == 0 {
-                                Some(Vec::new())
+                                Some(&[])
                             } else if provider_conf_param_count > 0
                                 && provider_template.generic_param_count
                                     == provider_conf_param_count + call_type_args.len()
                                 && active_spec_args.len() >= provider_conf_param_count
                             {
-                                let mut combined =
-                                    Vec::with_capacity(provider_template.generic_param_count);
-                                combined.extend_from_slice(
+                                effective_args.clear();
+                                effective_args.extend_from_slice(
                                     &active_spec_args[..provider_conf_param_count],
                                 );
-                                combined.extend_from_slice(&call_type_args);
-                                Some(combined)
+                                effective_args.extend_from_slice(&call_type_args);
+                                Some(&effective_args)
                             } else {
                                 None
                             };
@@ -5193,7 +5203,7 @@ fn close_specializations(
                                 provider_template.symbol_id,
                                 provider_template.declaration_index,
                                 provider_template.is_nested,
-                                &provider_spec_args,
+                                provider_spec_args,
                                 0,
                                 0,
                             ) && prepared.specialization_count() > before_count
@@ -5224,17 +5234,18 @@ fn close_specializations(
 }
 
 fn build_spec_const_env(
+    env: &mut Vec<(SymbolId, ConstValueId)>,
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
     enclosing_conf_params: &[TypeParameter],
     machine_type_params: &[TypeParameter],
     active_spec_args: &[u32],
-) -> Vec<(SymbolId, ConstValueId)> {
-    let mut env = Vec::new();
+) {
+    env.clear();
     let total_params = enclosing_conf_params.len() + machine_type_params.len();
     if total_params == 0 || active_spec_args.is_empty() {
-        return env;
+        return;
     }
     let all_params = enclosing_conf_params
         .iter()
@@ -5285,7 +5296,6 @@ fn build_spec_const_env(
             env.push((parameter, const_id));
         }
     }
-    env
 }
 
 fn evaluate_static_const_arg(

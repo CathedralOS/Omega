@@ -215,6 +215,7 @@ impl PsiMemArena {
     }
 
     #[inline]
+    /// Exclusive high-water mark of nonempty writes since the last reset.
     pub fn dirty_bytes(&self) -> usize {
         self.dirty_bytes
     }
@@ -276,6 +277,9 @@ impl PsiMemArena {
 
     #[inline]
     fn mark_initialized(&mut self, abs_start: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
         let abs_end = abs_start + len;
         for byte_index in abs_start..abs_end {
             self.init_bits[byte_index >> 6] |= 1u64 << (byte_index & 63);
@@ -336,7 +340,8 @@ impl PsiMemArena {
             .checked_add(1)
             .ok_or(PsiMemError::CapacityOverflow)?;
         self.slab_top = end;
-        self.mark_dirty_end(end);
+        // Reservation changes metadata only. A successful store advances dirty_bytes.
+        self.dirty = true;
         self.push_extent(ArenaExtent {
             alloc_id,
             base: aligned_base,
@@ -786,13 +791,38 @@ mod tests {
         arena.store_u64(ext, 0, 0xDEAD_BEEF_CAFE_BABEu64).unwrap();
         assert_eq!(arena.load_u64(ext, 0).unwrap(), 0xDEAD_BEEF_CAFE_BABEu64);
         assert!(leaf.is_allocated());
-        assert_eq!(leaf.get().unwrap().dirty_bytes(), 64);
+        assert_eq!(leaf.get().unwrap().dirty_bytes(), 8);
 
         leaf.reset();
         let arena = leaf.get().unwrap();
         assert!(!arena.is_dirty());
         assert_eq!(arena.dirty_bytes(), 0);
         assert_eq!(arena.slab_top(), 0);
+    }
+
+    #[test]
+    fn reservations_and_empty_writes_do_not_expand_the_reset_range() {
+        let mut arena = PsiMemArena::new();
+        let length = INITIAL_SLAB_BYTES * 2;
+        let root = arena.issue_root(length, 8, EXT_PERM_RWF).unwrap();
+        arena.store_bytes(root, length, &[]).unwrap();
+        assert_eq!(arena.dirty_bytes(), 0);
+        arena.reset();
+        assert_eq!(arena.load_u64(root, 0), Err(PsiMemError::InvalidHandle));
+
+        let fresh = arena.issue_root(length, 8, EXT_PERM_RWF).unwrap();
+        arena.store_bytes(fresh, 63, &[1, 2]).unwrap();
+        arena.store_u64(fresh, 0, 42).unwrap();
+        assert_eq!(arena.dirty_bytes(), 65);
+        arena.reset();
+        assert_eq!(arena.slab[63..65], [0, 0]);
+        let next = arena.issue_root(length, 8, EXT_PERM_RWF).unwrap();
+        for offset in [63, 64] {
+            assert_eq!(
+                arena.load_bytes(next, offset, 1),
+                Err(PsiMemError::UninitializedRead)
+            );
+        }
     }
 
     #[test]
