@@ -427,19 +427,19 @@ public data RewriteWalkFrame [copy] {
     state: u8;
 }
 
-data SubtermWalkFrame [copy] {
+public data SubtermWalkFrame [copy] {
     node: u64;
     depth: u64;
     tree_depth: u64;
     state: u8;
 }
 
-data ReachedEntry [copy] {
+public data ReachedEntry [copy] {
     term: u64;
     proof_depth: u64;
 }
 
-data WaitingEntry [copy] {
+public data WaitingEntry [copy] {
     term_size: u64;
     side: u8;
     reached_index: u64;
@@ -457,7 +457,7 @@ data FrontierExpandResult [copy] {
     waiting_count: u64;
 }
 
-data ProductDecomposeFrame [copy] {
+public data ProductDecomposeFrame [copy] {
     left_term: u64;
     right_term: u64;
     record_index: u64;
@@ -3294,7 +3294,8 @@ machine canonicalize_term_under_licenses_step(
     licenses: @[OperationLicense],
     license_count: u64,
     license_index: u64,
-    current_term: u64
+    current_term: u64,
+    operands_buffer: @mutable [u64]
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -3308,18 +3309,17 @@ machine canonicalize_term_under_licenses_step(
             let license: OperationLicense = licenses[license_index];
             let matched: |abstraction|::BinaryOperands = |abstraction|::operands_of(@nodes[..], node_count, license.operation, current_term);
             match matched.found {
-                false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, license_index + 1u64, current_term),
+                false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, license_index + 1u64, current_term, operands_buffer),
                 true ->
                     match license.has_associates {
                         true -> {
-                            mutable operands_buffer: [u64; 32];
                             let canonical: |rearrangement|::AcCanonicalResult = |rearrangement|::canonicalize_ac_operands(
                                 nodes,
                                 node_count,
                                 license.operation,
                                 license.has_commutes,
                                 current_term,
-                                @mutable operands_buffer[..]
+                                operands_buffer
                             );
                             match canonical.ok && canonical.next_len <= nodes.length {
                                 true ->
@@ -3329,9 +3329,19 @@ machine canonicalize_term_under_licenses_step(
                                         licenses,
                                         license_count,
                                         license_index + 1u64,
-                                        canonical.root
+                                        canonical.root,
+                                        operands_buffer
                                     ),
-                                false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, license_index + 1u64, current_term)
+                                false ->
+                                    canonicalize_term_under_licenses_step(
+                                        nodes,
+                                        node_count,
+                                        licenses,
+                                        license_count,
+                                        license_index + 1u64,
+                                        current_term,
+                                        operands_buffer
+                                    )
                             }
                         },
                         false ->
@@ -3352,7 +3362,8 @@ machine canonicalize_term_under_licenses_step(
                                                 licenses,
                                                 license_count,
                                                 license_index + 1u64,
-                                                swapped.handle
+                                                swapped.handle,
+                                                operands_buffer
                                             ),
                                         false ->
                                             canonicalize_term_under_licenses_step(
@@ -3361,15 +3372,43 @@ machine canonicalize_term_under_licenses_step(
                                                 licenses,
                                                 license_count,
                                                 license_index + 1u64,
-                                                current_term
+                                                current_term,
+                                                operands_buffer
                                             )
                                     }
                                 },
-                                false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, license_index + 1u64, current_term)
+                                false ->
+                                    canonicalize_term_under_licenses_step(
+                                        nodes,
+                                        node_count,
+                                        licenses,
+                                        license_count,
+                                        license_index + 1u64,
+                                        current_term,
+                                        operands_buffer
+                                    )
                             }
                     }
             }
         }
+    }
+}
+
+machine canonicalize_term_under_licenses_slice(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    licenses: @[OperationLicense],
+    license_count: u64,
+    term: u64,
+    operands_buffer: @mutable [u64]
+) -> |abstraction|::ArenaWriteResult
+    requires node_count <= nodes.length
+    requires license_count <= licenses.length
+    ensures result.next_len <= nodes.length
+{
+    match license_count == 0u64 {
+        true -> |abstraction|::ArenaWriteResult { ok: true, handle: term, next_len: node_count },
+        false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, 0u64, term, operands_buffer)
     }
 }
 
@@ -3384,10 +3423,8 @@ machine canonicalize_term_under_licenses(
     requires license_count <= licenses.length
     ensures result.next_len <= nodes.length
 {
-    match license_count == 0u64 {
-        true -> |abstraction|::ArenaWriteResult { ok: true, handle: term, next_len: node_count },
-        false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, 0u64, term)
-    }
+    mutable operands_buffer: [u64; 32];
+    canonicalize_term_under_licenses_slice(nodes, node_count, licenses, license_count, term, @mutable operands_buffer[..])
 }
 
 // ---------------------------------------------------------------------------
@@ -4488,6 +4525,8 @@ machine search_frontier_step(
     right_reached_count: u64,
     waiting: @mutable [WaitingEntry],
     waiting_count: u64,
+    walk_stack: @mutable [SubtermWalkFrame],
+    path: @mutable [SurroundingFrame],
     remaining_steps: u64,
     remaining_frontier_pops: u64
 ) -> EqualitySearchResult
@@ -4497,6 +4536,7 @@ machine search_frontier_step(
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
+    requires walk_stack.length > 0u64
     ensures result.next_node_count <= nodes.length
     terminates by remaining_frontier_pops
 {
@@ -4525,8 +4565,6 @@ machine search_frontier_step(
                 right_reached_count,
                 popped.reached_index
             );
-            mutable walk_stack: [SubtermWalkFrame; 32];
-            mutable path: [SurroundingFrame; 32];
             walk_stack[0u64] = SubtermWalkFrame {
                 node: selected_entry.term,
                 depth: 0u64,
@@ -4544,9 +4582,9 @@ machine search_frontier_step(
                 right_term,
                 popped.side,
                 selected_entry.proof_depth,
-                @mutable walk_stack[..],
+                walk_stack,
                 1u64,
-                @mutable path[..],
+                path,
                 0u64,
                 left_reached,
                 left_reached_count,
@@ -4584,6 +4622,8 @@ machine search_frontier_step(
                         expanded.right_reached_count,
                         waiting,
                         expanded.waiting_count,
+                        walk_stack,
+                        path,
                         expanded.remaining_steps,
                         remaining_frontier_pops - 1u64
                     )
@@ -4617,8 +4657,8 @@ machine read_selected_reached(
     }
 }
 
-// 1:1 with `search.rs::search`: bidirectional smallest-first congruence/transitivity search.
-public machine search_equality_bounded(
+// 1:1 with `search.rs::search` over caller-owned rule/frontier/walk/AC scratch slices.
+public machine search_equality_bounded_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
@@ -4628,7 +4668,15 @@ public machine search_equality_bounded(
     citation_count: u64,
     licenses: @[OperationLicense],
     license_count: u64,
-    search_steps: u64
+    search_steps: u64,
+    usable_rules: @mutable [EqualityRule],
+    left_reached: @mutable [ReachedEntry],
+    right_reached: @mutable [ReachedEntry],
+    waiting: @mutable [WaitingEntry],
+    walk_stack: @mutable [SubtermWalkFrame],
+    path: @mutable [SurroundingFrame],
+    operands_buffer: @mutable [u64],
+    max_frontier_pops: u64
 ) -> EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -4647,8 +4695,22 @@ public machine search_equality_bounded(
                 met_term: left_term
             },
         false -> {
-            let canon_right: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses(nodes, node_count, licenses, license_count, right_term);
-            let canon_left: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses(nodes, canon_right.next_len, licenses, license_count, left_term);
+            let canon_right: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses_slice(
+                nodes,
+                node_count,
+                licenses,
+                license_count,
+                right_term,
+                operands_buffer
+            );
+            let canon_left: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses_slice(
+                nodes,
+                canon_right.next_len,
+                licenses,
+                license_count,
+                left_term,
+                operands_buffer
+            );
             let after_canon_len: u64 = canon_left.next_len;
             let closed_by_ac: bool = license_count > 0u64 && canon_right.ok && canon_left.ok && |abstraction|::structurally_equal_shifted(
                 @nodes[..],
@@ -4667,18 +4729,8 @@ public machine search_equality_bounded(
                         next_node_count: after_canon_len,
                         met_term: canon_left.handle
                     },
-                false -> {
-                    mutable usable_rules: [EqualityRule; 64];
-                    let usable_count: u64 = build_usable_rules_step(
-                        @nodes[..],
-                        after_canon_len,
-                        citations,
-                        citation_count,
-                        0u64,
-                        @mutable usable_rules[..],
-                        0u64
-                    );
-                    match usable_count == 0u64 {
+                false ->
+                    match left_reached.length == 0u64 || right_reached.length == 0u64 || waiting.length < 2u64 || walk_stack.length == 0u64 {
                         true ->
                             EqualitySearchResult {
                                 status: SEARCH_STATUS_NO_PROOF,
@@ -4689,45 +4741,104 @@ public machine search_equality_bounded(
                                 met_term: |abstraction|::NO_TERM
                             },
                         false -> {
-                            mutable left_reached: [ReachedEntry; 64];
-                            mutable right_reached: [ReachedEntry; 64];
-                            mutable waiting: [WaitingEntry; 128];
-                            left_reached[0u64] = ReachedEntry { term: left_term, proof_depth: 0u64 };
-                            right_reached[0u64] = ReachedEntry { term: right_term, proof_depth: 0u64 };
-                            waiting[0u64] = WaitingEntry {
-                                term_size: |abstraction|::term_size(@nodes[..], after_canon_len, left_term),
-                                side: 0u8,
-                                reached_index: 0u64
-                            };
-                            waiting[1u64] = WaitingEntry {
-                                term_size: |abstraction|::term_size(@nodes[..], after_canon_len, right_term),
-                                side: 1u8,
-                                reached_index: 0u64
-                            };
-                            search_frontier_step(
-                                nodes,
-                                after_canon_len,
-                                @usable_rules[..],
-                                usable_count,
-                                licenses,
-                                license_count,
-                                canon_right.handle,
-                                right_term,
-                                @mutable left_reached[..],
-                                1u64,
-                                @mutable right_reached[..],
-                                1u64,
-                                @mutable waiting[..],
-                                2u64,
-                                search_steps,
-                                128u64
-                            )
+                            let usable_count: u64 = build_usable_rules_step(@nodes[..], after_canon_len, citations, citation_count, 0u64, usable_rules, 0u64);
+                            match usable_count == 0u64 {
+                                true ->
+                                    EqualitySearchResult {
+                                        status: SEARCH_STATUS_NO_PROOF,
+                                        budget_limit: no_budget_limit(),
+                                        remaining_steps: search_steps,
+                                        proof_steps_used: 0u64,
+                                        next_node_count: after_canon_len,
+                                        met_term: |abstraction|::NO_TERM
+                                    },
+                                false -> {
+                                    left_reached[0u64] = ReachedEntry { term: left_term, proof_depth: 0u64 };
+                                    right_reached[0u64] = ReachedEntry { term: right_term, proof_depth: 0u64 };
+                                    waiting[0u64] = WaitingEntry {
+                                        term_size: |abstraction|::term_size(@nodes[..], after_canon_len, left_term),
+                                        side: 0u8,
+                                        reached_index: 0u64
+                                    };
+                                    waiting[1u64] = WaitingEntry {
+                                        term_size: |abstraction|::term_size(@nodes[..], after_canon_len, right_term),
+                                        side: 1u8,
+                                        reached_index: 0u64
+                                    };
+                                    search_frontier_step(
+                                        nodes,
+                                        after_canon_len,
+                                        @usable_rules[..],
+                                        usable_count,
+                                        licenses,
+                                        license_count,
+                                        canon_right.handle,
+                                        right_term,
+                                        left_reached,
+                                        1u64,
+                                        right_reached,
+                                        1u64,
+                                        waiting,
+                                        2u64,
+                                        walk_stack,
+                                        path,
+                                        search_steps,
+                                        max_frontier_pops
+                                    )
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }
+}
+
+// 1:1 with `search.rs::search`: bidirectional smallest-first congruence/transitivity search.
+public machine search_equality_bounded(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[EqualityRule],
+    citation_count: u64,
+    licenses: @[OperationLicense],
+    license_count: u64,
+    search_steps: u64
+) -> EqualitySearchResult
+    requires node_count <= nodes.length
+    requires citation_count <= citations.length
+    requires license_count <= licenses.length
+    ensures result.next_node_count <= nodes.length
+{
+    mutable usable_rules: [EqualityRule; 64];
+    mutable left_reached: [ReachedEntry; 64];
+    mutable right_reached: [ReachedEntry; 64];
+    mutable waiting: [WaitingEntry; 128];
+    mutable walk_stack: [SubtermWalkFrame; 32];
+    mutable path: [SurroundingFrame; 32];
+    mutable operands_buffer: [u64; 32];
+    search_equality_bounded_slice(
+        nodes,
+        node_count,
+        carrier,
+        left_term,
+        right_term,
+        citations,
+        citation_count,
+        licenses,
+        license_count,
+        search_steps,
+        @mutable usable_rules[..],
+        @mutable left_reached[..],
+        @mutable right_reached[..],
+        @mutable waiting[..],
+        @mutable walk_stack[..],
+        @mutable path[..],
+        @mutable operands_buffer[..],
+        128u64
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -4744,7 +4855,11 @@ machine settle_term_step(
     current_term: u64,
     steps_taken: u64,
     remaining_steps: u64,
-    arena_ceiling: u64
+    arena_ceiling: u64,
+    slots_buffer: @mutable [u8],
+    walk_stack: @mutable [RewriteWalkFrame],
+    path: @mutable [SurroundingFrame],
+    operands_buffer: @mutable [u64]
 ) -> EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -4764,14 +4879,20 @@ machine settle_term_step(
                 met_term: current_term
             },
         false -> {
-            let arranged: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses(nodes, node_count, licenses, license_count, current_term);
+            let arranged: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses_slice(
+                nodes,
+                node_count,
+                licenses,
+                license_count,
+                current_term,
+                operands_buffer
+            );
             let arranged_term: u64 = match arranged.ok {
                 true -> arranged.handle,
                 false -> current_term
             };
             let arranged_len: u64 = arranged.next_len;
-            mutable slots_buffer: [u8; 32];
-            let rewrite_match: RewriteMatch = find_first_rewrite(@nodes[..], arranged_len, rules, rule_count, arranged_term, @mutable slots_buffer[..]);
+            let rewrite_match: RewriteMatch = find_first_rewrite_slice(@nodes[..], arranged_len, rules, rule_count, arranged_term, slots_buffer, walk_stack);
             match !rewrite_match.found || !(rewrite_match.rule_index < rule_count) {
                 true ->
                     EqualitySearchResult {
@@ -4794,7 +4915,7 @@ machine settle_term_step(
                                 met_term: arranged_term
                             },
                         false ->
-                            match rewrite_match.slot_count <= 32u64 {
+                            match rewrite_match.slot_count <= slots_buffer.length {
                                 false ->
                                     EqualitySearchResult {
                                         status: SEARCH_STATUS_NO_PROOF,
@@ -4805,13 +4926,14 @@ machine settle_term_step(
                                         met_term: arranged_term
                                     },
                                 true -> {
-                                    let rewritten: |abstraction|::ArenaWriteResult = apply_slot_rewrite(
+                                    let rewritten: |abstraction|::ArenaWriteResult = apply_slot_rewrite_slice(
                                         nodes,
                                         arranged_len,
                                         arranged_term,
                                         @slots_buffer[..],
                                         rewrite_match.slot_count,
-                                        rules[rewrite_match.rule_index].to_term
+                                        rules[rewrite_match.rule_index].to_term,
+                                        path
                                     );
                                     match rewritten.ok {
                                         false ->
@@ -4838,7 +4960,11 @@ machine settle_term_step(
                                                 rewritten.handle,
                                                 next_steps_taken,
                                                 remaining_steps - 1u64,
-                                                arena_ceiling
+                                                arena_ceiling,
+                                                slots_buffer,
+                                                walk_stack,
+                                                path,
+                                                operands_buffer
                                             )
                                         }
                                     }
@@ -4847,6 +4973,58 @@ machine settle_term_step(
                     }
             }
         }
+    }
+}
+
+// 1:1 with `search.rs::settled` over caller-owned rewrite/path/AC scratch slices.
+public machine settle_term_with_rules_slice(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    rules: @[EqualityRule],
+    rule_count: u64,
+    licenses: @[OperationLicense],
+    license_count: u64,
+    start_term: u64,
+    remaining_steps: u64,
+    arena_ceiling: u64,
+    slots_buffer: @mutable [u8],
+    walk_stack: @mutable [RewriteWalkFrame],
+    path: @mutable [SurroundingFrame],
+    operands_buffer: @mutable [u64]
+) -> EqualitySearchResult
+    requires node_count <= nodes.length
+    requires rule_count <= rules.length
+    requires license_count <= licenses.length
+    ensures result.next_node_count <= nodes.length
+    ensures result.remaining_steps <= remaining_steps
+{
+    match slots_buffer.length == 0u64 || walk_stack.length == 0u64 {
+        true ->
+            EqualitySearchResult {
+                status: SEARCH_STATUS_NO_PROOF,
+                budget_limit: no_budget_limit(),
+                remaining_steps: remaining_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: start_term
+            },
+        false ->
+            settle_term_step(
+                nodes,
+                node_count,
+                rules,
+                rule_count,
+                licenses,
+                license_count,
+                start_term,
+                0u64,
+                remaining_steps,
+                arena_ceiling,
+                slots_buffer,
+                walk_stack,
+                path,
+                operands_buffer
+            )
     }
 }
 
@@ -4868,7 +5046,25 @@ public machine settle_term_with_rules(
     ensures result.next_node_count <= nodes.length
     ensures result.remaining_steps <= remaining_steps
 {
-    settle_term_step(nodes, node_count, rules, rule_count, licenses, license_count, start_term, 0u64, remaining_steps, arena_ceiling)
+    mutable slots_buffer: [u8; 32];
+    mutable walk_stack: [RewriteWalkFrame; 64];
+    mutable path: [SurroundingFrame; 32];
+    mutable operands_buffer: [u64; 32];
+    settle_term_with_rules_slice(
+        nodes,
+        node_count,
+        rules,
+        rule_count,
+        licenses,
+        license_count,
+        start_term,
+        remaining_steps,
+        arena_ceiling,
+        @mutable slots_buffer[..],
+        @mutable walk_stack[..],
+        @mutable path[..],
+        @mutable operands_buffer[..]
+    )
 }
 
 machine copy_stated_to_queue_step(
@@ -4969,7 +5165,12 @@ machine completion_loop_step(
     rule_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
-    arena_ceiling: u64
+    arena_ceiling: u64,
+    slots_buffer: @mutable [u8],
+    walk_stack: @mutable [RewriteWalkFrame],
+    path: @mutable [SurroundingFrame],
+    order_stack: @mutable [OrderPair],
+    operands_buffer: @mutable [u64]
 ) -> CompletionStepResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -5009,7 +5210,7 @@ machine completion_loop_step(
                     let equality: EqualityRule = queue[queue_head];
                     let next_head: u64 = queue_head + 1u64;
                     let steps_after_pop: u64 = remaining_steps - 1u64;
-                    let settled_right: EqualitySearchResult = settle_term_with_rules(
+                    let settled_right: EqualitySearchResult = settle_term_with_rules_slice(
                         nodes,
                         node_count,
                         @rules[..],
@@ -5018,7 +5219,11 @@ machine completion_loop_step(
                         license_count,
                         equality.to_term,
                         steps_after_pop,
-                        arena_ceiling
+                        arena_ceiling,
+                        slots_buffer,
+                        walk_stack,
+                        path,
+                        operands_buffer
                     );
                     match settled_right.status != SEARCH_STATUS_PROVED {
                         true ->
@@ -5032,7 +5237,7 @@ machine completion_loop_step(
                                 rule_count: rule_count
                             },
                         false -> {
-                            let settled_left: EqualitySearchResult = settle_term_with_rules(
+                            let settled_left: EqualitySearchResult = settle_term_with_rules_slice(
                                 nodes,
                                 settled_right.next_node_count,
                                 @rules[..],
@@ -5041,7 +5246,11 @@ machine completion_loop_step(
                                 license_count,
                                 equality.from_term,
                                 settled_right.remaining_steps,
-                                arena_ceiling
+                                arena_ceiling,
+                                slots_buffer,
+                                walk_stack,
+                                path,
+                                operands_buffer
                             );
                             match settled_left.status != SEARCH_STATUS_PROVED {
                                 true ->
@@ -5076,14 +5285,20 @@ machine completion_loop_step(
                                                 rule_count,
                                                 settled_left.remaining_steps,
                                                 max_remaining_steps,
-                                                arena_ceiling
+                                                arena_ceiling,
+                                                slots_buffer,
+                                                walk_stack,
+                                                path,
+                                                order_stack,
+                                                operands_buffer
                                             ),
                                         false -> {
-                                            let orient_reversed: bool = is_larger_term(
+                                            let orient_reversed: bool = is_larger_term_slice(
                                                 @nodes[..],
                                                 after_settle_len,
                                                 settled_right.met_term,
-                                                settled_left.met_term
+                                                settled_left.met_term,
+                                                order_stack
                                             );
                                             let oriented_rule: EqualityRule = orient_equality_rule(
                                                 equality.carrier,
@@ -5128,7 +5343,12 @@ machine completion_loop_step(
                                                         next_rule_count,
                                                         settled_left.remaining_steps,
                                                         max_remaining_steps,
-                                                        arena_ceiling
+                                                        arena_ceiling,
+                                                        slots_buffer,
+                                                        walk_stack,
+                                                        path,
+                                                        order_stack,
+                                                        operands_buffer
                                                     )
                                             }
                                         }
@@ -5182,6 +5402,149 @@ machine maybe_append_oriented_rule(
     }
 }
 
+// 1:1 with `search.rs::completed` over caller-owned queue/rule/rewrite/order/AC scratch slices.
+public machine complete_equality_bounded_slice(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    stated: @[EqualityRule],
+    stated_count: u64,
+    licenses: @[OperationLicense],
+    license_count: u64,
+    search_steps: u64,
+    queue: @mutable [EqualityRule],
+    rules: @mutable [EqualityRule],
+    slots_buffer: @mutable [u8],
+    walk_stack: @mutable [RewriteWalkFrame],
+    path: @mutable [SurroundingFrame],
+    order_stack: @mutable [OrderPair],
+    operands_buffer: @mutable [u64]
+) -> EqualitySearchResult
+    requires node_count <= nodes.length
+    requires stated_count <= stated.length
+    requires license_count <= licenses.length
+    ensures result.next_node_count <= nodes.length
+{
+    let _unused_carrier: u64 = carrier;
+    match stated_count > queue.length || slots_buffer.length == 0u64 || walk_stack.length == 0u64 || order_stack.length == 0u64 {
+        true ->
+            EqualitySearchResult {
+                status: SEARCH_STATUS_NO_PROOF,
+                budget_limit: no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        false -> {
+            let initial_tail: u64 = copy_stated_to_queue_step(stated, stated_count, 0u64, queue, 0u64);
+            let arena_ceiling: u64 = match node_count <= MAX_SAFE_U64 {
+                true -> node_count + COMPLETION_TERM_CEILING,
+                false -> nodes.length
+            };
+            let built: CompletionStepResult = completion_loop_step(
+                nodes,
+                node_count,
+                licenses,
+                license_count,
+                queue,
+                0u64,
+                initial_tail,
+                rules,
+                0u64,
+                search_steps,
+                search_steps,
+                arena_ceiling,
+                slots_buffer,
+                walk_stack,
+                path,
+                order_stack,
+                operands_buffer
+            );
+            match built.status != SEARCH_STATUS_PROVED {
+                true ->
+                    EqualitySearchResult {
+                        status: built.status,
+                        budget_limit: built.budget_limit,
+                        remaining_steps: built.remaining_steps,
+                        proof_steps_used: 0u64,
+                        next_node_count: built.next_node_count,
+                        met_term: |abstraction|::NO_TERM
+                    },
+                false -> {
+                    let settled_left: EqualitySearchResult = settle_term_with_rules_slice(
+                        nodes,
+                        built.next_node_count,
+                        @rules[..],
+                        built.rule_count,
+                        licenses,
+                        license_count,
+                        left_term,
+                        built.remaining_steps,
+                        arena_ceiling,
+                        slots_buffer,
+                        walk_stack,
+                        path,
+                        operands_buffer
+                    );
+                    match settled_left.status != SEARCH_STATUS_PROVED {
+                        true -> settled_left,
+                        false -> {
+                            let settled_right: EqualitySearchResult = settle_term_with_rules_slice(
+                                nodes,
+                                settled_left.next_node_count,
+                                @rules[..],
+                                built.rule_count,
+                                licenses,
+                                license_count,
+                                right_term,
+                                settled_left.remaining_steps,
+                                arena_ceiling,
+                                slots_buffer,
+                                walk_stack,
+                                path,
+                                operands_buffer
+                            );
+                            match settled_right.status != SEARCH_STATUS_PROVED {
+                                true -> settled_right,
+                                false ->
+                                    match |abstraction|::structurally_equal_shifted(
+                                            @nodes[..],
+                                            settled_right.next_node_count,
+                                            settled_left.met_term,
+                                            settled_right.met_term,
+                                            0u64
+                                        ) {
+                                        true ->
+                                            EqualitySearchResult {
+                                                status: SEARCH_STATUS_PROVED,
+                                                budget_limit: no_budget_limit(),
+                                                remaining_steps: settled_right.remaining_steps,
+                                                proof_steps_used: settled_left.proof_steps_used,
+                                                next_node_count: settled_right.next_node_count,
+                                                met_term: settled_left.met_term
+                                            },
+                                        false ->
+                                            EqualitySearchResult {
+                                                status: SEARCH_STATUS_NO_PROOF,
+                                                budget_limit: no_budget_limit(),
+                                                remaining_steps: settled_right.remaining_steps,
+                                                proof_steps_used: 0u64,
+                                                next_node_count: settled_right.next_node_count,
+                                                met_term: |abstraction|::NO_TERM
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 with `search.rs::completed`.
 public machine complete_equality_bounded(
     nodes: @mutable [|abstraction|::TermNode],
@@ -5200,98 +5563,32 @@ public machine complete_equality_bounded(
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
-    let _unused_carrier: u64 = carrier;
     mutable queue: [EqualityRule; 128];
     mutable rules: [EqualityRule; 64];
-    let initial_tail: u64 = copy_stated_to_queue_step(stated, stated_count, 0u64, @mutable queue[..], 0u64);
-    let arena_ceiling: u64 = match node_count <= MAX_SAFE_U64 {
-        true -> node_count + COMPLETION_TERM_CEILING,
-        false -> nodes.length
-    };
-    let built: CompletionStepResult = completion_loop_step(
+    mutable slots_buffer: [u8; 32];
+    mutable walk_stack: [RewriteWalkFrame; 64];
+    mutable path: [SurroundingFrame; 32];
+    mutable order_stack: [OrderPair; 64];
+    mutable operands_buffer: [u64; 32];
+    complete_equality_bounded_slice(
         nodes,
         node_count,
+        carrier,
+        left_term,
+        right_term,
+        stated,
+        stated_count,
         licenses,
         license_count,
+        search_steps,
         @mutable queue[..],
-        0u64,
-        initial_tail,
         @mutable rules[..],
-        0u64,
-        search_steps,
-        search_steps,
-        arena_ceiling
-    );
-    match built.status != SEARCH_STATUS_PROVED {
-        true ->
-            EqualitySearchResult {
-                status: built.status,
-                budget_limit: built.budget_limit,
-                remaining_steps: built.remaining_steps,
-                proof_steps_used: 0u64,
-                next_node_count: built.next_node_count,
-                met_term: |abstraction|::NO_TERM
-            },
-        false -> {
-            let settled_left: EqualitySearchResult = settle_term_with_rules(
-                nodes,
-                built.next_node_count,
-                @rules[..],
-                built.rule_count,
-                licenses,
-                license_count,
-                left_term,
-                built.remaining_steps,
-                arena_ceiling
-            );
-            match settled_left.status != SEARCH_STATUS_PROVED {
-                true -> settled_left,
-                false -> {
-                    let settled_right: EqualitySearchResult = settle_term_with_rules(
-                        nodes,
-                        settled_left.next_node_count,
-                        @rules[..],
-                        built.rule_count,
-                        licenses,
-                        license_count,
-                        right_term,
-                        settled_left.remaining_steps,
-                        arena_ceiling
-                    );
-                    match settled_right.status != SEARCH_STATUS_PROVED {
-                        true -> settled_right,
-                        false ->
-                            match |abstraction|::structurally_equal_shifted(
-                                    @nodes[..],
-                                    settled_right.next_node_count,
-                                    settled_left.met_term,
-                                    settled_right.met_term,
-                                    0u64
-                                ) {
-                                true ->
-                                    EqualitySearchResult {
-                                        status: SEARCH_STATUS_PROVED,
-                                        budget_limit: no_budget_limit(),
-                                        remaining_steps: settled_right.remaining_steps,
-                                        proof_steps_used: settled_left.proof_steps_used,
-                                        next_node_count: settled_right.next_node_count,
-                                        met_term: settled_left.met_term
-                                    },
-                                false ->
-                                    EqualitySearchResult {
-                                        status: SEARCH_STATUS_NO_PROOF,
-                                        budget_limit: no_budget_limit(),
-                                        remaining_steps: settled_right.remaining_steps,
-                                        proof_steps_used: 0u64,
-                                        next_node_count: settled_right.next_node_count,
-                                        met_term: |abstraction|::NO_TERM
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
+        @mutable slots_buffer[..],
+        @mutable walk_stack[..],
+        @mutable path[..],
+        @mutable order_stack[..],
+        @mutable operands_buffer[..]
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -5814,8 +6111,8 @@ machine prove_licensed_attempts_step(
     }
 }
 
-// 1:1 with `search.rs::prove_licensed` / `prove_as`.
-public machine prove_equality_licensed(
+// 1:1 with `search.rs::prove_licensed` / `prove_as` over caller-owned expansion attempt slices.
+public machine prove_equality_licensed_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
@@ -5828,7 +6125,11 @@ public machine prove_equality_licensed(
     distributions: @[|rearrangement|::DistributionLaw],
     distribution_count: u64,
     index_expansion_terms: u64,
-    search_steps: u64
+    search_steps: u64,
+    offsets: @mutable [u64],
+    entries: @mutable [u64],
+    one_way_scratch: @mutable [u64],
+    dirs_scratch: @mutable [u64]
 ) -> EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -5872,43 +6173,113 @@ public machine prove_equality_licensed(
                 false -> direct
             }
         },
-        false -> {
-            mutable offsets: [u64; 34];
-            mutable entries: [u64; 128];
-            let plan: |rearrangement|::ExpansionAttemptsResult = |rearrangement|::build_expansion_attempts(
-                distributions,
-                @mutable offsets[..],
-                @mutable entries[..]
-            );
-            match plan.ok && plan.attempt_count < 34u64 {
-                false ->
-                    search_equality_bounded(nodes, node_count, carrier, left_term, right_term, citations, citation_count, licenses, license_count, search_steps),
+        false ->
+            match offsets.length < 2u64 {
                 true ->
-                    prove_licensed_attempts_step(
-                        nodes,
-                        node_count,
-                        carrier,
-                        left_term,
-                        right_term,
-                        citations,
-                        citation_count,
-                        licenses,
-                        license_count,
+                    EqualitySearchResult {
+                        status: SEARCH_STATUS_NO_PROOF,
+                        budget_limit: no_budget_limit(),
+                        remaining_steps: search_steps,
+                        proof_steps_used: 0u64,
+                        next_node_count: node_count,
+                        met_term: |abstraction|::NO_TERM
+                    },
+                false -> {
+                    let plan: |rearrangement|::ExpansionAttemptsResult = |rearrangement|::build_expansion_attempts_with_scratch(
                         distributions,
-                        distribution_count,
-                        @offsets[..],
-                        @entries[..],
-                        plan.attempt_count,
-                        0u64,
-                        index_expansion_terms,
-                        search_steps,
-                        search_steps,
-                        false,
-                        no_budget_limit()
-                    )
+                        offsets,
+                        entries,
+                        one_way_scratch,
+                        dirs_scratch
+                    );
+                    match plan.ok && plan.attempt_count < offsets.length {
+                        false ->
+                            search_equality_bounded(
+                                nodes,
+                                node_count,
+                                carrier,
+                                left_term,
+                                right_term,
+                                citations,
+                                citation_count,
+                                licenses,
+                                license_count,
+                                search_steps
+                            ),
+                        true ->
+                            prove_licensed_attempts_step(
+                                nodes,
+                                node_count,
+                                carrier,
+                                left_term,
+                                right_term,
+                                citations,
+                                citation_count,
+                                licenses,
+                                license_count,
+                                distributions,
+                                distribution_count,
+                                @offsets[..],
+                                @entries[..],
+                                plan.attempt_count,
+                                0u64,
+                                index_expansion_terms,
+                                search_steps,
+                                search_steps,
+                                false,
+                                no_budget_limit()
+                            )
+                    }
+                }
             }
-        }
     }
+}
+
+// 1:1 with `search.rs::prove_licensed` / `prove_as`.
+public machine prove_equality_licensed(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[EqualityRule],
+    citation_count: u64,
+    licenses: @[OperationLicense],
+    license_count: u64,
+    distributions: @[|rearrangement|::DistributionLaw],
+    distribution_count: u64,
+    index_expansion_terms: u64,
+    search_steps: u64
+) -> EqualitySearchResult
+    requires node_count <= nodes.length
+    requires citation_count <= citations.length
+    requires license_count <= licenses.length
+    requires distribution_count <= distributions.length
+    ensures result.next_node_count <= nodes.length
+{
+    mutable offsets: [u64; 34];
+    mutable entries: [u64; 128];
+    mutable one_way_scratch: [u64; 32];
+    mutable dirs_scratch: [u64; 32];
+    prove_equality_licensed_slice(
+        nodes,
+        node_count,
+        carrier,
+        left_term,
+        right_term,
+        citations,
+        citation_count,
+        licenses,
+        license_count,
+        distributions,
+        distribution_count,
+        index_expansion_terms,
+        search_steps,
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[..]
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -7301,8 +7672,8 @@ machine record_unproved_field_identity(
     }
 }
 
-// 1:1 with `Declarations::prove_identity`.
-public machine prove_identity_with_decomposition(
+// 1:1 with `Declarations::prove_identity` over a caller-owned product-decomposition stack slice.
+public machine prove_identity_with_decomposition_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: FieldCarrierSpec,
@@ -7323,7 +7694,9 @@ public machine prove_identity_with_decomposition(
     sum_cases: @[FiniteSumCaseSpec],
     total_sum_case_count: u64,
     search_steps: u64,
-    unproved_field_path_out: @mutable [u64]
+    unproved_field_path_out: @mutable [u64],
+    stack: @mutable [ProductDecomposeFrame],
+    max_stack_steps: u64
 ) -> IdentityProveResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -7386,7 +7759,7 @@ public machine prove_identity_with_decomposition(
                 },
                 false -> {
                     let record_index: u64 = find_product_record_for_carrier(records, record_count, carrier);
-                    match record_index < record_count {
+                    match record_index < record_count && stack.length > 0u64 {
                         false ->
                             IdentityProveResult {
                                 status: SEARCH_STATUS_NO_PROOF,
@@ -7398,7 +7771,6 @@ public machine prove_identity_with_decomposition(
                                 used_quotient_soundness: false
                             },
                         true -> {
-                            mutable stack: [ProductDecomposeFrame; 16];
                             stack[0u64] = ProductDecomposeFrame {
                                 left_term: left_term,
                                 right_term: right_term,
@@ -7421,12 +7793,12 @@ public machine prove_identity_with_decomposition(
                                 sum_count,
                                 sum_cases,
                                 total_sum_case_count,
-                                @mutable stack[..],
+                                stack,
                                 1u64,
                                 unproved_field_path_out,
                                 search_steps,
                                 0u64,
-                                256u64
+                                max_stack_steps
                             )
                         }
                     }
@@ -7434,6 +7806,67 @@ public machine prove_identity_with_decomposition(
             }
         }
     }
+}
+
+// 1:1 with `Declarations::prove_identity`.
+public machine prove_identity_with_decomposition(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    carrier: FieldCarrierSpec,
+    carrier_term: u64,
+    boolean_carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[EqualityRule],
+    citation_count: u64,
+    licenses: @[OperationLicense],
+    license_count: u64,
+    records: @[ProductRecordSpec],
+    record_count: u64,
+    fields: @[ProductFieldSpec],
+    total_field_count: u64,
+    sums: @[FiniteSumSpec],
+    sum_count: u64,
+    sum_cases: @[FiniteSumCaseSpec],
+    total_sum_case_count: u64,
+    search_steps: u64,
+    unproved_field_path_out: @mutable [u64]
+) -> IdentityProveResult
+    requires node_count <= nodes.length
+    requires citation_count <= citations.length
+    requires license_count <= licenses.length
+    requires record_count <= records.length
+    requires total_field_count <= fields.length
+    requires sum_count <= sums.length
+    requires total_sum_case_count <= sum_cases.length
+    ensures result.next_node_count <= nodes.length
+{
+    mutable stack: [ProductDecomposeFrame; 16];
+    prove_identity_with_decomposition_slice(
+        nodes,
+        node_count,
+        carrier,
+        carrier_term,
+        boolean_carrier,
+        left_term,
+        right_term,
+        citations,
+        citation_count,
+        licenses,
+        license_count,
+        records,
+        record_count,
+        fields,
+        total_field_count,
+        sums,
+        sum_count,
+        sum_cases,
+        total_sum_case_count,
+        search_steps,
+        unproved_field_path_out,
+        @mutable stack[..],
+        256u64
+    )
 }
 
 // 1:1 with `equality.rs:789-815`: tries direct/decomposed proof first, then falls back
