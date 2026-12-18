@@ -89,6 +89,7 @@ pub(crate) struct BatchFunctionIndex {
     pub(super) zero_relief: Vec<bool>, // True for single-step, single-fragment temps whose spill cannot break interference.
     loop_use_index: LoopUseIndex, // Lazy depth-weighted loop-use scorer queried only on failing neighborhoods.
     pub(super) topology: std::sync::Arc<LoopTopology>, // Natural + SCC loop depths and exit edges shared with `next_use`.
+    component_unit_masks: Vec<u128>, // Per-component-leader physical register unit bitmask from common legality candidate views; empty when legality/model metadata was not supplied.
 }
 
 /// On-demand per-register loop-use scorer. Spill recovery queries only the
@@ -1100,6 +1101,7 @@ impl BatchFunctionIndex {
         Self::with_function(ranges, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_function(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
@@ -1107,6 +1109,7 @@ impl BatchFunctionIndex {
         Self::with_function_and_depths(ranges, body, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_function_and_depths(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
@@ -1115,9 +1118,28 @@ impl BatchFunctionIndex {
         Self::with_function_depths_and_focus(ranges, body, cached_topology, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_function_depths_and_focus(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
+        cached_topology: Option<&std::sync::Arc<LoopTopology>>,
+        focus: Option<&[VirtualRegisterId]>,
+    ) -> Self {
+        Self::with_function_legality_depths_and_focus(
+            ranges,
+            body,
+            None,
+            None,
+            cached_topology,
+            focus,
+        )
+    }
+
+    pub(crate) fn with_function_legality_depths_and_focus(
+        ranges: &FunctionLiveRanges,
+        body: Option<&SelectedFunction>,
+        legality: Option<&register_homes::FunctionAllocationLegality>,
+        physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
         focus: Option<&[VirtualRegisterId]>,
     ) -> Self {
@@ -1280,6 +1302,15 @@ impl BatchFunctionIndex {
             }
         }
         let loop_use_index = LoopUseIndex::new(ranges, depths.clone(), max_reg_id, reg_to_range);
+        let component_unit_masks = match (legality, physical) {
+            (Some(function_legality), Some(physical_model)) => compute_component_unit_masks(
+                function_legality,
+                physical_model,
+                &components,
+                max_reg_id,
+            ),
+            _ => Vec::new(),
+        };
         Self {
             components,
             degrees,
@@ -1292,7 +1323,32 @@ impl BatchFunctionIndex {
             zero_relief,
             loop_use_index,
             topology,
+            component_unit_masks,
         }
+    }
+
+    #[inline]
+    pub(super) fn component_unit_mask(&self, register: VirtualRegisterId) -> u128 {
+        if self.component_unit_masks.is_empty() {
+            return u128::MAX;
+        }
+        let leader_index = self.components.leader(register).0 as usize;
+        self.component_unit_masks
+            .get(leader_index)
+            .copied()
+            .unwrap_or(u128::MAX)
+    }
+
+    #[inline]
+    pub(super) fn units_overlap_mask(
+        &self,
+        register: VirtualRegisterId,
+        target_unit_mask: u128,
+    ) -> bool {
+        if self.component_unit_masks.is_empty() {
+            return true;
+        }
+        (self.component_unit_mask(register) & target_unit_mask) != 0
     }
 
     #[inline]
@@ -1350,6 +1406,134 @@ impl BatchFunctionIndex {
         });
         std::borrow::Cow::Owned(neighbors.to_vec())
     }
+}
+
+/// Computes per-component-leader physical register unit bitmasks from each
+/// virtual register's common legality candidate views. Two virtual registers
+/// with disjoint unit masks (for example, a callee-saved GPR in `x19..x28`
+/// versus a `VECTOR128` register in `v0..v31` or a call argument pinned to
+/// `x0..x7`) cannot occupy each other's physical homes, so spilling one can
+/// never relieve `NoCompatibleHome` pressure on the other.
+fn compute_component_unit_masks(
+    legality: &register_homes::FunctionAllocationLegality,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+    components: &crate::allocation::assignment::same_home::SameHomeComponents,
+    max_reg_id: usize,
+) -> Vec<u128> {
+    let model = physical.model();
+    let view_count = model.views.len();
+    if view_count == 0
+        || !model.views.iter().enumerate().all(|(index, view)| {
+            usize::from(view.id.0) == index
+                && view
+                    .units
+                    .iter()
+                    .chain(&view.write_units)
+                    .all(|unit| usize::from(unit.0) < 128)
+        })
+    {
+        return Vec::new();
+    }
+    let mut view_unit_masks = vec![0u128; view_count];
+    for (index, view) in model.views.iter().enumerate() {
+        let mut unit_mask = 0u128;
+        for &unit in view.units.iter().chain(&view.write_units) {
+            unit_mask |= 1u128 << unit.0;
+        }
+        view_unit_masks[index] = unit_mask;
+    }
+    let mut register_unit_masks = vec![u128::MAX; max_reg_id + 1];
+    let mut intersected_views: Vec<register_model::RegisterViewId> = Vec::new();
+    let mut next_views: Vec<register_model::RegisterViewId> = Vec::new();
+    for entry in &legality.virtual_registers {
+        let reg_index = entry.virtual_register.0 as usize;
+        if reg_index > max_reg_id || entry.spans.is_empty() {
+            continue;
+        }
+        let mut unit_mask = if entry.spans.len() == 1 {
+            let mut mask = 0u128;
+            for &view_id in entry.spans[0].candidates.iter() {
+                if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
+                    mask |= view_mask;
+                }
+            }
+            mask
+        } else if view_count <= 128 {
+            let mut common_view_mask = u128::MAX;
+            for span in &entry.spans {
+                let mut span_view_mask = 0u128;
+                for &view_id in span.candidates.iter() {
+                    span_view_mask |= 1u128 << view_id.0;
+                }
+                common_view_mask &= span_view_mask;
+            }
+            let mut mask = 0u128;
+            let mut remaining = common_view_mask;
+            while remaining != 0 {
+                let view_index = remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                mask |= view_unit_masks[view_index];
+            }
+            mask
+        } else {
+            intersected_views.clear();
+            intersected_views.extend_from_slice(&entry.spans[0].candidates);
+            for span in &entry.spans[1..] {
+                next_views.clear();
+                let mut left_cursor = 0usize;
+                let mut right_cursor = 0usize;
+                let right = span.candidates.as_ref();
+                while left_cursor < intersected_views.len() && right_cursor < right.len() {
+                    match intersected_views[left_cursor].cmp(&right[right_cursor]) {
+                        std::cmp::Ordering::Less => left_cursor += 1,
+                        std::cmp::Ordering::Greater => right_cursor += 1,
+                        std::cmp::Ordering::Equal => {
+                            next_views.push(intersected_views[left_cursor]);
+                            left_cursor += 1;
+                            right_cursor += 1;
+                        }
+                    }
+                }
+                std::mem::swap(&mut intersected_views, &mut next_views);
+                if intersected_views.is_empty() {
+                    break;
+                }
+            }
+            let mut mask = 0u128;
+            for &view_id in &intersected_views {
+                if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
+                    mask |= view_mask;
+                }
+            }
+            mask
+        };
+        if unit_mask == 0 {
+            for span in &entry.spans {
+                for &view_id in span.candidates.iter() {
+                    if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
+                        unit_mask |= view_mask;
+                    }
+                }
+            }
+            if unit_mask == 0 {
+                unit_mask = u128::MAX;
+            }
+        }
+        register_unit_masks[reg_index] = unit_mask;
+    }
+    let mut component_masks = register_unit_masks.clone();
+    for (reg_index, &member_mask) in register_unit_masks.iter().enumerate() {
+        let leader_index = components.leader(VirtualRegisterId(reg_index as u32)).0 as usize;
+        if leader_index != reg_index && leader_index <= max_reg_id {
+            let narrowed = component_masks[leader_index] & member_mask;
+            if narrowed != 0 {
+                component_masks[leader_index] = narrowed;
+            } else {
+                component_masks[leader_index] |= member_mask;
+            }
+        }
+    }
+    component_masks
 }
 
 const EXTRA_NEIGHBOR_INLINE_LIMIT: usize = 16;

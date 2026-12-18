@@ -551,9 +551,14 @@ fn recover_single_function_pass(
             if f >= batch_indices.len() {
                 batch_indices.resize_with(f + 1, || None);
             }
-            batch_indices[f] = Some(BatchFunctionIndex::with_function_depths_and_focus(
+            batch_indices[f] = Some(BatchFunctionIndex::with_function_legality_depths_and_focus(
                 func_ranges,
                 func_body,
+                current_facts
+                    .legality_functions()
+                    .get(f)
+                    .map(|legality| legality.as_ref()),
+                Some(environment.physical()),
                 Some(topology),
                 Some(&focus),
             ));
