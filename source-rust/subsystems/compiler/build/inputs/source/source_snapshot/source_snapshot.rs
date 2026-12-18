@@ -94,20 +94,22 @@ pub(crate) fn retained_scoped_source_input(
             )
         },
         |entry| matches!(entry, CapturedSourceEntry::Directory),
-        |path| {
+        |path, visit_child| {
             let mut prefix = path.to_vec();
             if !prefix.is_empty() {
                 prefix.push(b'/');
             }
             let start = first_sorted_index_by(&available, |(child, _)| *child < prefix.as_slice());
-            Ok(available[start..]
+            for (child, _) in available[start..]
                 .iter()
                 .take_while(|(child, _)| child.starts_with(&prefix))
                 .filter(|(child, _)| {
                     child.len() > prefix.len() && !child[prefix.len()..].contains(&b'/')
                 })
-                .map(|(child, _)| (*child).to_vec())
-                .collect())
+            {
+                visit_child(child)?;
+            }
+            Ok(())
         },
         |path| {
             build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
@@ -413,29 +415,32 @@ fn capture_scoped_rows<T>(
             }
         },
         std::fs::Metadata::is_dir,
-        |relative| {
+        |relative, visit_child| {
             let path = join_capture_path(&canonical_root, relative)?;
             let children = std::fs::read_dir(path).map_err(|error| {
                 format!("could not enumerate canonical Source metadata directory: {error}")
             })?;
-            let mut child_paths = Vec::new();
+            let mut child_count = 0usize;
+            let mut child_relative = Vec::new();
             for child in children {
-                if child_paths.len() >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+                if child_count >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
                     return Err(format!(
                         "Source metadata exceeds the {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row limit"
                     ));
                 }
+                child_count += 1;
                 let child = child.map_err(|error| {
                     format!("could not enumerate canonical Source metadata entry: {error}")
                 })?;
-                let mut child_relative = relative.to_vec();
+                child_relative.clear();
+                child_relative.extend_from_slice(relative);
                 if !child_relative.is_empty() {
                     child_relative.push(b'/');
                 }
                 child_relative.extend_from_slice(&os_str_bytes(&child.file_name())?);
-                child_paths.push(child_relative);
+                visit_child(&child_relative)?;
             }
-            Ok(child_paths)
+            Ok(())
         },
         |path| {
             build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(

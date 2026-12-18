@@ -438,8 +438,8 @@ pub(in crate::encoding::encode::baseline) fn bounds(
         evaluation_sponsor_limits,
     )?;
     encoder.field("required_outputs", |encoder| {
-        encoder.sequence(&bounds.required_outputs, |encoder, output| {
-            encoder.bytes(output)
+        encoder.sequence_by_index(bounds.required_outputs.len(), |encoder, index| {
+            encoder.bytes(bounds.required_outputs.get(index))
         })
     })?;
     encoder.boolean_field("artifact_only", bounds.artifact_only)

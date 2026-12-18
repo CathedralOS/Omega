@@ -302,7 +302,10 @@ pub fn select_source_members<Member, Error>(
     limits: (usize, usize),
     mut lookup: impl FnMut(&[u8]) -> Result<Option<Member>, Error>,
     is_directory: impl Fn(&Member) -> bool,
-    mut children: impl FnMut(&[u8]) -> Result<Vec<Vec<u8>>, Error>,
+    mut visit_children: impl FnMut(
+        &[u8],
+        &mut dyn FnMut(&[u8]) -> Result<(), Error>,
+    ) -> Result<(), Error>,
     validate_path: impl Fn(&[u8]) -> bool,
     selection_error: impl Fn(SourceSelectionError) -> Error,
 ) -> Result<Vec<(Vec<u8>, Member)>, Error> {
@@ -377,23 +380,24 @@ pub fn select_source_members<Member, Error>(
     }
     while let Some((path, member)) = pending.pop() {
         if is_directory(&member) {
-            for child in children(&path)? {
+            visit_children(&path, &mut |child| {
                 charge_scoped_member(
                     selected.len(),
                     limits,
                     pending.len() + 1,
                     &mut aggregate_path_bytes,
-                    &child,
+                    child,
                     &validate_path,
                 )
                 .map_err(&selection_error)?;
-                let member = lookup(&child)?.ok_or_else(|| {
+                let member = lookup(child)?.ok_or_else(|| {
                     selection_error(SourceSelectionError::MemberDisappeared {
-                        path: child.clone(),
+                        path: child.to_vec(),
                     })
                 })?;
-                pending.push((child, member));
-            }
+                pending.push((child.to_vec(), member));
+                Ok(())
+            })?;
         }
         if let Err(path) = selected.insert(path, member) {
             return Err(selection_error(SourceSelectionError::DuplicatePath {
@@ -480,21 +484,19 @@ mod tests {
             (rows, path_bytes),
             |path| Ok(tree_get(tree, path)),
             |directory| *directory,
-            |path| {
+            |path, visit_child| {
                 let mut prefix = path.to_vec();
                 if !prefix.is_empty() {
                     prefix.push(b'/');
                 }
-                Ok(tree
-                    .iter()
-                    .map(|(child, _)| child)
-                    .filter(|child| {
-                        child.starts_with(&prefix)
-                            && child.len() > prefix.len()
-                            && !child[prefix.len()..].contains(&b'/')
-                    })
-                    .cloned()
-                    .collect())
+                for child in tree.iter().map(|(child, _)| child).filter(|child| {
+                    child.starts_with(&prefix)
+                        && child.len() > prefix.len()
+                        && !child[prefix.len()..].contains(&b'/')
+                }) {
+                    visit_child(child)?;
+                }
+                Ok(())
             },
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             |reason| reason.to_string(),
@@ -513,7 +515,7 @@ mod tests {
                 Ok(tree_get(&tree, path))
             },
             |directory| *directory,
-            |_| panic!("a file selection must not enumerate its parent directory"),
+            |_, _| panic!("a file selection must not enumerate its parent directory"),
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             |reason| reason.to_string(),
         )
@@ -641,7 +643,7 @@ mod tests {
     #[test]
     fn inconsistent_directory_observations_cannot_produce_a_successful_selection() {
         let request = request(&[(b"src", SourceCaptureObligation::Required)]);
-        let select_children = |children: Vec<Vec<u8>>, missing: bool| {
+        let select_children = |children: &[&[u8]], missing: bool| {
             select_source_members(
                 &request,
                 (10, 100),
@@ -653,22 +655,24 @@ mod tests {
                     })
                 },
                 |directory| *directory,
-                |_| Ok(children.clone()),
+                |_, visit_child| {
+                    for child in children {
+                        visit_child(child)?;
+                    }
+                    Ok(())
+                },
                 |path| canonical_filesystem_metadata_path_is_canonical(path, false),
                 |reason| reason.to_string(),
             )
         };
         assert_eq!(
-            select_children(vec![b"src/main.omg".to_vec()], true).unwrap_err(),
+            select_children(&[b"src/main.omg"], true).unwrap_err(),
             "source capture member `src/main.omg` disappeared during capture"
         );
         assert!(
-            select_children(
-                vec![b"src/main.omg".to_vec(), b"src/main.omg".to_vec()],
-                false
-            )
-            .unwrap_err()
-            .starts_with("Source selection duplicated a path:")
+            select_children(&[b"src/main.omg", b"src/main.omg"], false)
+                .unwrap_err()
+                .starts_with("Source selection duplicated a path:")
         );
     }
 
@@ -685,7 +689,7 @@ mod tests {
             (10, 100),
             |_| Err::<Option<bool>, _>(Failure::LookupChanged),
             |directory| *directory,
-            |_| unreachable!(),
+            |_, _| unreachable!(),
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             Failure::Selection,
         )
@@ -696,7 +700,7 @@ mod tests {
             (10, 100),
             |_| Ok(Some(true)),
             |directory| *directory,
-            |_| Err(Failure::DirectoryChanged),
+            |_, _| Err(Failure::DirectoryChanged),
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             Failure::Selection,
         )
@@ -707,7 +711,7 @@ mod tests {
             (10, 100),
             |path| Ok(path.is_empty().then_some(true)),
             |directory| *directory,
-            |_| unreachable!(),
+            |_, _| unreachable!(),
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             Failure::Selection,
         )
@@ -733,7 +737,7 @@ mod tests {
             (2, 100),
             |path| Ok(tree_get(&tree, path)),
             |directory| *directory,
-            |_| unreachable!(),
+            |_, _| unreachable!(),
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             |reason| match reason {
                 SourceSelectionError::RowLimit { limit } => Failure::TooManyFiles(limit),
@@ -759,9 +763,12 @@ mod tests {
                 (3, 100),
                 |path| Ok(tree_get(&tree, path)),
                 |directory| *directory,
-                |path| {
+                |path, visit_child| {
                     assert!(path.is_empty());
-                    Ok(names.clone())
+                    for name in &names {
+                        visit_child(name)?;
+                    }
+                    Ok(())
                 },
                 validate_path,
                 std::convert::identity,
