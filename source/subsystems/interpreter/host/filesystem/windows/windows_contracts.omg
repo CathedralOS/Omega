@@ -10,7 +10,7 @@
 // physical calling-plan geometry, and complete synchronous/null/current-process
 // scalar argument validation.
 
-use filesystem.omg as fs_core;
+use model.omg as fs_core;
 
 // Windows filesystem effect kinds (`windows/windows.rs::Effect`).
 public const WIN_EFFECT_NONE: u8 = 0u8;

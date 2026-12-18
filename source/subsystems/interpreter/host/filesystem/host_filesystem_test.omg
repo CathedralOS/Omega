@@ -1,10 +1,10 @@
-use filesystem.omg as fs_core;
-use linux.omg as fs_linux;
-use private_posix.omg as fs_priv;
-use darwin_mapped.omg as fs_darwin;
-use windows_contracts.omg as win_contracts;
-use windows_mapped.omg as win_mapped;
-use filesystem_entrypoints.omg as fs_ep;
+use model.omg as fs_core;
+use posix/linux.omg as fs_linux;
+use posix/private_posix.omg as fs_priv;
+use posix/darwin_mapped.omg as fs_darwin;
+use windows/windows_contracts.omg as win_contracts;
+use windows/windows_mapped.omg as win_mapped;
+use filesystem.omg as fs_ep;
 
 public trait InterpreterHostFilesystemTests {
     machine run()

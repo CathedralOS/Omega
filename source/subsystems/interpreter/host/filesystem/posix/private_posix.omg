@@ -12,7 +12,7 @@
 // Exact signature/errno-reference admission, flag/errno translation, and
 // realpath buffer-capacity/ENAMETOOLONG semantics are preserved.
 
-use filesystem.omg as fs_core;
+use model.omg as fs_core;
 
 // Private POSIX operation kinds (`private_posix.rs::PrivatePosixOp`).
 public const PRIVATE_POSIX_OP_NONE: u8 = 0u8;
