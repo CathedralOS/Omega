@@ -31,14 +31,14 @@ machine Main::main(@mutable self) {
     self.console.write_byte(self.source_payload_fits(input[40..length - 1], tables, input));
     self.console.write_byte(self.source_payload_fits(input[39..length], tables, input));
     self.console.write_byte(self.source_payload_fits(remaining, remaining.len + 1, input));
-    transition self.length > 8388608 { true -> self.limits(input) _ -> self.finish() }
+    transition self.length > 134217728 { true -> self.limits(input) _ -> self.finish() }
 }
 machine Main::limits(@mutable self, input: @[u8]) {
-    self.length = 8388608;
-    self.console.write_byte(self.source_payload_fits(input[0..8388608], 0, ""));
-    self.length = 8388609;
-    self.console.write_byte(self.source_payload_fits(input[0..8388609], 0, ""));
-    self.console.write_byte(self.source_payload_fits(input[0..8388609], 0, input));
+    self.length = 134217728;
+    self.console.write_byte(self.source_payload_fits(input[0..134217728], 0, ""));
+    self.length = 134217729;
+    self.console.write_byte(self.source_payload_fits(input[0..134217729], 0, ""));
+    self.console.write_byte(self.source_payload_fits(input[0..134217729], 0, input));
     self.finish();
 }
 machine Main::finish(@mutable self) {

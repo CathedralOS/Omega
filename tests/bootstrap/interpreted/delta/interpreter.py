@@ -151,7 +151,7 @@ def source_payload_case(closure, product):
     checks = declarations(ROOT / "bootstrap/omega/construct_omega.epsilon",
                           ["machine Main::source_payload_fits(", "machine Main::matches_space_runs("])
     probe = (HERE / "deployment_input.epsilon").read_bytes() + b"\n".join(checks) + b"\n"
-    small = int(arena_size <= 8 * 1024 * 1024)
+    small = int(arena_size <= 128 * 1024 * 1024)
     expected = struct.pack("<BiI", 0, 42, len(product)) + bytes([product[4], product[0], product[-1]])
     expected += bytes([1, small, small, small, 0, 0, 0])
     if not small:
