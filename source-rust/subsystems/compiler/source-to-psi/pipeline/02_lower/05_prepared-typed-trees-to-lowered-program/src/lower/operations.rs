@@ -1283,23 +1283,6 @@ impl Lowering<'_> {
                         .negate_equality(equal, result, source)
                         .map(Reached::Value);
                 }
-                // Fold `subject == true` (from Boolean transition arms) to
-                // `subject` so native lowering can fuse the branch comparison.
-                if *operation == Strict::Equal
-                    && policy.is_none()
-                    && matches!(right.kind, ExpressionKind::Boolean(true))
-                    && matches!(
-                        left_expression.result,
-                        Some(ValueType::Scalar(ScalarType::Boolean, _))
-                    )
-                    && matches!(
-                        expression.result,
-                        Some(ValueType::Scalar(ScalarType::Boolean, _))
-                    )
-                {
-                    let subject = continuing!(self.scalar(left_expression));
-                    return Ok(Reached::Value(Value::Scalar(subject)));
-                }
                 let left = continuing!(self.scalar(left_expression));
                 let right = continuing!(self.scalar(right));
                 self.strict_expression(expression, left, right)
