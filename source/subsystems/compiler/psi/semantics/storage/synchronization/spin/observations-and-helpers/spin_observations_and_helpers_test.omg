@@ -904,11 +904,17 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
     init_add2_steps(@mutable steps[..], 1u64, 32u64);
 
     mutable results: [|seh|::CellReading; 32] = zero_value::<[|seh|::CellReading; 32]>();
-    let out32: |seh|::EvalOutcome = |seh|::evaluate_expressions_slice(@steps[..], 32u64, @cells[..], @params[..], @mutable results[..]);
+    let out32: |seh|::EvalOutcome = |ep|::spin_observations_evaluate_expressions_slice(@steps[..], 32u64, @cells[..], @params[..], @mutable results[..]);
     assert_true(!out32.failed && out32.last_status == |seh|::RES_OK && out32.last_value == 72u64);
 
     // Undersized results slice fails closed.
-    let out_short: |seh|::EvalOutcome = |seh|::evaluate_expressions_slice(@steps[..], 32u64, @cells[..], @params[..], @mutable results[..31u64]);
+    let out_short: |seh|::EvalOutcome = |ep|::spin_observations_evaluate_expressions_slice(
+        @steps[..],
+        32u64,
+        @cells[..],
+        @params[..],
+        @mutable results[..31u64]
+    );
     assert_true(out_short.failed && out_short.fail_cause == |seh|::RES_ERR_UNPROVED);
 
     // 2. inline_scalar_helper_slice over 12 machines x 4 blocks = 48 blocks
@@ -929,7 +935,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
         claim_transfer_count: 0u64,
         completion_receipt_count: 0u64
     };
-    let inlined: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+    let inlined: |seh|::HelperInlineResult = |ep|::spin_observations_inline_scalar_helper_slice(
         @machines[..],
         @blocks[..],
         gate,
@@ -941,7 +947,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
     assert_true(inlined.inlined && inlined.result_reads_cell && inlined.steps_emitted == 48u64 && inlined.accum_delta == 4800000u64);
 
     // Fail-closed on undersized scratch slices.
-    let bad_ent: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+    let bad_ent: |seh|::HelperInlineResult = |ep|::spin_observations_inline_scalar_helper_slice(
         @machines[..],
         @blocks[..],
         gate,
@@ -951,7 +957,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
         @mutable visited[..]
     );
     assert_true(!bad_ent.inlined && bad_ent.steps_emitted == 1u64);
-    let bad_vis: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+    let bad_vis: |seh|::HelperInlineResult = |ep|::spin_observations_inline_scalar_helper_slice(
         @machines[..],
         @blocks[..],
         gate,
@@ -967,7 +973,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
     blocks[47u64].tail_is_local = true;
     blocks[47u64].tail_direct_clean = true;
     blocks[47u64].tail_machine = 0u64;
-    let cyclic: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+    let cyclic: |seh|::HelperInlineResult = |ep|::spin_observations_inline_scalar_helper_slice(
         @machines[..],
         @blocks[..],
         gate,
@@ -1165,7 +1171,7 @@ public machine test_retry_observation_region_unbounded_slices()
     fill_u64(@mutable worklist[..], 0u64, 777u64);
 
     // 1. With retry_region covering 1..=69 (69 internal blocks, indegree 69 at block 69).
-    let d_reg: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological_slice(
+    let d_reg: |ror|::DagCheckResult = |ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
@@ -1177,7 +1183,7 @@ public machine test_retry_observation_region_unbounded_slices()
     assert_true(d_reg.ok && !d_reg.fast_single_block && d_reg.visited_count == 69u64 && d_reg.saw_return && d_reg.saw_retry_backedge);
 
     // 2. Without retry_region (block 70 is also visited and returns -> 70 blocks).
-    let d_all: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological_slice(
+    let d_all: |ror|::DagCheckResult = |ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         false,
@@ -1189,7 +1195,7 @@ public machine test_retry_observation_region_unbounded_slices()
     assert_true(d_all.ok && !d_all.fast_single_block && d_all.visited_count == 70u64 && d_all.saw_return && d_all.saw_retry_backedge);
 
     // 3. Fail-closed on undersized retry_region, indeg, reachable, or worklist slices.
-    assert_true(!|ror|::validate_retry_dag_topological_slice(
+    assert_true(!|ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
@@ -1198,7 +1204,7 @@ public machine test_retry_observation_region_unbounded_slices()
         @mutable reachable[..],
         @mutable worklist[..]
     ).ok);
-    assert_true(!|ror|::validate_retry_dag_topological_slice(
+    assert_true(!|ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
@@ -1207,7 +1213,7 @@ public machine test_retry_observation_region_unbounded_slices()
         @mutable reachable[..],
         @mutable worklist[..]
     ).ok);
-    assert_true(!|ror|::validate_retry_dag_topological_slice(
+    assert_true(!|ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
@@ -1216,7 +1222,7 @@ public machine test_retry_observation_region_unbounded_slices()
         @mutable reachable[..71u64],
         @mutable worklist[..]
     ).ok);
-    assert_true(!|ror|::validate_retry_dag_topological_slice(
+    assert_true(!|ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
@@ -1228,7 +1234,7 @@ public machine test_retry_observation_region_unbounded_slices()
 
     // 4. Reject internal non-header cycle beyond block 16 (block 69 -> 50 -> ... -> 69).
     blocks[69u64].succ1 = 50u64;
-    assert_true(!|ror|::validate_retry_dag_topological_slice(
+    assert_true(!|ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
@@ -1240,7 +1246,7 @@ public machine test_retry_observation_region_unbounded_slices()
 
     // 5. Reject out-of-bounds successor beyond block 16.
     blocks[69u64].succ1 = 72u64;
-    assert_true(!|ror|::validate_retry_dag_topological_slice(
+    assert_true(!|ep|::spin_observations_validate_retry_dag_topological_slice(
         @blocks[..],
         0u64,
         true,
