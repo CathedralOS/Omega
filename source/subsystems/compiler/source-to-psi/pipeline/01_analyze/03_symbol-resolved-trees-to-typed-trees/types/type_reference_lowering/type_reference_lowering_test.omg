@@ -714,3 +714,116 @@ public machine test_wired_all_type_reference_lowering_entrypoints()
     let empty_kinds: [u32; 0] = [];
     assert_equal_bool(|trle|::trl_domain_constraint_has_const_argument(@empty_kinds[..]), false);
 }
+
+machine init_deep_constrained_chain_step(
+    nodes: @mutable [|arithmetic_and_constraint_subjects|::ArithmeticTypeNode],
+    idx: u64
+)
+    requires nodes.length >= 20u64
+    requires idx <= 19u64
+    terminates by 19u64 - idx
+{
+    match idx == 19u64 {
+        true -> {
+            nodes[19u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
+                node_kind: |arithmetic_and_constraint_subjects|::TYPE_NODE_NAMED_NUMERIC,
+                symbol_identifier: 42u32,
+                base_type_node: |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_ABSENT,
+                constraint_start: 0u32,
+                constraint_count: 0u32
+            };
+        },
+        false -> {
+            nodes[idx] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
+                node_kind: |arithmetic_and_constraint_subjects|::TYPE_NODE_CONSTRAINED,
+                symbol_identifier: 0u32,
+                base_type_node: (idx + 1u64) as u32,
+                constraint_start: 0u32,
+                constraint_count: match idx == 10u64 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            };
+            init_deep_constrained_chain_step(nodes, idx + 1u64)
+        }
+    }
+}
+
+machine fill_bool_dirty_trl(
+    dst: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            fill_bool_dirty_trl(dst, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    // Depth-20 constrained wrapper chain (>8 legacy cap) with wrapping policy at node 10.
+    mutable type_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticTypeNode; 20];
+    init_deep_constrained_chain_step(@mutable type_nodes[..], 0u64);
+    mutable constraint_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticConstraintNode; 1];
+    constraint_nodes[0u64] = |arithmetic_and_constraint_subjects|::ArithmeticConstraintNode {
+        constraint_kind: |arithmetic_and_constraint_subjects|::CONSTRAINT_KIND_ARITHMETIC_POLICY,
+        arithmetic_policy: |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING
+    };
+
+    mutable visited_24: [bool; 24];
+    fill_bool_dirty_trl(@mutable visited_24[..], true, 0u64);
+
+    // Positive twin: caller-owned visited slice resolves depth-20 wrapper chain with dirty scratch.
+    let ok_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
+        @type_nodes[..],
+        @constraint_nodes[..],
+        0u32,
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
+        @mutable visited_24[..]
+    );
+    assert_equal_bool(ok_res.is_numeric_carrier, true);
+    assert_equal_u32(ok_res.carrier_symbol, 42u32);
+    assert_equal_u32(ok_res.base_type_node, 19u32);
+    assert_equal_u32(ok_res.effective_policy, |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING);
+    assert_equal_bool(ok_res.should_wrap_base_carrier, true);
+
+    // Negative twin 1: legacy 8-entry wrapper refuses depth-20 chain.
+    let legacy_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier(
+        @type_nodes[..],
+        @constraint_nodes[..],
+        0u32,
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE
+    );
+    assert_equal_bool(legacy_res.is_numeric_carrier, false);
+
+    // Negative twin 2: undersized 16-entry visited slice fails closed for 20 type nodes.
+    mutable visited_16: [bool; 16];
+    let short_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
+        @type_nodes[..],
+        @constraint_nodes[..],
+        0u32,
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
+        @mutable visited_16[..]
+    );
+    assert_equal_bool(short_res.is_numeric_carrier, false);
+
+    // Negative twin 3: deep cycle at node 18 -> node 5 fails closed in O(1) lookup.
+    type_nodes[18u64].base_type_node = 5u32;
+    let cyc_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
+        @type_nodes[..],
+        @constraint_nodes[..],
+        0u32,
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
+        @mutable visited_24[..]
+    );
+    assert_equal_bool(cyc_res.is_numeric_carrier, false);
+}

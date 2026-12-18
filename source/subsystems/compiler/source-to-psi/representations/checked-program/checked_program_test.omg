@@ -348,3 +348,123 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
     );
     assert_true(!missing_withheld.is_clean && missing_withheld.unexplained_loss == 1u64);
 }
+
+machine init_270_props_step(
+    props: @mutable [|cp|::PropositionNode],
+    child_props: @mutable [u64],
+    idx: u64
+)
+    requires props.length >= 270u64
+    requires child_props.length >= 70u64
+    requires idx <= 270u64
+    terminates by 270u64 - idx
+{
+    match idx == 270u64 {
+        true -> {},
+        false -> {
+            props[idx] = |cp|::PropositionNode {
+                kind: |cp|::PROP_PORTABLE_LEAF,
+                range_start: 0u64,
+                range_len: 0u64,
+                premise: 0u64,
+                conclusion: 0u64
+            };
+            match idx < 70u64 {
+                true -> {
+                    child_props[idx] = idx + 1u64;
+                },
+                false -> {}
+            };
+            init_270_props_step(props, child_props, idx + 1u64)
+        }
+    }
+}
+
+machine fill_u8_dirty_cp(
+    dst: @mutable [u8],
+    val: u8,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            fill_u8_dirty_cp(dst, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_proposition_publishable_and_withhold_beyond_256_props_and_64_stack(
+    _bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+{
+    // 270 propositions (>256) with a 70-child conjunction (>64 stack slots).
+    mutable props: [|cp|::PropositionNode; 270];
+    mutable child_props: [u64; 70];
+    init_270_props_step(@mutable props[..], @mutable child_props[..], 0u64);
+
+    // Prop 0: Conjunction of 70 portable leaves (props 1..70).
+    props[0u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_CONJUNCTION,
+        range_start: 0u64,
+        range_len: 70u64,
+        premise: 0u64,
+        conclusion: 0u64
+    };
+    // Prop 268: Unportable declaration identity (OPERAND_APP_SOURCE).
+    mutable clause_vals: [|cp|::ClauseValueView; 1];
+    clause_vals[0u64] = |cp|::ClauseValueView {
+        carrier: |cp|::CARRIER_SCALAR,
+        operand: |cp|::OPERAND_APP_SOURCE
+    };
+    props[268u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_DECLARATION_IDENTITY,
+        range_start: 0u64,
+        range_len: 1u64,
+        premise: 0u64,
+        conclusion: 0u64
+    };
+    // Prop 269: Implication (prop 0 -> prop 268), unpublishable because conclusion is unportable.
+    props[269u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_IMPLICATION,
+        range_start: 0u64,
+        range_len: 0u64,
+        premise: 0u64,
+        conclusion: 268u64
+    };
+
+    mutable stack_80: [u64; 80];
+    mutable visited_280: [u8; 280];
+    fill_u8_dirty_cp(@mutable visited_280[..], 1u8, 0u64);
+
+    // Positive twins: >256 props and >64 stack slots succeed with dirty visited buffer.
+    assert_true(|ep|::proposition_is_publishable_into(0u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_80[..], @mutable visited_280[..]));
+    assert_true(!|ep|::proposition_is_publishable_into(269u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_80[..], @mutable visited_280[..]));
+
+    mutable ensures_arr: [u64; 3] = [0u64, 269u64, 267u64];
+    let kept: u64 = |ep|::withhold_unpublishable_guarantees_into(
+        @mutable ensures_arr[..],
+        @props[..],
+        @child_props[..],
+        @clause_vals[..],
+        @mutable stack_80[..],
+        @mutable visited_280[..]
+    );
+    assert_true(kept == 2u64 && ensures_arr[0u64] == 0u64 && ensures_arr[1u64] == 267u64);
+
+    // Negative twin 1: undersized 64-entry stack fails closed on 70-child conjunction.
+    mutable stack_64: [u64; 64];
+    assert_true(!|ep|::proposition_is_publishable_into(0u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_64[..], @mutable visited_280[..]));
+
+    // Negative twin 2: undersized 256-entry visited slice fails closed on 270 props.
+    mutable visited_256: [u8; 256];
+    assert_true(!|ep|::proposition_is_publishable_into(0u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_80[..], @mutable visited_256[..]));
+
+    // Negative twin 3: legacy wrapper fails closed on 270 props.
+    assert_true(!|ep|::proposition_is_publishable(0u64, @props[..], @child_props[..], @clause_vals[..]));
+}

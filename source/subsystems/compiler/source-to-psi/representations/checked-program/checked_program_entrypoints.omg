@@ -69,6 +69,19 @@ public machine proposition_is_publishable(
     |cp|::proposition_is_publishable(prop_idx, props, child_props, clause_values)
 }
 
+public machine proposition_is_publishable_into(
+    prop_idx: u64,
+    props: @[|cp|::PropositionNode],
+    child_props: @[u64],
+    clause_values: @[|cp|::ClauseValueView],
+    stack: @mutable [u64],
+    visited: @mutable [u8]
+) -> bool
+    reaches none
+{
+    |cp|::proposition_is_publishable_into(prop_idx, props, child_props, clause_values, stack, visited)
+}
+
 public machine withhold_unpublishable_guarantees(
     ensures_props: @mutable [u64],
     props: @[|cp|::PropositionNode],
@@ -79,6 +92,20 @@ public machine withhold_unpublishable_guarantees(
     reaches none
 {
     |cp|::withhold_unpublishable_guarantees(ensures_props, props, child_props, clause_values)
+}
+
+public machine withhold_unpublishable_guarantees_into(
+    ensures_props: @mutable [u64],
+    props: @[|cp|::PropositionNode],
+    child_props: @[u64],
+    clause_values: @[|cp|::ClauseValueView],
+    stack: @mutable [u64],
+    visited: @mutable [u8]
+) -> u64
+    ensures result <= ensures_props.length
+    reaches none
+{
+    |cp|::withhold_unpublishable_guarantees_into(ensures_props, props, child_props, clause_values, stack, visited)
 }
 
 public machine validate_elaboration_for_publication(
