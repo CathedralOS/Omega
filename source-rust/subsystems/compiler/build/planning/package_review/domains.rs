@@ -443,7 +443,70 @@ fn review_named_access_policy(
             if !rules.is_empty() && !local.is_mutable {
                 return Err(domain_err());
             }
+            let mut explicit_field_count: Option<usize> = None;
             for &statement in rules {
+                if let StatementNode::Assignment(assign) = ast.statements.statement(statement) {
+                    match ast.expressions.expression(assign.target) {
+                        ExpressionNode::Indexed(indexed) => {
+                            let ExpressionNode::Member(member) =
+                                ast.expressions.expression(indexed.collection)
+                            else {
+                                return Err(domain_err());
+                            };
+                            if member.qualifier.is_some()
+                                || member.position.is_some()
+                                || member.case_variant.is_some()
+                                || member.member.as_str(ast) != "fields"
+                                || !is_local_name(ast, member.receiver, plan_name)
+                            {
+                                return Err(domain_err());
+                            }
+                            let ExpressionNode::Integer(index_lit) =
+                                ast.expressions.expression(indexed.index)
+                            else {
+                                return Err(domain_err());
+                            };
+                            let index = index_lit
+                                .value_bignum()
+                                .and_then(|v| v.to_string().parse::<usize>().ok())
+                                .ok_or_else(domain_err)?;
+                            if index != observations.len() {
+                                return Err(domain_err());
+                            }
+                            let (case_name, field_name, demand) =
+                                parse_access_field_entry(declarations, files, assign.value)
+                                    .ok_or_else(domain_err)?;
+                            observations.push(PackageReviewDomainFieldObservation {
+                                case_name,
+                                field_name,
+                                demand,
+                            });
+                            continue;
+                        }
+                        ExpressionNode::Member(member) => {
+                            if member.qualifier.is_some()
+                                || member.position.is_some()
+                                || member.case_variant.is_some()
+                                || member.member.as_str(ast) != "field_count"
+                                || !is_local_name(ast, member.receiver, plan_name)
+                            {
+                                return Err(domain_err());
+                            }
+                            let ExpressionNode::Integer(count_lit) =
+                                ast.expressions.expression(assign.value)
+                            else {
+                                return Err(domain_err());
+                            };
+                            let count = count_lit
+                                .value_bignum()
+                                .and_then(|v| v.to_string().parse::<usize>().ok())
+                                .ok_or_else(domain_err)?;
+                            explicit_field_count = Some(count);
+                            continue;
+                        }
+                        _ => return Err(domain_err()),
+                    }
+                }
                 let StatementNode::Call(call_stmt) = ast.statements.statement(statement) else {
                     return Err(domain_err());
                 };
@@ -506,6 +569,11 @@ fn review_named_access_policy(
                 } else {
                     return Err(domain_err());
                 }
+            }
+            if let Some(count) = explicit_field_count
+                && count != observations.len()
+            {
+                return Err(domain_err());
             }
             local.initial_value
         }
@@ -937,4 +1005,88 @@ fn parse_field_access(
         }
         _ => None,
     }
+}
+
+fn parse_access_field_entry(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    handle: ExpressionHandle,
+) -> Option<(
+    Option<String>,
+    String,
+    Option<PackageReviewDomainObservationDemand>,
+)> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let parse_record = |record_handle: ExpressionHandle,
+                        param_binding: Option<(&str, ExpressionHandle)>| {
+        let ExpressionNode::StructLiteral(ctor) = ast.expressions.expression(record_handle) else {
+            return None;
+        };
+        if ctor.zero_omitted_fields {
+            return None;
+        }
+        let fields = ast.expressions.struct_fields(ctor.fields);
+        if fields.len() != 2 {
+            return None;
+        }
+        let field_val = field_by_name(ast, fields, "field")?;
+        let access_val = field_by_name(ast, fields, "access")?;
+        let resolved_field_val = match param_binding {
+            Some((param_name, arg)) if is_local_name(ast, field_val, param_name) => arg,
+            _ => field_val,
+        };
+        let (case_name, field_name) = reflect_field(declarations, files, resolved_field_val)?;
+        let demand = parse_field_access(declarations, files, access_val)?;
+        Some((case_name, field_name, demand))
+    };
+
+    if let Some(entry) = parse_record(handle, None) {
+        return Some(entry);
+    }
+    let ExpressionNode::Call(call) = ast.expressions.expression(handle) else {
+        return None;
+    };
+    if call.receiver.is_valid()
+        || !call.lifetime_arguments.is_empty()
+        || !call.machine_arguments.is_empty()
+        || !call.evidence_arguments.is_empty()
+    {
+        return None;
+    }
+    let [arg] = ast.expressions.expression_handles(call.arguments) else {
+        return None;
+    };
+    let symbol = syntax
+        .resolved
+        .expression_symbol(&syntax.dense_index, handle)
+        .or_else(|| {
+            syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, call.callee)
+        })?;
+    let mut owners = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(|&item| syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol));
+    let (Some(owner), None) = (owners.next(), owners.next()) else {
+        return None;
+    };
+    let Item::Machine(helper) = ast.root_item(owner) else {
+        return None;
+    };
+    let [state_handle] = ast.items.state_handles(helper.states) else {
+        return None;
+    };
+    let state = ast.items.state(*state_handle);
+    let [param_handle] = ast.items.state_parameters(state.parameters) else {
+        return None;
+    };
+    let param_name = ast.items.state_parameter(*param_handle).name.as_str(ast);
+    let [stmt] = ast.items.statements(state.statements) else {
+        return None;
+    };
+    let body_expr = result_expression(ast, *stmt)?;
+    parse_record(body_expr, Some((param_name, *arg)))
 }

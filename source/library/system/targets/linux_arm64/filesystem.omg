@@ -148,7 +148,7 @@ machine linux_arm64_posix_directory_descent_flags(
 }
 
 // The linux_arm64 record layouts and constants. system's Build selects them for linux_arm64.
-public LinuxArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
+LinuxArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     machine encode_open_options(
         filesystem: @mutable |adapter|::PosixFilesystem
     )

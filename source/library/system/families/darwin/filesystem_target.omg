@@ -160,7 +160,7 @@ machine macos_arm64_posix_would_block_error(
 }
 
 // The macos_arm64 record layouts and constants. system's Build selects them for macos_arm64.
-public MacosArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
+MacosArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     machine encode_open_options(
         filesystem: @mutable |adapter|::PosixFilesystem
     )

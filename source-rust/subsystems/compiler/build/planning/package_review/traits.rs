@@ -32,7 +32,6 @@ pub(super) fn trait_shape(
     if !definition.is_public
         || !definition.lifetime_parameters.is_empty()
         || !definition.conformance_bounds.is_empty()
-        || !definition.parents.is_empty()
         || !definition.requires.is_empty()
         || !definition.fields.is_empty()
         || !definition.requires_facts.is_empty()
@@ -64,6 +63,86 @@ pub(super) fn trait_shape(
             },
         });
     }
+    let mut parents = Vec::new();
+    for &parent_ref in syntax
+        .type_references
+        .type_reference_handles(definition.parents)
+    {
+        let arg_refs = match syntax.type_references.type_reference(parent_ref) {
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                if !lifetime_arguments.is_empty() {
+                    return Err(incomplete());
+                }
+                syntax.type_references.type_reference_handles(*arguments)
+            }
+            _ => &[][..],
+        };
+        let parent_symbol = declarations
+            .syntax
+            .resolved
+            .type_symbol(&declarations.syntax.dense_index, parent_ref)
+            .ok_or_else(incomplete)?;
+        let mut owners = syntax.root_item_handles().iter().copied().filter(|&item| {
+            declarations
+                .syntax
+                .resolved
+                .item_symbol(&declarations.syntax.dense_index, item)
+                == Some(parent_symbol)
+        });
+        let (Some(parent_handle), None) = (owners.next(), owners.next()) else {
+            return Err(incomplete());
+        };
+        let Item::Trait(parent_trait) = syntax.root_item(parent_handle) else {
+            return Err(incomplete());
+        };
+        let parent_file = files
+            .file_at(parent_trait.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .ok_or_else(incomplete)?;
+        if !parent_trait.is_public && !parent_file.origin.is_toolchain() {
+            return Err(unavailable(format!(
+                "private declaration `{}` in the public trait of `{}`",
+                parent_trait.name.as_str(syntax),
+                identity.path
+            )));
+        }
+        let parent_path = format!(
+            "{}::{}",
+            parent_file.logical_filename().map_err(unavailable)?,
+            parent_trait.name.as_str(syntax)
+        );
+        let parent_identity = nominal_identity_from_parts(
+            parent_file,
+            &parent_path,
+            files.toolchain_source_identities().map_err(unavailable)?,
+        )?;
+        let mut arguments = Vec::with_capacity(arg_refs.len());
+        for &arg_ref in arg_refs {
+            let canonical =
+                callables::declared_type(declarations, files, arg_ref, Some(&identity.path))?;
+            arguments.push(PackageReviewTypeIdentity { canonical });
+        }
+        parents.push(PackageReviewTraitParent {
+            kind: if parent_trait.is_boundary {
+                PackageReviewTraitCompositionKind::ServiceReach
+            } else {
+                PackageReviewTraitCompositionKind::Policy
+            },
+            identity: parent_identity,
+            lifetime_arguments: Vec::new(),
+            arguments,
+        });
+    }
+    parents.sort_by(|left, right| {
+        left.identity
+            .cmp(&right.identity)
+            .then_with(|| left.arguments.cmp(&right.arguments))
+    });
+    parents.dedup();
     let mut requirements = Vec::new();
     for &signature_handle in syntax.items.state_signatures(definition.machines) {
         let signature = syntax.items.state_signature(signature_handle);
@@ -92,7 +171,7 @@ pub(super) fn trait_shape(
         lifetime_parameter_count: 0,
         type_parameters,
         conformance_bounds: Vec::new(),
-        parents: Vec::new(),
+        parents,
         requirements,
     })
 }
@@ -119,7 +198,6 @@ fn trait_requirement(
     if signature.spelling.is_some()
         || !signature.conformance_bounds.is_empty()
         || !signature.native_callback_parameters.is_empty()
-        || !signature.invokes.is_empty()
         || signature.suspend_modality.is_guaranteed()
         || signature.block_modality.is_guaranteed()
         || (signature.admitted_same_stack_bytes != 0
@@ -244,6 +322,27 @@ fn trait_requirement(
             &owner.path,
         )?)
     };
+    let mut synchronous_invocations = Vec::new();
+    for &invoke_ref in syntax
+        .type_references
+        .type_reference_handles(signature.invokes)
+    {
+        if let TypeReferenceNode::Named(ident) = syntax.type_references.type_reference(invoke_ref)
+            && let Some(position) = parameters
+                .iter()
+                .position(|param| param.name == ident.as_str(syntax))
+        {
+            synchronous_invocations.push(PackageReviewSynchronousInvocation::Parameter(
+                position as u32,
+            ));
+        } else {
+            synchronous_invocations.push(PackageReviewSynchronousInvocation::Service(
+                resolved_public_service_reach(declarations, files, invoke_ref, &owner.path)?,
+            ));
+        }
+    }
+    synchronous_invocations.sort();
+    synchronous_invocations.dedup();
     let termination = if signature.terminates_guarantee {
         PackagePolicyTermination::Terminates {
             premises: Vec::new(),
@@ -272,7 +371,7 @@ fn trait_requirement(
         published_crash,
         service_reach,
         service_reach_is_installation_bound: signature.service_reach_is_installation_bound,
-        synchronous_invocations: Vec::new(),
+        synchronous_invocations,
         suspends: signature.suspends,
         blocks: signature.blocks,
         admitted_same_stack_bytes: signature.admitted_same_stack_bytes,

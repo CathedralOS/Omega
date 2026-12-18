@@ -82,8 +82,17 @@ impl Inventory<'_> {
                     && state.return_type.is_valid()
                     && constrained(syntax, state.return_type);
                 if !signature_ensures {
-                    derived_ensures =
-                        Some(synthesized_boolean_result(role, header).ok_or_else(incomplete)?);
+                    derived_ensures = Some(
+                        synthesized_private_result(
+                            role,
+                            self.declarations,
+                            self.files,
+                            module,
+                            state,
+                            header,
+                        )
+                        .ok_or_else(incomplete)?,
+                    );
                 }
             }
         }
@@ -94,19 +103,12 @@ impl Inventory<'_> {
         };
         let mut contracts =
             super::contracts::clauses(self.declarations, self.files, machine, state, header)?;
-        if let Some(literal) = derived_ensures {
+        if let Some(expr) = derived_ensures {
             contracts.push(PackageReviewCallableContract {
                 kind: PackageReviewContractKind::Ensures,
                 result_case: None,
                 binding: None,
-                fact: PackageReviewContractFact::Expression(
-                    PackageReviewContractExpression::Binary {
-                        meaning: PackageReviewContractOperatorMeaning::Builtin,
-                        operator: PackageReviewContractBinaryOperator::Equal,
-                        left: Box::new(PackageReviewContractExpression::Result),
-                        right: Box::new(PackageReviewContractExpression::Boolean(literal)),
-                    },
-                ),
+                fact: PackageReviewContractFact::Expression(expr),
             });
             contracts.sort();
             contracts.dedup();
@@ -520,34 +522,90 @@ fn constrained(
 /// whose body is exactly a Boolean literal. The callers' proofs depend on
 /// it, so review records it as the clause it is. Any other unauthored
 /// ensures, or this shape on a public callable, stays incomplete.
-fn synthesized_boolean_result(
+fn synthesized_private_result(
     role: PackagePolicyCallableRole,
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    state: &syntax_trees::item::State,
     header: &MachineContract,
-) -> Option<bool> {
+) -> Option<PackageReviewContractExpression> {
     use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType};
     if role != PackagePolicyCallableRole::PrivateChecked {
-        return None;
-    }
-    let result = header.result.scalar()?;
-    if result.scalar_type != ScalarType::Boolean {
         return None;
     }
     let [clause] = header.ensures.as_slice() else {
         return None;
     };
-    let is_result = |term: &ScalarTerm| match term {
-        ScalarTerm::Value { id, scalar_type } => {
-            *id == result.id && *scalar_type == ScalarType::Boolean
-        }
-        _ => false,
-    };
-    match &clause.proposition {
-        Proposition::Equal(left, ScalarTerm::Boolean(literal)) if is_result(left) => Some(*literal),
-        Proposition::Equal(ScalarTerm::Boolean(literal), right) if is_result(right) => {
-            Some(*literal)
-        }
-        _ => None,
+    if let Some(result) = header.result.scalar()
+        && result.scalar_type == ScalarType::Boolean
+    {
+        let is_result = |term: &ScalarTerm| match term {
+            ScalarTerm::Value { id, scalar_type } => {
+                *id == result.id && *scalar_type == ScalarType::Boolean
+            }
+            _ => false,
+        };
+        let literal = match &clause.proposition {
+            Proposition::Equal(left, ScalarTerm::Boolean(literal)) if is_result(left) => *literal,
+            Proposition::Equal(ScalarTerm::Boolean(literal), right) if is_result(right) => *literal,
+            _ => return None,
+        };
+        return Some(PackageReviewContractExpression::Binary {
+            meaning: PackageReviewContractOperatorMeaning::Builtin,
+            operator: PackageReviewContractBinaryOperator::Equal,
+            left: Box::new(PackageReviewContractExpression::Result),
+            right: Box::new(PackageReviewContractExpression::Boolean(literal)),
+        });
     }
+    if let Proposition::StructuralCaseMembership { subject, case } = &clause.proposition
+        && subject.path().is_empty()
+        && let Some(result) = header.result.structural()
+        && result.place == subject.root()
+    {
+        let decl = module.structural_type(result.structural_type)?;
+        let terminal_psi::StructuralTypeShape::Sum { cases } = &decl.shape else {
+            return None;
+        };
+        let case_decl = cases.iter().find(|candidate| candidate.id == *case)?;
+        let case_name = module.identities.text(case_decl.identity)?;
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        let symbol = syntax
+            .resolved
+            .type_symbol(&syntax.dense_index, state.return_type)?;
+        let mut owners =
+            ast.root_item_handles().iter().copied().filter(|&item| {
+                syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
+            });
+        let (Some(item_handle), None) = (owners.next(), owners.next()) else {
+            return None;
+        };
+        let syntax_trees::item::Item::Data(data) = ast.root_item(item_handle) else {
+            return None;
+        };
+        let data_file = files
+            .file_at(data.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))?;
+        let data_path = format!(
+            "{}::{}",
+            data_file.logical_filename().ok()?,
+            data.name.as_str(ast)
+        );
+        let mut case_identity = super::declarations::nominal_identity_from_parts(
+            data_file,
+            &data_path,
+            files.toolchain_source_identities().ok()?,
+        )
+        .ok()?;
+        case_identity.path.push_str("::");
+        case_identity.path.push_str(case_name);
+        return Some(PackageReviewContractExpression::CaseMembership {
+            subject: Box::new(PackageReviewContractExpression::Result),
+            case: case_identity,
+        });
+    }
+    None
 }
 
 fn instruction_services(

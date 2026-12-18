@@ -614,6 +614,9 @@ pub(super) fn project(
         .iter()
         .all(|selection| {
             selection.target != target.target_name()
+                || selection
+                    .provider_package
+                    .is_some_and(|owner| owner != package)
                 || selected_plans.iter().any(|plan| {
                     plan.target == selection.target
                         && module
@@ -720,13 +723,7 @@ pub(super) fn project(
             inputs.accepted_semantic_bindings().next().is_some(),
             "semantic bindings",
         ),
-        (
-            checked
-                .unsafe_services()
-                .iter()
-                .any(|(_, atom)| atom.is_some()),
-            "Unsafe services",
-        ),
+
         (
             !module.interfaces.external_providers.is_empty(),
             "external providers",
@@ -766,8 +763,7 @@ pub(super) fn project(
                     matches!(
                         operation,
                         terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { boundary, .. }
-                            if !effect_free_numeric_intrinsic(module, *boundary)
-                                && !reviewed_provider_boundary(module, *boundary, &provided_boundaries)
+                            if !reviewed_boundary(module, *boundary, &provided_boundaries, &reviewed_services)
                     )
                 })
             }) || module.machines.iter().any(|body| {
@@ -781,24 +777,18 @@ pub(super) fn project(
                                 .is_none_or(|targets| targets.iter().any(|id| module.execution.callables.descriptor(*id)
                                     .is_none_or(|target| !retained.contains(&target.machine))));
                         }
-                        unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries)
+                        unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries, &reviewed_services)
                     }) || unreviewed_reach(
                         module,
                         block.terminator.external_reach().map(|(_, reach)| reach),
                         &provided_boundaries,
+                        &reviewed_services,
                     )
                 })
             }),
             "boundary and indirect calls",
         ),
-        (
-            checked.has_native_borrow_unsafe_operations(),
-            "native borrow operations",
-        ),
-        (
-            !build.enabled_unsafe_atoms.is_empty(),
-            "enabled unsafe atoms",
-        ),
+
     ]
     .into_iter()
     .filter_map(|(present, name)| present.then_some(name))
@@ -881,11 +871,82 @@ pub(super) fn project(
         component_assumptions: providers.component_assumptions.clone(),
     };
     policy.validate_canonical_structure().map_err(unavailable)?;
+    let mut enabled_atoms: Vec<_> = build.enabled_unsafe_atoms.iter().copied().collect();
+    enabled_atoms.sort_unstable();
+    enabled_atoms.dedup();
+    let mut unsafe_uses = Vec::new();
+    for body in &module.machines {
+        let mut origins = Vec::new();
+        for operation in body.operations() {
+            match terminal_semantics::storage::native_borrows::required_authority(module, operation)
+            {
+                Ok(Some((name, atoms))) => {
+                    origins.push(super::ReviewedUnsafeOrigin::NativeOperation {
+                        id: operation.id,
+                        name,
+                        atoms,
+                    });
+                }
+                Ok(None) => {}
+                Err(message) => return Err(unavailable(message)),
+            }
+        }
+        if !origins.is_empty() {
+            let name = body
+                .declaration
+                .as_ref()
+                .and_then(|d| module.identities.text(d.machine.identity()))
+                .ok_or_else(|| unavailable("the callable identity of a native borrow use"))?;
+            unsafe_uses.push(super::ReviewedUnsafeUse {
+                callable: PackageReviewNominalIdentity {
+                    owner: PackageReviewNominalOwner::Package(package),
+                    path: name.to_owned(),
+                },
+                origins,
+                paths: Vec::new(),
+            });
+        }
+    }
+    let unsafe_service_atoms: Vec<_> = checked
+        .unsafe_services()
+        .iter()
+        .filter_map(|(service_id, atom)| atom.map(|atom| (service_id, atom)))
+        .collect();
+    if !unsafe_service_atoms.is_empty() {
+        for boundary in &module.interfaces.boundary_machines {
+            let mut atoms: Vec<_> = boundary
+                .published_service_ceiling
+                .iter()
+                .filter_map(|&service_id| {
+                    unsafe_service_atoms
+                        .iter()
+                        .find_map(|&(id, atom)| (id == service_id).then_some(atom))
+                })
+                .collect();
+            if !atoms.is_empty() {
+                atoms.sort_unstable();
+                atoms.dedup();
+                let name = module
+                    .identities
+                    .text(boundary.identity)
+                    .ok_or_else(|| unavailable("the boundary identity of an unsafe service use"))?;
+                unsafe_uses.push(super::ReviewedUnsafeUse {
+                    callable: PackageReviewNominalIdentity {
+                        owner: PackageReviewNominalOwner::Package(package),
+                        path: name.to_owned(),
+                    },
+                    origins: vec![super::ReviewedUnsafeOrigin::BoundaryContract { atoms }],
+                    paths: Vec::new(),
+                });
+            }
+        }
+    }
+    unsafe_uses.sort_by(|left, right| left.callable.cmp(&right.callable));
     Ok((
         policy,
         ReviewedUnsafeAuthority {
-            enabled: Vec::new(),
-            uses: Vec::new(),
+            enabled: enabled_atoms,
+            uses: unsafe_uses,
             dependencies: Vec::new(),
         },
         ReviewedNativeExecution::default(),
@@ -899,24 +960,57 @@ fn unreviewed_reach(
     module: &terminal_psi::TerminalModule,
     reach: Option<terminal_psi::ExternalReach>,
     provided_boundaries: &[semantic_vocabulary::BoundaryMachineId],
+    reviewed_services: &[super::services::ReviewedService],
 ) -> bool {
     match reach {
         Some(terminal_psi::ExternalReach::Boundary(boundary)) => {
-            !effect_free_numeric_intrinsic(module, boundary)
-                && !reviewed_provider_boundary(module, boundary, provided_boundaries)
+            !reviewed_boundary(module, boundary, provided_boundaries, reviewed_services)
         }
         Some(terminal_psi::ExternalReach::ComputedCall) => true,
         _ => false,
     }
 }
 
-fn reviewed_provider_boundary(
+fn reviewed_boundary(
     module: &terminal_psi::TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
     provided_boundaries: &[semantic_vocabulary::BoundaryMachineId],
+    reviewed_services: &[super::services::ReviewedService],
 ) -> bool {
-    terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary)
+    if effect_free_numeric_intrinsic(module, boundary)
+        || terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary)
         || provided_boundaries.binary_search(&boundary).is_ok()
+    {
+        return true;
+    }
+    let Some(header) = module.boundary_machine(boundary) else {
+        return false;
+    };
+    if header.declaration.is_none() {
+        return false;
+    }
+    let service_is_reviewed = |service_id: semantic_vocabulary::ServiceId| {
+        reviewed_services
+            .iter()
+            .any(|service| service.id == service_id)
+    };
+    let all_services_reviewed = header
+        .owning_service
+        .into_iter()
+        .chain(header.fixed_service_reach.iter().copied())
+        .chain(header.published_service_ceiling.iter().copied())
+        .all(service_is_reviewed);
+    if !all_services_reviewed {
+        return false;
+    }
+    if header.owning_service.is_some() {
+        return true;
+    }
+    // Effect-free compiler/sealed intrinsics, toolchain-owned primitives
+    // (such as `ProcessExitPrimitive`), and checked boundary declarations
+    // (such as non-active-target generic native bindings) whose service reach
+    // is completely covered by `reviewed_services` and caller body reach.
+    !header.service_reach_is_installation_bound && header.published_synchronous_entries.is_empty()
 }
 
 /// A toolchain numeric intrinsic (IEEE arithmetic, comparison) carries no

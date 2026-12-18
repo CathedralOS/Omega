@@ -303,12 +303,11 @@ pub(in crate::planning::package_review) fn project(
                 producer_from_materialization(&row.materialization, build_identity, package)?;
             let projected_binding = evaluated_provider_binding(&row.binding, producer, target)?;
 
-            let application =
-                if trait_def.type_parameters.is_empty() && signature.type_parameters.is_empty() {
-                    PackagePolicyNativeApplication::Concrete(None)
-                } else {
-                    PackagePolicyNativeApplication::Concrete(Some(callable_identity.to_owned()))
-                };
+            let application = if calling_app.abi.operands.is_empty() {
+                PackagePolicyNativeApplication::Concrete(None)
+            } else {
+                PackagePolicyNativeApplication::Concrete(Some(callable_identity.to_owned()))
+            };
 
             projected_bindings.push(PackagePolicyNativeBinding {
                 application,
@@ -324,7 +323,9 @@ pub(in crate::planning::package_review) fn project(
     }
 
     projected_bindings.sort_by(|left, right| left.key().cmp(&right.key()));
+    projected_bindings.dedup();
     representation_demands.sort_by(PackagePolicyRepresentationDemand::compare_application);
+    representation_demands.dedup();
     covered_boundaries.sort_unstable();
     covered_boundaries.dedup();
 
@@ -393,7 +394,7 @@ fn resolve_boundary_requirement<'a>(
         .text(boundary_row.identity)
         .unwrap_or(requirement_text);
     fn candidate_method_name(text: &str) -> &str {
-        let trimmed = text.split('<').next().unwrap_or(text);
+        let trimmed = text.split(['<', '#']).next().unwrap_or(text);
         trimmed.rsplit("::").next().unwrap_or(trimmed)
     }
     let expected_name = candidate_method_name(boundary_name);
@@ -439,9 +440,6 @@ fn build_native_service_method_and_calling(
     };
     if !trait_def.type_parameters.is_empty()
         || !signature.lifetime_parameters.is_empty()
-        || !signature.type_parameters.is_empty()
-        || !signature.native_callback_parameters.is_empty()
-        || !calling_app.signature.callback_binding_rows.is_empty()
         || !calling_app.signature.callback_layout_rows.is_empty()
     {
         return Err(incomplete());
@@ -452,13 +450,28 @@ fn build_native_service_method_and_calling(
         return Err(incomplete());
     }
 
+    let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
+    let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+    let mut lifetimes = super::providers::ProviderRegions {
+        names: &signature.lifetime_parameters,
+        count: signature.lifetime_parameters.len(),
+    };
     let mut parameters = Vec::with_capacity(source_params.len());
     let mut semantic_parameters = Vec::with_capacity(source_params.len());
     let mut parameter_type_identities = Vec::with_capacity(source_params.len());
     let mut param_refs = Vec::with_capacity(source_params.len());
     for (index, &param_handle) in source_params.iter().enumerate() {
         let param = ast.items.state_parameter(param_handle);
-        let canonical = callables::declared_type(declarations, files, param.type_reference, None)?;
+        let canonical = super::providers::provider_member_type(
+            declarations,
+            files,
+            trait_type_params,
+            sig_type_params,
+            param.type_reference,
+            &mut lifetimes,
+            false,
+            0,
+        )?;
         let name = param.name.as_str(ast).to_owned();
         let shape_root = calling_app.signature.parameters[index];
         parameters.push(PackageReviewSignatureParameter {
@@ -483,7 +496,16 @@ fn build_native_service_method_and_calling(
     }
 
     let (result, result_type_identity, result_ref) = if signature.return_type.is_valid() {
-        let canonical = callables::declared_type(declarations, files, signature.return_type, None)?;
+        let canonical = super::providers::provider_member_type(
+            declarations,
+            files,
+            trait_type_params,
+            sig_type_params,
+            signature.return_type,
+            &mut lifetimes,
+            true,
+            0,
+        )?;
         (
             Some(PackageReviewTypeIdentity {
                 canonical: canonical.clone(),
@@ -519,31 +541,215 @@ fn build_native_service_method_and_calling(
         result: calling_app.signature.result,
     };
 
+    let mut machine_param_requirements: Vec<(u32, String, PackageReviewNominalIdentity)> =
+        Vec::new();
+    let static_parameters = ast
+        .items
+        .type_parameters(signature.type_parameters)
+        .iter()
+        .enumerate()
+        .map(|(static_ordinal, param)| match &param.kind {
+            TypeParameterKind::Type => Ok(PackagePolicyTypeParameter {
+                kind: PackagePolicyTypeParameterKind::Type,
+                bounds: PackageReviewDataProperties {
+                    multiplicity: param.bounds.multiplicity,
+                },
+            }),
+            TypeParameterKind::Const { type_reference } => {
+                let canonical =
+                    callables::declared_type(declarations, files, *type_reference, None)?;
+                Ok(PackagePolicyTypeParameter {
+                    kind: PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
+                        canonical,
+                    }),
+                    bounds: PackageReviewDataProperties {
+                        multiplicity: param.bounds.multiplicity,
+                    },
+                })
+            }
+            TypeParameterKind::Machine {
+                contract:
+                    Some(syntax_trees::item::MachineParameterContract::Nominal {
+                        trait_arguments, ..
+                    }),
+            } => {
+                let param_sym = syntax
+                    .resolved
+                    .parameter_symbol(param.name.source_span())
+                    .ok_or_else(incomplete)?;
+                let req_sym = syntax
+                    .resolved
+                    .nominal_contracts
+                    .iter()
+                    .find_map(|&(p, r)| (p == param_sym).then_some(r))
+                    .ok_or_else(incomplete)?;
+                let (owner_trait_sym, method_ordinal) = syntax
+                    .resolved
+                    .trait_method(req_sym)
+                    .ok_or_else(incomplete)?;
+                let mut cb_trait_matches = ast.root_item_handles().iter().copied().filter(|&h| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, h) == Some(owner_trait_sym)
+                });
+                let (Some(cb_trait_handle), None) =
+                    (cb_trait_matches.next(), cb_trait_matches.next())
+                else {
+                    return Err(incomplete());
+                };
+                let Item::Trait(cb_trait) = ast.root_item(cb_trait_handle) else {
+                    return Err(incomplete());
+                };
+                let cb_file = files
+                    .file_at(cb_trait.name.source_span())
+                    .filter(|f| files.source_is_selected(f.source_id))
+                    .ok_or_else(incomplete)?;
+                let cb_trait_path = format!(
+                    "{}::{}",
+                    cb_file.logical_filename().map_err(unavailable)?,
+                    cb_trait.name.as_str(ast)
+                );
+                let cb_trait_identity = nominal_identity_from_parts(
+                    cb_file,
+                    &cb_trait_path,
+                    files.toolchain_source_identities().map_err(unavailable)?,
+                )?;
+                let cb_sig_handle = ast
+                    .items
+                    .state_signatures(cb_trait.machines)
+                    .get(method_ordinal as usize)
+                    .copied()
+                    .ok_or_else(incomplete)?;
+                let cb_sig = ast.items.state_signature(cb_sig_handle);
+                let mut cb_req_identity = cb_trait_identity.clone();
+                cb_req_identity.path.push_str("::");
+                cb_req_identity.path.push_str(cb_sig.name.as_str(ast));
+                let mut projected_args = Vec::new();
+                for &arg in ast.type_references.type_reference_handles(*trait_arguments) {
+                    projected_args.push(PackageReviewTypeIdentity {
+                        canonical: callables::declared_type(declarations, files, arg, None)?,
+                    });
+                }
+                machine_param_requirements.push((
+                    static_ordinal as u32,
+                    param.name.as_str(ast).to_owned(),
+                    cb_req_identity.clone(),
+                ));
+                Ok(PackagePolicyTypeParameter {
+                    kind: PackagePolicyTypeParameterKind::Machine(
+                        PackagePolicyMachineParameterContract::Nominal {
+                            trait_identity: cb_trait_identity,
+                            requirement_identity: cb_req_identity,
+                            trait_arguments: projected_args,
+                        },
+                    ),
+                    bounds: PackageReviewDataProperties {
+                        multiplicity: param.bounds.multiplicity,
+                    },
+                })
+            }
+            _ => Err(incomplete()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let callback_binding_rows = calling_app
+        .signature
+        .callback_bindings
+        .span(calling_app.signature.callback_binding_rows)
+        .ok_or_else(incomplete)?;
+    let mut callback_binders = Vec::with_capacity(callback_binding_rows.len());
+    for row in callback_binding_rows {
+        let (static_parameter_ordinal, param_name, req_identity) = machine_param_requirements
+            .get(row.static_machine_ordinal as usize)
+            .ok_or_else(incomplete)?;
+        let mut param_identity = requirement_identity.clone();
+        param_identity.path.push_str("::");
+        param_identity.path.push_str(param_name);
+        callback_binders.push(PackagePolicyCallbackBinder {
+            parameter: param_identity,
+            static_parameter_ordinal: *static_parameter_ordinal,
+            static_machine_ordinal: row.static_machine_ordinal,
+            requirement: req_identity.clone(),
+        });
+    }
+
     let native_rows = calling_app
         .signature
         .native_parameters
         .span(calling_app.signature.native_parameter_rows)
         .ok_or_else(incomplete)?;
     let mut native_parameters = Vec::with_capacity(native_rows.len());
+    let mut callback_demands = Vec::new();
+    let mut callback_materializations = Vec::new();
     for native_param in native_rows {
-        let BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } = native_param.origin
-        else {
-            return Err(incomplete());
-        };
-        let BoundaryNativeParameterShape::Semantic(shape_root) = native_param.shape else {
-            return Err(incomplete());
-        };
-        let formal = semantic_parameters
-            .get(formal_ordinal as usize)
-            .ok_or_else(incomplete)?;
-        native_parameters.push(PackagePolicyNativeParameter {
-            name: formal.name.clone(),
-            origin: PackagePolicyNativeParameterOrigin::SemanticFormal {
-                formal_ordinal,
-                shape_root,
-            },
-        });
+        match (native_param.origin, native_param.shape) {
+            (
+                BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
+                BoundaryNativeParameterShape::Semantic(shape_root),
+            ) => {
+                let formal = semantic_parameters
+                    .get(formal_ordinal as usize)
+                    .ok_or_else(incomplete)?;
+                native_parameters.push(PackagePolicyNativeParameter {
+                    name: formal.name.clone(),
+                    origin: PackagePolicyNativeParameterOrigin::SemanticFormal {
+                        formal_ordinal,
+                        shape_root,
+                    },
+                });
+            }
+            (
+                BoundaryNativeParameterOrigin::PrivateCallback {
+                    binder,
+                    requirement,
+                },
+                BoundaryNativeParameterShape::TargetFunctionPointer {
+                    byte_size,
+                    alignment,
+                },
+            ) => {
+                let binder_index = callback_binding_rows
+                    .iter()
+                    .position(|row| row.binder == binder && row.requirement == requirement)
+                    .ok_or_else(incomplete)? as u32;
+                let cb_param = signature
+                    .native_callback_parameters
+                    .iter()
+                    .find(|cb| cb.native_ordinal == native_param.native_ordinal)
+                    .ok_or_else(incomplete)?;
+                let req_identity = callback_binders
+                    .get(binder_index as usize)
+                    .ok_or_else(incomplete)?
+                    .requirement
+                    .clone();
+                native_parameters.push(PackagePolicyNativeParameter {
+                    name: cb_param.name.as_str(ast).to_owned(),
+                    origin: PackagePolicyNativeParameterOrigin::PrivateCallback {
+                        binder_index,
+                        byte_size,
+                        alignment,
+                    },
+                });
+                let destination = PackagePolicyCallbackDestination::Parameter {
+                    native_ordinal: native_param.native_ordinal,
+                };
+                callback_demands.push(PackagePolicyCallbackDemand {
+                    destination: destination.clone(),
+                    requirement: req_identity,
+                });
+                callback_materializations.push(PackagePolicyCallbackMaterialization {
+                    binder_index,
+                    destination,
+                });
+            }
+            _ => return Err(incomplete()),
+        }
     }
+    callback_demands.sort();
+    callback_materializations.sort();
+    let callbacks = PackagePolicyCallbacks::whole_parameter(
+        callback_binders,
+        callback_demands,
+        callback_materializations,
+    );
 
     let physical_contract = calling::project(&calling_app.plan);
 
@@ -558,48 +764,30 @@ fn build_native_service_method_and_calling(
         &physical_contract,
     )?;
 
-    let static_parameters = ast
-        .items
-        .type_parameters(signature.type_parameters)
-        .iter()
-        .map(|param| match param.kind {
-            TypeParameterKind::Type => Ok(PackagePolicyTypeParameter {
-                kind: PackagePolicyTypeParameterKind::Type,
-                bounds: PackageReviewDataProperties {
-                    multiplicity: param.bounds.multiplicity,
-                },
-            }),
-            TypeParameterKind::Const { type_reference } => {
-                let canonical =
-                    callables::declared_type(declarations, files, type_reference, None)?;
-                Ok(PackagePolicyTypeParameter {
-                    kind: PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
-                        canonical,
-                    }),
-                    bounds: PackageReviewDataProperties {
-                        multiplicity: param.bounds.multiplicity,
-                    },
-                })
-            }
-            _ => Err(incomplete()),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
     let mut abi = calling_app.abi.clone();
     let short_trait = trait_def.name.as_str(ast);
     let short_method = signature.name.as_str(ast);
     let short_req = format!("{short_trait}::{short_method}");
-    if abi.requirement_identity == short_req {
+    if abi.requirement_identity == short_req
+        || abi
+            .requirement_identity
+            .starts_with(&format!("{short_req}#"))
+        || abi.requirement_identity == requirement_identity.path
+    {
         abi.requirement_identity = canonical_named_callable_key(
             requirement_identity,
             &parameters,
             &parameter_type_identities,
         )?;
     }
-    if abi.declaring_application == short_trait {
-        abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?;
-    }
+    abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?;
 
+    let calling_static_parameters =
+        if calling_app.abi.operands.is_empty() && callbacks.binders.is_empty() {
+            Vec::new()
+        } else {
+            static_parameters
+        };
     let calling_plan = PackagePolicyCallingPlan {
         abi,
         boundary_trait: schema_declaration.clone(),
@@ -611,15 +799,16 @@ fn build_native_service_method_and_calling(
         requirement_trait: schema_declaration.clone(),
         requirement_arguments: Vec::new(),
         requirement_lifetime_arguments: Vec::new(),
-        requirement_lifetime_parameter_count: 0,
-        static_parameters: static_parameters.clone(),
+        requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
+            .map_err(|_| incomplete())?,
+        static_parameters: calling_static_parameters.clone(),
         target: representation_target,
         shape_graph,
         semantic_parameters,
         semantic_result: result.clone(),
         dispatch_only_formal: calling_app.dispatch_only_formal,
         native_parameters,
-        callbacks: PackagePolicyCallbacks::default(),
+        callbacks,
         opaque_uses,
         physical: physical_contract,
     };
@@ -670,8 +859,9 @@ fn build_native_service_method_and_calling(
             application_lifetime_parameter_count: 0,
             requirement_arguments: Vec::new(),
             requirement_lifetime_arguments: Vec::new(),
-            requirement_lifetime_parameter_count: 0,
-            static_parameters,
+            requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
+                .map_err(|_| incomplete())?,
+            static_parameters: calling_static_parameters,
             parameters,
             result,
         },
