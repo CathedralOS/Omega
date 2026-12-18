@@ -182,6 +182,7 @@ pub(crate) fn lower_generic_width_requires(
         arg_substitutions: Vec::new(),
         parent_substitutions: SubstitutionFrames::default(),
         inline_depth: 0,
+        layout_queries: Vec::new(),
     };
 
     fn collect_conjuncts(
@@ -251,6 +252,14 @@ pub(crate) fn lower_data_requires(
     for fact in facts {
         match fact {
             ProofFact::Expression(expression_handle) => {
+                super::collect_contract_layout_queries(
+                    context,
+                    machine_id,
+                    spec_type_args,
+                    &scope.type_param_bindings,
+                    expression_handle,
+                    &mut scope.layout_queries,
+                )?;
                 lowered.push(lower_proposition(context, &scope, expression_handle)?);
             }
             ProofFact::Membership(membership) => {
