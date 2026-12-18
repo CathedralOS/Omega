@@ -4,7 +4,7 @@
 // routing, RAM scalar codec and projection checks, transfer authorization,
 // qualified-write rejection, and Read/Write/Take/Swap execution on scalar cells.
 
-use placed.omg;
+use placed/placed.omg;
 
 public const SCALAR_ROUTE_NONE: u8 = 0u8;
 public const SCALAR_ROUTE_PROVIDER_RESIDENT: u8 = 1u8;
