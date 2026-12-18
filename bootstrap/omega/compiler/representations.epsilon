@@ -1172,6 +1172,7 @@ data OmegaExpressionConsumer {
     case IndexedIndex;
     case TransitionPatternFieldValue;
     case TransitionResult;
+    case MatchTupleSubject;
 }
 
 // Arms are linked because nested matches may allocate rows between siblings.
@@ -1225,6 +1226,12 @@ data OmegaMatchExpressionFrame {
     binder_name_start: i32;
     binder_name_end: i32;
     binder_arm: i32;
+    tuple_subject_count: i32;
+    tuple_first_subject: i32;
+    tuple_subjects: [i32; 8];
+    reading_tuple_pattern: i32;
+    pending_tuple_first: i32;
+    pending_tuple_count: i32;
 }
 
 // Every postfix index suspends its surrounding expression while its selector
@@ -1621,6 +1628,8 @@ data OmegaDeferredExpressionMark {
     struct_literal_count: i32;
     struct_literal_field_count: i32;
     match_arm_count: i32;
+    tuple_subject_count: i32;
+    tuple_pattern_count: i32;
 }
 
 data OmegaDeferredImplementationMark {
@@ -1749,6 +1758,10 @@ data OmegaParser {
     expressions: [OmegaExpressionSyntax; 32768];
     match_arms: [OmegaValueMatchArm; 16384];
     match_arm_count: i32;
+    tuple_subjects: [i32; 512];
+    tuple_subject_count: i32;
+    tuple_patterns: [OmegaPatternSyntax; 2048];
+    tuple_pattern_count: i32;
     binary_expressions: [OmegaBinaryExpressionSyntax; 16384];
     unary_expressions: [OmegaUnaryExpressionSyntax; 16384];
     indexed_expressions: [OmegaIndexedExpressionSyntax; 16384];

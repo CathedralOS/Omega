@@ -364,6 +364,7 @@ data OmegaScalarCompiler {
     // arm's target can resolve its binding names (zero means no arm).
     pattern_fields: [OmegaBoundCaseField; 16384];
     match_arm_cases: [i32; 16384];
+    tuple_pattern_cases: [i32; 2048];
     match_case_marks: [i32; 16384];
     pattern_scope: i32;
     // Set only while checking one target of a checked Boolean transition.

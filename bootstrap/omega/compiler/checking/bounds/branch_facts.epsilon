@@ -596,8 +596,32 @@ machine OmegaScalarCompiler::syntax_no_mut_pass(
         }
     }
     machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition row.payload5 >= 2 {
+            true -> case_match_tuple_subjects(row, 0)
+            _ -> case_match_single_subject(row)
+        }
+    }
+    machine case_match_single_subject(row: OmegaExpressionSyntax) {
         transition (self.syntax_no_mut_pass(source, state, before, row.payload2, 0, depth - 1) == 1) &&
             ((row.payload1 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload1, 0, depth - 1) == 1)) {
+            true -> case_match_arms(row.payload0)
+            _ -> 0
+        }
+    }
+    machine case_match_tuple_subjects(row: OmegaExpressionSyntax, idx: i32) {
+        transition idx < row.payload5 {
+            true -> case_match_tuple_subject(row, idx, self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> case_match_tuple_tail(row)
+        }
+    }
+    machine case_match_tuple_subject(row: OmegaExpressionSyntax, idx: i32, subj: i32) {
+        transition self.syntax_no_mut_pass(source, state, before, subj, 0, depth - 1) {
+            1 -> case_match_tuple_subjects(row, idx + 1)
+            _ -> 0
+        }
+    }
+    machine case_match_tuple_tail(row: OmegaExpressionSyntax) {
+        transition (row.payload1 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload1, 0, depth - 1) == 1) {
             true -> case_match_arms(row.payload0)
             _ -> 0
         }
@@ -1645,8 +1669,32 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
         }
     }
     machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition row.payload5 >= 2 {
+            true -> case_match_tuple_subjects(row, 0)
+            _ -> case_match_single_subject(row)
+        }
+    }
+    machine case_match_single_subject(row: OmegaExpressionSyntax) {
         transition (self.read_only_value(row.payload2, depth - 1) == 1) &&
             ((row.payload1 < 0) || (self.read_only_value(row.payload1, depth - 1) == 1)) {
+            true -> case_match_arms(row.payload0)
+            _ -> 0
+        }
+    }
+    machine case_match_tuple_subjects(row: OmegaExpressionSyntax, idx: i32) {
+        transition idx < row.payload5 {
+            true -> case_match_tuple_subject(row, idx, self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> case_match_tuple_tail(row)
+        }
+    }
+    machine case_match_tuple_subject(row: OmegaExpressionSyntax, idx: i32, subj: i32) {
+        transition self.read_only_value(subj, depth - 1) {
+            1 -> case_match_tuple_subjects(row, idx + 1)
+            _ -> 0
+        }
+    }
+    machine case_match_tuple_tail(row: OmegaExpressionSyntax) {
+        transition (row.payload1 < 0) || (self.read_only_value(row.payload1, depth - 1) == 1) {
             true -> case_match_arms(row.payload0)
             _ -> 0
         }
@@ -1877,9 +1925,27 @@ machine OmegaScalarCompiler::case_match_meets_bound(
     @mutable self, source: @[u8], state: i32, before: i32, row: OmegaExpressionSyntax,
     bound: OmegaMatchBound
 ) -> i32 {
-    transition (self.pure_value(row.payload2) == 1) || (self.read_only_value(row.payload2, 16) == 1) {
-        true -> next(row.payload0)
-        _ -> 0
+    transition row.payload5 >= 2 {
+        true -> check_tuple_subjects(0)
+        _ -> check_single_subject()
+    }
+    machine check_single_subject() {
+        transition (self.pure_value(row.payload2) == 1) || (self.read_only_value(row.payload2, 16) == 1) {
+            true -> next(row.payload0)
+            _ -> 0
+        }
+    }
+    machine check_tuple_subjects(idx: i32) {
+        transition idx < row.payload5 {
+            true -> check_tuple_subject(idx, self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> next(row.payload0)
+        }
+    }
+    machine check_tuple_subject(idx: i32, subj: i32) {
+        transition (self.pure_value(subj) == 1) || (self.read_only_value(subj, 16) == 1) {
+            true -> check_tuple_subjects(idx + 1)
+            _ -> 0
+        }
     }
     machine next(index: i32) {
         transition index >= 0 {

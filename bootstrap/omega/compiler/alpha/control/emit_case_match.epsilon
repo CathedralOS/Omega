@@ -2,7 +2,13 @@
 // it makes. Coverage allows the last arm to finish an exhaustive match.
 machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition self.emit_value(row.payload2) { 1 -> dispatch(row) _ -> 0 }
+    transition row.payload5 >= 2 {
+        true -> self.emit_tuple_case_match(row)
+        _ -> single(row)
+    }
+    machine single(item_row: OmegaExpressionSyntax) {
+        transition self.emit_value(item_row.payload2) { 1 -> dispatch(item_row) _ -> 0 }
+    }
     machine dispatch(subject_row: OmegaExpressionSyntax) {
         transition subject_row.payload0 < 0 {
             true -> (subject_row.payload1 >= 0) && (self.emit_value(subject_row.payload1) == 1)
@@ -36,6 +42,113 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
             (self.emit_value(item.value) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
             (self.tape.define_label(next) == 1) {
             true -> arm(item.next_arm, fallback, subject, done)
+            _ -> 0
+        }
+    }
+    machine finish(value: i32, done: i32) {
+        return (value >= 0) && (self.emit_value(value) == 1) && (self.tape.define_label(done) == 1);
+    }
+}
+
+// Evaluate and store every tuple subject once in left-to-right source order,
+// then test each arm's component patterns sequentially before running the
+// first matching arm.
+machine OmegaScalarCompiler::emit_tuple_case_match(@mutable self, row: OmegaExpressionSyntax) -> i32 {
+    transition true { true -> eval_subjects(0) }
+    machine eval_subjects(idx: i32) {
+        transition idx < row.payload5 {
+            true -> eval_subject(idx, self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> dispatch()
+        }
+    }
+    machine eval_subject(idx: i32, subj: i32) {
+        transition (self.emit_value(subj) == 1) && (self.emit_value_store(98304 + subj) == 1) {
+            true -> eval_subjects(idx + 1)
+            _ -> 0
+        }
+    }
+    machine dispatch() {
+        transition row.payload0 < 0 {
+            true -> (row.payload1 >= 0) && (self.emit_value(row.payload1) == 1)
+            _ -> with_arms(self.tape.new_label())
+        }
+    }
+    machine with_arms(done: i32) {
+        transition done >= 0 {
+            true -> arm(row.payload0, done)
+            _ -> 0
+        }
+    }
+    machine arm(index: i32, done: i32) {
+        transition index >= 0 {
+            true -> branch(done, self.parser.match_arms[index])
+            _ -> finish(row.payload1, done)
+        }
+    }
+    machine branch(done: i32, item: OmegaValueMatchArm) {
+        transition (item.next_arm < 0) && (row.payload1 < 0) {
+            true -> finish(item.value, done)
+            _ -> start_arm(done, item, self.tape.new_label())
+        }
+    }
+    machine start_arm(done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition next >= 0 {
+            true -> test_component(done, item, next, 0)
+            _ -> 0
+        }
+    }
+    machine test_component(done: i32, item: OmegaValueMatchArm, next: i32, idx: i32) {
+        transition idx < row.payload5 {
+            true -> test_pat(done, item, next, idx, item.condition + idx,
+                self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> arm_body(done, item, next)
+        }
+    }
+    machine test_pat(done: i32, item: OmegaValueMatchArm, next: i32, idx: i32, pat_slot: i32, subj: i32) {
+        let pat: OmegaPatternSyntax = self.parser.tuple_patterns[pat_slot];
+        transition pat.kind {
+            OmegaTransitionGuardKind::Always -> test_component(done, item, next, idx + 1)
+            OmegaTransitionGuardKind::Path -> test_case(done, item, next, idx, subj, self.tuple_pattern_cases[pat_slot])
+            OmegaTransitionGuardKind::Destructure -> test_case(done, item, next, idx, subj, self.tuple_pattern_cases[pat_slot])
+            OmegaTransitionGuardKind::Boolean -> test_bool(done, item, next, idx, subj, self.tuple_pattern_cases[pat_slot])
+            OmegaTransitionGuardKind::Integer -> test_int(done, item, next, idx, subj, pat.expression)
+            _ -> 0
+        }
+    }
+    machine test_case(done: i32, item: OmegaValueMatchArm, next: i32, idx: i32, subj: i32, ord: i32) {
+        transition (self.emit_value_load(98304 + subj) == 1) &&
+            (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.tape.emit_imm(2, ord, 0) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) &&
+            (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> test_component(done, item, next, idx + 1)
+            _ -> 0
+        }
+    }
+    machine test_bool(done: i32, item: OmegaValueMatchArm, next: i32, idx: i32, subj: i32, expected_bool: i32) {
+        transition (self.emit_value_load(98304 + subj) == 1) &&
+            (self.tape.emit_imm(2, expected_bool, 0) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) &&
+            (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> test_component(done, item, next, idx + 1)
+            _ -> 0
+        }
+    }
+    machine test_int(done: i32, item: OmegaValueMatchArm, next: i32, idx: i32, subj: i32, pat_expr: i32) {
+        transition (self.emit_value(pat_expr) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(98304 + subj) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) &&
+            (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> test_component(done, item, next, idx + 1)
+            _ -> 0
+        }
+    }
+    machine arm_body(done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value(item.value) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(next) == 1) {
+            true -> arm(item.next_arm, done)
             _ -> 0
         }
     }

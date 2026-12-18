@@ -2,7 +2,10 @@
 // the same case. The scrutinee has one typed storage cell for the whole match.
 machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
-    transition true { true -> subject(self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2))) }
+    transition row.payload5 >= 2 {
+        true -> self.check_tuple_case_match(source, owner, state, before, expression, expected, row)
+        _ -> subject(self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2)))
+    }
     machine subject(kind: i32) {
         transition (self.inhabited_sum(kind) == 1) &&
             ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
@@ -120,6 +123,257 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine missing() { self.record_reject(-1, 4, row.payload3); return 0; }
     machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+}
+
+machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
+    transition (row.payload5 >= 2) &&
+        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+        true -> check_subjects(0)
+        _ -> unsupported(row.payload3)
+    }
+    machine check_subjects(idx: i32) {
+        transition idx < row.payload5 {
+            true -> check_subject(idx, self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> arm(row.payload0)
+        }
+    }
+    machine check_subject(idx: i32, subj: i32) {
+        let kind: i32 = self.expression_type(source, owner, state, before, self.pattern_operand(subj));
+        transition self.inhabited_sum(kind) == 1 {
+            true -> check_sum_subject(idx, subj, kind)
+            _ -> check_copy_subject(idx, subj, kind)
+        }
+    }
+    machine check_sum_subject(idx: i32, subj: i32, kind: i32) {
+        transition self.check_sum_transfer(source, owner, state, before, subj, kind) {
+            1 -> check_subjects(idx + 1)
+            _ -> 0
+        }
+    }
+    machine check_copy_subject(idx: i32, subj: i32, kind: i32) {
+        transition (kind > 0) && (kind != 2) && (self.type_copy(source, kind) == 1) {
+            true -> check_value_subject(idx, subj, kind)
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine check_value_subject(idx: i32, subj: i32, kind: i32) {
+        transition self.check_value(source, owner, state, before, subj, kind) {
+            1 -> check_subjects(idx + 1)
+            _ -> 0
+        }
+    }
+    machine arm(index: i32) {
+        transition index >= 0 {
+            true -> check_arm(index, self.parser.match_arms[index], self.pattern_scope)
+            _ -> fallback()
+        }
+    }
+    machine check_arm(index: i32, item: OmegaValueMatchArm, outer: i32) {
+        transition true { true -> check_component(index, item, outer, 0) }
+    }
+    machine check_component(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32) {
+        transition idx < row.payload5 {
+            true -> check_pat(index, item, outer, idx, item.condition + idx,
+                self.parser.tuple_subjects[row.payload2 + idx])
+            _ -> result(index, item, outer)
+        }
+    }
+    machine check_pat(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32, subj: i32) {
+        let pat: OmegaPatternSyntax = self.parser.tuple_patterns[pat_slot];
+        let subj_kind: i32 = self.cell_types[98304 + subj];
+        transition pat.kind {
+            OmegaTransitionGuardKind::Always -> pat_always(index, item, outer, idx, pat_slot)
+            OmegaTransitionGuardKind::Path -> pat_case(index, item, outer, idx, pat_slot, subj, subj_kind, pat)
+            OmegaTransitionGuardKind::Destructure -> pat_case(index, item, outer, idx, pat_slot, subj, subj_kind, pat)
+            OmegaTransitionGuardKind::Boolean -> pat_bool(index, item, outer, idx, pat_slot, subj_kind, pat)
+            OmegaTransitionGuardKind::Integer -> pat_int(index, item, outer, idx, pat_slot, subj_kind, pat)
+            _ -> fail_unsupported(outer, pat.start)
+        }
+    }
+    machine pat_always(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32) {
+        self.tuple_pattern_cases[pat_slot] = -1;
+        transition true { true -> check_component(index, item, outer, idx + 1) }
+    }
+    machine pat_case(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32,
+        subj: i32, subj_kind: i32, pat: OmegaPatternSyntax) {
+        transition self.inhabited_sum(subj_kind) == 1 {
+            true -> pat_named_case(index, item, outer, idx, pat_slot, subj, subj_kind - 100000, pat)
+            _ -> fail_reject(outer, pat.start)
+        }
+    }
+    machine pat_named_case(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32,
+        subj: i32, declaration: i32, pat: OmegaPatternSyntax) {
+        let slot: i32 = self.check_named_case(source, state, before, subj, declaration, pat);
+        transition slot >= 0 {
+            true -> pat_case_ok(index, item, outer, idx, pat_slot,
+                slot - self.parser.data_items[declaration].first_case)
+            _ -> fail_restore(outer)
+        }
+    }
+    machine pat_case_ok(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32, ord: i32) {
+        self.tuple_pattern_cases[pat_slot] = ord;
+        transition true { true -> check_component(index, item, outer, idx + 1) }
+    }
+    machine pat_bool(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32,
+        subj_kind: i32, pat: OmegaPatternSyntax) {
+        transition subj_kind == 1 {
+            true -> pat_case_ok(index, item, outer, idx, pat_slot, pat.boolean)
+            _ -> fail_reject(outer, pat.start)
+        }
+    }
+    machine pat_int(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32,
+        subj_kind: i32, pat: OmegaPatternSyntax) {
+        transition (omega_unsigned_width(subj_kind) > 0) || (omega_signed_width(subj_kind) > 0) {
+            true -> pat_int_check(index, item, outer, idx, pat_slot, subj_kind, pat)
+            _ -> fail_reject(outer, pat.start)
+        }
+    }
+    machine pat_int_check(index: i32, item: OmegaValueMatchArm, outer: i32, idx: i32, pat_slot: i32,
+        subj_kind: i32, pat: OmegaPatternSyntax) {
+        transition (self.check_value(source, owner, state, before, pat.expression, subj_kind) == 1) &&
+            (self.pure_value(pat.expression) == 1) {
+            true -> pat_case_ok(index, item, outer, idx, pat_slot, -2)
+            _ -> fail_restore(outer)
+        }
+    }
+    machine result(index: i32, item: OmegaValueMatchArm, outer: i32) {
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> result_tail(item, outer, prev_tail)
+            _ -> result_plain(item, outer)
+        }
+    }
+    machine result_tail(item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(item.next_arm) _ -> 0 }
+    }
+    machine result_plain(item: OmegaValueMatchArm, outer: i32) {
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(item.next_arm) _ -> 0 }
+    }
+    machine fallback() {
+        transition row.payload1 >= 0 {
+            true -> otherwise()
+            _ -> check_all_wild(row.payload0)
+        }
+    }
+    machine otherwise() {
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> otherwise_tail(prev_tail)
+            _ -> otherwise_plain()
+        }
+    }
+    machine otherwise_tail(prev_tail: i32) {
+        self.value_tail_expr = row.payload1;
+        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        self.value_tail_expr = prev_tail;
+        transition ok { 1 -> done() _ -> 0 }
+    }
+    machine otherwise_plain() {
+        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+            1 -> done()
+            _ -> 0
+        }
+    }
+    machine check_all_wild(index: i32) {
+        transition index >= 0 {
+            true -> arm_is_wild(index, self.parser.match_arms[index], 0)
+            _ -> domain_product(0, 1)
+        }
+    }
+    machine arm_is_wild(index: i32, item: OmegaValueMatchArm, idx: i32) {
+        transition idx < row.payload5 {
+            true -> arm_wild_comp(index, item, idx, self.parser.tuple_patterns[item.condition + idx])
+            _ -> done()
+        }
+    }
+    machine arm_wild_comp(index: i32, item: OmegaValueMatchArm, idx: i32, pat: OmegaPatternSyntax) {
+        transition pat.kind {
+            OmegaTransitionGuardKind::Always -> arm_is_wild(index, item, idx + 1)
+            _ -> check_all_wild(item.next_arm)
+        }
+    }
+    machine domain_product(idx: i32, prod: i32) {
+        transition idx < row.payload5 {
+            true -> domain_step(idx, prod, self.cell_types[98304 + self.parser.tuple_subjects[row.payload2 + idx]])
+            _ -> cover_combo(0, prod)
+        }
+    }
+    machine domain_step(idx: i32, prod: i32, kind: i32) {
+        transition self.inhabited_sum(kind) == 1 {
+            true -> domain_mul(idx, prod, self.parser.data_items[kind - 100000].case_count)
+            _ -> domain_bool(idx, prod, kind)
+        }
+    }
+    machine domain_bool(idx: i32, prod: i32, kind: i32) {
+        transition kind == 1 {
+            true -> domain_mul(idx, prod, 2)
+            _ -> missing()
+        }
+    }
+    machine domain_mul(idx: i32, prod: i32, count: i32) {
+        transition (count > 0) && (count <= 256) && (prod <= 256 / count) {
+            true -> domain_product(idx + 1, prod * count)
+            _ -> missing()
+        }
+    }
+    machine cover_combo(combo: i32, total: i32) {
+        transition combo < total {
+            true -> try_arm(combo, total, row.payload0)
+            _ -> done()
+        }
+    }
+    machine try_arm(combo: i32, total: i32, index: i32) {
+        transition index >= 0 {
+            true -> match_combo_arm(combo, total, self.parser.match_arms[index], 0, combo)
+            _ -> missing()
+        }
+    }
+    machine match_combo_arm(combo: i32, total: i32, item: OmegaValueMatchArm, idx: i32, rem: i32) {
+        transition idx < row.payload5 {
+            true -> match_combo_dim(combo, total, item, idx, rem,
+                self.cell_types[98304 + self.parser.tuple_subjects[row.payload2 + idx]])
+            _ -> cover_combo(combo + 1, total)
+        }
+    }
+    machine match_combo_dim(combo: i32, total: i32, item: OmegaValueMatchArm, idx: i32, rem: i32, kind: i32) {
+        transition self.inhabited_sum(kind) == 1 {
+            true -> match_combo_pat(combo, total, item, idx, rem, self.parser.data_items[kind - 100000].case_count)
+            _ -> match_combo_pat(combo, total, item, idx, rem, 2)
+        }
+    }
+    machine match_combo_pat(combo: i32, total: i32, item: OmegaValueMatchArm, idx: i32, rem: i32, dim: i32) {
+        let pat_slot: i32 = item.condition + idx;
+        let pat: OmegaPatternSyntax = self.parser.tuple_patterns[pat_slot];
+        transition pat.kind {
+            OmegaTransitionGuardKind::Always -> match_combo_arm(combo, total, item, idx + 1, rem / dim)
+            OmegaTransitionGuardKind::Path -> match_combo_eq(combo, total, item, idx, rem, dim, self.tuple_pattern_cases[pat_slot])
+            OmegaTransitionGuardKind::Destructure -> match_combo_eq(combo, total, item, idx, rem, dim, self.tuple_pattern_cases[pat_slot])
+            OmegaTransitionGuardKind::Boolean -> match_combo_eq(combo, total, item, idx, rem, dim, self.tuple_pattern_cases[pat_slot])
+            _ -> try_arm(combo, total, item.next_arm)
+        }
+    }
+    machine match_combo_eq(combo: i32, total: i32, item: OmegaValueMatchArm, idx: i32, rem: i32, dim: i32, ord: i32) {
+        transition rem - (rem / dim) * dim == ord {
+            true -> match_combo_arm(combo, total, item, idx + 1, rem / dim)
+            _ -> try_arm(combo, total, item.next_arm)
+        }
+    }
+    machine done() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::CaseMatch;
+        return 1;
+    }
+    machine fail_restore(outer: i32) { self.pattern_scope = outer; return 0; }
+    machine fail_reject(outer: i32, coordinate: i32) { self.pattern_scope = outer; self.record_reject(-1, 4, coordinate); return 0; }
+    machine fail_unsupported(outer: i32, coordinate: i32) { self.pattern_scope = outer; self.record_incomplete(4, coordinate); return 0; }
+    machine missing() { self.record_reject(-1, 4, row.payload3); return 0; }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
 // Only the selected arm initializes its storage at runtime. At check time every

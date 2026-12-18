@@ -297,7 +297,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             OmegaExpressionKind::AssemblyInstruction -> expr_span_list(row.payload2, row.payload3)
             OmegaExpressionKind::TypeExpression -> type_inner(row.payload0)
             OmegaExpressionKind::Match -> expr_match(row)
-            OmegaExpressionKind::CaseMatch -> expr_match(row)
+            OmegaExpressionKind::CaseMatch -> expr_case_match(row)
             OmegaExpressionKind::CaseArmBody -> expr_one(row.payload2)
             OmegaExpressionKind::MatchPatternTest -> expr_match_pattern_test(row)
             _ -> step()
@@ -555,6 +555,46 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     machine expr_span_item(slot: i32, remaining: i32) {
         self.demand_push_expr(slot);
         transition true { true -> expr_span_list(slot + 1, remaining - 1) }
+    }
+    machine expr_case_match(row: OmegaExpressionSyntax) {
+        transition row.payload5 >= 2 {
+            true -> expr_tuple_match_subjects(row, 0)
+            _ -> expr_match(row)
+        }
+    }
+    machine expr_tuple_match_subjects(row: OmegaExpressionSyntax, idx: i32) {
+        transition idx < row.payload5 {
+            true -> push_tuple_subject(row, idx)
+            _ -> expr_tuple_match_tail(row)
+        }
+    }
+    machine push_tuple_subject(row: OmegaExpressionSyntax, idx: i32) {
+        self.demand_push_expr(self.parser.tuple_subjects[row.payload2 + idx]);
+        transition true { true -> expr_tuple_match_subjects(row, idx + 1) }
+    }
+    machine expr_tuple_match_tail(row: OmegaExpressionSyntax) {
+        self.demand_push_expr(row.payload1);
+        transition true { true -> expr_tuple_match_arm(row.payload0, row.payload5) }
+    }
+    machine expr_tuple_match_arm(arm: i32, arity: i32) {
+        transition arm >= 0 {
+            true -> visit_tuple_match_arm(self.parser.match_arms[arm], arity)
+            _ -> step()
+        }
+    }
+    machine visit_tuple_match_arm(ma: OmegaValueMatchArm, arity: i32) {
+        self.demand_push_expr(ma.value);
+        transition true { true -> visit_tuple_match_pattern(ma, arity, 0) }
+    }
+    machine visit_tuple_match_pattern(ma: OmegaValueMatchArm, arity: i32, idx: i32) {
+        transition idx < arity {
+            true -> demand_tuple_pat(ma, arity, idx)
+            _ -> expr_tuple_match_arm(ma.next_arm, arity)
+        }
+    }
+    machine demand_tuple_pat(ma: OmegaValueMatchArm, arity: i32, idx: i32) {
+        self.demand_pattern(source, self.parser.tuple_patterns[ma.condition + idx]);
+        transition true { true -> visit_tuple_match_pattern(ma, arity, idx + 1) }
     }
     machine expr_match(row: OmegaExpressionSyntax) {
         self.demand_push_expr(row.payload2);

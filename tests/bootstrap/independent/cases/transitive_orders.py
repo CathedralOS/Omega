@@ -30408,6 +30408,129 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+def tuple_case_match_cases():
+    """PR #150: general N-ary tuple-subject CaseMatch dispatch, destructuring, and Cartesian exhaustiveness."""
+    pos_sum_pair = b"""data Len [copy] {
+    case Lit(value: u64);
+    case Sym(symbol: u64);
+}
+machine same_len(a: Len, b: Len) -> bool {
+    match (a, b) {
+        (Len::Lit { value as x }, Len::Lit { value as y }) -> x == y,
+        (Len::Sym { symbol as x }, Len::Sym { symbol as y }) -> x == y,
+        _ -> false
+    }
+}
+public machine main() -> u8 {
+    let x: Len = Len::Lit { value: 17u64 };
+    let y: Len = Len::Lit { value: 17u64 };
+    let z: Len = Len::Sym { symbol: 17u64 };
+    let w: Len = Len::Sym { symbol: 17u64 };
+    transition {
+        same_len(x, y) && same_len(z, w) && !same_len(x, z) -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_exhaustive_and_triple = b"""data Flag [copy] { case A; case B; }
+data Item [copy] {
+    case One(v: u8);
+    case Two(v: u8);
+}
+machine exhaustive_pair(a: Item, b: bool) -> u8 {
+    match (a, b) {
+        (Item::One { v as x }, true) -> x,
+        (Item::One { .. }, false) -> 1u8,
+        (Item::Two { .. }, _) -> 2u8
+    }
+}
+machine triple_dispatch(f: Flag, k: u8, it: Item) -> u8 {
+    match (f, k, it) {
+        (Flag::A, 7u8, Item::One { v as x }) -> {
+            let bonus: u8 = 10u8;
+            x +% bonus
+        },
+        (Flag::B, _, _) -> 3u8,
+        _ -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let i1: Item = Item::One { v: 30u8 };
+    let i2: Item = Item::Two { v: 9u8 };
+    let a: u8 = triple_dispatch(Flag::A, 7u8, i1);
+    let b: u8 = exhaustive_pair(i2, false);
+    a +% b
+}
+"""
+    pos_paren_single = b"""public machine main() -> u8 {
+    let a: u8 = 20u8;
+    let b: u8 = 22u8;
+    match (a +% b) == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_nonexhaustive = b"""data Flag [copy] { case A; case B; }
+public machine main() -> u8 {
+    let x: Flag = Flag::A;
+    let y: Flag = Flag::B;
+    match (x, y) {
+        (Flag::A, Flag::A) -> 42u8,
+        (Flag::B, Flag::B) -> 1u8
+    }
+}
+"""
+    neg_dup_bind = b"""data Len [copy] { case Lit(value: u64); }
+public machine main() -> u8 {
+    let x: Len = Len::Lit { value: 1u64 };
+    let y: Len = Len::Lit { value: 2u64 };
+    match (x, y) {
+        (Len::Lit { value as a }, Len::Lit { value as a }) -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_type_mismatch = b"""data Flag [copy] { case A; case B; }
+public machine main() -> u8 {
+    let x: Flag = Flag::A;
+    let y: Flag = Flag::B;
+    match (x, y) {
+        (Flag::A, true) -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_arity_mismatch = b"""data Flag [copy] { case A; case B; }
+public machine main() -> u8 {
+    let x: Flag = Flag::A;
+    let y: Flag = Flag::B;
+    match (x, y) {
+        (Flag::A, Flag::B, Flag::A) -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_sum_pair)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_exhaustive_and_triple)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_paren_single)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_nonexhaustive)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_dup_bind)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_type_mismatch)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_arity_mismatch)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("tuple-match-sum-pair-pr150", p1, 42),
+            ("tuple-match-exhaustive-and-triple-pr150", p2, 42),
+            ("tuple-match-paren-single-preserved-pr150", p3, 42),
+        ],
+        [
+            ("tuple-match-nonexhaustive-pr150", n1, (1, n1r[0][1] + neg_nonexhaustive.index(b"match (x, y)"))),
+            ("tuple-match-dup-binding-pr150", n2, (1, n2r[0][1] + neg_dup_bind.rindex(b"a })"))),
+            ("tuple-match-type-mismatch-pr150", n3, (1, n3r[0][1] + neg_type_mismatch.index(b"true)"))),
+            ("tuple-match-arity-mismatch-pr150", n4, (2, n4r[0][1] + neg_arity_mismatch.index(b") -> 42u8"))),
+        ],
+    )
 
 
 if __name__ == "__main__":
@@ -30869,6 +30992,9 @@ if __name__ == "__main__":
     sr_pr149_pos, sr_pr149_neg = standalone_request_full_proof_and_use_site_match_cases()
     programs.extend(sr_pr149_pos)
     refusals.extend(sr_pr149_neg)
+    tm_pr150_pos, tm_pr150_neg = tuple_case_match_cases()
+    programs.extend(tm_pr150_pos)
+    refusals.extend(tm_pr150_neg)
     run_cases(__doc__, programs, refusals)
 
 
