@@ -18,6 +18,28 @@ public machine dec_candidate_permission_action(
     |dec_bind|::candidate_permission_action(is_root, purpose, role)
 }
 
+public machine dec_semantic_bindings_by_consumer_indexed(
+    inputs: @[|dec_bind|::SemanticBindingInput],
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    seen_roles_scratch: @mutable [|dec_bind|::RoleKey],
+    role_slots: @mutable [u64],
+    groups_out: @mutable [|dec_bind|::ConsumerGroup],
+    group_slots: @mutable [u64]
+) -> |dec_bind|::BindingsValidationResult {
+    |dec_bind|::semantic_bindings_by_consumer_indexed(
+        inputs,
+        product_target,
+        has_exec_profile,
+        exec_profile,
+        seen_roles_scratch,
+        role_slots,
+        groups_out,
+        group_slots
+    )
+}
+
 public machine dec_classify_native_execution(
     loads_native_image: bool,
     executes_foreign_code: bool
