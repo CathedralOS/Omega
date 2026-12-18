@@ -495,6 +495,10 @@ name = "loader_stack_supply"
 path = "tests/native/loader_stack_supply.rs"
 
 [[test]]
+name = "win64_abi_and_stack_probe"
+path = "tests/native/win64_abi_and_stack_probe.rs"
+
+[[test]]
 name = "macos_application_publication"
 path = "tests/native/macos_application_publication.rs"
 
