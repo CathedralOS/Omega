@@ -10,6 +10,7 @@ use codecs/layout/place_set.omg as sets;
 // machine row (1705..2108) without reconstructing either field.
 use codecs/values/semantic_prefix.omg as names;
 use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar_requirements.omg as conditions;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -2622,4 +2623,119 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     callee.record_result.count = 2;
     ops[0].record_result.first = 63;
     require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+}
+
+// The two canonical requirements from unsigned_64bit_bitwise_and_mask_bound
+// are v1 <= 63 and 40 <= v1. The caller has no entry assumptions.
+public machine test_call_uses_only_the_guard_proved_on_this_path()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let requirements: [u8; 94] = "\x01\0\0\0\x06\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x3f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0";
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    mutable rows: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable rows);
+    rows.count = 4;
+    rows.param_count = 1;
+    rows.params[0] = |body|::ScalarValue { id: 6, scalar_type: flag };
+    rows.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 4,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 4,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, argument_start: 0, argument_count: 1 },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 2, argument_start: 1, argument_count: 1 }
+        },
+        ..
+    };
+    let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 3, target: 3, .. };
+    let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 4, target: 4, .. };
+    rows.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 1,
+        first_op: 4,
+        exit: |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no },
+        ..
+    };
+    rows.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 4,
+        op_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    rows.rows[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 5,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 6 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        parameter_count: 1,
+        block_count: 4,
+        operation_count: 5,
+        argument_end: 3,
+        ..
+    };
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        parameter_count: 1,
+        requirements: |conditions|::Conditions { offset: 0, count: 2 },
+        ..
+    };
+    callee.result.scalar_type = |body|::unit_result_type();
+    mutable ops: [|body|::ScalarOperation; 5];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 40,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 63,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_LESS_OR_EQUAL,
+        left: 2,
+        right: 1,
+        result: |body|::ScalarValue { id: 4, scalar_type: flag },
+        ..
+    };
+    ops[3] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_LESS_OR_EQUAL,
+        left: 1,
+        right: 3,
+        result: |body|::ScalarValue { id: 5, scalar_type: flag },
+        ..
+    };
+    ops[4] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        argument_count: 1,
+        argument_start: 2,
+        requirements: |conditions|::Obligations { first: 1, count: 2 },
+        ..
+    };
+    ops[4].result.scalar_type = |body|::unit_result_type();
+    mutable args: [u64; 3] = [5, 4, 1];
+    require_true(|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    // A weaker comparison, an ambiguous transfer, the opposite branch
+    // and an extra incoming jump each leave part of the obligation open.
+    ops[0].constant = 39;
+    require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    ops[0].constant = 40;
+    args[1] = 5;
+    require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    args[1] = 4;
+    rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: no, when_false: yes };
+    require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no };
+    rows.rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 3,.. } };
+    require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
 }

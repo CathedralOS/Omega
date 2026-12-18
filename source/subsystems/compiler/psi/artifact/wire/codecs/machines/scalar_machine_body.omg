@@ -5,6 +5,7 @@ use codecs/layout/record_inputs.omg as inputs;
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
 use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/proofs/proposition_table.omg as proposition;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
@@ -3964,7 +3965,9 @@ machine normalize_guard(
 {
     let index: u64 = producer(ops, count, fact.value);
     transition {
-        index >= count || index >= ops.length || ops[index].kind != BOOLEAN_EQUAL -> fact,
+        index >= count || index >= ops.length -> fact,
+        ops[index].kind == BOOLEAN_NOT -> normalize_guard(ops, index, BooleanGuard { value: ops[index].left, expected: !fact.expected }),
+        ops[index].kind != BOOLEAN_EQUAL -> fact,
         _ -> {
             let op: ScalarOperation = ops[index];
             let right: u64 = producer(ops, index, op.right);
@@ -3988,7 +3991,7 @@ machine producer(
     terminates by count
 {
     transition {
-        count == 0 || count > ops.length -> ops.length,
+        id == 0 || count == 0 || count > ops.length -> ops.length,
         ops[count - 1].result.id == id -> count - 1,
         _ -> producer(ops, count - 1, id)
     }
@@ -5102,7 +5105,10 @@ public machine call_at(
                 0
             ) && proves_call(
                 bytes,
-                caller.requirements,
+                table,
+                @caller,
+                block,
+                arguments,
                 @params[..caller.parameter_count],
                 callee.requirements,
                 @expected[..callee.parameter_count],
@@ -5276,9 +5282,148 @@ machine operand_range(
     }
 }
 
+data EdgeEvidence [copy] {
+    branch: BooleanGuard;
+    supplied: BooleanGuard;
+}
+
+// Trace only unambiguous incoming edges. A Boolean block parameter can
+// select between two transfers to the same successor when the other
+// transfer contradicts the branch taken at the use.
+machine guarded_range(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    prior: @[ScalarOperation],
+    arguments: @[u64],
+    block: u64,
+    id: u64,
+    initial: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    transition id == 0 || !initial.valid {
+        true -> initial,
+        false -> walk(table, body, prior, arguments, block, id, initial, BooleanGuard { .. }, body.block_count)
+    }
+
+    machine walk(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        prior: @[ScalarOperation],
+        arguments: @[u64],
+        block: u64,
+        id: u64,
+        current: |ranges|::ScalarInterval,
+        wanted: BooleanGuard,
+        remaining: u64
+    ) -> |ranges|::ScalarInterval
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || block >= MAX_BLOCKS || table.rows[block].id == body.entry_block -> current,
+            _ -> {
+                let row: ScalarBlock = table.rows[block];
+                let from: u64 = unique_predecessor(table, body, row.id, body.block_count, MAX_BLOCKS);
+                transition from < MAX_BLOCKS {
+                    false -> current,
+                    true -> {
+                        let predecessor: ScalarBlock = table.rows[from];
+                        let edge: EdgeEvidence = match predecessor.exit {
+                            ScalarExit::Conditional { condition, when_true, when_false } ->
+                                incoming(table, arguments, row, wanted, condition, when_true, when_false),
+                            _ -> EdgeEvidence { .. }
+                        };
+                        let branch: BooleanGuard = normalize_guard(prior, prior.length, edge.branch);
+                        let supplied: BooleanGuard = normalize_guard(prior, prior.length, edge.supplied);
+                        let narrowed: |ranges|::ScalarInterval = apply(prior, id, apply(prior, id, current, branch), supplied);
+                        let next: BooleanGuard = match {
+                            branch.value != 0 -> branch,
+                            supplied.value != 0 -> supplied,
+                            _ -> wanted
+                        };
+                        walk(table, body, prior, arguments, from, id, narrowed, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine incoming(
+        table: @ScalarBlocks,
+        arguments: @[u64],
+        row: ScalarBlock,
+        wanted: BooleanGuard,
+        condition: u64,
+        yes: ScalarSuccessor,
+        no: ScalarSuccessor
+    ) -> EdgeEvidence {
+        let taken: bool = wanted.expected;
+        let rejected: ScalarSuccessor = match taken {
+            true -> no,
+            false -> yes
+        };
+        let selected: ScalarSuccessor = match taken {
+            true -> yes,
+            false -> no
+        };
+        transition {
+            yes.target != no.target -> EdgeEvidence {
+                    branch: BooleanGuard { value: condition, expected: yes.target == row.id },
+                    ..
+                },
+            wanted.value == 0 || row.param_count != 1 || row.first_param >= table.params.length || row.first_param >= table.param_count -> EdgeEvidence { .. },
+            table.params[row.first_param].id != wanted.value || !is_boolean(table.params[row.first_param].scalar_type) -> EdgeEvidence { .. },
+            rejected.argument_count != 1 || selected.argument_count != 1 || rejected.argument_start >= arguments.length || selected.argument_start >= arguments.length ->
+                EdgeEvidence { .. },
+            arguments[rejected.argument_start] != condition -> EdgeEvidence { .. },
+            _ ->
+                EdgeEvidence {
+                    branch: BooleanGuard { value: condition, expected: taken },
+                    supplied: BooleanGuard { value: arguments[selected.argument_start], expected: taken }
+                }
+        }
+    }
+
+    machine apply(
+        ops: @[ScalarOperation],
+        id: u64,
+        range: |ranges|::ScalarInterval,
+        fact: BooleanGuard
+    ) -> |ranges|::ScalarInterval {
+        let index: u64 = producer(ops, ops.length, fact.value);
+        transition {
+            fact.value == 0 || index >= ops.length -> range,
+            _ -> {
+                let op: ScalarOperation = ops[index];
+                let left: bool = op.left == id;
+                let other: u64 = match left {
+                    true -> op.right,
+                    false -> op.left
+                };
+                let literal: u64 = producer(ops, index, other);
+                let relation: u8 = match {
+                    op.kind == INTEGER_EQUAL && fact.expected -> |proposition|::EQUAL,
+                    op.kind == INTEGER_LESS_OR_EQUAL || op.kind == INTEGER_LESS_THAN ->
+                        match (op.kind == INTEGER_LESS_THAN) == fact.expected {
+                            true -> |proposition|::LESS,
+                            false -> |proposition|::LESS_OR_EQUAL
+                        },
+                    _ -> 0
+                };
+                transition {
+                    relation == 0 || (!left && op.right != id) || literal >= index -> range,
+                    ops[literal].kind != INTEGER_CONSTANT || !same_type(ops[literal].result.scalar_type, range.ty) -> range,
+                    _ -> |ranges|::constrain(range, relation, left == fact.expected, integer_literal(ops[literal].constant, range.ty.signed))
+                }
+            }
+        }
+    }
+}
+
 machine satisfies_range(
     bytes: @[u8],
-    caller: |conditions|::Conditions,
+    table: @ScalarBlocks,
+    caller: @ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
     params: @[ScalarValue],
     prior: @[ScalarOperation],
     goal: |conditions|::Comparison
@@ -5289,19 +5434,33 @@ machine satisfies_range(
     };
     let left: |ranges|::ScalarInterval = match goal.left.id == 0 {
         true -> literal_range(goal.left.bits, ty),
-        false -> operand_range(bytes, caller, params, prior, goal.left.id)
+        false -> operand_range(bytes, caller.requirements, params, prior, goal.left.id)
     };
     let right: |ranges|::ScalarInterval = match goal.right.id == 0 {
         true -> literal_range(goal.right.bits, ty),
-        false -> operand_range(bytes, caller, params, prior, goal.right.id)
+        false -> operand_range(bytes, caller.requirements, params, prior, goal.right.id)
     };
-    goal.left.ok && goal.right.ok && same_type(left.ty, ty) && |ranges|::satisfy(left, right, goal.left.id != 0 && goal.left.id == goal.right.id, goal.relation)
+    let same: bool = goal.left.id != 0 && goal.left.id == goal.right.id;
+    transition {
+        !goal.left.ok || !goal.right.ok || !same_type(left.ty, ty) || !same_type(right.ty, ty) -> false,
+        |ranges|::satisfy(left, right, same, goal.relation) -> true,
+        _ ->
+            |ranges|::satisfy(
+                guarded_range(table, caller, prior, arguments, block, goal.left.id, left),
+                guarded_range(table, caller, prior, arguments, block, goal.right.id, right),
+                same,
+                goal.relation
+            )
+    }
 }
 
 // Substitute at this invocation before proving each requirement.
 machine proves_call(
     bytes: @[u8],
-    caller: |conditions|::Conditions,
+    table: @ScalarBlocks,
+    caller: @ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
     caller_params: @[ScalarValue],
     callee: |conditions|::Conditions,
     params: @[ScalarValue],
@@ -5318,10 +5477,31 @@ machine proves_call(
             mutable goal: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
             goal.left = actual(goal.left, params, args, ops, at, params.length);
             goal.right = actual(goal.right, params, args, ops, at, params.length);
-            transition |conditions|::proved(bytes, caller, goal) || (at <= ops.length && satisfies_range(bytes, caller, caller_params, @ops[..at], goal)) {
+            transition |conditions|::proved(bytes, caller.requirements, goal) || (at <= ops.length && satisfies_range(
+                    bytes,
+                    table,
+                    caller,
+                    block,
+                    arguments,
+                    caller_params,
+                    @ops[..at],
+                    goal
+                )) {
                 false -> false,
                 true ->
-                    proves_call(bytes, caller, caller_params, |conditions|::Conditions { offset: pos.offset, count: callee.count - 1 }, params, args, ops, at)
+                    proves_call(
+                        bytes,
+                        table,
+                        caller,
+                        block,
+                        arguments,
+                        caller_params,
+                        |conditions|::Conditions { offset: pos.offset, count: callee.count - 1 },
+                        params,
+                        args,
+                        ops,
+                        at
+                    )
             }
         }
     }
