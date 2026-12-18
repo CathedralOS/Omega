@@ -1,3 +1,4 @@
+use directory_tests.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/memory/unsafe.omg as trust;
@@ -116,6 +117,7 @@ machine build<'selection>(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "system" };
+    _ = builder.tests.group::<|directory_tests|::Checks::directory_page>();
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
     Build::enable_unsafe::<|trust|::RawMemoryRead>(builder);
     Build::enable_unsafe::<|trust|::RawMemoryWrite>(builder);

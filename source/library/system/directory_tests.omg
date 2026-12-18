@@ -1,0 +1,52 @@
+use families/windows/filesystem/adapter/directory.omg;
+
+trait Checks {
+    machine directory_page()
+        crashes? Trap;
+}
+
+machine last_name_fits_page()
+    satisfies Checks::directory_page
+    crashes? Trap
+{
+    mutable records: [u8; 1024];
+    records[1012] = 4;
+    records[1008] = 16;
+    let row: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@records, 952);
+    transition row {
+        |directory|::WindowsDirectoryRow::Entry { next, name, units, attributes } -> expect(next == 0 && name == 1020 && units == 2 && attributes == 16),
+        _ -> fail()
+    }
+}
+
+machine reject_overlapping_record()
+    satisfies Checks::directory_page
+    crashes? Trap
+{
+    mutable records: [u8; 1024];
+    records[0] = 72;
+    records[60] = 6;
+    let row: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@records, 0);
+    transition row {
+        |directory|::WindowsDirectoryRow::Invalid -> done(),
+        _ -> fail()
+    }
+}
+
+machine expect(
+    matches: bool
+)
+    crashes? Trap
+{
+    transition matches {
+        true -> done(),
+        _ -> fail()
+    }
+}
+machine done() {
+}
+machine fail()
+    crashes Trap
+{
+    crash Trap;
+}
