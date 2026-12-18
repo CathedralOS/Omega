@@ -406,6 +406,15 @@ fn decode_type_section(
     base_off: usize,
 ) -> Result<(), ValidationError> {
     let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    // Each functype encodes at least 3 bytes (`0x60`, param_count, result_count).
+    let remaining_types = bytes.len().saturating_sub(*pos) / 3;
+    if (count as usize) > remaining_types {
+        return Err(ValidationError::new(
+            base_off + *pos,
+            format!("type section count {count} exceeds remaining bytes"),
+        ));
+    }
+    module.types.reserve(count as usize);
     for _ in 0..count {
         let tag = read_u8(bytes, pos, base_off)?;
         if tag != 0x60 {
@@ -414,13 +423,25 @@ fn decode_type_section(
                 format!("invalid functype tag 0x{tag:02X}"),
             ));
         }
-        let p_cnt = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-        let mut params = Vec::with_capacity(p_cnt as usize);
+        let p_cnt = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
+        if p_cnt > bytes.len().saturating_sub(*pos) {
+            return Err(ValidationError::new(
+                base_off + *pos,
+                format!("functype parameter count {p_cnt} exceeds remaining bytes"),
+            ));
+        }
+        let mut params = Vec::with_capacity(p_cnt);
         for _ in 0..p_cnt {
             params.push(read_val_type(bytes, pos, base_off)?);
         }
-        let r_cnt = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-        let mut results = Vec::with_capacity(r_cnt as usize);
+        let r_cnt = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
+        if r_cnt > bytes.len().saturating_sub(*pos) {
+            return Err(ValidationError::new(
+                base_off + *pos,
+                format!("functype result count {r_cnt} exceeds remaining bytes"),
+            ));
+        }
+        let mut results = Vec::with_capacity(r_cnt);
         for _ in 0..r_cnt {
             results.push(read_val_type(bytes, pos, base_off)?);
         }
@@ -491,7 +512,14 @@ fn decode_function_section(
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
+    if count > bytes.len().saturating_sub(*pos) {
+        return Err(ValidationError::new(
+            base_off + *pos,
+            format!("function section count {count} exceeds remaining bytes"),
+        ));
+    }
+    module.defined_func_types.reserve(count);
     for _ in 0..count {
         let type_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
         if (type_idx as usize) >= module.types.len() {
@@ -550,41 +578,31 @@ fn validate_const_expr(
     let mut produced: Option<ValType> = None;
     loop {
         let op = read_u8(bytes, pos, base_off)?;
-        match op {
-            0x0B => break,
+        if op == 0x0B {
+            break;
+        }
+        let next_ty = match op {
             0x41 => {
                 let _ = decode_i32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                if produced.is_some() {
-                    return Err(ValidationError::new(
-                        base_off + *pos,
-                        "constant expression pushes extra value",
-                    ));
-                }
-                produced = Some(ValType::I32);
+                ValType::I32
             }
             0x42 => {
                 let _ = decode_i64(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                if produced.is_some() {
-                    return Err(ValidationError::new(
-                        base_off + *pos,
-                        "constant expression pushes extra value",
-                    ));
-                }
-                produced = Some(ValType::I64);
+                ValType::I64
             }
             0x43 => {
                 if bytes.get(*pos..*pos + 4).is_none() {
                     return Err(ValidationError::new(base_off + *pos, "EOF in f32.const"));
                 }
                 *pos += 4;
-                produced = Some(ValType::F32);
+                ValType::F32
             }
             0x44 => {
                 if bytes.get(*pos..*pos + 8).is_none() {
                     return Err(ValidationError::new(base_off + *pos, "EOF in f64.const"));
                 }
                 *pos += 8;
-                produced = Some(ValType::F64);
+                ValType::F64
             }
             0x23 => {
                 let gidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
@@ -597,14 +615,14 @@ fn validate_const_expr(
                         "const expr global.get must reference earlier immutable global",
                     ));
                 }
-                produced = Some(g.val_type);
+                g.val_type
             }
             0xD0 => {
                 let rt = read_u8(bytes, pos, base_off)?;
                 let refty = RefType::from_byte(rt).ok_or_else(|| {
                     ValidationError::new(base_off + *pos - 1, "invalid ref.null type")
                 })?;
-                produced = Some(refty.as_val_type());
+                refty.as_val_type()
             }
             0xD2 => {
                 let fidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
@@ -614,7 +632,7 @@ fn validate_const_expr(
                         "ref.func index out of bounds",
                     ));
                 }
-                produced = Some(ValType::FuncRef);
+                ValType::FuncRef
             }
             other => {
                 return Err(ValidationError::new(
@@ -622,7 +640,14 @@ fn validate_const_expr(
                     format!("non-constant opcode 0x{other:02X} in const expr"),
                 ));
             }
+        };
+        if produced.is_some() {
+            return Err(ValidationError::new(
+                base_off + *pos,
+                "constant expression pushes extra value",
+            ));
         }
+        produced = Some(next_ty);
     }
     if produced != Some(expected_type) {
         return Err(ValidationError::new(
@@ -827,6 +852,31 @@ fn decode_start_section(
     Ok(())
 }
 
+fn validate_elem_func_indices(
+    bytes: &[u8],
+    pos: &mut usize,
+    total_funcs: usize,
+    base_off: usize,
+) -> Result<(), ValidationError> {
+    let n = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
+    if n > bytes.len().saturating_sub(*pos) {
+        return Err(ValidationError::new(
+            base_off + *pos,
+            format!("element func count {n} exceeds remaining bytes"),
+        ));
+    }
+    for _ in 0..n {
+        let fidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        if (fidx as usize) >= total_funcs {
+            return Err(ValidationError::new(
+                base_off + *pos,
+                format!("element func index {fidx} out of bounds"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn decode_element_section(
     bytes: &[u8],
     pos: &mut usize,
@@ -834,6 +884,7 @@ fn decode_element_section(
     base_off: usize,
 ) -> Result<(), ValidationError> {
     let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let total_funcs = module.total_funcs();
     for _ in 0..count {
         let flags = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
         match flags {
@@ -852,16 +903,7 @@ fn decode_element_section(
                     module.globals.len(),
                     base_off,
                 )?;
-                let n = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                for _ in 0..n {
-                    let fidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                    if (fidx as usize) >= module.total_funcs() {
-                        return Err(ValidationError::new(
-                            base_off + *pos,
-                            format!("element func index {fidx} out of bounds"),
-                        ));
-                    }
-                }
+                validate_elem_func_indices(bytes, pos, total_funcs, base_off)?;
             }
             0x02 => {
                 let table_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
@@ -886,16 +928,7 @@ fn decode_element_section(
                         "unsupported elemkind",
                     ));
                 }
-                let n = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                for _ in 0..n {
-                    let fidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                    if (fidx as usize) >= module.total_funcs() {
-                        return Err(ValidationError::new(
-                            base_off + *pos,
-                            format!("element func index {fidx} out of bounds"),
-                        ));
-                    }
-                }
+                validate_elem_func_indices(bytes, pos, total_funcs, base_off)?;
             }
             _ => {
                 return Err(ValidationError::new(
@@ -905,6 +938,23 @@ fn decode_element_section(
             }
         }
     }
+    Ok(())
+}
+
+fn skip_data_payload(
+    bytes: &[u8],
+    pos: &mut usize,
+    base_off: usize,
+    truncated_msg: &'static str,
+) -> Result<(), ValidationError> {
+    let len = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
+    let end = pos
+        .checked_add(len)
+        .ok_or_else(|| ValidationError::new(base_off + *pos, "data length overflow"))?;
+    if end > bytes.len() {
+        return Err(ValidationError::new(base_off + *pos, truncated_msg));
+    }
+    *pos = end;
     Ok(())
 }
 
@@ -933,30 +983,15 @@ fn decode_data_section(
                     ));
                 }
                 validate_const_expr(bytes, pos, module, addr_ty, module.globals.len(), base_off)?;
-                let len = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-                let end = pos
-                    .checked_add(len)
-                    .ok_or_else(|| ValidationError::new(base_off + *pos, "data length overflow"))?;
-                if end > bytes.len() {
-                    return Err(ValidationError::new(
-                        base_off + *pos,
-                        "data segment extends past section",
-                    ));
-                }
-                *pos = end;
+                skip_data_payload(bytes, pos, base_off, "data segment extends past section")?;
             }
             0x01 => {
-                let len = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-                let end = pos
-                    .checked_add(len)
-                    .ok_or_else(|| ValidationError::new(base_off + *pos, "data length overflow"))?;
-                if end > bytes.len() {
-                    return Err(ValidationError::new(
-                        base_off + *pos,
-                        "passive data segment extends past section",
-                    ));
-                }
-                *pos = end;
+                skip_data_payload(
+                    bytes,
+                    pos,
+                    base_off,
+                    "passive data segment extends past section",
+                )?;
             }
             0x02 => {
                 let mem_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
@@ -964,17 +999,7 @@ fn decode_data_section(
                     ValidationError::new(base_off + *pos, "data segment memory index out of bounds")
                 })?;
                 validate_const_expr(bytes, pos, module, mem_addr, module.globals.len(), base_off)?;
-                let len = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-                let end = pos
-                    .checked_add(len)
-                    .ok_or_else(|| ValidationError::new(base_off + *pos, "data length overflow"))?;
-                if end > bytes.len() {
-                    return Err(ValidationError::new(
-                        base_off + *pos,
-                        "data segment extends past section",
-                    ));
-                }
-                *pos = end;
+                skip_data_payload(bytes, pos, base_off, "data segment extends past section")?;
             }
             other => {
                 return Err(ValidationError::new(
@@ -2487,5 +2512,42 @@ mod tests {
         let err = validate_wasm_binary(&module.encode(), &contract)
             .expect_err("duplicate export name past inline limit must fail");
         assert!(err.message.contains("duplicate export name `export_07`"));
+    }
+
+    #[test]
+    fn validator_rejects_multi_value_const_expr_and_huge_type_counts() {
+        let contract = ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        };
+
+        // Case 1: Global initializer pushing two values (`i32.const 1; f32.const 0.0; end`)
+        // must be rejected as an extra constant-expression value.
+        let bad_global_const: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // magic + version
+            0x06, // Global section
+            0x0B, // payload length = 11 bytes
+            0x01, // 1 global
+            0x7D, 0x00, // f32 immutable
+            0x41, 0x01, // i32.const 1
+            0x43, 0x00, 0x00, 0x00, 0x00, // f32.const 0.0 (extra value!)
+            0x0B, // end
+        ];
+        let err = validate_wasm_binary(&bad_global_const, &contract)
+            .expect_err("multi-value const expr pushing f32 after i32 must fail");
+        assert!(err.message.contains("extra value"));
+
+        // Case 2: Type section claiming `p_cnt = 0xFFFF_FFFF` must fail cleanly without OOM.
+        let bad_type_param_count: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // magic + version
+            0x01, // Type section
+            0x07, // payload length = 7 bytes
+            0x01, // 1 type
+            0x60, // functype tag
+            0xFF, 0xFF, 0xFF, 0xFF, 0x0F, // p_cnt = u32::MAX
+        ];
+        let err2 = validate_wasm_binary(&bad_type_param_count, &contract)
+            .expect_err("malformed huge functype param count must fail cleanly");
+        assert!(err2.message.contains("exceeds remaining bytes"));
     }
 }
