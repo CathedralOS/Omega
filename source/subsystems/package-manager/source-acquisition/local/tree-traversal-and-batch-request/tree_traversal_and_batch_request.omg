@@ -145,22 +145,21 @@ public machine directory_cache_size_after_insert(
     }
 }
 
-machine verify_sorted_names_loop(
-    listed: @[u64; 8],
-    closed: @[u64; 8],
-    count: u64,
+machine verify_sorted_names_slice_loop(
+    listed: @[u64],
+    closed: @[u64],
     idx: u64
 ) -> u64
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+    requires listed.length == closed.length
+    requires idx <= listed.length
+    terminates by listed.length - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= listed.length) {
         true -> STATUS_OK,
         false -> {
             transition (listed[idx] != closed[idx]) {
                 true -> ERR_SOURCE_CHANGED,
-                false -> verify_sorted_names_loop(listed, closed, count, idx + 1u64)
+                false -> verify_sorted_names_slice_loop(listed, closed, idx + 1u64)
             }
         }
     }
@@ -168,6 +167,21 @@ machine verify_sorted_names_loop(
 
 // Mirrors `traversal.rs::process_verify_task` directory membership comparison
 // (empty-list fast path + length mismatch short-circuit before comparing names).
+public machine verify_directory_member_names_slice(
+    listed: @[u64],
+    closed: @[u64]
+) -> u64 {
+    transition (listed.length != closed.length) {
+        true -> ERR_SOURCE_CHANGED,
+        false -> {
+            transition (listed.length == 0u64) {
+                true -> STATUS_OK,
+                false -> verify_sorted_names_slice_loop(listed, closed, 0u64)
+            }
+        }
+    }
+}
+
 public machine verify_directory_member_names(
     listed: @[u64; 8],
     listed_len: u64,
@@ -176,12 +190,7 @@ public machine verify_directory_member_names(
 ) -> u64 {
     transition (listed_len != closed_len || listed_len > 8u64) {
         true -> ERR_SOURCE_CHANGED,
-        false -> {
-            transition (listed_len == 0u64) {
-                true -> STATUS_OK,
-                false -> verify_sorted_names_loop(listed, closed, listed_len, 0u64)
-            }
-        }
+        false -> verify_directory_member_names_slice(@listed[0u64..listed_len], @closed[0u64..closed_len])
     }
 }
 

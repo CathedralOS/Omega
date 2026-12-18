@@ -129,3 +129,40 @@ public machine test_orphan_member_parents_sorted_merge()
     assert_eq_u64(|ttbr|::count_orphan_member_parents_sorted_merge(@mixed_parents[..], 4u64, @dir_paths[..], 3u64), 3u64);
     assert_eq_u64(|ttbr|::count_orphan_member_parents_sorted_merge(@mixed_parents[..], 4u64, @dir_paths[..], 0u64), 4u64);
 }
+
+machine fill_member_ids_loop(
+    listed: @mutable [u64],
+    closed: @mutable [u64],
+    idx: u64
+)
+    requires listed.length == closed.length
+    requires listed.length <= 1024u64
+    requires idx <= listed.length
+    terminates by listed.length - idx
+{
+    transition (idx >= listed.length) {
+        true -> {},
+        false -> {
+            let id: u64 = (idx + 1u64) * 100u64;
+            listed[idx] = id;
+            closed[idx] = id;
+            fill_member_ids_loop(listed, closed, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_directory_member_names_48()
+    satisfies TreeTraversalAndBatchRequestTests::run
+    crashes? Trap
+{
+    mutable listed: [u64; 48];
+    mutable closed: [u64; 48];
+    fill_member_ids_loop(@mutable listed[..], @mutable closed[..], 0u64);
+
+    assert_eq_u64(|ttbr|::verify_directory_member_names_slice(@listed[..], @closed[..]), |ttbr|::STATUS_OK);
+    assert_eq_u64(|ttbr|::verify_directory_member_names_slice(@listed[..], @closed[0u64..47u64]), |ttbr|::ERR_SOURCE_CHANGED);
+    assert_eq_u64(|ttbr|::verify_directory_member_names_slice(@listed[0u64..0u64], @closed[0u64..0u64]), |ttbr|::STATUS_OK);
+
+    closed[47u64] = 999999u64;
+    assert_eq_u64(|ttbr|::verify_directory_member_names_slice(@listed[..], @closed[..]), |ttbr|::ERR_SOURCE_CHANGED);
+}
