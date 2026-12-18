@@ -20,7 +20,7 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
     machine parameter(offset: i32, selected: i32) {
         transition offset < self.state_parameter_count(state) {
             true -> classify(offset, selected, self.parameter_type(source, self.state_first_parameter(state) + offset))
-            _ -> return selected
+            _ -> selected
         }
     }
     machine classify(offset: i32, selected: i32, kind: i32) {
@@ -33,7 +33,7 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         transition (kind / 100000 == 4) || (kind / 100000 == 5) {
             true -> direct(offset, selected, kind, self.parser.type_references[
                 self.parser.machine_parameters[self.parameter_syntax_row(self.state_first_parameter(state) + offset)].type_reference])
-            _ -> return -2
+            _ -> -2
         }
     }
     machine direct(offset: i32, selected: i32, kind: i32, input: OmegaTypeReferenceSyntax) {
@@ -54,22 +54,22 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         transition (selected < 0) && (kind / 100000 == 4) &&
             ((omega_slice_element(kind) > 0) || (self.reference_target(kind) > 0)) {
             true -> parameter(offset + 1, offset)
-            _ -> return -2
+            _ -> -2
         }
     }
 }
 
 machine OmegaScalarCompiler::view_uses_argument(@mutable self, target: i32, argument: i32) -> i32 {
     transition self.result_view_sources[target] {
-        OmegaReturnedViewSource::Input{offset} -> return offset == argument
-        OmegaReturnedViewSource::Image -> return 0
+        OmegaReturnedViewSource::Input{offset} -> offset == argument
+        OmegaReturnedViewSource::Image -> 0
     }
 }
 
 machine OmegaScalarCompiler::return_origin(@mutable self, state: i32) -> OmegaViewOrigin {
     transition self.result_view_sources[state] {
-        OmegaReturnedViewSource::Input{offset} -> return OmegaViewOrigin::Input(self.state_first_parameter(state) + offset)
-        OmegaReturnedViewSource::Image -> return OmegaViewOrigin::Image
+        OmegaReturnedViewSource::Input{offset} -> OmegaViewOrigin::Input(self.state_first_parameter(state) + offset)
+        OmegaReturnedViewSource::Image -> OmegaViewOrigin::Image
     }
 }
 
@@ -103,7 +103,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     machine owned_move_place(row: OmegaExpressionSyntax) {
         transition self.check_place_syntax(source, state, before, expression, 0, row) {
             1 -> owned_move_check()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine owned_move_check() {
@@ -118,7 +118,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     machine owned_move_available() {
         transition self.place_available(source, expression, 1) {
             1 -> owned_move_retain()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine owned_move_retain() {
@@ -126,7 +126,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
         self.value_befores[expression] = before;
         self.value_kinds[expression] = OmegaCheckedValueKind::Place;
         transition terminal == 1 {
-            true -> return 1
+            true -> 1
             _ -> consume()
         }
     }
@@ -149,7 +149,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
 machine OmegaScalarCompiler::root_live(@mutable self, slot: i32) -> i32 {
     transition true { true -> next(0) }
     machine next(index: i32) {
-        transition index < self.moved_count { true -> test(index) _ -> return 1 }
+        transition index < self.moved_count { true -> test(index) _ -> 1 }
     }
     machine test(index: i32) {
         transition self.moved_roots[index] == slot {
@@ -177,19 +177,19 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
         self.value_tail_expr = prev_tail;
         transition ok {
             1 -> backing(floor)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine ordinary(floor: i32) {
         transition self.check_value(source, owner, state, before, expression, expected) {
             1 -> backing(floor)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine backing(floor: i32) {
         self.loan_count = floor;
         transition (omega_slice_element(expected) == 0) || (self.view_backed_by(expression, self.return_origin(state)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> invalid()
         }
     }
@@ -200,7 +200,7 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
 // a terminal call can reuse its frame with any caller-supplied backing.
 machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, permitted: OmegaViewOrigin) -> i32 {
     transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::QuotedBytes -> return 1
+        OmegaCheckedValueKind::QuotedBytes -> 1
         OmegaCheckedValueKind::Call -> application(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
         OmegaCheckedValueKind::CaseMatch -> case_choose(self.parser.expressions[expression])
@@ -208,11 +208,11 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         OmegaCheckedValueKind::Borrow -> backed_place(self.value_payloads[expression])
         OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
         OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expression].backing)
-        _ -> return 0
+        _ -> 0
     }
     machine slice_range(row: OmegaSliceRange) {
         transition row.constant_image >= 0 {
-            true -> return 1
+            true -> 1
             _ -> backed_place(row.collection)
         }
     }
@@ -220,29 +220,29 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         return self.view_call_backing(self.value_payloads[expression], row.first_argument, permitted);
     }
     machine choose(row: OmegaExpressionSyntax) {
-        transition self.view_backed_by(row.payload1, permitted) { 1 -> arms(row.payload0) _ -> return 0 }
+        transition self.view_backed_by(row.payload1, permitted) { 1 -> arms(row.payload0) _ -> 0 }
     }
     machine case_choose(row: OmegaExpressionSyntax) {
         transition (row.payload1 < 0) || (self.view_backed_by(row.payload1, permitted) == 1) {
             true -> arms(row.payload0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine arms(handle: i32) {
-        transition handle >= 0 { true -> arm(self.parser.match_arms[handle]) _ -> return 1 }
+        transition handle >= 0 { true -> arm(self.parser.match_arms[handle]) _ -> 1 }
     }
     machine arm(row: OmegaValueMatchArm) {
-        transition self.view_backed_by(row.value, permitted) { 1 -> arms(row.next_arm) _ -> return 0 }
+        transition self.view_backed_by(row.value, permitted) { 1 -> arms(row.next_arm) _ -> 0 }
     }
     machine subrange(backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backed_place(place)
             OmegaSliceBacking::Descriptor{slot} -> incoming(slot)
-            OmegaSliceBacking::Constant{image, extent} -> return 1
+            OmegaSliceBacking::Constant{image, extent} -> 1
         }
     }
     machine backed_place(base: i32) {
-        transition self.place_indirect[base] { 1 -> incoming(self.place_roots[base]) _ -> return 0 }
+        transition self.place_indirect[base] { 1 -> incoming(self.place_roots[base]) _ -> 0 }
     }
     machine incoming(input: i32) {
         transition (input >= 65536) && (input < 81920) {
@@ -252,26 +252,26 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
     }
     machine local_origin(input: i32, local: OmegaLocalDataStatementSyntax) {
         transition (omega_slice_element(self.cell_types[input]) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
-            true -> return self.view_backed_by(local.initial_value, permitted)
-            _ -> return 0
+            true -> self.view_backed_by(local.initial_value, permitted)
+            _ -> 0
         }
     }
     machine formal(input: i32) {
         transition permitted {
-            OmegaViewOrigin::Image -> return 0
-            OmegaViewOrigin::Input{slot} -> return input == slot
-            OmegaViewOrigin::AnyIncoming -> return 1
-            OmegaViewOrigin::SharedIncoming -> return (input >= 0) && (input < 65536) && (self.parameter_types[input] / 100000 == 4)
+            OmegaViewOrigin::Image -> 0
+            OmegaViewOrigin::Input{slot} -> input == slot
+            OmegaViewOrigin::AnyIncoming -> 1
+            OmegaViewOrigin::SharedIncoming -> (input >= 0) && (input < 65536) && (self.parameter_types[input] / 100000 == 4)
         }
     }
 }
 
 machine OmegaScalarCompiler::view_call_backing(@mutable self, target: i32, first: i32, permitted: OmegaViewOrigin) -> i32 {
-    transition omega_slice_element(self.state_types[target]) > 0 { true -> source() _ -> return 0 }
+    transition omega_slice_element(self.state_types[target]) > 0 { true -> source() _ -> 0 }
     machine source() {
         transition self.result_view_sources[target] {
-            OmegaReturnedViewSource::Input{offset} -> return self.view_backed_by(self.parser.call_arguments[first + offset], permitted)
-            OmegaReturnedViewSource::Image -> return 1
+            OmegaReturnedViewSource::Input{offset} -> self.view_backed_by(self.parser.call_arguments[first + offset], permitted)
+            OmegaReturnedViewSource::Image -> 1
         }
     }
 }
@@ -302,13 +302,13 @@ machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[
     let floor: i32 = self.loan_count;
     transition self.check_owned_value(source, owner, state, before, local.initial_value, kind, 0) {
         1 -> backing(floor)
-        _ -> return 0
+        _ -> 0
     }
     machine backing(floor: i32) {
         self.loan_count = floor;
         transition (omega_slice_element(kind) == 0) ||
             (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 1) {
-            true -> return 1
+            true -> 1
             _ -> unsupported()
         }
     }
@@ -321,13 +321,13 @@ machine OmegaScalarCompiler::first_specialization_parameter(@mutable self, row: 
     machine binder(slot: i32) {
         transition slot < row.first_static_parameter + row.static_parameter_count {
             true -> kind(slot)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine kind(slot: i32) {
         transition self.parser.static_parameters[slot].kind {
             OmegaStaticParameterKind::Lifetime -> binder(slot + 1)
-            _ -> return slot
+            _ -> slot
         }
     }
 }
@@ -336,9 +336,9 @@ machine OmegaScalarCompiler::check_signature_region(@mutable self, source: @[u8]
     let ty: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition ty.kind {
         OmegaTypeReferenceKind::Reference -> tag(ty)
-        _ -> return 1
+        _ -> 1
     }
-    machine tag(ty: OmegaTypeReferenceSyntax) { transition ty.payload2 { 1 -> scope(state) _ -> return 1 } }
+    machine tag(ty: OmegaTypeReferenceSyntax) { transition ty.payload2 { 1 -> scope(state) _ -> 1 } }
     machine scope(owner: i32) {
         transition owner >= 0 { true -> header(self.parser.machine_states[self.local_state_row(owner)]) _ -> invalid() }
     }
@@ -358,7 +358,7 @@ machine OmegaScalarCompiler::check_signature_region(@mutable self, source: @[u8]
     machine name(row: OmegaMachineStateSyntax, offset: i32, name: OmegaRelativeSpan) {
         let ty: OmegaTypeReferenceSyntax = self.parser.type_references[index];
         transition self.span_equals(source, ty.payload3, ty.payload4, source[name.start..name.end]) {
-            1 -> return 1
+            1 -> 1
             _ -> binder(row, offset + 1)
         }
     }

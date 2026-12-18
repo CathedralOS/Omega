@@ -5,13 +5,13 @@ machine OmegaScalarCompiler::check_abstract_service(@mutable self, source: @[u8]
     machine next(index: i32) {
         transition index < service.requirement_count {
             true -> member(index, self.parser.callable_signatures[service.first_requirement + index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine member(index: i32, req: OmegaCallableSignatureSyntax) {
         transition self.check_abstract_requirement(source, req, service.is_public) {
             1 -> previous(index, req.name, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine previous(index: i32, name: OmegaRelativeSpan, prior: i32) {
@@ -107,7 +107,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     machine reach(index: i32, flags: i32) {
         transition self.check_reach_clause(source, -1, exposed, req.first_clause + index) {
             1 -> clause(index + 1, flags | 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine block(index: i32, flags: i32, site: i32) {
@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     machine predicate(index: i32) {
         transition index < req.predicate_count {
             true -> direction(index, self.parser.requirements[req.first_predicate + index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine direction(index: i32, row: OmegaRequirementSyntax) {
@@ -140,13 +140,13 @@ machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8],
     let kind: i32 = self.signature_type(source, index);
     transition (omega_plain_zero_scalar(kind) == 1) || (omega_plain_zero_scalar(omega_shared_slice_element(kind)) == 1) {
         true -> visibility()
-        _ -> return 0
+        _ -> 0
     }
     machine visibility() {
-        transition exposed { 1 -> public_type() _ -> return 1 }
+        transition exposed { 1 -> public_type() _ -> 1 }
     }
     machine public_type() {
-        transition self.public_type(source, index) { OmegaTypeVisibility::Public -> return 1 _ -> return 0 }
+        transition self.public_type(source, index) { OmegaTypeVisibility::Public -> 1 _ -> 0 }
     }
 }
 
@@ -154,45 +154,45 @@ machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8],
 // discharge it. Check the result binding and literal at the declared width.
 machine OmegaScalarCompiler::abstract_result_test(@mutable self, source: @[u8], kind: i32, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind { OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0]) _ -> return 0 }
+    transition row.kind { OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0]) _ -> 0 }
     machine binary(op: OmegaBinaryExpressionSyntax) {
         transition op.operator {
-            OmegaBinaryOperatorKind::And -> return (self.abstract_result_test(source, kind, op.left) == 1) &&
+            OmegaBinaryOperatorKind::And -> (self.abstract_result_test(source, kind, op.left) == 1) &&
                 (self.abstract_result_test(source, kind, op.right) == 1)
             OmegaBinaryOperatorKind::Less -> relation(op)
             OmegaBinaryOperatorKind::LessEqual -> relation(op)
             OmegaBinaryOperatorKind::Equal -> relation(op)
             OmegaBinaryOperatorKind::Greater -> relation(op)
             OmegaBinaryOperatorKind::GreaterEqual -> relation(op)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine relation(op: OmegaBinaryExpressionSyntax) {
         transition (kind == 33) || (omega_unsigned_width(kind) > 0) {
             true -> result(op)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine result(op: OmegaBinaryExpressionSyntax) {
         transition self.is_result_binding(source, op.left) {
             1 -> literal(op.right, self.parser.expressions[op.right])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine literal(value: i32, right: OmegaExpressionSyntax) {
         transition right.kind {
-            OmegaExpressionKind::Integer -> return self.eval_const_expr(source, value, kind)
+            OmegaExpressionKind::Integer -> self.eval_const_expr(source, value, kind)
             OmegaExpressionKind::Unary -> negated(value, self.parser.unary_expressions[right.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine negated(value: i32, unary: OmegaUnaryExpressionSyntax) {
         transition unary.operator {
             OmegaUnaryOperatorKind::Negate -> magnitude(value, self.parser.expressions[unary.operand])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine magnitude(value: i32, operand: OmegaExpressionSyntax) {
-        transition operand.kind { OmegaExpressionKind::Integer -> return self.eval_const_expr(source, value, kind) _ -> return 0 }
+        transition operand.kind { OmegaExpressionKind::Integer -> self.eval_const_expr(source, value, kind) _ -> 0 }
     }
 }

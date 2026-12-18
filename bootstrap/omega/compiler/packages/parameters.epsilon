@@ -4,7 +4,7 @@ machine OmegaScalarCompiler::bind_construction_parameters(@mutable self, state: 
     let item: OmegaConstructionState = self.construction.states[state];
     transition true { true -> parameter(item.first_parameter, item.syntax_parameter, item.parameter_count) }
     machine parameter(slot: i32, syntax: i32, count: i32) {
-        transition count > 0 { true -> bind(slot, syntax, count) _ -> return }
+        transition count > 0 { true -> bind(slot, syntax, count) _ -> {} }
     }
     machine bind(slot: i32, syntax: i32, count: i32) {
         self.construction.parameter_rows[slot] = syntax;
@@ -14,13 +14,13 @@ machine OmegaScalarCompiler::bind_construction_parameters(@mutable self, state: 
 }
 
 machine OmegaScalarCompiler::parameter_row_base(@mutable self, previous: i32) -> i32 {
-    transition self.construction.compact_parameters { 1 -> return 0 _ -> return previous }
+    transition self.construction.compact_parameters { 1 -> 0 _ -> previous }
 }
 
 machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i32 {
     transition self.construction.compact_parameters {
-        1 -> return self.construction.parameter_rows[slot]
-        _ -> return slot
+        1 -> self.construction.parameter_rows[slot]
+        _ -> slot
     }
 }
 
@@ -32,12 +32,12 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
         1 -> slots(self.construction.total.root_parameters,
             self.construction.total.root_parameters + self.construction.units[unit + 1].nested_parameters -
             self.construction.units[unit].nested_parameters)
-        _ -> return 1
+        _ -> 1
     }
     machine slots(slot: i32, limit: i32) {
         transition slot < limit {
             true -> check_slot(slot, limit)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine check_slot(slot: i32, limit: i32) {
@@ -52,7 +52,7 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
         self.param_write_end[slot] = 0;
         transition self.require_cell(source, self.construction.parameter_states[slot], slot, kind) {
             1 -> slots(slot + 1, limit)
-            _ -> return 0
+            _ -> 0
         }
     }
 }

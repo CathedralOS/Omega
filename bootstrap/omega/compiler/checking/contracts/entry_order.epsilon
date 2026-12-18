@@ -27,7 +27,7 @@ machine OmegaScalarCompiler::entry_order_path(
     transition (self.bound_count[state_index] > 0) && (right >= first) && (right < end) &&
         ((left == -1) || ((left >= first) && (left < end))) {
         true -> clear(first, end)
-        _ -> return 0
+        _ -> 0
     }
     machine clear(slot: i32, end: i32) {
         transition slot < end { true -> clear_formal(slot, end) _ -> index_edges(0) }
@@ -167,7 +167,7 @@ machine OmegaScalarCompiler::entry_order_path(
     machine reached(edge_id: i32, root: i32, root_offset: i32, evidence: i32) {
         transition (((left == -1) && ((root_offset == 0) || (root_offset == 8))) ||
             ((left == root) && (left_offset == root_offset))) && (evidence >= strict) {
-            true -> return 1
+            true -> 1
             _ -> visit(edge_id, root, root_offset, evidence)
         }
     }
@@ -187,7 +187,7 @@ machine OmegaScalarCompiler::entry_order_path(
         transition true { true -> scan(self.order_search.links[edge_id]) }
     }
     machine next() {
-        transition self.order_search.read < self.order_search.count { true -> dequeue() _ -> return 0 }
+        transition self.order_search.read < self.order_search.count { true -> dequeue() _ -> 0 }
     }
     machine dequeue() {
         self.order_search.active = self.order_search.pending[self.order_search.read];

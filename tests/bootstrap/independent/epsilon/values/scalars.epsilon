@@ -1,17 +1,17 @@
 // The same checked scalar objects cross calls and lifted states. Traps stay
 // observations, while && and || skip a trapping right operand when required.
 machine ep_test_count(limit: i32) -> i32 {
-    transition true { true -> step(limit, 0) _ -> return 0 }
+    transition true { true -> step(limit, 0) _ -> 0 }
     machine step(left: i32, total: i32) {
         transition left == 0 {
-            true -> return total
+            true -> total
             _ -> step(left - 1, total + 1)
         }
     }
 }
 // The two step declarations have different signatures and lexical owners.
 machine ep_test_call(value: i32) -> i32 {
-    transition true { true -> step(value) _ -> return 0 }
+    transition true { true -> step(value) _ -> 0 }
     machine step(input: i32) { return ep_test_count(input) + 1; }
 }
 machine ep_test_add_overflow() -> i32 { return 2147483647 + 1; }
@@ -24,7 +24,7 @@ machine ep_test_short_and() -> i32 { return 0 && (1 / 0); }
 machine ep_test_short_or() -> i32 { return 1 || (1 / 0); }
 machine ep_test_bad_guard() -> i32 { return 2 && 0; }
 machine ep_test_bad_right_guard() -> i32 { return 1 && 2; }
-machine ep_test_no_arm() -> i32 { transition 2 { 1 -> return 1 } }
+machine ep_test_no_arm() -> i32 { transition 2 { 1 -> 1 } }
 machine ep_test_bitwise() -> i32 { return ((-1 >> 31) & 255) ^ (1 << 31); }
 machine ep_test_compare() -> i32 { return (4 != 5) + (4 <= 4) + (5 > 4) + (5 >= 5); }
 machine ep_test_multiply_overflow() -> i32 { return 2147483647 * 2; }

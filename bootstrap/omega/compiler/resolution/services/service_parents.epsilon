@@ -19,7 +19,7 @@ machine OmegaServiceParents::reset(@mutable self, services: i32) {
     self.query = -1;
     transition true { true -> clear(0) }
     machine clear(index: i32) {
-        transition index < services { true -> slot(index) _ -> return }
+        transition index < services { true -> slot(index) _ -> {} }
     }
     machine slot(index: i32) {
         self.children[index] = -1;
@@ -30,7 +30,7 @@ machine OmegaServiceParents::reset(@mutable self, services: i32) {
 }
 
 machine OmegaServiceParents::add(@mutable self, child: i32, parent: i32) -> i32 {
-    transition self.count < 16384 { true -> insert() _ -> return 0 }
+    transition self.count < 16384 { true -> insert() _ -> 0 }
     machine insert() {
         self.edges[self.count].child = child;
         self.edges[self.count].next = self.children[parent];
@@ -44,7 +44,7 @@ machine OmegaServiceParents::add(@mutable self, child: i32, parent: i32) -> i32 
 // Remove parentless declarations first. An unemitted declaration has an
 // outstanding cyclic dependency. This uses no recursive machine calls.
 machine OmegaServiceParents::cycle(@mutable self, services: i32) -> i32 {
-    transition self.count == 0 { true -> return -1 _ -> seed(0, 0) }
+    transition self.count == 0 { true -> -1 _ -> seed(0, 0) }
     machine seed(index: i32, tail: i32) {
         transition index < services { true -> check(index, tail) _ -> visit(0, tail) }
     }
@@ -79,19 +79,19 @@ machine OmegaServiceParents::cycle(@mutable self, services: i32) -> i32 {
         transition true { true -> edges(head, tail + 1, edge.next) }
     }
     machine finished(tail: i32) {
-        transition tail == services { true -> return -1 _ -> remaining(0) }
+        transition tail == services { true -> -1 _ -> remaining(0) }
     }
     machine remaining(index: i32) {
-        transition self.pending[index] > 0 { true -> return index _ -> remaining(index + 1) }
+        transition self.pending[index] > 0 { true -> index _ -> remaining(index + 1) }
     }
 }
 
 // Rechecking a different activation can revisit ancestor IDs in the same
 // compiler object. Restart the marks once per batch of ordered queries.
 machine OmegaServiceParents::begin_queries(@mutable self, services: i32) {
-    transition (self.count > 0) && (self.query >= 0) { true -> clear(0) _ -> return }
+    transition (self.count > 0) && (self.query >= 0) { true -> clear(0) _ -> {} }
     machine clear(index: i32) {
-        transition index < services { true -> slot(index) _ -> return }
+        transition index < services { true -> slot(index) _ -> {} }
     }
     machine slot(index: i32) {
         self.visited[index] = -1;
@@ -101,14 +101,14 @@ machine OmegaServiceParents::begin_queries(@mutable self, services: i32) {
 
 machine OmegaServiceParents::select_ancestor(@mutable self, ancestor: i32) {
     self.query = ancestor;
-    transition self.count == 0 { true -> return _ -> start() }
+    transition self.count == 0 { true -> {} _ -> start() }
     machine start() {
         self.work[0] = ancestor;
         self.visited[ancestor] = ancestor;
         transition true { true -> visit(0, 1) }
     }
     machine visit(head: i32, tail: i32) {
-        transition head < tail { true -> edges(head, tail, self.children[self.work[head]]) _ -> return }
+        transition head < tail { true -> edges(head, tail, self.children[self.work[head]]) _ -> {} }
     }
     machine edges(head: i32, tail: i32, edge: i32) {
         transition edge >= 0 { true -> child(head, tail, self.edges[edge]) _ -> visit(head + 1, tail) }
@@ -126,7 +126,7 @@ machine OmegaServiceParents::select_ancestor(@mutable self, ancestor: i32) {
     }
 }
 machine OmegaServiceParents::contributes(@mutable self, service: i32) -> i32 {
-    transition service < 0 { true -> return 0 _ -> valid() }
+    transition service < 0 { true -> 0 _ -> valid() }
     machine valid() {
         return (service == self.query) || ((self.count > 0) && (self.visited[service] == self.query));
     }
@@ -138,7 +138,7 @@ machine OmegaScalarCompiler::check_service_parents(@mutable self, source: @[u8],
     machine parent(index: i32) {
         transition index < row.parent_count {
             true -> application(index, self.parser.trait_parents[row.first_parent + index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine application(index: i32, item: OmegaTraitParentSyntax) {

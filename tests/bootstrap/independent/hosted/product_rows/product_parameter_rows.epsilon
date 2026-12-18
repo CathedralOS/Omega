@@ -54,14 +54,14 @@ machine Main::prefix(@mutable self, count: i32) {
 
 machine Main::incomplete(@mutable self) {
     transition self.compiler.parser.status {
-        OmegaParserStatus::Incomplete -> return
+        OmegaParserStatus::Incomplete -> {}
         _ -> self.console.exit_process(11)
     }
 }
 
 machine Main::complete(@mutable self) {
     transition self.compiler.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }
@@ -83,7 +83,7 @@ machine Main::observation(@mutable self) {
     assert self.compiler.state_first_parameter(0) == 65535;
     assert self.compiler.parameter_syntax_row(65535) == 0;
     transition self.compiler.byte_observation(source, self.compiler.parser.machine_items[0]) {
-        OmegaByteObservation::TrailingZerosU64 -> return
+        OmegaByteObservation::TrailingZerosU64 -> {}
         _ -> self.console.exit_process(12)
     }
 }

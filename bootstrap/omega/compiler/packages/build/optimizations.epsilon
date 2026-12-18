@@ -13,13 +13,13 @@ machine OmegaScalarCompiler::reset_build_optimizations(@mutable self) {
     // Profiles start zeroed. Each issued tag increments count, and a
     // restored root carries both the count and its complete selection.
     self.build.optimizations.first = -1;
-    transition self.build.optimizations.count { 0 -> return _ -> reset() }
+    transition self.build.optimizations.count { 0 -> {} _ -> reset() }
     machine reset() {
         self.build.optimizations.count = 0;
         transition true { true -> clear(0) }
     }
     machine clear(tag: i32) {
-        transition tag < 128 { true -> slot(tag) _ -> return }
+        transition tag < 128 { true -> slot(tag) _ -> {} }
     }
     machine slot(tag: i32) {
         self.build.optimizations.selected[tag] = 0;
@@ -107,11 +107,11 @@ machine OmegaScalarCompiler::build_optimization_tag(@mutable self, source: @[u8]
             74 -> candidate(tag, "ColdCallLiveRangeSplitting")
             75 -> candidate(tag, "PostColoringCoalescing")
             76 -> candidate(tag, "TailCallTrampolineBypass")
-            _ -> return -1
+            _ -> -1
         }
     }
     machine candidate(tag: i32, spelling: @[u8]) {
-        transition self.build_spelling(source, name, spelling) { 1 -> return tag _ -> choice(tag + 1) }
+        transition self.build_spelling(source, name, spelling) { 1 -> tag _ -> choice(tag + 1) }
     }
 }
 
@@ -132,7 +132,7 @@ machine OmegaScalarCompiler::toolchain_plan_receiver(@mutable self, source: @[u8
     let parameter: i32 = self.ground_builder(source, machine_id);
     transition parameter >= 0 {
         true -> reference(self.parser.type_references[self.parser.machine_parameters[parameter].type_reference])
-        _ -> return 0
+        _ -> 0
     }
     machine reference(row: OmegaTypeReferenceSyntax) {
         transition true { true -> plan(self.parser.type_references[row.payload0]) }
@@ -153,54 +153,54 @@ machine OmegaScalarCompiler::check_build_optimization(@mutable self, source: @[u
         (call.start == owner.start) && (self.build_spelling(source, owner, "Optimizations") == 1) &&
         (self.build_spelling(source, operation, "enable") == 1) && (self.read_query(source, owner.start, operation.end) == 2) {
         true -> borrow(self.parser.expressions[self.parser.call_arguments[call.first_argument]])
-        _ -> return 0
+        _ -> 0
     }
     machine borrow(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::Borrow -> access(row) _ -> return 0 }
+        transition row.kind { OmegaExpressionKind::Borrow -> access(row) _ -> 0 }
     }
     machine access(row: OmegaExpressionSyntax) {
-        transition row.payload1 == 1 { true -> field(self.parser.expressions[row.payload0]) _ -> return 0 }
+        transition row.payload1 == 1 { true -> field(self.parser.expressions[row.payload0]) _ -> 0 }
     }
     machine field(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
+        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> 0 }
     }
     machine path(row: OmegaExpressionSyntax) {
-        transition row.path_kind { OmegaPathExpressionKind::Member -> member(row) _ -> return 0 }
+        transition row.path_kind { OmegaPathExpressionKind::Member -> member(row) _ -> 0 }
     }
     machine member(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 2) && (row.payload3 == 1) &&
             (self.parser.sources.equal_name(source, self.parser.members[row.payload0], handle) == 1) &&
             (self.build_spelling(source, self.parser.members[row.payload0 + 1], "optimizations") == 1) {
             true -> choice(self.build_path_argument(call.first_argument + 1, 2))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine choice(member: i32) {
-        transition member >= 0 { true -> qualified(self.parser.members[member], self.parser.members[member + 1]) _ -> return 0 }
+        transition member >= 0 { true -> qualified(self.parser.members[member], self.parser.members[member + 1]) _ -> 0 }
     }
     machine qualified(type_name: OmegaRelativeSpan, name: OmegaRelativeSpan) {
         transition (self.build_toolchain_name(source, type_name, "Optimization") == 1) &&
             (self.read_query(source, type_name.start, name.end) == 2) {
             true -> selected(self.build_optimization_tag(source, name))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine selected(tag: i32) {
-        transition (tag > 0) && (tag < 128) { true -> valid(tag) _ -> return 0 }
+        transition (tag > 0) && (tag < 128) { true -> valid(tag) _ -> 0 }
     }
     machine valid(tag: i32) {
-        transition execute { 1 -> issued(tag) _ -> return 1 }
+        transition execute { 1 -> issued(tag) _ -> 1 }
     }
     machine issued(tag: i32) {
         transition self.build.optimizations.selected[tag] {
             0 -> store(tag)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine store(tag: i32) {
         self.build.optimizations.selected[tag] = 1;
         self.build.optimizations.count = self.build.optimizations.count + 1;
-        transition self.build.optimizations.count { 1 -> first() _ -> return 1 }
+        transition self.build.optimizations.count { 1 -> first() _ -> 1 }
     }
     machine first() { self.build.optimizations.first = call.start; return 1; }
 }

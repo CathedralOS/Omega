@@ -41,7 +41,7 @@ machine Main::main(@mutable self) {
 
 machine Main::complete(@mutable self) {
     transition self.compiler.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }
@@ -72,7 +72,7 @@ machine Main::array_results(@mutable self) {
     assert self.compiler.array_count(source, 90112) == 17;
     assert self.compiler.outcome_coordinate == self.compiler.parser.machine_items[2].start;
     transition self.compiler.status {
-        OmegaScalarCompilationStatus::Incomplete -> return
+        OmegaScalarCompilationStatus::Incomplete -> {}
         _ -> self.console.exit_process(11)
     }
 }

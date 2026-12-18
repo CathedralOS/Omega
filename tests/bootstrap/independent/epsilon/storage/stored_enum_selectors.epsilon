@@ -6,9 +6,9 @@ machine Main::take(@mutable self) -> Direction {
     self.console.write_byte(65);
     let mode: i32 = self.console.read_byte();
     transition mode {
-        0 -> return self.direction
-        1 -> return Direction::West
-        2 -> return Direction::North
+        0 -> self.direction
+        1 -> Direction::West
+        2 -> Direction::North
         _ -> self.console.exit_process(7)
     }
 }
@@ -30,8 +30,8 @@ machine Main::main(@mutable self) {
 
 machine code(value: Direction) -> i32 {
     transition value {
-        Direction::West -> return 1
-        Direction::North -> return 2
-        Direction::East -> return 3
+        Direction::West -> 1
+        Direction::North -> 2
+        Direction::East -> 3
     }
 }

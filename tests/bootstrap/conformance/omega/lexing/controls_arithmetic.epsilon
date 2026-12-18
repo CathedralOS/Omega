@@ -379,7 +379,7 @@ machine Main::publish_positive(@mutable self, expected: i32, failure: i32) {
     machine byte(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> write(index)
-            _ -> return
+            _ -> {}
         }
     }
     machine write(index: i32) {

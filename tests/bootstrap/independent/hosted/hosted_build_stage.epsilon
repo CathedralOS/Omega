@@ -30,7 +30,7 @@ machine Main::observe_preparation(@mutable self, source: @[u8]) {
     machine registrations(index: i32) {
         transition index < self.compiler.build.registration_count {
             true -> registration(index, self.compiler.build.registrations[index])
-            _ -> return
+            _ -> {}
         }
     }
     machine registration(index: i32, selection: GroundSource) {
@@ -55,18 +55,18 @@ machine Main::observe_leading_imports(@mutable self, source: @[u8]) {
     machine next() {
         transition self.compiler.parser.scan_significant_token(source) {
             OmegaParserScanResult::Token -> token()
-            OmegaParserScanResult::End -> return
+            OmegaParserScanResult::End -> {}
             _ -> self.console.exit_process(2)
         }
     }
     machine token() {
         transition self.compiler.parser.scan.token_kind {
             OmegaTokenKind::Keyword -> keyword()
-            _ -> return
+            _ -> {}
         }
     }
     machine keyword() {
-        transition self.compiler.parser.scan.keyword { OmegaKeywordKind::Use -> file() _ -> return }
+        transition self.compiler.parser.scan.keyword { OmegaKeywordKind::Use -> file() _ -> {} }
     }
     machine file() {
         self.compiler.parser.cursor = self.compiler.parser.scan.next_cursor;
@@ -96,7 +96,7 @@ machine Main::observe_word(@mutable self, value: i32) {
 machine Main::observe_ground_bodies(@mutable self, records: @[u8], groups: i32) {
     transition true { true -> next(0) }
     machine next(offset: i32) {
-        transition offset == records.len { true -> return _ -> header(offset) }
+        transition offset == records.len { true -> {} _ -> header(offset) }
     }
     machine header(offset: i32) {
         transition offset + 3 <= records.len {
@@ -178,7 +178,7 @@ machine Main::observe_ground_body(@mutable self, source: @[u8], size: i32, group
         transition true { true -> tags(1) }
     }
     machine tags(tag: i32) {
-        transition tag < 128 { true -> selected(tag) _ -> return }
+        transition tag < 128 { true -> selected(tag) _ -> {} }
     }
     machine selected(tag: i32) {
         transition self.compiler.build.optimizations.selected[tag] { 1 -> publish_tag(tag) _ -> tags(tag + 1) }
@@ -192,7 +192,7 @@ machine Main::observe_test_group_requests(@mutable self) {
     machine next(index: i32) {
         transition index < self.compiler.build.test_group_count {
             true -> selected(index, self.compiler.build.test_groups[index])
-            _ -> return
+            _ -> {}
         }
     }
     machine selected(index: i32, event: GroundTestGroupRequest) {

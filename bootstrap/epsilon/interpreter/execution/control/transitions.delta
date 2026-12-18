@@ -1,4 +1,20 @@
 
+(def epsilon_evaluate_continuation_expression ((context EpsilonEvaluatorInvocation)
+  (expressionValue EpsilonExpression) (bindings EpsilonEvaluatorBindings)
+  (store EpsilonRuntimeStore) (output Bytes))
+  EpsilonEvaluatorBlockOutcome
+  (match (epsilon_evaluate_expression context expressionValue bindings store output)
+    ((EpsilonEvaluatorValue value place nextStore nextOutput)
+      (EpsilonEvaluatorBlockReturn value nextStore nextOutput))
+    ((EpsilonEvaluatorResultless nextStore nextOutput)
+      (EpsilonEvaluatorBlockFalloff bindings nextStore nextOutput))
+    ((EpsilonEvaluatorExit code nextOutput)
+      (EpsilonEvaluatorBlockExit code nextOutput))
+    ((EpsilonEvaluatorTrap kind nextOutput)
+      (EpsilonEvaluatorBlockTrap kind nextOutput))
+    ((EpsilonEvaluatorInternal offset)
+      (EpsilonEvaluatorBlockInternal offset))))
+
 (def epsilon_evaluate_control_call ((context EpsilonEvaluatorInvocation)
   (expressionValue EpsilonExpression) (arguments EpsilonExpressionList)
   (bindings EpsilonEvaluatorBindings)
@@ -9,19 +25,8 @@
       receiver blockRootFloor)
       (match (epsilon_runtime_find_state_application expressionValue references)
         (NoEpsilonStateApplicationReference
-          (match (epsilon_evaluate_expression context expressionValue bindings
-            store output)
-            ((EpsilonEvaluatorValue value place nextStore nextOutput)
-              (EpsilonEvaluatorBlockInternal
-                (epsilon_expression_start expressionValue)))
-            ((EpsilonEvaluatorResultless nextStore nextOutput)
-              (EpsilonEvaluatorBlockFalloff bindings nextStore nextOutput))
-            ((EpsilonEvaluatorExit code nextOutput)
-              (EpsilonEvaluatorBlockExit code nextOutput))
-            ((EpsilonEvaluatorTrap kind nextOutput)
-              (EpsilonEvaluatorBlockTrap kind nextOutput))
-            ((EpsilonEvaluatorInternal offset)
-              (EpsilonEvaluatorBlockInternal offset))))
+          (epsilon_evaluate_continuation_expression context expressionValue
+            bindings store output))
         ((OneEpsilonStateApplicationReference targetMachine stateValue progress)
           (match progress
             (EpsilonStateApplicationResolved
@@ -35,27 +40,37 @@
   (expressionValue EpsilonExpression) (bindings EpsilonEvaluatorBindings)
   (store EpsilonRuntimeStore) (output Bytes))
   EpsilonEvaluatorBlockOutcome
-  (match (epsilon_call_head_core expressionValue)
-    ((EpsilonCallExpression start end base arguments)
-      (epsilon_evaluate_control_call context
-        (epsilon_call_head_core expressionValue) arguments bindings store output))
-    ; Checking admits only call-shaped control targets. These cores contradict
-    ; that premise; report the core coordinate without executing any child.
-    ((EpsilonIntegerExpression start end literal) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonCharacterExpression start end literal) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonStringExpression start end literal) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonTrueExpression start end) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonFalseExpression start end) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonNameExpression start end name) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonQualifiedExpression start end owner name arguments)
-      (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonGroupedExpression start end inner) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonFieldExpression start end base field) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonIndexExpression start end base indexValue) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonSliceExpression start end base low high) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonNegateExpression start end operand) (EpsilonEvaluatorBlockInternal start))
-    ((EpsilonBinaryExpression start end operator operatorStart operatorEnd
-      left right) (EpsilonEvaluatorBlockInternal start))))
+  (let core EpsilonExpression (epsilon_call_head_core expressionValue)
+    (match core
+      ((EpsilonCallExpression start end base arguments)
+        (epsilon_evaluate_control_call context core arguments bindings store output))
+      ((EpsilonIntegerExpression start end literal)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonCharacterExpression start end literal)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonStringExpression start end literal)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonTrueExpression start end)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonFalseExpression start end)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonNameExpression start end name)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonQualifiedExpression start end owner name arguments)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonGroupedExpression start end inner)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonFieldExpression start end base field)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonIndexExpression start end base indexValue)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonSliceExpression start end base low high)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonNegateExpression start end operand)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output))
+      ((EpsilonBinaryExpression start end operator operatorStart operatorEnd
+        left right)
+        (epsilon_evaluate_continuation_expression context expressionValue bindings store output)))))
 
 (def epsilon_evaluate_return ((context EpsilonEvaluatorInvocation)
   (expressionValue EpsilonOptionalExpression)
@@ -88,8 +103,8 @@
     ((EpsilonExpressionContinuation start end expressionValue)
       (epsilon_evaluate_control_expression context expressionValue bindings store
         output))
-    ((EpsilonReturnContinuation start end expressionValue)
-      (epsilon_evaluate_return context expressionValue bindings store output))))
+    ((EpsilonEmptyContinuation start end)
+      (EpsilonEvaluatorBlockFalloff bindings store output))))
 
 (def epsilon_evaluate_scalar_arms ((context EpsilonEvaluatorInvocation)
   (arms EpsilonArmList) (subject Int) (bindings EpsilonEvaluatorBindings)

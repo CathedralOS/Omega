@@ -106,22 +106,22 @@ machine OmegaScalarCompiler::build_spelling(@mutable self, source: @[u8], span: 
 // The ordinary Build prelude declares sixteen targets. Alpha occupies bit zero
 // of the construction selection masks. The last three targets own no ProgramEntry.
 machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
-    transition self.build_spelling(source, name, "alpha_bootstrap") { 1 -> return 0 _ -> windows() }
-    machine windows() { transition self.build_spelling(source, name, "windows_x86_64") { 1 -> return 1 _ -> linux_x64() } }
-    machine linux_x64() { transition self.build_spelling(source, name, "linux_x86_64") { 1 -> return 2 _ -> linux_arm() } }
-    machine linux_arm() { transition self.build_spelling(source, name, "linux_arm64") { 1 -> return 3 _ -> mac_arm() } }
-    machine mac_arm() { transition self.build_spelling(source, name, "macos_arm64") { 1 -> return 4 _ -> mac_x64() } }
-    machine mac_x64() { transition self.build_spelling(source, name, "macos_x86_64") { 1 -> return 5 _ -> windows_arm() } }
-    machine windows_arm() { transition self.build_spelling(source, name, "windows_arm64") { 1 -> return 6 _ -> uefi_x64() } }
-    machine uefi_x64() { transition self.build_spelling(source, name, "uefi_x86_64") { 1 -> return 7 _ -> wasm32_wasi() } }
-    machine wasm32_wasi() { transition self.build_spelling(source, name, "wasm32_wasi") { 1 -> return 8 _ -> wasm32_freestanding() } }
-    machine wasm32_freestanding() { transition self.build_spelling(source, name, "wasm32_freestanding") { 1 -> return 9 _ -> wasm32_wasi_p2() } }
-    machine wasm32_wasi_p2() { transition self.build_spelling(source, name, "wasm32_wasi_p2") { 1 -> return 10 _ -> wasm64_wasi() } }
-    machine wasm64_wasi() { transition self.build_spelling(source, name, "wasm64_wasi") { 1 -> return 11 _ -> wasm64_freestanding() } }
-    machine wasm64_freestanding() { transition self.build_spelling(source, name, "wasm64_freestanding") { 1 -> return 12 _ -> cross_platform_cli() } }
-    machine cross_platform_cli() { transition self.build_spelling(source, name, "cross_platform_cli") { 1 -> return 13 _ -> local_unchecked() } }
-    machine local_unchecked() { transition self.build_spelling(source, name, "local_unchecked") { 1 -> return 14 _ -> interpreter() } }
-    machine interpreter() { transition self.build_spelling(source, name, "interpreter") { 1 -> return 15 _ -> return -1 } }
+    transition self.build_spelling(source, name, "alpha_bootstrap") { 1 -> 0 _ -> windows() }
+    machine windows() { transition self.build_spelling(source, name, "windows_x86_64") { 1 -> 1 _ -> linux_x64() } }
+    machine linux_x64() { transition self.build_spelling(source, name, "linux_x86_64") { 1 -> 2 _ -> linux_arm() } }
+    machine linux_arm() { transition self.build_spelling(source, name, "linux_arm64") { 1 -> 3 _ -> mac_arm() } }
+    machine mac_arm() { transition self.build_spelling(source, name, "macos_arm64") { 1 -> 4 _ -> mac_x64() } }
+    machine mac_x64() { transition self.build_spelling(source, name, "macos_x86_64") { 1 -> 5 _ -> windows_arm() } }
+    machine windows_arm() { transition self.build_spelling(source, name, "windows_arm64") { 1 -> 6 _ -> uefi_x64() } }
+    machine uefi_x64() { transition self.build_spelling(source, name, "uefi_x86_64") { 1 -> 7 _ -> wasm32_wasi() } }
+    machine wasm32_wasi() { transition self.build_spelling(source, name, "wasm32_wasi") { 1 -> 8 _ -> wasm32_freestanding() } }
+    machine wasm32_freestanding() { transition self.build_spelling(source, name, "wasm32_freestanding") { 1 -> 9 _ -> wasm32_wasi_p2() } }
+    machine wasm32_wasi_p2() { transition self.build_spelling(source, name, "wasm32_wasi_p2") { 1 -> 10 _ -> wasm64_wasi() } }
+    machine wasm64_wasi() { transition self.build_spelling(source, name, "wasm64_wasi") { 1 -> 11 _ -> wasm64_freestanding() } }
+    machine wasm64_freestanding() { transition self.build_spelling(source, name, "wasm64_freestanding") { 1 -> 12 _ -> cross_platform_cli() } }
+    machine cross_platform_cli() { transition self.build_spelling(source, name, "cross_platform_cli") { 1 -> 13 _ -> local_unchecked() } }
+    machine local_unchecked() { transition self.build_spelling(source, name, "local_unchecked") { 1 -> 14 _ -> interpreter() } }
+    machine interpreter() { transition self.build_spelling(source, name, "interpreter") { 1 -> 15 _ -> -1 } }
 }
 
 // The accepted activation must have the ordinary ground Build signature and
@@ -131,12 +131,12 @@ machine OmegaScalarCompiler::ground_builder(@mutable self, source: @[u8], machin
     transition (row.path_member_count == 1) && (row.is_bodyless == 0) && (row.has_target == 0) &&
         (row.clause_count == 0) && (row.state_count == 1) {
         true -> state_row(self.parser.machine_states[row.first_state])
-        _ -> return -1
+        _ -> -1
     }
     machine state_row(row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) && (row.requirement_count == 0) && (row.parameter_count == 1) {
             true -> parameter(row.first_parameter, self.parser.machine_parameters[row.first_parameter])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine parameter(id: i32, row: OmegaMachineParameterSyntax) {
@@ -144,25 +144,25 @@ machine OmegaScalarCompiler::ground_builder(@mutable self, source: @[u8], machin
             (self.build_target(source, row.name) < 0) &&
             (self.file_import_named(source, self.parser.sources.unit_at(row.name.start), row.name) < 0) {
             true -> reference(id, self.parser.type_references[row.type_reference])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine reference(id: i32, row: OmegaTypeReferenceSyntax) {
-        transition row.kind { OmegaTypeReferenceKind::Reference -> access(id, row) _ -> return -1 }
+        transition row.kind { OmegaTypeReferenceKind::Reference -> access(id, row) _ -> -1 }
     }
     machine access(id: i32, row: OmegaTypeReferenceSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) {
             true -> builder(id, self.parser.type_references[row.payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine builder(id: i32, row: OmegaTypeReferenceSyntax) {
-        transition row.kind { OmegaTypeReferenceKind::Named -> prelude(id, row) _ -> return -1 }
+        transition row.kind { OmegaTypeReferenceKind::Named -> prelude(id, row) _ -> -1 }
     }
     machine prelude(id: i32, row: OmegaTypeReferenceSyntax) {
         transition self.span_equals(source, row.payload0, row.payload1, "BuildPlan") {
-            1 -> return id
-            _ -> return -1
+            1 -> id
+            _ -> -1
         }
     }
 }
@@ -171,14 +171,14 @@ machine OmegaScalarCompiler::ground_builder(@mutable self, source: @[u8], machin
 // its first path member preserves the occurrence rather than inventing a name.
 machine OmegaScalarCompiler::build_path_argument(@mutable self, index: i32, width: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[index]];
-    transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return -1 }
+    transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> -1 }
     machine path(row: OmegaExpressionSyntax) {
-        transition row.path_kind { OmegaPathExpressionKind::Name -> members(row) _ -> return -1 }
+        transition row.path_kind { OmegaPathExpressionKind::Name -> members(row) _ -> -1 }
     }
     machine members(row: OmegaExpressionSyntax) {
         transition (row.payload1 == width) && (row.payload3 == width) {
-            true -> return row.payload0
-            _ -> return -1
+            true -> row.payload0
+            _ -> -1
         }
     }
 }
@@ -190,8 +190,8 @@ machine OmegaScalarCompiler::visible_build_target(@mutable self, source: @[u8], 
     offset: i32, name: OmegaRelativeSpan) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.parser.machine_items[machine_id].first_state];
     transition self.build_prior_local(source, body, offset, name) < 0 {
-        true -> return self.build_target(source, name)
-        _ -> return -1
+        true -> self.build_target(source, name)
+        _ -> -1
     }
 }
 
@@ -200,26 +200,26 @@ machine OmegaScalarCompiler::visible_build_target(@mutable self, source: @[u8], 
 machine OmegaScalarCompiler::ground_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     assignment: OmegaAssignmentStatementSyntax) -> i32 {
     let target: OmegaExpressionSyntax = self.parser.expressions[assignment.target];
-    transition target.kind { OmegaExpressionKind::Path -> path(target) _ -> return -1 }
+    transition target.kind { OmegaExpressionKind::Path -> path(target) _ -> -1 }
     machine path(target: OmegaExpressionSyntax) {
-        transition target.path_kind { OmegaPathExpressionKind::Member -> field(target) _ -> return -1 }
+        transition target.path_kind { OmegaPathExpressionKind::Member -> field(target) _ -> -1 }
     }
     machine field(target: OmegaExpressionSyntax) {
         transition (target.payload1 == 2) && (target.payload3 == 1) &&
             (self.parser.sources.equal_name(source, self.parser.members[target.payload0], handle) == 1) &&
             (self.build_spelling(source, self.parser.members[target.payload0 + 1], "product") == 1) {
             true -> value(self.parser.expressions[assignment.value])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine value(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::StructLiteral -> product(row.payload0, self.parser.struct_literals[row.payload0]) _ -> return -1 }
+        transition row.kind { OmegaExpressionKind::StructLiteral -> product(row.payload0, self.parser.struct_literals[row.payload0]) _ -> -1 }
     }
     machine product(index: i32, row: OmegaStructLiteralSyntax) {
         transition (row.type_member_count == 2) && (row.field_count == 1) && (row.has_omission == 0) &&
             (self.build_spelling(source, self.parser.members[row.first_type_member], "BuildProduct") == 1) {
-            true -> return index
-            _ -> return -1
+            true -> index
+            _ -> -1
         }
     }
 }
@@ -229,7 +229,7 @@ machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], 
     let index: i32 = self.ground_build_product(source, handle, assignment);
     transition (index >= 0) && ((execute == 0) || ((self.build.name.end == 0) && (self.build.successor_expression < 0))) {
         true -> product(self.parser.struct_literals[index])
-        _ -> return 0
+        _ -> 0
     }
     machine product(row: OmegaStructLiteralSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[row.first_type_member + 1];
@@ -242,14 +242,14 @@ machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], 
     machine successor(name: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
         transition (self.build_spelling(source, name, "InterpretedBuild") == 1) && (self.build_spelling(source, field.name, "entry") == 1) {
             true -> successor_entry(field.value, self.parser.expressions[field.value])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine successor_entry(index: i32, row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::String -> checked_entry(index) _ -> return 0 }
+        transition row.kind { OmegaExpressionKind::String -> checked_entry(index) _ -> 0 }
     }
     machine checked_entry(index: i32) {
-        transition execute { 1 -> save_entry(index) _ -> return 1 }
+        transition execute { 1 -> save_entry(index) _ -> 1 }
     }
     machine save_entry(index: i32) { self.build.successor_expression = index; return 1; }
     machine variant(name: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
@@ -257,22 +257,22 @@ machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], 
             (((self.build.is_application == 1) && (self.build_spelling(source, name, "Application") == 1)) ||
              ((self.build.is_application == 0) && (self.build_spelling(source, name, "Package") == 1))) {
             true -> literal(self.parser.expressions[field.value])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine literal(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::String -> named(row.payload0 + 1, row.payload1 - 1) _ -> return 0 }
+        transition row.kind { OmegaExpressionKind::String -> named(row.payload0 + 1, row.payload1 - 1) _ -> 0 }
     }
     machine named(start: i32, end: i32) {
         let name: OmegaRelativeSpan = self.parser.sources.packages[package].name;
         transition (self.parser.sources.identifier_range(source, start, end) == 1) &&
             (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
             true -> retain_name(start, end)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain_name(start: i32, end: i32) {
-        transition execute { 1 -> save_name(start, end) _ -> return 1 }
+        transition execute { 1 -> save_name(start, end) _ -> 1 }
     }
     machine save_name(start: i32, end: i32) { self.build.name.start = start; self.build.name.end = end; return 1; }
 }
@@ -282,18 +282,18 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     transition (call.acknowledgements == 0) && (call.name_member_count == 2) &&
         (call.receiver_member_count == 1) && (call.receiver_starts_at_self == 0) && (call.argument_count > 0) {
         true -> receiver(self.parser.members[call.first_receiver_member], self.parser.members[call.target_member])
-        _ -> return 0
+        _ -> 0
     }
     machine receiver(first: OmegaRelativeSpan, name: OmegaRelativeSpan) {
         transition (self.build_spelling(source, first, "Build") == 1) && (self.read_query(source, first.start, name.end) == 2) {
             true -> builder(name, self.build_path_argument(call.first_argument, 1))
-            _ -> return self.check_build_optimization(source, handle, machine_id, call, first, name, execute)
+            _ -> self.check_build_optimization(source, handle, machine_id, call, first, name, execute)
         }
     }
     machine builder(name: OmegaRelativeSpan, member: i32) {
         transition (member >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
             true -> operation(name)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine operation(name: OmegaRelativeSpan) {
@@ -305,7 +305,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     machine bind() {
         transition (self.build.is_application == 1) && (call.argument_count == 3) && (call.machine_argument_count == 0) {
             true -> target(self.build_path_argument(call.first_argument + 1, 2), self.build_path_argument(call.first_argument + 2, 1))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine target(id: i32, implementation: i32) {
@@ -314,13 +314,13 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
             (self.build_spelling(source, self.parser.members[id + 1], "ProgramEntry") == 1) &&
             (self.read_query(source, self.parser.members[id].start, self.parser.members[id + 1].end) == 2) {
             true -> target_id(self.build_target(source, self.parser.members[id]), implementation)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine target_id(bound_target: i32, implementation: i32) {
         transition (bound_target >= 0) && (bound_target <= 12) && ((execute == 0) || (self.build.bound_entries[bound_target].end == 0)) {
             true -> retain_entry(bound_target, implementation)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain_entry(bound_target: i32, implementation: i32) {
@@ -331,11 +331,11 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     machine resolved_entry(bound_target: i32, index: i32) {
         transition index >= 0 {
             true -> keep_entry(bound_target, index)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine keep_entry(bound_target: i32, index: i32) {
-        transition execute { 1 -> save_bound(bound_target, index) _ -> return 1 }
+        transition execute { 1 -> save_bound(bound_target, index) _ -> 1 }
     }
     machine save_bound(bound_target: i32, index: i32) {
         self.build.bound_entries[bound_target] = self.declaration_name(OmegaDeclarationKind::Machine, index);
@@ -350,7 +350,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     machine selection_arity() {
         transition ((call.argument_count == 2) || (call.argument_count == 3)) && (call.machine_argument_count == 2) {
             true -> selected(self.build_path_argument(call.first_argument + 1, 1))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine unsafe_op(name: OmegaRelativeSpan) {
@@ -362,57 +362,57 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     machine enable_unsafe() {
         transition (call.argument_count == 1) && (call.machine_argument_count == 1) {
             true -> unsafe_arg(self.parser.static_machine_arguments[call.first_machine_argument])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine unsafe_arg(slot: OmegaStaticMachineArgumentSyntax) {
         transition self.provider_path(source, handle, slot) {
             1 -> unsafe_service(self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine unsafe_service(service_id: i32) {
         transition (service_id >= 0) && (self.parser.boundary_traits[service_id].static_parameter_count == 0) &&
             (self.service_has_unsafe_parent(source, service_id) == 1) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
     machine native_op(name: OmegaRelativeSpan) {
         transition (self.build_spelling(source, name, "bind_native") == 1) &&
             (call.argument_count == 3) && (call.machine_argument_count == 1) {
             true -> native_target(self.build_path_argument(call.first_argument + 1, 1))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine native_target(target_id: i32) {
         transition target_id >= 0 {
             true -> native_non_alpha(self.visible_build_target(source, machine_id, offset, self.parser.members[target_id]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine native_non_alpha(target: i32) {
         let locator: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[call.first_argument + 2]];
         transition locator.kind {
-            OmegaExpressionKind::Path -> return (self.provider_path(source, handle,
+            OmegaExpressionKind::Path -> (self.provider_path(source, handle,
                 self.parser.static_machine_arguments[call.first_machine_argument]) == 1) &&
                 (self.native_local(source, machine_id, offset, call, target) == 1)
             OmegaExpressionKind::StructLiteral -> literal_locator(target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine literal_locator(target: i32) {
         transition (target > 0) && (target <= 12) &&
             (self.native_locator(source, target, self.parser.call_arguments[call.first_argument + 2]) == 1) {
             true -> native_slot(self.parser.static_machine_arguments[call.first_machine_argument])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine native_slot(slot: OmegaStaticMachineArgumentSyntax) {
         transition slot.kind {
             OmegaStaticMachineArgumentKind::Path{first, count} -> native_path(first, count)
             OmegaStaticMachineArgumentKind::Application{root} -> native_applied(root)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine native_path(first: i32, count: i32) {
@@ -420,7 +420,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         transition (count == 2) && (self.parser.sources.equal_name(source, handle, owner) == 0) {
             true -> native_service(self.resolve_declaration(source, owner.start, owner.end, OmegaDeclarationKind::Service),
                 self.parser.members[first + 1], 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine native_applied(root: i32) {
@@ -428,21 +428,21 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine native_service(service_id: i32, method: OmegaRelativeSpan, required_static_args: i32) {
         transition (service_id >= 0) && (self.service_requirement(source, service_id, method, required_static_args) >= 0) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
     machine selected(target_id: i32) {
         transition target_id >= 0 {
             true -> target_choice(self.visible_build_target(source, machine_id, offset, self.parser.members[target_id]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine target_choice(target: i32) {
         transition target >= 0 {
             true -> choice(target, self.parser.static_machine_arguments[call.first_machine_argument],
                 self.parser.static_machine_arguments[call.first_machine_argument + 1])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
@@ -450,13 +450,13 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         // helper. Only execution can write to the issued group.
         transition (execute == 1) || (call.argument_count == 3) {
             true -> issued_choice(target, slot, provider)
-            _ -> return self.bare_provider_operand(slot) && self.bare_provider_operand(provider)
+            _ -> self.bare_provider_operand(slot) && self.bare_provider_operand(provider)
         }
     }
     machine issued_choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
         transition (self.provider_path(source, handle, slot) == 1) && (self.provider_path(source, handle, provider) == 1) {
             true -> choice_service(target, self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service), provider)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine choice_service(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
@@ -469,7 +469,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         transition (self.build.join_test_operands == 1) && (service_id >= 0) {
             true -> provider_id(target, 3, service_id, self.resolve_declaration(source, provider.start, provider.end,
                 OmegaDeclarationKind::Implementation))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine product_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
@@ -482,7 +482,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         transition (execute == 0) || (self.build.selected_targets[target] == 0) {
             true -> provider_id(target, 0, self.exit_service, self.resolve_declaration(source, provider.start, provider.end,
                 OmegaDeclarationKind::Implementation))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine console_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
@@ -495,49 +495,49 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         transition (execute == 0) || (self.build.selected_console_targets[target] == 0) {
             true -> provider_id(target, 1, self.console_service, self.resolve_declaration(source, provider.start, provider.end,
                 OmegaDeclarationKind::Implementation))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine other_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
         transition (service_id >= 0) && ((execute == 0) || (self.other_target_selected(service_id, target) == 0)) {
             true -> provider_id(target, 2, service_id, self.resolve_declaration(source, provider.start, provider.end,
                 OmegaDeclarationKind::Implementation))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine provider_id(target: i32, role: i32, service_id: i32, implementation: i32) {
         transition implementation >= 0 {
             true -> supplies(target, role, service_id, implementation,
                 self.implementation_service(source, self.parser.implementations[implementation]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine supplies(target: i32, role: i32, service_id: i32, implementation: i32, resolved: i32) {
         transition resolved == service_id {
             true -> checked(target, role, service_id, implementation)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine checked(target: i32, role: i32, service_id: i32, implementation: i32) {
         transition role {
-            3 -> return self.group_provider(source, self.parser.machine_states[self.parser.machine_items[machine_id].first_state],
+            3 -> self.group_provider(source, self.parser.machine_states[self.parser.machine_items[machine_id].first_state],
                 offset, self.build_path_argument(call.first_argument + 2, 1), execute, target, service_id, implementation)
             _ -> product_target(target, role, service_id, implementation)
         }
     }
     machine product_target(target: i32, role: i32, service_id: i32, implementation: i32) {
-        transition execute { 1 -> selected_target(target, role, service_id, implementation) _ -> return 1 }
+        transition execute { 1 -> selected_target(target, role, service_id, implementation) _ -> 1 }
     }
     machine selected_target(target: i32, role: i32, service_id: i32, implementation: i32) {
         transition role {
             1 -> selected_console(target)
-            2 -> return self.record_other_selection(service_id, target)
+            2 -> self.record_other_selection(service_id, target)
             _ -> selected_exit(target, implementation)
         }
     }
     machine selected_console(target: i32) {
         self.build.selected_console_targets[target] = 1;
-        transition target { 0 -> alpha_console() _ -> return 1 }
+        transition target { 0 -> alpha_console() _ -> 1 }
     }
     machine alpha_console() { self.build.console_installed = 1; return 1; }
     machine selected_exit(target: i32, implementation: i32) {
@@ -553,7 +553,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine available_exit(target: i32, implementation: i32) {
         self.build.selected_targets[target] = 1;
-        transition target { 0 -> alpha(implementation) _ -> return 1 }
+        transition target { 0 -> alpha(implementation) _ -> 1 }
     }
     machine alpha(implementation: i32) {
         self.build.slot_definition = self.declaration_name(OmegaDeclarationKind::Service, self.exit_service);
@@ -570,26 +570,26 @@ machine OmegaScalarCompiler::single_ground_builder(@mutable self, source: @[u8],
     self.parser.append_unit(source[0..end], start);
     transition self.parser.status {
         OmegaParserStatus::Complete -> declaration()
-        _ -> return -1
+        _ -> -1
     }
     machine declaration() {
         transition (self.parser.machine_count == 1) && (self.parser.root_count == self.parser.use_count + 1) &&
             ((preparing == 1) || (self.parser.use_count == 0)) {
             true -> entry(self.parser.members[self.parser.machine_items[0].first_path_member])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine entry(name: OmegaRelativeSpan) {
         transition (self.build_spelling(source, name, "build") == 1) &&
             (self.file_import_named(source, self.parser.sources.unit_at(name.start), name) < 0) {
             true -> imports(0)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine imports(index: i32) {
         transition index < self.parser.use_count {
             true -> imported(index, self.parser.uses[index])
-            _ -> return self.ground_builder(source, 0)
+            _ -> self.ground_builder(source, 0)
         }
     }
     machine imported(index: i32, row: OmegaUseSyntax) {
@@ -597,15 +597,15 @@ machine OmegaScalarCompiler::single_ground_builder(@mutable self, source: @[u8],
         transition (self.build_dependency_import(source, row) == 1) && (self.build_prelude_name(source, alias) == 0) &&
             (self.build_target(source, alias) < 0) && (self.file_import_named(source, self.parser.sources.unit_at(row.start), alias) == index) {
             true -> imports(index + 1)
-            _ -> return -1
+            _ -> -1
         }
     }
 }
 
 machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition self.single_ground_builder(source, start, end, 0) >= 0 {
-        true -> return self.parser.machine_states[self.parser.machine_items[0].first_state].statement_count == 0
-        _ -> return 0
+        true -> self.parser.machine_states[self.parser.machine_items[0].first_state].statement_count == 0
+        _ -> 0
     }
 }
 
@@ -614,7 +614,7 @@ machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i3
 machine OmegaScalarCompiler::prepare_current_build(@mutable self, source: @[u8], start: i32, end: i32, package: i32) -> i32 {
     transition self.single_ground_builder(source, start, end, 1) >= 0 {
         true -> prepare()
-        _ -> return -1
+        _ -> -1
     }
     machine prepare() {
         self.build.is_application = 0;
@@ -626,11 +626,11 @@ machine OmegaScalarCompiler::prepare_current_build(@mutable self, source: @[u8],
         self.build.first_machine = 0;
         self.build.machine_end = 1;
         self.build.calls_active[0] = 0;
-        transition self.run_build_body(source, package, 0, 0) { 1 -> activate() _ -> return -1 }
+        transition self.run_build_body(source, package, 0, 0) { 1 -> activate() _ -> -1 }
     }
     machine activate() {
         self.build.service_count = 0;
-        transition self.run_build_body(source, package, 0, 1) { 1 -> return self.build.successor_expression _ -> return -1 }
+        transition self.run_build_body(source, package, 0, 1) { 1 -> self.build.successor_expression _ -> -1 }
     }
 }
 
@@ -638,7 +638,7 @@ machine OmegaScalarCompiler::reset_build_entries(@mutable self) {
     self.build.entry_definition.end = 0;
     transition true { true -> next(0) }
     machine next(target: i32) {
-        transition target < 16 { true -> clear(target) _ -> return }
+        transition target < 16 { true -> clear(target) _ -> {} }
     }
     machine clear(target: i32) {
         self.build.bound_entries[target].end = 0;
@@ -653,7 +653,7 @@ machine OmegaScalarCompiler::bound_entry_matches(@mutable self, source: @[u8], t
     transition (target >= 0) && (target <= 12) && (entry_unit >= 0) &&
         (entry_unit < self.parser.sources.unit_count) {
         true -> owner(self.build.bound_entries[target])
-        _ -> return 0
+        _ -> 0
     }
     machine owner(name: OmegaRelativeSpan) {
         return (name.end > name.start) && (self.parser.sources.unit_at(name.start) == entry_unit) &&
@@ -720,7 +720,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         (config > 0) && (config < 16384) && (entry_unit >= 0) && (entry_unit < config) &&
         (self.parser.sources.unit_count == config + 1) {
         true -> validate_scope()
-        _ -> return 0
+        _ -> 0
     }
     machine validate_scope() {
         transition validation {
@@ -730,7 +730,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         }
     }
     machine checked(valid: i32) {
-        transition valid { 1 -> products() _ -> return 0 }
+        transition valid { 1 -> products() _ -> 0 }
     }
     machine products() {
         self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
@@ -747,14 +747,14 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         self.parser.retain_unit_namespace(source, config, self.parser.sources.units[config].path);
         transition self.parser.status {
             OmegaParserStatus::Complete -> parse(machines, imports, roots, self.parser.sources.units[config], preflight)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine parse(machines: i32, imports: i32, roots: i32, row: OmegaSourceUnit, preflight: OmegaUnitPreflight) {
         self.parser.append_demanded_unit(source[0..row.end], row.start, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> configuration(machines, imports, roots)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine configuration(machines: i32, imports: i32, roots: i32) {
@@ -768,7 +768,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
             (self.validate_imports(source, config) == 1) && (self.check_service_declarations(source) == 1) &&
             (self.check_terminal_suppliers(source) == 1) {
             true -> imports_safe(imports)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine imports_safe(index: i32) {
@@ -782,7 +782,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         transition (self.build_prelude_name(source, name) == 0) && (self.build_target(source, name) < 0) &&
             (self.local_build_machine(source, name) == -1) {
             true -> imports_safe(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine definitions(index: i32, entry: i32) {
@@ -796,14 +796,14 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         transition (self.ground_builder(source, index) >= 0) && (self.local_build_machine(source, name) == index) &&
             (self.build_target(source, name) < 0) && (self.build_prelude_name(source, name) == 0) {
             true -> validate(index, entry, name)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine validate(index: i32, entry: i32, name: OmegaRelativeSpan) {
         self.build.service_count = 0;
         transition self.run_build_body(source, self.parser.sources.units[config].package, index, 0) {
             1 -> is_entry(index, entry, name)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine is_entry(index: i32, entry: i32, name: OmegaRelativeSpan) {
@@ -826,18 +826,18 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         transition (entry >= 0) && (self.run_build_body(source, self.parser.sources.units[config].package, entry, 1) == 1) &&
             (self.build.name.end > 0) {
             true -> role()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine role() {
         // Every formation was joined in its original helper while validating
         // the Build. Only activated events occupy the typed registration rows.
-        transition application { 1 -> application_root() _ -> return self.build.bound_entries[selected_target].end == 0 }
+        transition application { 1 -> application_root() _ -> self.build.bound_entries[selected_target].end == 0 }
     }
     machine application_root() {
         transition self.bound_entry_matches(source, selected_target, entry_unit, requested) {
             1 -> bound(self.build.bound_entries[selected_target])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine bound(name: OmegaRelativeSpan) { self.build.entry_definition = name; return 1; }
@@ -849,7 +849,7 @@ machine OmegaScalarCompiler::local_build_machine(@mutable self, source: @[u8], n
     machine scan(index: i32, found: i32) {
         transition index < self.build.machine_end {
             true -> candidate(index, found, self.parser.machine_items[index])
-            _ -> return found
+            _ -> found
         }
     }
     machine candidate(index: i32, found: i32, row: OmegaMachineSyntax) {
@@ -859,7 +859,7 @@ machine OmegaScalarCompiler::local_build_machine(@mutable self, source: @[u8], n
         }
     }
     machine match_name(index: i32, found: i32) {
-        transition found < 0 { true -> scan(index + 1, index) _ -> return -2 }
+        transition found < 0 { true -> scan(index + 1, index) _ -> -2 }
     }
 }
 
@@ -877,7 +877,7 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     machine_id: i32, execute: i32, body: OmegaMachineStateSyntax, handle: OmegaRelativeSpan) -> i32 {
     transition self.build.calls_active[machine_id] == 0 {
         true -> enter()
-        _ -> return 0
+        _ -> 0
     }
     machine enter() {
         self.build.calls_active[machine_id] = 1;
@@ -1035,16 +1035,16 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
 }
 
 machine OmegaScalarCompiler::bare_provider_operand(@mutable self, argument: OmegaStaticMachineArgumentSyntax) -> i32 {
-    transition argument.kind { OmegaStaticMachineArgumentKind::Path{first, count} -> return count > 0 _ -> return 0 }
+    transition argument.kind { OmegaStaticMachineArgumentKind::Path{first, count} -> count > 0 _ -> 0 }
 }
 
 // The Build handle cannot double as a service or provider name.
 machine OmegaScalarCompiler::provider_path(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     argument: OmegaStaticMachineArgumentSyntax) -> i32 {
     transition argument.kind {
-        OmegaStaticMachineArgumentKind::Path{first, count} -> return (count > 0) &&
+        OmegaStaticMachineArgumentKind::Path{first, count} -> (count > 0) &&
             (self.parser.sources.equal_name(source, handle, self.parser.members[first]) == 0)
-        _ -> return 0
+        _ -> 0
     }
 }
 
@@ -1053,13 +1053,13 @@ machine OmegaScalarCompiler::other_target_selected(@mutable self, service_id: i3
     machine scan(index: i32) {
         transition index < self.build.selected_other_count {
             true -> check(index)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check(index: i32) {
         transition (self.build.selected_other_services[index] == service_id) &&
             (self.build.selected_other_targets[index] == target) {
-            true -> return 1
+            true -> 1
             _ -> scan(index + 1)
         }
     }
@@ -1068,7 +1068,7 @@ machine OmegaScalarCompiler::other_target_selected(@mutable self, service_id: i3
 machine OmegaScalarCompiler::record_other_selection(@mutable self, service_id: i32, target: i32) -> i32 {
     transition self.build.selected_other_count < 256 {
         true -> store(self.build.selected_other_count)
-        _ -> return 0
+        _ -> 0
     }
     machine store(index: i32) {
         self.build.selected_other_services[index] = service_id;
@@ -1086,7 +1086,7 @@ machine OmegaScalarCompiler::service_has_unsafe_parent(@mutable self, source: @[
     machine scan(index: i32, first: i32, count: i32) {
         transition index < count {
             true -> parent(index, first, count, self.parser.trait_parents[first + index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine parent(index: i32, first: i32, count: i32, item: OmegaTraitParentSyntax) {
@@ -1105,7 +1105,7 @@ machine OmegaScalarCompiler::service_has_unsafe_parent(@mutable self, source: @[
     machine check(index: i32, first: i32, count: i32, parent_row: OmegaBoundaryTraitSyntax) {
         transition (parent_row.parent_count == 0) &&
             (self.build_spelling(source, parent_row.name, "Unsafe") == 1) {
-            true -> return 1
+            true -> 1
             _ -> scan(index + 1, first, count)
         }
     }
@@ -1117,19 +1117,19 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
         OmegaExpressionKind::StructLiteral -> binding(self.parser.struct_literals[value.payload0])
-        _ -> return 0
+        _ -> 0
     }
     machine binding(row: OmegaStructLiteralSyntax) {
         transition (row.type_member_count == 2) && (row.field_count == 1) && (row.has_omission == 0) &&
             (self.locator_constructor(source, row, "ForeignBinding") == 1) {
             true -> payload(self.parser.members[row.first_type_member + 1], self.parser.struct_literal_fields[row.first_field])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine payload(tag: OmegaRelativeSpan, item: OmegaStructLiteralFieldSyntax) {
         transition self.build_spelling(source, tag, "DllImport") {
             1 -> field(item)
-            _ -> return ((target == 2) || (target == 3)) && (self.build_spelling(source, tag, "Syscall") == 1) &&
+            _ -> ((target == 2) || (target == 3)) && (self.build_spelling(source, tag, "Syscall") == 1) &&
                 (self.build_spelling(source, item.name, "number") == 1) &&
                 (self.native_number(source, self.parser.expressions[item.value], 0) == 1)
         }
@@ -1137,20 +1137,20 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
     machine field(item: OmegaStructLiteralFieldSyntax) {
         transition self.build_spelling(source, item.name, "import") {
             1 -> locator(self.parser.expressions[item.value])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine locator(value: OmegaExpressionSyntax) {
         transition value.kind {
             OmegaExpressionKind::StructLiteral -> variant(self.parser.struct_literals[value.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine variant(inner: OmegaStructLiteralSyntax) {
         transition (inner.type_member_count == 2) && (inner.has_omission == 0) &&
             (self.locator_constructor(source, inner, "DllImport") == 1) {
             true -> format(inner, self.parser.members[inner.first_type_member + 1])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine format(inner: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan) {
@@ -1161,23 +1161,23 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
     }
     machine pe(inner: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan) {
         transition self.build_spelling(source, tag, "PeByOrdinal") {
-            1 -> return self.import_fields(source, inner, "library", "ordinal", "", 1, 0)
-            _ -> return (self.build_spelling(source, tag, "PeByName") == 1) &&
+            1 -> self.import_fields(source, inner, "library", "ordinal", "", 1, 0)
+            _ -> (self.build_spelling(source, tag, "PeByName") == 1) &&
                 (self.import_fields(source, inner, "library", "export", "", 0, 0) == 1)
         }
     }
     machine elf(inner: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan) {
         transition (target == 2) || (target == 3) {
-            true -> return (self.build_spelling(source, tag, "ElfVersioned") == 1) &&
+            true -> (self.build_spelling(source, tag, "ElfVersioned") == 1) &&
                 (self.import_fields(source, inner, "object", "symbol", "version", 0, 0) == 1)
             _ -> mach(inner, tag)
         }
     }
     machine mach(inner: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan) {
         transition (target == 4) || (target == 5) {
-            true -> return (self.build_spelling(source, tag, "MachODylibSymbol") == 1) &&
+            true -> (self.build_spelling(source, tag, "MachODylibSymbol") == 1) &&
                 (self.import_fields(source, inner, "install_name", "symbol", "", 0, 0) == 1)
-            _ -> return (target >= 8) && (target <= 12) && (self.build_spelling(source, tag, "WasmImport") == 1) &&
+            _ -> (target >= 8) && (target <= 12) && (self.build_spelling(source, tag, "WasmImport") == 1) &&
                 (self.import_fields(source, inner, "module", "name", "", 0, 1) == 1)
         }
     }
@@ -1189,12 +1189,12 @@ machine OmegaScalarCompiler::import_fields(@mutable self, source: @[u8], row: Om
     first: @[u8], second: @[u8], third: @[u8], ordinal: i32, utf8: i32) -> i32 {
     transition ((row.field_count == 2) && (third.len == 0)) || ((row.field_count == 3) && (third.len > 0)) {
         true -> next(0, 0)
-        _ -> return 0
+        _ -> 0
     }
     machine next(index: i32, seen: i32) {
         transition index < row.field_count {
             true -> field(index, seen, self.parser.struct_literal_fields[row.first_field + index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine field(index: i32, seen: i32, item: OmegaStructLiteralFieldSyntax) {
@@ -1212,7 +1212,7 @@ machine OmegaScalarCompiler::import_fields(@mutable self, source: @[u8], row: Om
     machine last(index: i32, seen: i32, item: OmegaStructLiteralFieldSyntax) {
         transition (third.len > 0) && (self.build_spelling(source, item.name, third) == 1) {
             true -> coordinate(index, seen, 4, self.parser.expressions[item.value])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine coordinate(index: i32, seen: i32, bit: i32, value: OmegaExpressionSyntax) {
@@ -1224,7 +1224,7 @@ machine OmegaScalarCompiler::import_fields(@mutable self, source: @[u8], row: Om
     machine checked(index: i32, seen: i32, bit: i32, valid: i32) {
         transition ((seen & bit) == 0) && (valid == 1) {
             true -> next(index + 1, seen | bit)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -1232,7 +1232,7 @@ machine OmegaScalarCompiler::import_fields(@mutable self, source: @[u8], row: Om
 // Syscall.number is declared u64 but the target retains a u32. Its low
 // word may use the sign bit. A PE ordinal is a nonzero u16.
 machine OmegaScalarCompiler::native_number(@mutable self, source: @[u8], row: OmegaExpressionSyntax, ordinal: i32) -> i32 {
-    transition row.kind { OmegaExpressionKind::Integer -> suffix() _ -> return 0 }
+    transition row.kind { OmegaExpressionKind::Integer -> suffix() _ -> 0 }
     machine suffix() {
         transition row.payload2 == 0 {
             true -> digits(row.payload1)
@@ -1243,13 +1243,13 @@ machine OmegaScalarCompiler::native_number(@mutable self, source: @[u8], row: Om
         transition ((ordinal == 1) && (self.span_equals(source, row.payload2, row.payload1, "u16") == 1)) ||
             ((ordinal == 0) && (self.span_equals(source, row.payload2, row.payload1, "u64") == 1)) {
             true -> digits(row.payload2)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine digits(end: i32) {
         transition omega_natural_magnitude(source, row.payload0, end) {
-            OmegaNaturalMagnitude::Value{low, high} -> return (high == 0) && ((ordinal == 0) || ((low > 0) && (low <= 65535)))
-            _ -> return 0
+            OmegaNaturalMagnitude::Value{low, high} -> (high == 0) && ((ordinal == 0) || ((low > 0) && (low <= 65535)))
+            _ -> 0
         }
     }
 }
@@ -1261,13 +1261,13 @@ machine OmegaScalarCompiler::binding_declaration(@mutable self, source: @[u8], r
     let owner: OmegaRelativeSpan = self.parser.members[row.first_type_member];
     transition row.owner_type < 0 {
         true -> resolved(self.resolve_declaration(source, owner.start, owner.end, OmegaDeclarationKind::Data))
-        _ -> return -1
+        _ -> -1
     }
     machine resolved(index: i32) {
         transition (index >= 0) && (self.core_file_name(source, self.parser.data_items[index].name,
             "process/external_binding.omg", expected) == 1) {
-            true -> return index
-            _ -> return -1
+            true -> index
+            _ -> -1
         }
     }
 }
@@ -1283,8 +1283,8 @@ machine OmegaScalarCompiler::locator_constructor(@mutable self, source: @[u8], r
     expected: @[u8]) -> i32 {
     let index: i32 = self.binding_declaration(source, row, expected);
     transition index >= 0 {
-        true -> return self.locator_schema(source, self.parser.data_items[index])
-        _ -> return 0
+        true -> self.locator_schema(source, self.parser.data_items[index])
+        _ -> 0
     }
 }
 
@@ -1294,7 +1294,7 @@ machine OmegaScalarCompiler::locator_schema(@mutable self, source: @[u8], data_r
     transition (data_row.is_public == 1) && (data_row.field_count == 0) &&
         (data_row.static_parameter_count == 3) && (data_row.lifetime_count == 0) {
         true -> parameters(0)
-        _ -> return 0
+        _ -> 0
     }
     machine parameters(index: i32) {
         transition index < 3 {
@@ -1303,12 +1303,12 @@ machine OmegaScalarCompiler::locator_schema(@mutable self, source: @[u8], data_r
         }
     }
     machine parameter(index: i32, param: OmegaStaticParameterSyntax) {
-        transition param.kind { OmegaStaticParameterKind::Const -> width(index, param) _ -> return 0 }
+        transition param.kind { OmegaStaticParameterKind::Const -> width(index, param) _ -> 0 }
     }
     machine width(index: i32, param: OmegaStaticParameterSyntax) {
         transition self.locator_type(source, param.type_reference, "u64") {
             1 -> parameters(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine cases() {
@@ -1319,19 +1319,19 @@ machine OmegaScalarCompiler::locator_schema(@mutable self, source: @[u8], data_r
     }
     machine binding(start: i32, first: i32) {
         transition data_row.case_count == 2 {
-            true -> return (self.locator_case(source, self.parser.data_cases[start], first, "DllImport", "import", "", "") == 1) &&
+            true -> (self.locator_case(source, self.parser.data_cases[start], first, "DllImport", "import", "", "") == 1) &&
                 (self.locator_case(source, self.parser.data_cases[start + 1], first, "Syscall", "number", "", "") == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine imports(start: i32, first: i32) {
         transition data_row.case_count == 5 {
-            true -> return (self.locator_case(source, self.parser.data_cases[start], first, "PeByName", "library", "export", "") == 1) &&
+            true -> (self.locator_case(source, self.parser.data_cases[start], first, "PeByName", "library", "export", "") == 1) &&
                 (self.locator_case(source, self.parser.data_cases[start + 1], first, "PeByOrdinal", "library", "ordinal", "") == 1) &&
                 (self.locator_case(source, self.parser.data_cases[start + 2], first, "ElfVersioned", "object", "symbol", "version") == 1) &&
                 (self.locator_case(source, self.parser.data_cases[start + 3], first, "MachODylibSymbol", "install_name", "symbol", "") == 1) &&
                 (self.locator_case(source, self.parser.data_cases[start + 4], first, "WasmImport", "module", "name", "") == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -1339,8 +1339,8 @@ machine OmegaScalarCompiler::locator_schema(@mutable self, source: @[u8], data_r
 machine OmegaScalarCompiler::locator_type(@mutable self, source: @[u8], index: i32, spelling: @[u8]) -> i32 {
     let ty: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition ty.kind {
-        OmegaTypeReferenceKind::Named -> return self.span_equals(source, ty.payload0, ty.payload1, spelling)
-        _ -> return 0
+        OmegaTypeReferenceKind::Named -> self.span_equals(source, ty.payload0, ty.payload1, spelling)
+        _ -> 0
     }
 }
 
@@ -1349,20 +1349,20 @@ machine OmegaScalarCompiler::locator_case(@mutable self, source: @[u8], row: Ome
     transition (self.build_spelling(source, row.name, tag) == 1) &&
         (row.payload_field_count == 1 + (second.len > 0) + (third.len > 0)) {
         true -> field(0, first)
-        _ -> return 0
+        _ -> 0
     }
     machine field(offset: i32, expected: @[u8]) {
         let item: OmegaDataFieldSyntax = self.parser.data_payload_fields[row.first_payload_field + offset];
         transition self.build_spelling(source, item.name, expected) {
             1 -> checked(offset, self.locator_field_type(source, item, widths, offset))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine checked(offset: i32, valid: i32) {
-        transition valid { 1 -> next(offset + 1) _ -> return 0 }
+        transition valid { 1 -> next(offset + 1) _ -> 0 }
     }
     machine next(offset: i32) {
-        transition offset == row.payload_field_count { true -> return 1 _ -> more(offset) }
+        transition offset == row.payload_field_count { true -> 1 _ -> more(offset) }
     }
     machine more(offset: i32) {
         transition offset { 1 -> field(1, second) _ -> field(2, third) }
@@ -1372,12 +1372,12 @@ machine OmegaScalarCompiler::locator_case(@mutable self, source: @[u8], row: Ome
 machine OmegaScalarCompiler::locator_field_type(@mutable self, source: @[u8], item: OmegaDataFieldSyntax,
     widths: i32, offset: i32) -> i32 {
     transition self.build_spelling(source, item.name, "number") {
-        1 -> return self.locator_type(source, item.type_reference, "u64")
+        1 -> self.locator_type(source, item.type_reference, "u64")
         _ -> ordinal()
     }
     machine ordinal() {
         transition self.build_spelling(source, item.name, "ordinal") {
-            1 -> return self.locator_type(source, item.type_reference, "u16")
+            1 -> self.locator_type(source, item.type_reference, "u16")
             _ -> payload()
         }
     }
@@ -1389,24 +1389,24 @@ machine OmegaScalarCompiler::locator_field_type(@mutable self, source: @[u8], it
     }
     machine array(ty: OmegaTypeReferenceSyntax, width: OmegaRelativeSpan) {
         transition ty.kind {
-            OmegaTypeReferenceKind::FixedArray -> return (self.locator_type(source, ty.payload0, "u8") == 1) &&
+            OmegaTypeReferenceKind::FixedArray -> (self.locator_type(source, ty.payload0, "u8") == 1) &&
                 (self.span_equals(source, ty.payload1, ty.payload2, source[width.start..width.end]) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine application(index: i32, count: i32) {
         transition count {
-            0 -> return self.locator_type(source, index, "DllImport")
+            0 -> self.locator_type(source, index, "DllImport")
             _ -> argument(self.parser.type_references[index], count - 1, self.parser.static_parameters[widths + count - 1].name)
         }
     }
     machine argument(ty: OmegaTypeReferenceSyntax, remaining: i32, width: OmegaRelativeSpan) {
-        transition ty.kind { OmegaTypeReferenceKind::Applied -> named(ty, remaining, width) _ -> return 0 }
+        transition ty.kind { OmegaTypeReferenceKind::Applied -> named(ty, remaining, width) _ -> 0 }
     }
     machine named(ty: OmegaTypeReferenceSyntax, remaining: i32, width: OmegaRelativeSpan) {
         transition self.locator_type(source, ty.payload1, source[width.start..width.end]) {
             1 -> application(ty.payload0, remaining)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -1414,12 +1414,12 @@ machine OmegaScalarCompiler::locator_field_type(@mutable self, source: @[u8], it
 // Check the decoded bytes, including hex escapes. Borrow the unallocated
 // tail of the constant image without publishing a constant or moving its end.
 machine OmegaScalarCompiler::import_name(@mutable self, source: @[u8], row: OmegaExpressionSyntax, utf8: i32) -> i32 {
-    transition row.kind { OmegaExpressionKind::String -> literal(self.constant_image.length) _ -> return 0 }
+    transition row.kind { OmegaExpressionKind::String -> literal(self.constant_image.length) _ -> 0 }
     machine literal(start: i32) {
         transition (row.payload2 > 0) && (row.payload2 <= 16777212 - start) &&
             (self.constant_image.decode_quoted(source, row, start) == 1) {
             true -> bytes(self.constant_image.bytes[start..start + row.payload2])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine bytes(name: @[u8]) {
@@ -1428,13 +1428,13 @@ machine OmegaScalarCompiler::import_name(@mutable self, source: @[u8], row: Omeg
     machine text(name: @[u8]) {
         let check: OmegaUtf8Validation = self.parser.scan.utf8;
         check.validate(name);
-        transition check.valid { 1 -> nonzero(name, 0) _ -> return 0 }
+        transition check.valid { 1 -> nonzero(name, 0) _ -> 0 }
     }
     machine nonzero(name: @[u8], index: i32) {
-        transition index < name.len { true -> byte(name, index) _ -> return 1 }
+        transition index < name.len { true -> byte(name, index) _ -> 1 }
     }
     machine byte(name: @[u8], index: i32) {
-        transition name[index] { 0 -> return 0 _ -> nonzero(name, index + 1) }
+        transition name[index] { 0 -> 0 _ -> nonzero(name, index + 1) }
     }
 }
 
@@ -1450,13 +1450,13 @@ machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
             OmegaTypeReferenceKind::Applied -> walk(row.payload0, args + 1)
             OmegaTypeReferenceKind::AppliedValue -> walk(row.payload0, args + 1)
             OmegaTypeReferenceKind::Named -> split(row.payload0, row.payload1, args)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine split(start: i32, end: i32, args: i32) {
         transition (args > 0) && (start >= 0) && (end > start) && (end <= source.len) {
             true -> scan(start, end, args, start, -1, -1, -1, -1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine scan(start: i32, end: i32, args: i32, cursor: i32, prev_end: i32,
@@ -1465,7 +1465,7 @@ machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
         transition look.scan_significant(source[0..end], cursor) {
             OmegaParserScanResult::Token -> step(start, end, args, look, prev_end, owner_end, method_start, method_end)
             OmegaParserScanResult::End -> finish(start, end, args, owner_end, method_start, method_end)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine step(start: i32, end: i32, args: i32, look: OmegaLexScan, prev_end: i32,
@@ -1485,7 +1485,7 @@ machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
     machine finish(start: i32, end: i32, args: i32, owner_end: i32, method_start: i32, method_end: i32) {
         transition (owner_end > start) && (method_start > owner_end) && (method_end == end) {
             true -> check_owner(start, owner_end, method_start, method_end, args)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_owner(start: i32, owner_end: i32, method_start: i32, method_end: i32, args: i32) {
@@ -1497,13 +1497,13 @@ machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
         method.end = method_end;
         transition self.parser.sources.equal_name(source, handle, owner) {
             0 -> check_service(self.resolve_declaration(source, start, owner_end, OmegaDeclarationKind::Service), method, args)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_service(service_id: i32, method: OmegaRelativeSpan, args: i32) {
         transition (service_id >= 0) && (self.service_requirement(source, service_id, method, args) >= 0) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
 }
@@ -1515,13 +1515,13 @@ machine OmegaScalarCompiler::service_requirement(@mutable self, source: @[u8], s
     machine scan(index: i32, first: i32, count: i32) {
         transition index < count {
             true -> check(index, first, count, self.parser.callable_signatures[first + index])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check(index: i32, first: i32, count: i32, req: OmegaCallableSignatureSyntax) {
         transition (self.parser.sources.equal_name(source, method, req.name) == 1) &&
             ((required_static_args == 0) || (req.static_parameter_count >= required_static_args)) {
-            true -> return first + index
+            true -> first + index
             _ -> scan(index + 1, first, count)
         }
     }
@@ -1534,7 +1534,7 @@ machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[
     callee: i32, execute: i32) -> i32 {
     transition (callee >= 0) && (callee < self.build.first_machine) {
         true -> check_unit(self.parser.machine_items[callee])
-        _ -> return 0
+        _ -> 0
     }
     machine check_unit(row: OmegaMachineSyntax) {
         let unit: i32 = self.parser.sources.unit_at(row.start);
@@ -1542,13 +1542,13 @@ machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[
             (self.toolchain_plan_receiver(source, callee,
                 self.parser.members[row.first_path_member]) == 1) {
             true -> body(row, unit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine body(row: OmegaMachineSyntax, unit: i32) {
         transition row.deferred_body.start < row.deferred_body.end {
             true -> parse(row, unit, self.parser.unit_index, self.parser.root_count)
-            _ -> return self.run_build_body(source, package, callee, execute)
+            _ -> self.run_build_body(source, package, callee, execute)
         }
     }
     machine parse(row: OmegaMachineSyntax, unit: i32, previous_unit: i32, roots: i32) {
@@ -1584,7 +1584,7 @@ machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[
     machine restore(roots: i32, state: i32) {
         self.parser.root_count = roots;
         self.parser.machine_count = self.build.first_machine;
-        transition state >= 0 { true -> retain(state) _ -> return 0 }
+        transition state >= 0 { true -> retain(state) _ -> 0 }
     }
     machine retain(state: i32) {
         self.parser.machine_items[callee].first_state = state;
@@ -1602,12 +1602,12 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     let owner: i32 = self.parser.sources.unit_at(row.start);
     transition row.kind {
         OmegaStaticMachineArgumentKind::Path{first, count} -> path(owner, first, count)
-        _ -> return -3
+        _ -> -3
     }
     machine path(owner: i32, first: i32, count: i32) {
         transition (owner >= 0) && (count == 1 + requirement) {
             true -> scope(owner, self.parser.members[first], self.parser.members[first + requirement])
-            _ -> return -3
+            _ -> -3
         }
     }
     machine scope(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
@@ -1619,19 +1619,19 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     machine file(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         transition (self.parser.file_selected_name(source[0..name.end], name.start) == 1) && (self.parser.scan.token_end == name.end) {
             true -> imported(owner, self.parser.selector_member, member, self.file_import_named(source, owner, self.parser.selector_alias))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine imported(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, use_id: i32) {
         transition use_id >= 0 {
             true -> target(owner, name, member, self.imported_file(source, self.parser.uses[use_id], owner))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine target(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32) {
         transition (unit >= 0) && (unit < owner) {
             true -> lookup(owner, unit, name, member)
-            _ -> return -1
+            _ -> -1
         }
     }
     // Bare names may select a sibling Product source in the same package.
@@ -1645,15 +1645,15 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     machine represented(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32, package_id: i32) {
         transition ((package_id == self.parser.sources.units[owner].package) || (self.parser.sources.packages[package_id].role == 1)) &&
             (self.parser.sources.unit_included(unit) == 0) {
-            true -> return -3
+            true -> -3
             _ -> package(owner, name, member, unit + 1)
         }
     }
     machine lookup(owner: i32, unit: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         transition requirement {
-            1 -> return self.test_trait_requirement(source, owner, unit, name, member, without_adapter,
+            1 -> self.test_trait_requirement(source, owner, unit, name, member, without_adapter,
                 self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 1))
-            _ -> return self.test_adapter_machine(source, owner, unit, name,
+            _ -> self.test_adapter_machine(source, owner, unit, name,
                 self.file_declaration_boundary(unit, OmegaDeclarationKind::Machine, 1))
         }
     }
@@ -1663,7 +1663,7 @@ machine OmegaScalarCompiler::test_declaration_visible(@mutable self, owner: i32,
     let file: i32 = self.parser.sources.unit_at(coordinate);
     transition (file >= 0) && (file < owner) && ((selected < 0) || (file == selected)) {
         true -> allowed(self.parser.sources.units[file].package)
-        _ -> return 0
+        _ -> 0
     }
     machine allowed(package: i32) {
         return (package == self.parser.sources.units[owner].package) ||
@@ -1677,7 +1677,7 @@ machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8]
     machine traits(index: i32, result: i32) {
         transition index < limit {
             true -> candidate(index, result, self.parser.ordinary_traits[index])
-            _ -> return result
+            _ -> result
         }
     }
     machine candidate(index: i32, result: i32, item: OmegaTraitSyntax) {
@@ -1702,7 +1702,7 @@ machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8]
     machine found(index: i32, result: i32, row: i32, end: i32, generics: i32, own: i32) {
         transition (generics == 0) && (own == 0) && (result < 0) {
             true -> selected(index, row, end, generics, self.parser.ordinary_traits[index].keyword)
-            _ -> return -2
+            _ -> -2
         }
     }
     machine selected(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan) {
@@ -1737,7 +1737,7 @@ machine OmegaScalarCompiler::test_adapter_machine(@mutable self, source: @[u8], 
     machine machines(index: i32, result: i32) {
         transition (index < limit) && (index < self.build.first_machine) {
             true -> candidate(index, result, self.parser.machine_items[index])
-            _ -> return result
+            _ -> result
         }
     }
     machine candidate(index: i32, result: i32, item: OmegaMachineSyntax) {
@@ -1749,7 +1749,7 @@ machine OmegaScalarCompiler::test_adapter_machine(@mutable self, source: @[u8], 
         }
     }
     machine found(index: i32, result: i32) {
-        transition result < 0 { true -> machines(index + 1, index) _ -> return -2 }
+        transition result < 0 { true -> machines(index + 1, index) _ -> -2 }
     }
 }
 
@@ -1759,44 +1759,44 @@ machine OmegaScalarCompiler::prior_group(@mutable self, source: @[u8], body: Ome
     offset: i32, member: i32, execute: i32) -> i32 {
     transition member >= 0 {
         true -> local(self.build_prior_local(source, body, offset, self.parser.members[member]))
-        _ -> return -1
+        _ -> -1
     }
     machine local(slot: i32) {
-        transition slot >= 0 { true -> handle(self.build.locals[slot]) _ -> return -1 }
+        transition slot >= 0 { true -> handle(self.build.locals[slot]) _ -> -1 }
     }
     machine handle(value: GroundBuildValue) {
-        transition value { GroundBuildValue::TestGroup{index} -> valid(index) _ -> return -1 }
+        transition value { GroundBuildValue::TestGroup{index} -> valid(index) _ -> -1 }
     }
     machine valid(index: i32) {
         transition (execute == 0) || ((index >= 0) && (index < self.build.test_group_count)) {
-            true -> return index
-            _ -> return -1
+            true -> index
+            _ -> -1
         }
     }
 }
 
 machine OmegaScalarCompiler::assign_group_input(@mutable self, source: @[u8], body: OmegaMachineStateSyntax,
     offset: i32, field: OmegaExpressionSyntax, value: OmegaExpressionSyntax, execute: i32) -> i32 {
-    transition field.kind { OmegaExpressionKind::Path -> path() _ -> return 0 }
+    transition field.kind { OmegaExpressionKind::Path -> path() _ -> 0 }
     machine path() {
-        transition field.path_kind { OmegaPathExpressionKind::Member -> setting() _ -> return 0 }
+        transition field.path_kind { OmegaPathExpressionKind::Member -> setting() _ -> 0 }
     }
     machine setting() {
         transition (field.payload1 == 3) && (field.payload3 == 1) &&
             (self.build_spelling(source, self.parser.members[field.payload0 + 1], "inputs") == 1) &&
             (self.build_spelling(source, self.parser.members[field.payload0 + 2], "private_filesystem") == 1) {
             true -> literal(self.prior_group(source, body, offset, field.payload0, execute))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine literal(index: i32) {
-        transition value.kind { OmegaExpressionKind::Boolean -> checked(index) _ -> return 0 }
+        transition value.kind { OmegaExpressionKind::Boolean -> checked(index) _ -> 0 }
     }
     machine checked(index: i32) {
-        transition index >= 0 { true -> reached(index) _ -> return 0 }
+        transition index >= 0 { true -> reached(index) _ -> 0 }
     }
     machine reached(index: i32) {
-        transition execute { 1 -> set(index) _ -> return 1 }
+        transition execute { 1 -> set(index) _ -> 1 }
     }
     machine set(index: i32) {
         self.build.test_groups[index].private_filesystem = value.payload0;
@@ -1808,10 +1808,10 @@ machine OmegaScalarCompiler::group_provider(@mutable self, source: @[u8], body: 
     offset: i32, member: i32, execute: i32, target: i32, service_id: i32, implementation: i32) -> i32 {
     transition true { true -> checked(self.prior_group(source, body, offset, member, execute)) }
     machine checked(index: i32) {
-        transition index >= 0 { true -> reached(index) _ -> return 0 }
+        transition index >= 0 { true -> reached(index) _ -> 0 }
     }
     machine reached(index: i32) {
-        transition execute { 1 -> unique(index, 0) _ -> return 1 }
+        transition execute { 1 -> unique(index, 0) _ -> 1 }
     }
     machine unique(index: i32, prior: i32) {
         transition prior < self.build.group_provider_count {
@@ -1821,12 +1821,12 @@ machine OmegaScalarCompiler::group_provider(@mutable self, source: @[u8], body: 
     }
     machine compare(index: i32, prior: i32, row: GroundGroupProvider) {
         transition (row.group_index == index) && (row.target == target) && (row.service_id == service_id) {
-            true -> return 0
+            true -> 0
             _ -> unique(index, prior + 1)
         }
     }
     machine capacity(index: i32, slot: i32) {
-        transition slot < 256 { true -> save(index, slot) _ -> return 0 }
+        transition slot < 256 { true -> save(index, slot) _ -> 0 }
     }
     machine save(index: i32, slot: i32) {
         self.build.group_providers[slot].group_index = index;
@@ -1846,20 +1846,20 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
         (call.argument_count == 0) && ((call.machine_argument_count == 1) || (call.machine_argument_count == 2)) &&
         (self.build_spelling(source, call.target, "group") == 1) && (self.toolchain_plan_receiver(source, machine_id, handle) == 1) {
         true -> receiver(self.parser.expressions[call.receiver])
-        _ -> return 0
+        _ -> 0
     }
     machine receiver(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
+        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> 0 }
     }
     machine path(row: OmegaExpressionSyntax) {
-        transition row.path_kind { OmegaPathExpressionKind::Member -> facet(row) _ -> return 0 }
+        transition row.path_kind { OmegaPathExpressionKind::Member -> facet(row) _ -> 0 }
     }
     machine facet(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 2) && (row.payload3 == 1) &&
             (self.parser.sources.equal_name(source, self.parser.members[row.payload0], handle) == 1) &&
             (self.build_spelling(source, self.parser.members[row.payload0 + 1], "tests") == 1) {
             true -> operands(0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine operands(index: i32) {
@@ -1869,7 +1869,7 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
         }
     }
     machine operand(index: i32, row: OmegaStaticMachineArgumentSyntax) {
-        transition self.provider_path(source, handle, row) { 1 -> operands(index + 1) _ -> return 0 }
+        transition self.provider_path(source, handle, row) { 1 -> operands(index + 1) _ -> 0 }
     }
     machine formed() {
         transition self.build.first_test_formation < 0 { true -> first() _ -> activate() }
@@ -1905,7 +1905,7 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
     machine incomplete(at: i32) { self.build.pending_test_group = at; return 0; }
     machine invalid(at: i32) { self.build.invalid_test_group = at; return 0; }
     machine reached(signature: i32, fixture: i32) {
-        transition execute { 1 -> capacity(signature, fixture, self.build.test_group_count) _ -> return 1 }
+        transition execute { 1 -> capacity(signature, fixture, self.build.test_group_count) _ -> 1 }
     }
     machine capacity(signature: i32, fixture: i32, index: i32) {
         transition index < 256 { true -> unique(signature, fixture, index, 0) _ -> incomplete(call.start) }
@@ -1936,7 +1936,7 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
         self.build.test_group_count = index + 1;
         transition call.machine_argument_count == 2 {
             true -> retain_adapter(index, self.parser.static_machine_arguments[call.first_machine_argument + 1])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine retain_adapter(index: i32, argument: OmegaStaticMachineArgumentSyntax) {

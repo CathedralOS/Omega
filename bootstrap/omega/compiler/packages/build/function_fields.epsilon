@@ -6,7 +6,7 @@ machine OmegaScalarCompiler::function_field_value(@mutable self, source: @[u8],
     transition (row.type_member_count == 1) && (row.field_count == 2) && (row.has_omission == 0) &&
         (self.binding_constructor(source, row, "FunctionFieldBinding") == 1) {
         true -> fields(self.parser.struct_literal_fields[row.first_field], self.parser.struct_literal_fields[row.first_field + 1])
-        _ -> return GroundBuildValue::Invalid
+        _ -> GroundBuildValue::Invalid
     }
     machine fields(first: OmegaStructLiteralFieldSyntax, second: OmegaStructLiteralFieldSyntax) {
         transition self.build_spelling(source, first.name, "table") {
@@ -18,13 +18,13 @@ machine OmegaScalarCompiler::function_field_value(@mutable self, source: @[u8],
         transition (self.build_spelling(source, table.name, "table") == 1) && (self.build_spelling(source, field.name, "field") == 1) {
             true -> selectors(self.reflection_path(source, table.value, "parameter", 3),
                 self.reflection_path(source, field.value, "field", 2))
-            _ -> return GroundBuildValue::Invalid
+            _ -> GroundBuildValue::Invalid
         }
     }
     machine selectors(table: i32, field: i32) {
         transition (table >= 0) && (field >= 0) {
             true -> declarations(table, field, self.parser.members[table], self.parser.members[field])
-            _ -> return GroundBuildValue::Invalid
+            _ -> GroundBuildValue::Invalid
         }
     }
     machine declarations(table: i32, field: i32, service: OmegaRelativeSpan, owner: OmegaRelativeSpan) {
@@ -37,8 +37,8 @@ machine OmegaScalarCompiler::function_field_value(@mutable self, source: @[u8],
         transition (signature >= 0) && (owner >= 0) &&
             (self.dispatch_address_field(source, owner, self.parser.members[field + 1]) == 1) &&
             (self.dispatch_table_parameter(source, self.parser.callable_signatures[signature], self.parser.members[table + 2], owner) == 1) {
-            true -> return GroundBuildValue::FunctionField(signature)
-            _ -> return GroundBuildValue::Invalid
+            true -> GroundBuildValue::FunctionField(signature)
+            _ -> GroundBuildValue::Invalid
         }
     }
 }
@@ -46,31 +46,31 @@ machine OmegaScalarCompiler::function_field_value(@mutable self, source: @[u8],
 machine OmegaScalarCompiler::reflection_path(@mutable self, source: @[u8], expression: i32,
     operation: @[u8], width: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind { OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0]) _ -> return -1 }
+    transition row.kind { OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0]) _ -> -1 }
     machine call(site: OmegaCallExpressionSyntax) {
         transition (site.acknowledgements == 0) && (site.has_receiver == 0) && (site.name_member_count == 1) &&
             (site.machine_argument_count == 0) && (site.argument_count == 1) {
             true -> resolved(site, self.resolve_declaration(source, site.target.start, site.target.end, OmegaDeclarationKind::Machine))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine resolved(site: OmegaCallExpressionSyntax, index: i32) {
         transition (index >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Machine, index),
             "types/reflect.omg", operation) == 1) {
-            true -> return self.build_path_argument(site.first_argument, width)
-            _ -> return -1
+            true -> self.build_path_argument(site.first_argument, width)
+            _ -> -1
         }
     }
 }
 
 machine OmegaScalarCompiler::function_field_type(@mutable self, source: @[u8], body: OmegaMachineStateSyntax,
     row: OmegaTypeReferenceSyntax) -> i32 {
-    transition row.kind { OmegaTypeReferenceKind::NamedWithLifetimes -> named() _ -> return 0 }
+    transition row.kind { OmegaTypeReferenceKind::NamedWithLifetimes -> named() _ -> 0 }
     machine named() {
         transition row.payload3 == 1 {
             true -> resolved(self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Data),
                 self.parser.members[row.payload2])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine resolved(index: i32, lifetime: OmegaRelativeSpan) {
@@ -84,7 +84,7 @@ machine OmegaScalarCompiler::function_field_type(@mutable self, source: @[u8], b
 // Resolve the alias and its argument where each was written.
 machine OmegaScalarCompiler::dispatch_table_parameter(@mutable self, source: @[u8],
     signature: OmegaCallableSignatureSyntax, name: OmegaRelativeSpan, owner: i32) -> i32 {
-    transition signature.static_parameter_count == 0 { true -> scan(0, -1) _ -> return 0 }
+    transition signature.static_parameter_count == 0 { true -> scan(0, -1) _ -> 0 }
     machine scan(offset: i32, found: i32) {
         transition offset < signature.parameter_count {
             true -> parameter(offset, found, self.parser.machine_parameters[signature.first_parameter + offset])
@@ -100,67 +100,67 @@ machine OmegaScalarCompiler::dispatch_table_parameter(@mutable self, source: @[u
     machine unique(offset: i32, found: i32, row: OmegaMachineParameterSyntax) {
         transition (found < 0) && (row.is_const == 0) {
             true -> scan(offset + 1, row.type_reference)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine selected(index: i32) {
-        transition index >= 0 { true -> carrier(self.parser.type_references[index], 0) _ -> return 0 }
+        transition index >= 0 { true -> carrier(self.parser.type_references[index], 0) _ -> 0 }
     }
     machine carrier(row: OmegaTypeReferenceSyntax, borrowed: i32) {
         transition row.kind {
             OmegaTypeReferenceKind::Constrained -> carrier(self.parser.type_references[row.payload0], borrowed)
             OmegaTypeReferenceKind::Reference -> borrow(row, borrowed)
             OmegaTypeReferenceKind::Named -> named(row, borrowed)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine borrow(row: OmegaTypeReferenceSyntax, borrowed: i32) {
         transition (borrowed == 0) && (row.payload1 != 2) {
             true -> carrier(self.parser.type_references[row.payload0], 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine named(row: OmegaTypeReferenceSyntax, borrowed: i32) {
         transition borrowed == 1 {
             true -> record(row, self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Data))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine record(row: OmegaTypeReferenceSyntax, index: i32) {
         transition index >= 0 {
-            true -> return index == owner
+            true -> index == owner
             _ -> alias(self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Alias))
         }
     }
     machine alias(index: i32) {
         transition (index >= 0) && (self.parser.type_aliases[index].static_parameter_count == 0) {
             true -> storage(self.parser.type_references[self.parser.type_aliases[index].target])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine storage(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Applied -> layout(self.parser.type_references[row.payload0], self.parser.type_references[row.payload1])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine layout(head: OmegaTypeReferenceSyntax, argument: OmegaTypeReferenceSyntax) {
         transition head.kind {
             OmegaTypeReferenceKind::Named -> core(self.resolve_declaration(source, head.payload0, head.payload1, OmegaDeclarationKind::Alias), argument)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine core(index: i32, argument: OmegaTypeReferenceSyntax) {
         transition (index >= 0) && (self.core_file_name(source, self.parser.type_aliases[index].name,
             "memory/c_layout.omg", "CLayout") == 1) {
             true -> semantic(argument)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine semantic(argument: OmegaTypeReferenceSyntax) {
         transition argument.kind {
-            OmegaTypeReferenceKind::Named -> return self.resolve_declaration(source, argument.payload0, argument.payload1, OmegaDeclarationKind::Data) == owner
-            _ -> return 0
+            OmegaTypeReferenceKind::Named -> self.resolve_declaration(source, argument.payload0, argument.payload1, OmegaDeclarationKind::Data) == owner
+            _ -> 0
         }
     }
 }
@@ -169,12 +169,12 @@ machine OmegaScalarCompiler::dispatch_address_field(@mutable self, source: @[u8]
     let record: OmegaDataSyntax = self.parser.data_items[owner];
     transition (record.static_parameter_count == 0) && (record.case_count == 0) {
         true -> scan(record.first_field, record.first_field + record.field_count, 0)
-        _ -> return 0
+        _ -> 0
     }
     machine scan(index: i32, end: i32, found: i32) {
         transition index < end {
             true -> field(index, end, found, self.parser.data_fields[index])
-            _ -> return found
+            _ -> found
         }
     }
     machine field(index: i32, end: i32, found: i32, row: OmegaDataFieldSyntax) {
@@ -184,12 +184,12 @@ machine OmegaScalarCompiler::dispatch_address_field(@mutable self, source: @[u8]
         }
     }
     machine unique(index: i32, end: i32, found: i32, row: OmegaTypeReferenceSyntax) {
-        transition row.kind { OmegaTypeReferenceKind::Named -> address(index, end, found, row) _ -> return 0 }
+        transition row.kind { OmegaTypeReferenceKind::Named -> address(index, end, found, row) _ -> 0 }
     }
     machine address(index: i32, end: i32, found: i32, row: OmegaTypeReferenceSyntax) {
         transition (found == 0) && (self.span_equals(source, row.payload0, row.payload1, "address") == 1) {
             true -> scan(index + 1, end, 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -202,22 +202,22 @@ machine OmegaScalarCompiler::native_local(@mutable self, source: @[u8], machine_
     let name: i32 = self.build_path_argument(call.first_argument + 2, 1);
     transition (target > 0) && (target <= 7) && (name >= 0) {
         true -> local(self.build_prior_local(source, body, offset, self.parser.members[name]))
-        _ -> return 0
+        _ -> 0
     }
     machine local(index: i32) {
-        transition index >= 0 { true -> locator(self.build.locals[index]) _ -> return 0 }
+        transition index >= 0 { true -> locator(self.build.locals[index]) _ -> 0 }
     }
     machine locator(value: GroundBuildValue) {
         transition value {
             GroundBuildValue::FunctionField{signature} -> slot(signature, self.parser.static_machine_arguments[call.first_machine_argument])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine slot(signature: i32, row: OmegaStaticMachineArgumentSyntax) {
         transition row.kind {
-            OmegaStaticMachineArgumentKind::Path{first, count} -> return (count == 2) &&
+            OmegaStaticMachineArgumentKind::Path{first, count} -> (count == 2) &&
                 (self.native_requirement(source, self.parser.members[first], self.parser.members[first + 1]) == signature)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -226,7 +226,7 @@ machine OmegaScalarCompiler::native_requirement(@mutable self, source: @[u8], ow
     method: OmegaRelativeSpan) -> i32 {
     let service: i32 = self.resolve_declaration(source, owner.start, owner.end, OmegaDeclarationKind::Service);
     transition service >= 0 {
-        true -> return self.service_requirement(source, service, method, 0)
-        _ -> return -1
+        true -> self.service_requirement(source, service, method, 0)
+        _ -> -1
     }
 }

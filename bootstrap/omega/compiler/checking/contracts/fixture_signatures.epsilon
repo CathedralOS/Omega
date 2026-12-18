@@ -10,10 +10,10 @@ machine OmegaScalarCompiler::static_callback_target(@mutable self, source: @[u8]
     let arg: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[call.first_machine_argument];
     transition arg.kind {
         OmegaStaticMachineArgumentKind::Path{first, count} -> path(first, count)
-        _ -> return -1
+        _ -> -1
     }
     machine path(first: i32, count: i32) {
-        transition count == 1 { true -> member(self.parser.members[first]) _ -> return -1 }
+        transition count == 1 { true -> member(self.parser.members[first]) _ -> -1 }
     }
     machine member(span: OmegaRelativeSpan) {
         return self.resolve_machine(source, span.start, span.end);
@@ -21,18 +21,18 @@ machine OmegaScalarCompiler::static_callback_target(@mutable self, source: @[u8]
 }
 
 machine OmegaScalarCompiler::demand_callback(@mutable self, callee: i32, target: i32) {
-    transition target >= 0 { true -> demand() _ -> return }
+    transition target >= 0 { true -> demand() _ -> {} }
     machine demand() {
         self.demand_machine(target);
         transition self.demand.selections[callee] {
             OmegaCallbackSelection::Absent -> select()
             OmegaCallbackSelection::Single{previous} -> compare(previous)
-            _ -> return
+            _ -> {}
         }
     }
     machine select() { self.demand.selections[callee] = OmegaCallbackSelection::Single(target); }
     machine compare(previous: i32) {
-        transition previous == target { true -> return _ -> conflict() }
+        transition previous == target { true -> {} _ -> conflict() }
     }
     machine conflict() { self.demand.selections[callee] = OmegaCallbackSelection::Multiple; }
 }
@@ -47,16 +47,16 @@ data OmegaStaticBody {
 
 machine OmegaScalarCompiler::concrete_machine(@mutable self, owner: i32) -> i32 {
     transition self.static_bodies[owner] {
-        OmegaStaticBody::Template{signature} -> return 0
-        _ -> return 1
+        OmegaStaticBody::Template{signature} -> 0
+        _ -> 1
     }
 }
 
 machine OmegaScalarCompiler::matches_selection(@mutable self, owner: i32, selected: i32) -> i32 {
     transition self.static_bodies[owner] {
-        OmegaStaticBody::Concrete -> return selected < 0
-        OmegaStaticBody::Specialized{target} -> return target == selected
-        _ -> return 0
+        OmegaStaticBody::Concrete -> selected < 0
+        OmegaStaticBody::Specialized{target} -> target == selected
+        _ -> 0
     }
 }
 
@@ -64,16 +64,16 @@ machine OmegaScalarCompiler::static_callable_header(@mutable self, row: OmegaMac
     transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) &&
         (row.has_return_type == 0) && (row.requirement_count == 0) {
         true -> binder(self.parser.static_parameters[row.first_static_parameter])
-        _ -> return 0
+        _ -> 0
     }
     machine binder(param: OmegaStaticParameterSyntax) {
         transition param.kind {
             OmegaStaticParameterKind::Const -> type_name(param.type_reference)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine type_name(index: i32) {
-        transition self.parser.type_references[index].kind { OmegaTypeReferenceKind::Named -> return 1 _ -> return 0 }
+        transition self.parser.type_references[index].kind { OmegaTypeReferenceKind::Named -> 1 _ -> 0 }
     }
 }
 
@@ -198,7 +198,7 @@ machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], own
     machine compatible(target: i32, item: OmegaMachineSyntax, contract: OmegaCallableSignatureSyntax, flags: i32) {
         transition self.check_signature_implementation(source, item, -1, contract, flags, 2) {
             1 -> specialize(target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine specialize(target: i32) {
@@ -220,45 +220,45 @@ machine OmegaScalarCompiler::required_signature_parameter(@mutable self, source:
     let row: OmegaMachineParameterSyntax = self.parser.machine_parameters[parameter];
     transition row.is_const == 0 {
         true -> view(self.parser.type_references[row.type_reference])
-        _ -> return 0
+        _ -> 0
     }
     machine view(node: OmegaTypeReferenceSyntax) {
         transition node.kind {
             OmegaTypeReferenceKind::Reference -> access(node)
             OmegaTypeReferenceKind::Named -> scalar(self.scalar_type(source, self.parser.machine_parameters[parameter].type_reference))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine scalar(kind: i32) {
         transition (mutable_only == 0) && (self.parser.machine_parameters[parameter].is_mutable == 0) &&
             (omega_plain_zero_scalar(kind) == 1) {
-            true -> return kind
-            _ -> return 0
+            true -> kind
+            _ -> 0
         }
     }
     machine access(node: OmegaTypeReferenceSyntax) {
         transition (node.payload2 == 0) && ((node.payload1 == 1) ||
             ((mutable_only == 0) && (node.payload1 == 0) && (self.parser.machine_parameters[parameter].is_mutable == 0))) {
             true -> referent(node, self.parser.type_references[node.payload0].kind)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine referent(node: OmegaTypeReferenceSyntax, kind: OmegaTypeReferenceKind) {
         transition kind {
-            OmegaTypeReferenceKind::Named -> return self.reference_carrier(source, node)
-            OmegaTypeReferenceKind::Slice -> return self.reference_carrier(source, node)
-            _ -> return 0
+            OmegaTypeReferenceKind::Named -> self.reference_carrier(source, node)
+            OmegaTypeReferenceKind::Slice -> self.reference_carrier(source, node)
+            _ -> 0
         }
     }
 }
 
 machine OmegaScalarCompiler::required_signature_parameters(@mutable self, source: @[u8], first: i32, count: i32, mutable_only: i32) -> i32 {
-    transition count > 0 { true -> parameter() _ -> return 1 }
+    transition count > 0 { true -> parameter() _ -> 1 }
     machine parameter() {
         let carrier: i32 = self.required_signature_parameter(source, first, mutable_only);
         transition carrier > 0 {
             true -> retain(carrier)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain(carrier: i32) {
@@ -274,7 +274,7 @@ machine OmegaScalarCompiler::check_signature_arguments(@mutable self, source: @[
     required: i32, provided: i32, count: i32) -> i32 {
     transition count > 0 {
         true -> parameter(self.parser.machine_parameters[self.parameter_syntax_row(provided)], self.construction.required_carriers[required])
-        _ -> return 1
+        _ -> 1
     }
     machine parameter(row: OmegaMachineParameterSyntax, wanted: i32) {
         transition (wanted > 0) && (row.is_const == 0) {
@@ -303,7 +303,7 @@ machine OmegaScalarCompiler::check_signature_arguments(@mutable self, source: @[
     }
     machine known(row: OmegaMachineParameterSyntax, wanted: i32, actual: i32) {
         transition wanted == actual {
-            true -> return self.check_signature_arguments(source, required + 1, provided + 1, count - 1)
+            true -> self.check_signature_arguments(source, required + 1, provided + 1, count - 1)
             _ -> reject(row.name.start)
         }
     }

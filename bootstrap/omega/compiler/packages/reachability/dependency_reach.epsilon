@@ -106,7 +106,7 @@ machine OmegaScalarCompiler::prepare_dependency_reach(@mutable self, source: @[u
         transition true { true -> visit(0, 1) }
     }
     machine visit(head: i32, count: i32) {
-        transition head < count { true -> edges(head, count, self.state_outgoing[self.effect_work[head]]) _ -> return 1 }
+        transition head < count { true -> edges(head, count, self.state_outgoing[self.effect_work[head]]) _ -> 1 }
     }
     machine edges(head: i32, count: i32, edge: i32) {
         transition edge >= 0 { true -> call(head, count, self.state_invocations[edge]) _ -> visit(head + 1, count) }
@@ -129,17 +129,17 @@ machine OmegaScalarCompiler::prepare_dependency_reach(@mutable self, source: @[u
 machine OmegaScalarCompiler::dependency_admits_service(@mutable self, edge: OmegaStateInvocation) -> i32 {
     transition self.dependency_reach.reachable[edge.caller] {
         1 -> packages(self.state_package(edge.caller), self.state_package(edge.target))
-        _ -> return 1
+        _ -> 1
     }
     machine packages(requester: i32, supplier: i32) {
         transition (requester >= 0) && (supplier >= 0) {
             true -> crossed(requester, supplier)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine crossed(requester: i32, supplier: i32) {
         transition (requester == supplier) || (self.parser.sources.packages[supplier].role == 1) {
-            true -> return 1
+            true -> 1
             _ -> declared(supplier, self.parser.sources.first_dependency[requester])
         }
     }
@@ -148,7 +148,7 @@ machine OmegaScalarCompiler::dependency_admits_service(@mutable self, edge: Omeg
     machine declared(supplier: i32, index: i32) {
         transition index < self.parser.sources.dependency_count {
             true -> candidate(supplier, index)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine candidate(supplier: i32, index: i32) {
@@ -159,11 +159,11 @@ machine OmegaScalarCompiler::dependency_admits_service(@mutable self, edge: Omeg
     }
     machine ceiling(range: GroundServiceRange) { transition true { true -> permits(range.first, range.first + range.count) } }
     machine permits(index: i32, end: i32) {
-        transition index < end { true -> ancestor(index, end) _ -> return 0 }
+        transition index < end { true -> ancestor(index, end) _ -> 0 }
     }
     machine ancestor(index: i32, end: i32) {
         transition self.service_parents.contributes(self.dependency_reach.services[index]) {
-            1 -> return 1
+            1 -> 1
             _ -> permits(index + 1, end)
         }
     }
@@ -173,7 +173,7 @@ machine OmegaScalarCompiler::state_package(@mutable self, state: i32) -> i32 {
         1 -> unit(self.construction.machines[self.state_owners[state]].unit)
         _ -> unit(self.parser.sources.unit_at(self.parser.machine_items[self.state_owners[state]].start))
     }
-    machine unit(index: i32) { transition index >= 0 { true -> return self.parser.sources.units[index].package _ -> return -1 } }
+    machine unit(index: i32) { transition index >= 0 { true -> self.parser.sources.units[index].package _ -> -1 } }
 }
 
 // All requester-local registrations have matched the approved Product graph.
@@ -184,7 +184,7 @@ machine OmegaScalarCompiler::admit_product_service_files(@mutable self, source: 
     machine formed(index: i32) {
         transition index < self.dependency_reach.formation_count {
             true -> file(index, self.dependency_reach.formations[index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine file(index: i32, item: DeferredProductService) {

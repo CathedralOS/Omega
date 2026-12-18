@@ -42,7 +42,7 @@ machine Main::req_raw(@mutable self, text: @[u8]) {
     machine byte(index: i32) {
         transition index < text.len {
             true -> write(index)
-            _ -> return
+            _ -> {}
         }
     }
 
@@ -109,7 +109,7 @@ machine Main::emit_frame(@mutable self) {
     machine byte(index: i32) {
         transition index < self.frame.length {
             true -> write(index)
-            _ -> return
+            _ -> {}
         }
     }
 

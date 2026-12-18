@@ -1,7 +1,7 @@
 machine Main::main(@mutable self) {
     transition true {
         true -> step(self.console.read_byte())
-        _ -> return
+        _ -> {}
     }
     machine step(byte: i32) {
         transition byte == -1 {
@@ -16,7 +16,7 @@ machine Main::main(@mutable self) {
         self.console.write_byte(omega_hex_value(byte) + 1);
         transition true {
             true -> step(self.console.read_byte())
-            _ -> return
+            _ -> {}
         }
     }
 }

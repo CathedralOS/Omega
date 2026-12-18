@@ -7,8 +7,8 @@
 (def epsilon_delta_continuation ((context EpsilonDeltaContext)
   (continuation EpsilonContinuation)) EpsilonDeltaCompilation
   (match continuation
-    ((EpsilonReturnContinuation start end expression)
-      (epsilon_delta_return context expression))
+    ((EpsilonEmptyContinuation start end)
+      (EpsilonDeltaCompiled "EpsilonCompiledResultless"))
     ((EpsilonExpressionContinuation start end expression)
       (epsilon_delta_expression context expression))))
 

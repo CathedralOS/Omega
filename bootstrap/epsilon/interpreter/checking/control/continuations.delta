@@ -221,16 +221,13 @@
         (EpsilonStatementSequenceInvalidAfterNever
           (epsilon_resolve_suppressed_continuation_expression source
             expressionValue active machineValue scan))))
-    ((EpsilonReturnContinuation start end expressionValue)
-      (let expressionScan EpsilonLocalResolutionScan
-        (epsilon_resolve_local_optional_expression source expressionValue active
-          NoEpsilonLocalBindings scan)
-        (match flow
-          (EpsilonStatementSequenceOpen
-            (epsilon_local_scan_return_relation source start expressionValue
-              returnType expressionScan))
-          (EpsilonStatementSequenceEndedByNever expressionScan)
-          (EpsilonStatementSequenceInvalidAfterNever expressionScan))))))
+    ((EpsilonEmptyContinuation start end)
+      (match flow
+        (EpsilonStatementSequenceOpen
+          (epsilon_local_scan_block_exit source EpsilonReturnNone returnType
+            start scan))
+        (EpsilonStatementSequenceEndedByNever scan)
+        (EpsilonStatementSequenceInvalidAfterNever scan)))))
 
 (def epsilon_resolve_local_arms ((source EpsilonSourceView) (terminalValue EpsilonTerminal)
   (arms EpsilonArmList) (active EpsilonLocalBindingList)

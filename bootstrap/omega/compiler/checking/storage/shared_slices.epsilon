@@ -25,17 +25,17 @@ data OmegaSliceSubrange {
 // Each shared slice carries a pointer and element count. Its type retains the
 // checked element identity across every call and transfer.
 machine omega_shared_slice(element: i32) -> i32 {
-    transition omega_plain_zero_scalar(element) { 1 -> return 405000 + element _ -> nominal() }
+    transition omega_plain_zero_scalar(element) { 1 -> 405000 + element _ -> nominal() }
     machine nominal() {
         transition (element >= 100000) && (element < 104096) {
-            true -> return 480000 + (element - 100000)
+            true -> 480000 + (element - 100000)
             _ -> array()
         }
     }
     machine array() {
         transition omega_row_element(element) {
-            1 -> return 484096 + (element - 290112)
-            _ -> return 0
+            1 -> 484096 + (element - 290112)
+            _ -> 0
         }
     }
 }
@@ -43,15 +43,15 @@ machine omega_shared_slice(element: i32) -> i32 {
 machine omega_slice_type(element: i32, access: i32) -> i32 {
     let shared: i32 = omega_shared_slice(element);
     transition (shared > 0) && (access >= 0) && (access < 2) && ((access == 0) || (omega_row_element(element) == 0)) {
-        true -> return shared + 100000 * access
-        _ -> return 0
+        true -> shared + 100000 * access
+        _ -> 0
     }
 }
 
 machine omega_slice_element(kind: i32) -> i32 {
     transition (kind >= 505000) && (kind < 584096) {
-        true -> return omega_shared_slice_element(kind - 100000)
-        _ -> return omega_shared_slice_element(kind)
+        true -> omega_shared_slice_element(kind - 100000)
+        _ -> omega_shared_slice_element(kind)
     }
 }
 
@@ -62,21 +62,21 @@ machine omega_shared_slice_element(kind: i32) -> i32 {
     }
     machine nominal() {
         transition (kind >= 480000) && (kind < 484096) {
-            true -> return 100000 + (kind - 480000)
+            true -> 100000 + (kind - 480000)
             _ -> array()
         }
     }
     machine array() {
         transition (kind >= 484096) && (kind < 488192) {
-            true -> return 290112 + (kind - 484096)
+            true -> 290112 + (kind - 484096)
             _ -> qualified()
         }
     }
     machine qualified() {
-        transition omega_byte_domain_type(kind) { 1 -> return 8 _ -> return 0 }
+        transition omega_byte_domain_type(kind) { 1 -> 8 _ -> 0 }
     }
     machine validate(element: i32) {
-        transition omega_plain_zero_scalar(element) { 1 -> return element _ -> return 0 }
+        transition omega_plain_zero_scalar(element) { 1 -> element _ -> 0 }
     }
 }
 
@@ -92,7 +92,7 @@ machine OmegaScalarCompiler::byte_domain_type(@mutable self, source: @[u8], name
     let index: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Domain);
     transition (index >= 0) && (index < 4096) {
         true -> definition(index)
-        _ -> return 0
+        _ -> 0
     }
     machine definition(index: i32) {
         transition self.construction.active {
@@ -101,7 +101,7 @@ machine OmegaScalarCompiler::byte_domain_type(@mutable self, source: @[u8], name
         }
     }
     machine validated(index: i32, valid: i32) {
-        transition valid { 1 -> return 492000 + index _ -> return 0 }
+        transition valid { 1 -> 492000 + index _ -> 0 }
     }
 }
 
@@ -112,26 +112,26 @@ machine OmegaScalarCompiler::slice_range_bound(
     @mutable self, source: @[u8], present: i32, expression: i32, fallback: i32
 ) -> i32 {
     transition present {
-        0 -> return fallback
+        0 -> fallback
         _ -> bound(self.parser.expressions[expression])
     }
     machine bound(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Integer -> carrier(row, self.literal_carrier(source, row))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine carrier(row: OmegaExpressionSyntax, kind: i32) {
         transition (kind == 0) || (kind == 64) {
             true -> number(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine number(row: OmegaExpressionSyntax) {
         self.scan_integer(source, row, 64);
         transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> return self.literal_value
-            _ -> return -1
+            true -> self.literal_value
+            _ -> -1
         }
     }
 }
@@ -152,7 +152,7 @@ machine OmegaScalarCompiler::check_slice_range(
     machine fixed_reference() {
         transition self.check_place(source, state_index, before, indexed, 0) {
             1 -> fixed_type(self.fixed_array_row(self.place_types[indexed]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine fixed_type(row: i32) {
@@ -167,7 +167,7 @@ machine OmegaScalarCompiler::check_slice_range(
     }
     machine base(collection: i32, range: OmegaRangeExpressionSyntax) {
         transition self.slice_cell(source, state_index, before, collection) >= 0 {
-            true -> return self.check_slice_subrange(source, state_index, before, expression, collection, range, expected)
+            true -> self.check_slice_subrange(source, state_index, before, expression, collection, range, expected)
             _ -> constant_base(collection, range, self.visible_array_constant(source, state_index, before, collection))
         }
     }
@@ -200,7 +200,7 @@ machine OmegaScalarCompiler::check_slice_range(
         let hi: i32 = self.slice_range_bound(source, range.has_end, range.end, count);
         transition (lo >= 0) && (hi >= 0) {
             true -> constant_ordered(range, image, count, lo, hi)
-            _ -> return self.check_slice_endpoints(source, state_index, before, expression, collection,
+            _ -> self.check_slice_endpoints(source, state_index, before, expression, collection,
                 range, expected, OmegaSliceBacking::Constant(image, count), 0)
         }
     }
@@ -221,7 +221,7 @@ machine OmegaScalarCompiler::check_slice_range(
     machine fixed_base(collection: i32, range: OmegaRangeExpressionSyntax) {
         transition self.check_index_base(source, state_index, before, collection, expected / 100000 - 4) {
             1 -> array(collection, range, self.indexable_array_row(self.place_types[collection], 0))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine array(collection: i32, range: OmegaRangeExpressionSyntax, array: i32) {
@@ -261,7 +261,7 @@ machine OmegaScalarCompiler::check_slice_range(
         transition self.check_slice_endpoints(source, state_index, before, expression, collection,
             range, expected, OmegaSliceBacking::Array(collection, count), 0) {
             1 -> dynamic_loan(collection, saved_diag)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine dynamic_loan(collection: i32, saved_diag: i32) {
@@ -282,7 +282,7 @@ machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8
         _ -> unwritable()
     }
     machine available() {
-        transition self.place_available(source, collection, access) { 1 -> capacity() _ -> return 0 }
+        transition self.place_available(source, collection, access) { 1 -> capacity() _ -> 0 }
     }
     machine unwritable() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
     machine capacity() {
@@ -319,7 +319,7 @@ machine OmegaScalarCompiler::check_slice_subrange(
     machine check_start(slot: i32, saved_diag: i32) {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.start, 64) {
             1 -> start_pure(slot, saved_diag)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine start_pure(slot: i32, saved_diag: i32) {
@@ -331,7 +331,7 @@ machine OmegaScalarCompiler::check_slice_subrange(
     machine check_end(slot: i32, saved_diag: i32) {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.end, 64) {
             1 -> end_pure(slot, saved_diag)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine end_pure(slot: i32, saved_diag: i32) {
@@ -340,9 +340,9 @@ machine OmegaScalarCompiler::check_slice_subrange(
     machine base(slot: i32, saved_diag: i32) {
         self.diagnostic_offset = saved_diag;
         transition self.check_forward_reference(source, state_index, before, collection, expected) {
-            1 -> return self.check_slice_endpoints(source, state_index, before, expression,
+            1 -> self.check_slice_endpoints(source, state_index, before, expression,
                 collection, range, expected, OmegaSliceBacking::Descriptor(slot), 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine range_unsupported() { self.record_incomplete(4, range.operator_start); return 0; }
@@ -355,7 +355,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
 ) -> i32 {
     transition self.require_cell(source, state_index, 98304 + expression, expected) {
         1 -> start()
-        _ -> return 0
+        _ -> 0
     }
     machine start() {
         transition range.has_start { 1 -> start_value() _ -> end() }
@@ -369,7 +369,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
     machine start_eval() {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.start, 64) {
             1 -> start_pure()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine start_pure() {
@@ -387,7 +387,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
     machine end_eval() {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.end, 64) {
             1 -> end_pure()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine end_pure() {
@@ -447,10 +447,10 @@ machine OmegaScalarCompiler::check_slice_endpoints(
 machine OmegaScalarCompiler::slice_endpoint_within(@mutable self, source: @[u8], state_index: i32,
     before: i32, endpoint: i32, collection: i32, backing: OmegaSliceBacking) -> i32 {
     transition backing {
-        OmegaSliceBacking::Descriptor{slot} -> return self.slice_subrange_endpoint(source, state_index, before, endpoint, collection, slot)
-        OmegaSliceBacking::Array{place, extent} -> return self.prove_bound(source, state_index, before, endpoint, 0, extent,
+        OmegaSliceBacking::Descriptor{slot} -> self.slice_subrange_endpoint(source, state_index, before, endpoint, collection, slot)
+        OmegaSliceBacking::Array{place, extent} -> self.prove_bound(source, state_index, before, endpoint, 0, extent,
             self.value_guard.condition, self.value_guard.truth)
-        OmegaSliceBacking::Constant{image, extent} -> return self.prove_bound(source, state_index, before, endpoint, 0, extent,
+        OmegaSliceBacking::Constant{image, extent} -> self.prove_bound(source, state_index, before, endpoint, 0, extent,
             self.value_guard.condition, self.value_guard.truth)
     }
 }
@@ -459,8 +459,8 @@ machine OmegaScalarCompiler::slice_subrange_endpoint(
     @mutable self, source: @[u8], state_index: i32, before: i32, endpoint: i32, collection: i32, slot: i32
 ) -> i32 {
     transition self.slice_length_cell(source, state_index, before, endpoint) == slot {
-        1 -> return 1
-        _ -> return self.prove_actual_slice_index(source, state_index, before, endpoint, collection,
+        1 -> 1
+        _ -> self.prove_actual_slice_index(source, state_index, before, endpoint, collection,
             self.value_guard.condition, self.value_guard.truth, 0)
     }
 }
@@ -470,21 +470,21 @@ machine OmegaScalarCompiler::slice_formal(
 ) -> i32 {
     transition self.pattern_binding(source, name) < 0 {
         true -> cell(self.value_cell(source, state_index, before, name.start, name.end))
-        _ -> return -1
+        _ -> -1
     }
     machine cell(slot: i32) {
         let first: i32 = self.state_first_parameter(state_index);
         transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) {
-            true -> return slot
-            _ -> return -1
+            true -> slot
+            _ -> -1
         }
     }
 }
 
 machine OmegaScalarCompiler::view_cell_type(@mutable self, slot: i32) -> i32 {
-    transition (slot >= 0) && (slot < 65536) { true -> return self.parameter_types[slot] _ -> local() }
+    transition (slot >= 0) && (slot < 65536) { true -> self.parameter_types[slot] _ -> local() }
     machine local() {
-        transition (slot >= 65536) && (slot < 81920) { true -> return self.cell_types[slot] _ -> return 0 }
+        transition (slot >= 65536) && (slot < 81920) { true -> self.cell_types[slot] _ -> 0 }
     }
 }
 
@@ -493,10 +493,10 @@ machine OmegaScalarCompiler::slice_binding(
 ) -> i32 {
     transition self.pattern_binding(source, name) < 0 {
         true -> binding(self.value_cell(source, state_index, before, name.start, name.end))
-        _ -> return -1
+        _ -> -1
     }
     machine binding(cell: i32) {
-        transition omega_slice_element(self.view_cell_type(cell)) > 0 { true -> return cell _ -> return -1 }
+        transition omega_slice_element(self.view_cell_type(cell)) > 0 { true -> cell _ -> -1 }
     }
 }
 
@@ -506,12 +506,12 @@ machine OmegaScalarCompiler::slice_cell(
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Path -> path(row)
-        _ -> return -1
+        _ -> -1
     }
     machine path(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
-            true -> return self.slice_binding(source, state_index, before, self.parser.members[row.payload0])
-            _ -> return -1
+            true -> self.slice_binding(source, state_index, before, self.parser.members[row.payload0])
+            _ -> -1
         }
     }
 }
@@ -522,18 +522,18 @@ machine OmegaScalarCompiler::slice_length_cell(
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Path -> path(row)
-        _ -> return -1
+        _ -> -1
     }
     machine path(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 2) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> metadata(row, self.parser.members[row.payload0 + 1])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine metadata(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "length") {
-            1 -> return self.slice_binding(source, state_index, before, self.parser.members[row.payload0])
-            _ -> return -1
+            1 -> self.slice_binding(source, state_index, before, self.parser.members[row.payload0])
+            _ -> -1
         }
     }
 }
@@ -566,40 +566,40 @@ machine OmegaScalarCompiler::ordered_scalar_cell(
     transition row.kind {
         OmegaExpressionKind::Path -> path(row, OmegaIndexView::Plain)
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
-        _ -> return -1
+        _ -> -1
     }
     machine cast(row: OmegaCastExpressionSyntax) {
         transition row.kind {
             OmegaCastKind::RemoveDomain -> policy(row)
             OmegaCastKind::Carrier -> widening(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine widening(row: OmegaCastExpressionSyntax) {
         transition self.scalar_type(source, row.target_type) == 64 {
             true -> plain_operand(self.parser.expressions[row.value])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine plain_operand(row: OmegaExpressionSyntax) {
-        transition row.kind { OmegaExpressionKind::Path -> path(row, OmegaIndexView::WidenToU64) _ -> return -1 }
+        transition row.kind { OmegaExpressionKind::Path -> path(row, OmegaIndexView::WidenToU64) _ -> -1 }
     }
     machine policy(row: OmegaCastExpressionSyntax) {
         transition self.span_equals(source, row.domain.start, row.domain.end, "Trapping") {
             1 -> operand(self.parser.expressions[row.value])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine operand(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Path -> path(row, OmegaIndexView::RemoveTrapping)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine path(row: OmegaExpressionSyntax, view: OmegaIndexView) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> name(self.parser.members[row.payload0], view)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine name(name: OmegaRelativeSpan, view: OmegaIndexView) {
@@ -612,11 +612,11 @@ machine OmegaScalarCompiler::ordered_scalar_cell(
     machine local(cell: i32, view: OmegaIndexView) {
         transition (cell >= 65536) && (cell < 81920) && (self.parser.local_data_statements[cell - 65536].is_mutable == 0) {
             true -> carrier(cell, view, self.cell_types[cell])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine slot(cell: i32, view: OmegaIndexView) {
-        transition cell >= 0 { true -> carrier(cell, view, self.parameter_types[cell]) _ -> return -1 }
+        transition cell >= 0 { true -> carrier(cell, view, self.parameter_types[cell]) _ -> -1 }
     }
     machine carrier(cell: i32, view: OmegaIndexView, kind: i32) {
         transition view {
@@ -627,7 +627,7 @@ machine OmegaScalarCompiler::ordered_scalar_cell(
         }
     }
     machine admitted(cell: i32, fits: i32) {
-        transition fits { 1 -> return cell _ -> return -1 }
+        transition fits { 1 -> cell _ -> -1 }
     }
 }
 
@@ -640,11 +640,11 @@ machine OmegaScalarCompiler::parameter_order(
 ) -> i32 {
     transition (left >= 0) && (right >= 0) {
         true -> reflexive()
-        _ -> return 0
+        _ -> 0
     }
     machine reflexive() {
         transition (left == right) && (left_offset == offset) && (strict == 0) {
-            true -> return 1
+            true -> 1
             _ -> guarded()
         }
     }
@@ -653,7 +653,7 @@ machine OmegaScalarCompiler::parameter_order(
             (self.guard_implies(OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> entry_operands()
         }
     }
@@ -666,14 +666,14 @@ machine OmegaScalarCompiler::parameter_order(
     machine local_succ() {
         transition (left >= 65536) && (left < 81920) && (left_offset == 0) && (right < 65536) {
             true -> local_succ_decl(left - 65536, self.parser.local_data_statements[left - 65536])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_decl(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
             (omega_unsigned_width(self.cell_types[65536 + lslot]) > 0) {
             true -> local_succ_kind(lslot, decl.initial_value)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_kind(lslot: i32, init: i32) {
@@ -683,14 +683,14 @@ machine OmegaScalarCompiler::parameter_order(
             OmegaCheckedValueKind::WidthBoundArithmetic -> local_succ_word(lslot, self.parser.binary_expressions[self.parser.expressions[init].payload0])
             OmegaCheckedValueKind::Call -> local_call(lslot, self.value_payloads[init],
                 self.parser.call_expressions[self.parser.expressions[init].payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_call(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.preserve_entry_place(state_index, before, right, offset) == 1) {
             true -> local_call_param(lslot, callee, crow, self.result_param_upper[callee])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_call_param(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, param_off: i32) {
@@ -715,7 +715,7 @@ machine OmegaScalarCompiler::parameter_order(
              ((direct == 0) &&
               (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0), guard, truth) == 1)) ||
                (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0)) == 1)))) {
-            true -> return 1
+            true -> 1
             _ -> local_call_bound_scan(lslot, callee, crow, 0)
         }
     }
@@ -723,7 +723,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition idx < self.result_field_bound_count[callee] {
             true -> local_call_bound_check(lslot, callee, crow, idx,
                 self.result_field_bounds[self.result_field_bound_first[callee] + idx])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_call_bound_check(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
@@ -756,7 +756,7 @@ machine OmegaScalarCompiler::parameter_order(
              ((direct == 0) &&
               (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0), guard, truth) == 1)) ||
                (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0)) == 1)))) {
-            true -> return 1
+            true -> 1
             _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
         }
     }
@@ -766,7 +766,7 @@ machine OmegaScalarCompiler::parameter_order(
             ((strict == 0) || (b.strict == 1) ||
              ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, right, 8), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, 8)) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> local_call_slice_transitive(lslot, callee, crow, idx, b,
                 self.arg_slice_param_slot(self.parser.call_arguments[crow.first_argument + b.param_offset]))
         }
@@ -779,14 +779,14 @@ machine OmegaScalarCompiler::parameter_order(
              (self.parameter_order(source, state_index, before, arg_slot, 8, right, 8, guard, truth, 1) == 1) ||
              ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, right, 8), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, 8)) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
         }
     }
     machine local_succ_word(lslot: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> local_succ_add(lslot, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_add(lslot: i32, row: OmegaBinaryExpressionSyntax) {
@@ -798,13 +798,13 @@ machine OmegaScalarCompiler::parameter_order(
     machine local_succ_add_left(lslot: i32, row: OmegaBinaryExpressionSyntax) {
         transition self.interval_literal(row.left) == 1 {
             true -> local_succ_base(lslot, row.right)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_base(lslot: i32, base: i32) {
         transition self.value_kinds[base] {
             OmegaCheckedValueKind::Place -> local_succ_place(lslot, base)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_place(lslot: i32, base: i32) {
@@ -812,7 +812,7 @@ machine OmegaScalarCompiler::parameter_order(
             (self.place_fields[base] < 0) && (self.place_indirect[base] == 0) &&
             (self.preserve_entry_place(state_index, before, self.place_roots[base], self.place_offsets[base]) == 1) {
             true -> local_succ_direct(lslot, self.place_roots[base], self.place_offsets[base])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_direct(lslot: i32, broot: i32, boff: i32) {
@@ -822,7 +822,7 @@ machine OmegaScalarCompiler::parameter_order(
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, offset)) == 1)) &&
             (self.parameter_order(source, state_index, self.local_befores[lslot], broot, boff, right, offset,
                 self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1) == 1) {
-            true -> return 1
+            true -> 1
             _ -> local_succ_mid_start(lslot, broot, boff)
         }
     }
@@ -830,13 +830,13 @@ machine OmegaScalarCompiler::parameter_order(
         let first: i32 = self.state_first_parameter(state_index);
         transition (strict == 1) && (self.preserve_entry_place(state_index, before, right, offset) == 1) {
             true -> local_succ_mid(lslot, broot, boff, first, first + self.state_parameter_count(state_index))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_mid(lslot: i32, broot: i32, boff: i32, mid: i32, end: i32) {
         transition mid < end {
             true -> local_succ_mid_check(lslot, broot, boff, mid, end)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_succ_mid_check(lslot: i32, broot: i32, boff: i32, mid: i32, end: i32) {
@@ -847,7 +847,7 @@ machine OmegaScalarCompiler::parameter_order(
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, mid, 0)) == 1)) &&
             (self.parameter_order(source, state_index, self.local_befores[lslot], broot, boff, mid, 0,
                 self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1) == 1) {
-            true -> return 1
+            true -> 1
             _ -> local_succ_mid(lslot, broot, boff, mid + 1, end)
         }
     }
@@ -855,7 +855,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition (self.preserve_entry_place(state_index, before, left, left_offset) == 1) &&
             (self.preserve_entry_place(state_index, before, right, offset) == 1) {
             true -> required_strength()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine required_strength() {
@@ -875,8 +875,8 @@ machine OmegaScalarCompiler::parameter_order(
     }
     machine entry_chain(need: i32) {
         transition self.entry_order_path(state_index, left, left_offset, right, offset, -1, need) {
-            1 -> return 1
-            _ -> return (need == 1) &&
+            1 -> 1
+            _ -> (need == 1) &&
                 (self.entry_guarded_strict_order(state_index, before, left, left_offset, right, offset, guard, truth) == 1)
         }
     }
@@ -901,7 +901,7 @@ machine OmegaScalarCompiler::parameter_order(
             (self.preserve_entry_place(state_index, before, flag_slot, 0) == 1) &&
             (self.place_cond_guard_discharged(state_index, before, flag_slot, 0, -1,
                 self.parameter_types[flag_slot], is_ne, gval, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> bound(index + 1, need)
         }
     }
@@ -946,7 +946,7 @@ machine OmegaScalarCompiler::parameter_order(
     machine eq_diff_slice(index: i32, need: i32, slot: i32) {
         transition ((slot == right) && (offset == 8)) ||
             (self.entry_order_path(state_index, slot, 8, right, offset, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> bound(index + 1, need)
         }
     }
@@ -954,7 +954,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition (base != left) && (self.preserve_entry_place(state_index, before, base, 0) == 1) &&
             (((base == right) && (offset == 0)) ||
              (self.entry_order_path(state_index, base, 0, right, offset, -1, 0) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> bound(index + 1, need)
         }
     }
@@ -980,7 +980,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition ((step == 0) || (step == 1)) && (base != left) &&
             (self.preserve_entry_place(state_index, before, base, 0) == 1) &&
             (self.entry_order_path(state_index, base, 0, right, offset, -1, step) == 1) {
-            true -> return 1
+            true -> 1
             _ -> bound(index + 1, need)
         }
     }
@@ -988,7 +988,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition (row.right_field < 0) && (evidence >= need) &&
             (((row.root == left) && (row.offset == left_offset) && (row.right == right) && (row.right_offset == offset)) ||
              ((reversible == 1) && (row.root == right) && (row.offset == offset) && (row.right == left) && (row.right_offset == left_offset))) {
-            true -> return 1
+            true -> 1
             _ -> bound(index + 1, need)
         }
     }
@@ -1009,7 +1009,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
     machine try_guard() {
         let stable: i32 = self.pure_value(guard) == 0;
         transition self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, guard, truth, stable, guard, truth) {
-            1 -> return 1
+            1 -> 1
             _ -> active_facts()
         }
     }
@@ -1029,7 +1029,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
         let stable: i32 = (row.condition >= 0) && (self.pure_value(row.condition) == 0);
         transition (row.condition >= 0) &&
             (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.condition, row.truth, stable, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next_fact(idx)
         }
     }
@@ -1037,7 +1037,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (before >= 0) && (before < body.statement_count) {
             true -> next_edge(self.enclosing_match_edges[body.first_statement + before])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine next_edge(edge: i32) {
@@ -1049,14 +1049,14 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
     machine neg_edge(edge: i32) {
         transition edge < 0 {
             true -> check_edge(-1 - edge, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_edge(test: i32, ctruth: i32) {
         let cond: i32 = self.parser.statements[test].item_index;
         transition (self.pure_value(cond) == 1) &&
             (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, cond, ctruth, 0, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next_edge(self.enclosing_match_edges[test])
         }
     }
@@ -1070,29 +1070,29 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
 ) -> i32 {
     transition pred >= 0 {
         true -> kind()
-        _ -> return 0
+        _ -> 0
     }
     machine kind() {
         transition self.value_kinds[pred] {
-            OmegaCheckedValueKind::LogicalNot -> return self.entry_guarded_strict_pred(
+            OmegaCheckedValueKind::LogicalNot -> self.entry_guarded_strict_pred(
                 state_index, before, left, left_offset, right, offset,
                 self.value_payloads[pred], 1 - ptruth, stable_only, scope_guard, scope_truth)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[pred]])
             OmegaCheckedValueKind::Place -> snapshot()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine snapshot() {
         transition self.cell_types[98304 + pred] == 1 {
             true -> unfold(self.immutable_value_source(pred))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine unfold(origin: i32) {
         transition (origin != pred) && (self.cell_types[98304 + origin] == 1) {
-            true -> return self.entry_guarded_strict_pred(
+            true -> self.entry_guarded_strict_pred(
                 state_index, before, left, left_offset, right, offset, origin, ptruth, 1, scope_guard, scope_truth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
@@ -1105,14 +1105,14 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             OmegaBinaryOperatorKind::GreaterEqual -> strict_if(row.left, row.right, 1 - ptruth)
             OmegaBinaryOperatorKind::NotEqual -> neq_if(row.left, row.right, ptruth)
             OmegaBinaryOperatorKind::Equal -> neq_if(row.left, row.right, 1 - ptruth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine conj(row: OmegaBinaryExpressionSyntax, active: i32) {
         transition active {
-            1 -> return (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.left, ptruth, stable_only, scope_guard, scope_truth) == 1) ||
+            1 -> (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.left, ptruth, stable_only, scope_guard, scope_truth) == 1) ||
                 (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.right, ptruth, stable_only, scope_guard, scope_truth) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine strict_if(lo: i32, hi: i32, active: i32) {
@@ -1121,7 +1121,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             (omega_unsigned_width(self.cell_types[98304 + lo]) > 0) &&
             (self.cell_types[98304 + lo] == self.cell_types[98304 + hi]) {
             true -> lo_place(lo, hi)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine neq_if(lo: i32, hi: i32, active: i32) {
@@ -1130,20 +1130,20 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             (omega_unsigned_width(self.cell_types[98304 + lo]) > 0) &&
             (self.cell_types[98304 + lo] == self.cell_types[98304 + hi]) {
             true -> neq_lo_place(lo, hi)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine neq_lo_place(lo: i32, hi: i32) {
         transition self.value_kinds[lo] {
             OmegaCheckedValueKind::Place -> neq_hi_place(lo, hi)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine neq_hi_place(lo: i32, hi: i32) {
         transition self.value_kinds[hi] {
             OmegaCheckedValueKind::Place -> neq_try_ab(self.place_roots[lo], self.place_offsets[lo], self.place_fields[lo],
                 self.place_roots[hi], self.place_offsets[hi], self.place_fields[hi])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine neq_try_ab(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
@@ -1174,7 +1174,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
                 (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
         }
     }
@@ -1183,7 +1183,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
         let rw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[b]));
         transition ((b_off == 8) && (lw == 64)) ||
             ((b_off == 0) && (lw > 0) && (rw > 0) && (lw >= rw)) {
-            true -> return 1
+            true -> 1
             _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
         }
     }
@@ -1191,20 +1191,20 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
         transition (a_fld < 0) && (b_fld < 0) &&
             (self.entry_order_path(state_index, b, b_off, a, a_off, -1, 0) == 1) {
             true -> check_cells(b, b_off, b_fld, a, a_off, a_fld)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine lo_place(lo: i32, hi: i32) {
         transition self.value_kinds[lo] {
             OmegaCheckedValueKind::Place -> hi_place(lo, hi)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine hi_place(lo: i32, hi: i32) {
         transition self.value_kinds[hi] {
             OmegaCheckedValueKind::Place -> check_cells(self.place_roots[lo], self.place_offsets[lo], self.place_fields[lo],
                 self.place_roots[hi], self.place_offsets[hi], self.place_fields[hi])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_cells(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
@@ -1218,12 +1218,12 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             (((left == a) && (left_offset == a_off)) ||
              (self.entry_order_path(state_index, left, left_offset, a, a_off, -1, 0) == 1)) {
             true -> check_upper(b, b_off)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_upper(b: i32, b_off: i32) {
         transition right >= 0 {
-            true -> return ((b == right) && (b_off == offset)) ||
+            true -> ((b == right) && (b_off == offset)) ||
                 (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) ||
                 ((scope_guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
@@ -1251,12 +1251,12 @@ machine OmegaScalarCompiler::formal_offset_bound(
     let index: i32 = self.unsigned_formal(source, state_index, before, expression, 1);
     transition (amount >= 1) && (index >= 0) && (self.preserve_entry_place(state_index, before, index, 0) == 1) {
         true -> next(index, 0)
-        _ -> return 0
+        _ -> 0
     }
     machine next(index: i32, cursor: i32) {
         transition cursor < self.bound_count[state_index] {
             true -> bound(index, cursor, self.entry_bounds[self.bound_first[state_index] + cursor])
-            _ -> return (amount == 1) &&
+            _ -> (amount == 1) &&
                 (self.entry_guarded_strict_order(state_index, before, index, 0, -1, 0,
                     self.value_guard.condition, self.value_guard.truth) == 1)
         }
@@ -1296,7 +1296,7 @@ machine OmegaScalarCompiler::formal_offset_bound(
     machine extent_pair(index: i32, cursor: i32, a: i32, b: i32, order: OmegaSumRelation) {
         transition (self.extent_base_covers(source, state_index, before, index, self.term_slot(a), b, order, amount) == 1) ||
             (self.extent_base_covers(source, state_index, before, index, self.term_slot(b), a, order, amount) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next(index, cursor + 1)
         }
     }
@@ -1311,7 +1311,7 @@ machine OmegaScalarCompiler::formal_offset_bound(
              ((row.right_offset == 8) && (left_width == 64)) ||
              ((row.right_offset == 0) && (left_width > 0) && (right_width > 0) && (left_width >= right_width))) &&
             (self.preserve_entry_place(state_index, before, row.right, row.right_offset) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next(index, cursor + 1)
         }
     }
@@ -1322,7 +1322,7 @@ machine OmegaScalarCompiler::extent_base_covers(
     index: i32, base: i32, other: i32, order: OmegaSumRelation, amount: i32
 ) -> i32 {
     transition base == index {
-        true -> return self.extent_addend_covers(source, state_index, before, other, order, amount)
+        true -> self.extent_addend_covers(source, state_index, before, other, order, amount)
         _ -> transitive()
     }
     machine transitive() {
@@ -1330,14 +1330,14 @@ machine OmegaScalarCompiler::extent_base_covers(
             (omega_integer_policy_carrier(self.parameter_types[base]) == 64) &&
             (self.preserve_entry_place(state_index, before, base, 0) == 1) {
             true -> check_incl()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_incl() {
         transition (self.extent_addend_covers(source, state_index, before, other, order, amount) == 1) &&
             (self.parameter_order(source, state_index, before, index, 0, base, 0,
                 self.value_guard.condition, self.value_guard.truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_strict()
         }
     }
@@ -1345,8 +1345,8 @@ machine OmegaScalarCompiler::extent_base_covers(
         transition (self.extent_addend_covers(source, state_index, before, other, OmegaSumRelation::Strict, amount) == 1) &&
             (self.parameter_order(source, state_index, before, index, 0, base, 0,
                 self.value_guard.condition, self.value_guard.truth, 1) == 1) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
 }
@@ -1355,15 +1355,15 @@ machine OmegaScalarCompiler::extent_addend_covers(
     @mutable self, source: @[u8], state_index: i32, before: i32, term: i32, order: OmegaSumRelation, amount: i32
 ) -> i32 {
     transition amount == 1 {
-        true -> return (omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
+        true -> (omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
             (self.term_positive_entry(source, state_index, before, term) == 1)
         _ -> constant()
     }
     machine constant() {
         transition self.equation_terms[term] {
-            OmegaEquationTerm::Constant{limit} -> return (amount <= limit) ||
+            OmegaEquationTerm::Constant{limit} -> (amount <= limit) ||
                 ((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) && (limit < 2147483647) && (amount <= limit + 1))
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -1372,12 +1372,12 @@ machine OmegaScalarCompiler::term_positive_entry(
     @mutable self, source: @[u8], state_index: i32, before: i32, term: i32
 ) -> i32 {
     transition self.equation_terms[term] {
-        OmegaEquationTerm::Constant{value} -> return value >= 1
-        OmegaEquationTerm::Parameter{slot} -> return (self.preserve_entry_place(state_index, before, slot, 0) == 1) &&
+        OmegaEquationTerm::Constant{value} -> value >= 1
+        OmegaEquationTerm::Parameter{slot} -> (self.preserve_entry_place(state_index, before, slot, 0) == 1) &&
             (self.prove_place_bound(source, state_index, before, slot, 0, -1, 64, 1, -1, -1, 0) == 1)
-        OmegaEquationTerm::SliceLength{slot} -> return (self.preserve_entry_place(state_index, before, slot, 8) == 1) &&
+        OmegaEquationTerm::SliceLength{slot} -> (self.preserve_entry_place(state_index, before, slot, 8) == 1) &&
             (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, 1, -1, -1, 0) == 1)
-        _ -> return 0
+        _ -> 0
     }
 }
 
@@ -1389,19 +1389,19 @@ machine OmegaScalarCompiler::order_base(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::ExactAddition -> addition(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::WidthBoundArithmetic -> width_addition(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactWordArithmetic -> width_addition(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-        _ -> return expression
+        _ -> expression
     }
     machine width_addition(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> addition(origin, row)
-            _ -> return expression
+            _ -> expression
         }
     }
     machine addition(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition (self.interval_literal(row.right) == 1) &&
             ((origin == expression) || (self.stable_predicate(self.value_states[origin], row.left) == 1)) {
-            true -> return row.left
-            _ -> return expression
+            true -> row.left
+            _ -> expression
         }
     }
 }
@@ -1415,35 +1415,35 @@ machine OmegaScalarCompiler::shifted_order_base(@mutable self, expression: i32) 
         OmegaCheckedValueKind::ExactSubtraction -> difference(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::WidthBoundArithmetic -> width_difference(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactWordArithmetic -> width_difference(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-        _ -> return self.order_base(expression)
+        _ -> self.order_base(expression)
     }
     machine width_difference(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> difference(origin, row)
-            _ -> return self.order_base(expression)
+            _ -> self.order_base(expression)
         }
     }
     machine difference(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition (self.interval_literal(row.right) == 1) &&
             ((origin == expression) || (self.stable_predicate(self.value_states[origin], row.left) == 1)) {
-            true -> return row.left
-            _ -> return expression
+            true -> row.left
+            _ -> expression
         }
     }
 }
 
 machine OmegaScalarCompiler::order_shift(@mutable self, expression: i32, base: i32) -> i32 {
-    transition base == expression { true -> return 0 _ -> shifted(self.immutable_value_source(expression)) }
+    transition base == expression { true -> 0 _ -> shifted(self.immutable_value_source(expression)) }
     machine shifted(origin: i32) {
         transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::ExactSubtraction -> return -1
+            OmegaCheckedValueKind::ExactSubtraction -> -1
             OmegaCheckedValueKind::WidthBoundArithmetic -> width_op(self.parser.binary_expressions[self.parser.expressions[origin].payload0].operator)
             OmegaCheckedValueKind::ExactWordArithmetic -> width_op(self.parser.binary_expressions[self.parser.expressions[origin].payload0].operator)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine width_op(op: OmegaBinaryOperatorKind) {
-        transition op { OmegaBinaryOperatorKind::Subtract -> return -1 _ -> return 1 }
+        transition op { OmegaBinaryOperatorKind::Subtract -> -1 _ -> 1 }
     }
 }
 
@@ -1454,11 +1454,11 @@ machine OmegaScalarCompiler::checked_field_upper(@mutable self, source: @[u8], s
     left: i32, right: i32, guard: i32, truth: i32, strict: i32) -> i32 {
     transition self.value_kinds[right] {
         OmegaCheckedValueKind::Place -> projection(self.place_fields[right])
-        _ -> return 0
+        _ -> 0
     }
     machine projection(field: i32) {
         transition (field < 0) && (self.slice_length_operand(right, self.place_roots[right]) == 1) {
-            true -> return self.prove_index_at_length(source, state, before, left, self.place_roots[right], guard, truth, strict)
+            true -> self.prove_index_at_length(source, state, before, left, self.place_roots[right], guard, truth, strict)
             _ -> record_field(field)
         }
     }
@@ -1481,7 +1481,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     }
     machine lower(minimum: i32, maximum: i32) {
         transition self.prove_bound(source, state_index, before, right, minimum + strict, -1, guard, truth) {
-            1 -> return 1
+            1 -> 1
             _ -> upper(maximum)
         }
     }
@@ -1493,7 +1493,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     }
     machine ceiling(maximum: i32) {
         transition self.prove_bound(source, state_index, before, left, 0, maximum - strict, guard, truth) {
-            1 -> return 1
+            1 -> 1
             _ -> full_width()
         }
     }
@@ -1522,7 +1522,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     }
     machine literal_floor_result(ok: i32) {
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> direct_left(self.ordered_scalar_cell(source, state_index, before, left, 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, right, 1, 1))
         }
@@ -1544,7 +1544,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     machine direct_check(lcell: i32, loff: i32, rcell: i32, roff: i32) {
         transition (lcell >= 0) && (rcell >= 0) &&
             (self.parameter_order(source, state_index, before, lcell, loff, rcell, roff, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> bases(self.shifted_order_base(left), self.shifted_order_base(right))
         }
     }
@@ -1557,7 +1557,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     }
     machine literal_ceiling_result(ok: i32) {
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> full_width_left(self.immutable_value_source(left))
         }
     }
@@ -1575,7 +1575,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state_index, left, right, strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, left, right, strict)) == 1) ||
             (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> indexed_guard()
         }
     }
@@ -1588,7 +1588,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                 (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedOrder(state_index, left, right, strict), guard, truth) == 1)) ||
                  (self.statement_arm_indexed_goal(state_index, before, left,
                      OmegaGuardGoal::IndexedOrder(state_index, left, right, strict)) == 1))) {
-            true -> return 1
+            true -> 1
             _ -> not_equal_strict()
         }
     }
@@ -1604,7 +1604,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         let src: i32 = self.immutable_value_source(left);
         transition (self.derived_order_depth < 4) && (src >= 0) {
             true -> match_left_kind(src)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_left_kind(src: i32) {
@@ -1618,7 +1618,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             (omega_unsigned_width(self.cell_types[98304 + left]) > 0) &&
             (omega_unsigned_width(self.cell_types[98304 + right]) > 0) {
             true -> small_bridge_check()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine small_bridge_check() {
@@ -1633,7 +1633,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition (row.payload2 < 0) &&
             ((src == left) || (self.stable_predicate(state_index, right) == 1)) {
             true -> match_left_arms(src, row, row.payload0, -1, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_left_arms(src: i32, row: OmegaExpressionSyntax, idx: i32, last_cond: i32, arm_count: i32) {
@@ -1662,7 +1662,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         self.restore_branch_scope(outer, first_f, count_f);
         transition ok {
             1 -> match_left_arms(src, row, choice.next_arm, choice.condition, arm_count + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_left_arm_plain(src: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
@@ -1672,13 +1672,13 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
             1 -> match_left_arms(src, row, choice.next_arm, choice.condition, arm_count + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_left_fallback(src: i32, fallback: i32, last_cond: i32, arm_count: i32) {
         transition fallback >= 0 {
             true -> match_left_fb_check(src, fallback, last_cond, arm_count)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_left_fb_check(src: i32, fallback: i32, last_cond: i32, arm_count: i32) {
@@ -1750,7 +1750,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                  (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(lcell, loff, rcell, roff)) == 1)) &&
                 (self.derived_scalar_order(source, state_index, before, a, b, guard, truth, 0) == 1)) ||
             ((rcell >= 0) && (self.slice_term_proves_order(source, state_index, before, rcell, roff, left, need_strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> indexed_guard()
         }
     }
@@ -1762,7 +1762,7 @@ machine OmegaScalarCompiler::sum_term_proves_order(
 ) -> i32 {
     transition self.operand_current(state, before, term) {
         1 -> compare((strict == 1) && (self.operand_floor_at_read(source, state, before, sibling, 1, guard, truth) == 0))
-        _ -> return 0
+        _ -> 0
     }
     machine compare(need_strict: i32) {
         return ((need_strict == 0) && (self.same_unsigned_value(left, term) == 1)) ||
@@ -1775,11 +1775,11 @@ machine OmegaScalarCompiler::pair_add_order_match(
     a: i32, c: i32, b: i32, d: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     transition strict {
-        0 -> return ((self.same_unsigned_value(a, b) == 1) ||
+        0 -> ((self.same_unsigned_value(a, b) == 1) ||
                 (self.prove_actual_scalar_order(source, state_index, before, a, b, guard, truth, 0) == 1)) &&
             ((self.same_unsigned_value(c, d) == 1) ||
                 (self.prove_actual_scalar_order(source, state_index, before, c, d, guard, truth, 0) == 1))
-        _ -> return (((self.same_unsigned_value(a, b) == 0) &&
+        _ -> (((self.same_unsigned_value(a, b) == 0) &&
                 (self.prove_actual_scalar_order(source, state_index, before, a, b, guard, truth, 1) == 1) &&
                 ((self.same_unsigned_value(c, d) == 1) ||
                     (self.prove_actual_scalar_order(source, state_index, before, c, d, guard, truth, 0) == 1))) ||
@@ -1799,7 +1799,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         OmegaCheckedValueKind::MatchExpr -> left_match(origin)
         OmegaCheckedValueKind::CaseMatch -> left_case_match(origin)
         OmegaCheckedValueKind::JoinedMatchValue ->
-            return self.joined_match_meets_bound(source, state_index, self.value_payloads[origin],
+            self.joined_match_meets_bound(source, state_index, self.value_payloads[origin],
                 OmegaMatchBound::ScalarUpper(right, strict))
         OmegaCheckedValueKind::Call -> left_call(origin, self.value_payloads[origin],
             self.parser.call_expressions[self.parser.expressions[origin].payload0])
@@ -1823,7 +1823,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition ((origin == left) || (self.stable_predicate(state_index, arg) == 1)) &&
             (((need_strict == 0) && (self.same_unsigned_value(arg, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -1836,7 +1836,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine left_match_check(origin: i32, origin_before: i32) {
         transition self.match_meets_bound(source, state_index, origin_before,
             self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -1849,7 +1849,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine left_case_match_check(origin: i32, origin_before: i32) {
         transition self.case_match_meets_bound(source, state_index, origin_before,
             self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -1907,7 +1907,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_compare(origin: i32, row: OmegaBinaryExpressionSyntax, hi: i32, try_local: i32) {
         transition (self.same_unsigned_value(hi, right) == 1) ||
             (self.prove_actual_scalar_order(source, state_index, before, hi, right, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> midpoint_retry(origin, row, try_local)
         }
     }
@@ -1957,7 +1957,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition ((rcell >= 0) && ((vs_slot == rcell) ||
                 (self.parameter_order(source, state_index, before, vs_slot, 0, rcell, 0, guard, truth, 0) == 1))) ||
             ((rslice >= 0) && (self.parameter_order(source, state_index, before, vs_slot, 0, rslice, 8, guard, truth, 0) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> midpoint_varsum_retry(origin, row, try_local)
         }
     }
@@ -1984,7 +1984,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
                 (self.prove_actual_scalar_order(source, state_index, before, row.right, right, guard, truth, 1) == 1));
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> add_pair(origin, row, self.immutable_value_source(right))
         }
     }
@@ -2033,7 +2033,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
                 row.left, row.right, rrow.right, rrow.left, guard, truth, strict) == 1);
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> right_sum(r_origin)
         }
     }
@@ -2041,7 +2041,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
             ((origin == left) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> sub_strict(origin, row)
         }
     }
@@ -2053,7 +2053,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (self.operand_floor_at_read(source, state_index, before, row.right, 1, guard, truth) == 1) &&
             ((self.same_unsigned_value(row.left, right) == 1) ||
              (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, 0) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> sub_common(origin, row, self.immutable_value_source(right))
         }
     }
@@ -2090,7 +2090,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
                 ((self.stable_predicate(state_index, rrow.left) == 1) && (self.stable_predicate(state_index, rrow.right) == 1))) &&
             (self.same_unsigned_value(row.right, rrow.right) == 1) &&
             (self.prove_actual_scalar_order(source, state_index, before, row.left, rrow.left, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> right_sum(r_origin)
         }
     }
@@ -2118,7 +2118,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (self.interval_literal(row.left) >= 0) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (((strict == 0) && (self.same_unsigned_value(row.left, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> divide_strict(origin, row)
         }
     }
@@ -2131,7 +2131,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (self.prove_bound(source, state_index, before, row.left, 1, -1, guard, truth) == 1) &&
             ((self.same_unsigned_value(row.left, right) == 1) ||
              (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, 0) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -2140,7 +2140,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (self.interval_literal(row.right) >= 0) || (self.stable_predicate(state_index, row.right) == 1)) &&
             (((strict == 0) && (self.same_unsigned_value(row.right, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, row.right, right, guard, truth, strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> bit_and_left(origin, row)
         }
     }
@@ -2149,7 +2149,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (self.interval_literal(row.left) >= 0) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (((strict == 0) && (self.same_unsigned_value(row.left, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -2159,7 +2159,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             ((self.same_unsigned_value(row.right, right) == 1) ||
             (self.same_scalar_place(row.right, right) == 1) ||
             (self.prove_actual_scalar_order(source, state_index, before, row.right, right, guard, truth, 0) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> modulo_dividend(origin, row)
         }
     }
@@ -2167,7 +2167,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition ((origin == left) || (self.immutable_integer_place(state_index, row.left) == 1) ||
             (self.interval_literal(row.left) >= 0) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -2182,7 +2182,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             OmegaCheckedValueKind::MatchExpr -> right_match(rhs)
             OmegaCheckedValueKind::CaseMatch -> right_case_match(rhs)
             OmegaCheckedValueKind::JoinedMatchValue ->
-                return self.joined_match_meets_bound(source, state_index, self.value_payloads[rhs],
+                self.joined_match_meets_bound(source, state_index, self.value_payloads[rhs],
                     OmegaMatchBound::ScalarLower(left, strict))
             OmegaCheckedValueKind::Call -> right_call(rhs, self.value_payloads[rhs],
                 self.parser.call_expressions[self.parser.expressions[rhs].payload0])
@@ -2206,7 +2206,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition ((rhs == right) || (self.stable_predicate(state_index, arg) == 1)) &&
             (((need_strict == 0) && (self.same_unsigned_value(left, arg) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, left, arg, guard, truth, need_strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> shifted_left()
         }
     }
@@ -2219,7 +2219,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine right_match_check(rhs: i32, rhs_before: i32) {
         transition self.match_meets_bound(source, state_index, rhs_before,
             self.parser.expressions[rhs], OmegaMatchBound::ScalarLower(left, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> shifted_left()
         }
     }
@@ -2232,7 +2232,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine right_case_match_check(rhs: i32, rhs_before: i32) {
         transition self.case_match_meets_bound(source, state_index, rhs_before,
             self.parser.expressions[rhs], OmegaMatchBound::ScalarLower(left, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> shifted_left()
         }
     }
@@ -2256,7 +2256,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         let ok: i32 = self.prove_actual_scalar_order(source, state_index, before, left, row.left, guard, truth, 1);
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> shifted_left()
         }
     }
@@ -2264,13 +2264,13 @@ machine OmegaScalarCompiler::derived_scalar_order(
     // other term may be mutable, so prove its positivity at its own read.
     machine add_contains(row: OmegaBinaryExpressionSyntax) {
         transition self.sum_term_proves_order(source, state_index, before, left, row.left, row.right, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> other_term(row)
         }
     }
     machine other_term(row: OmegaBinaryExpressionSyntax) {
         transition self.sum_term_proves_order(source, state_index, before, left, row.right, row.left, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> shifted_left()
         }
     }
@@ -2283,7 +2283,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine shifted_left_base(base: i32) {
         transition (base != left) && (self.order_shift(left, base) == 1) &&
             (self.derived_scalar_order(source, state_index, before, base, right, guard, truth, 1) == 1) {
-            true -> return 1
+            true -> 1
             _ -> shifted_diff_floor(self.immutable_value_source(left))
         }
     }
@@ -2318,7 +2318,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition (k >= 0) && (k <= 2147483647 - strict) &&
             (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::DiffFloor(state_index, right, row.left, k + strict), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::DiffFloor(state_index, right, row.left, k + strict)) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> shifted_diff_left(row, self.interval_literal(row.left))
         }
     }
@@ -2326,7 +2326,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition (k >= 0) && (k <= 2147483647 - strict) &&
             (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::DiffFloor(state_index, right, row.right, k + strict), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::DiffFloor(state_index, right, row.right, k + strict)) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> result_field_scalar_upper()
         }
     }
@@ -2409,39 +2409,39 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition ((self.immutable_integer_place(state_index, arg) == 1) || (self.interval_literal(arg) >= 0)) &&
             (((need_strict == 0) && (self.same_unsigned_value(arg, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
         }
     }
     machine rf_right_entry() {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::Place -> rf_right_place(self.place_roots[right], self.place_fields[right])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_right_place(rroot: i32, rfld: i32) {
         transition (rfld >= 0) && (self.place_indirect[right] == 0) && (rroot >= 65536) && (rroot < 81920) {
             true -> rf_right_local(rroot, rfld, self.parser.local_data_statements[rroot - 65536])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_right_local(rroot: i32, rfld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> rf_right_init(rroot, rfld, decl.initial_value)
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_right_init(rroot: i32, rfld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> rf_right_call(rroot, rfld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_right_call(rroot: i32, rfld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> rf_right_left_field(rroot, rfld, callee, crow)
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_right_left_field(rroot: i32, rfld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
@@ -2460,13 +2460,13 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition offset < self.result_field_bound_count[callee] {
             true -> rf_right_bound(rfld, lfld, callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_right_bound(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (lfld >= 0) && (b.is_slice_len == 4) && (b.field == lfld) &&
             (b.param_offset == rfld) && (b.strict >= strict) {
-            true -> return 1
+            true -> 1
             _ -> rf_right_lower(rfld, lfld, callee, crow, offset, b)
         }
     }
@@ -2483,7 +2483,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition (self.stable_predicate(state_index, arg) == 1) &&
             (((need_strict == 0) && (self.same_unsigned_value(left, arg) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, left, arg, guard, truth, need_strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> rf_right_scan(rfld, lfld, callee, crow, offset + 1)
         }
     }
@@ -2501,7 +2501,7 @@ machine OmegaScalarCompiler::guard_derived_lower_order(
         (self.stable_predicate(state_index, left) == 1) &&
         (self.stable_predicate(state_index, right) == 1) {
         true -> enter()
-        _ -> return 0
+        _ -> 0
     }
     machine enter() {
         self.derived_order_depth = self.derived_order_depth + 1;
@@ -2567,23 +2567,23 @@ machine OmegaScalarCompiler::predicate_derived_lower_order(
 ) -> i32 {
     transition pred >= 0 {
         true -> kind()
-        _ -> return 0
+        _ -> 0
     }
     machine kind() {
         transition self.value_kinds[pred] {
             OmegaCheckedValueKind::Place -> snapshot(self.stable_boolean_initializer(state_index, pred))
-            OmegaCheckedValueKind::LogicalNot -> return self.predicate_derived_lower_order(
+            OmegaCheckedValueKind::LogicalNot -> self.predicate_derived_lower_order(
                 source, state_index, before, left, right, self.value_payloads[pred], 1 - truth,
                 outer_guard, outer_truth, strict, stable_only)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[pred]])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine snapshot(origin: i32) {
         transition origin >= 0 {
-            true -> return self.predicate_derived_lower_order(
+            true -> self.predicate_derived_lower_order(
                 source, state_index, before, left, right, origin, truth, outer_guard, outer_truth, strict, stable_only)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
@@ -2595,21 +2595,21 @@ machine OmegaScalarCompiler::predicate_derived_lower_order(
             OmegaBinaryOperatorKind::Greater -> directed(row.right, row.left, truth)
             OmegaBinaryOperatorKind::GreaterEqual -> directed(row.right, row.left, 1 - truth)
             OmegaBinaryOperatorKind::Equal -> equal_sides(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine conjunct(row: OmegaBinaryExpressionSyntax) {
         transition truth == 1 {
-            true -> return (self.predicate_derived_lower_order(source, state_index, before, left, right, row.left, 1, outer_guard, outer_truth, strict, stable_only) == 1) ||
+            true -> (self.predicate_derived_lower_order(source, state_index, before, left, right, row.left, 1, outer_guard, outer_truth, strict, stable_only) == 1) ||
                 (self.predicate_derived_lower_order(source, state_index, before, left, right, row.right, 1, outer_guard, outer_truth, strict, stable_only) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine disjunct(row: OmegaBinaryExpressionSyntax) {
         transition truth == 0 {
-            true -> return (self.predicate_derived_lower_order(source, state_index, before, left, right, row.left, 0, outer_guard, outer_truth, strict, stable_only) == 1) ||
+            true -> (self.predicate_derived_lower_order(source, state_index, before, left, right, row.left, 0, outer_guard, outer_truth, strict, stable_only) == 1) ||
                 (self.predicate_derived_lower_order(source, state_index, before, left, right, row.right, 0, outer_guard, outer_truth, strict, stable_only) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine directed(a: i32, b: i32, cstrict: i32) {
@@ -2621,13 +2621,13 @@ machine OmegaScalarCompiler::predicate_derived_lower_order(
     machine equal_sides(row: OmegaBinaryExpressionSyntax) {
         transition truth == 1 {
             true -> equal_first(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine equal_first(row: OmegaBinaryExpressionSyntax) {
         transition self.predicate_compare_derived_lower(source, state_index, before, left, right, pred, row.left, row.right, 0, outer_guard, outer_truth, strict, stable_only) {
-            1 -> return 1
-            _ -> return self.predicate_compare_derived_lower(source, state_index, before, left, right, pred, row.right, row.left, 0, outer_guard, outer_truth, strict, stable_only)
+            1 -> 1
+            _ -> self.predicate_compare_derived_lower(source, state_index, before, left, right, pred, row.right, row.left, 0, outer_guard, outer_truth, strict, stable_only)
         }
     }
     machine compare(subject: i32, other: i32, cstrict: i32) {
@@ -2661,12 +2661,12 @@ machine OmegaScalarCompiler::arm_belongs_to_match(@mutable self, statement: i32,
     machine neg_edge(edge: i32) {
         transition edge < 0 {
             true -> check_test(-1 - edge)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_test(test: i32) {
         transition test == target_test {
-            true -> return 1
+            true -> 1
             _ -> check_join(test)
         }
     }
@@ -2674,13 +2674,13 @@ machine OmegaScalarCompiler::arm_belongs_to_match(@mutable self, statement: i32,
         let end: i32 = self.parser.match_ends[test];
         transition end > test {
             true -> check_join_kind(test, self.parser.statements[end].kind)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_join_kind(test: i32, kind: OmegaStatementKind) {
         transition kind {
             OmegaStatementKind::ArmJoin -> step(self.enclosing_match_edges[test])
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -2698,12 +2698,12 @@ machine OmegaScalarCompiler::joined_match_meets_bound(
         (end < body.first_statement + body.statement_count) &&
         (self.joined_match_bound_stable(state_index, bound) == 1) {
         true -> walk(body.first_statement, test + 1, end, 0)
-        _ -> return 0
+        _ -> 0
     }
     machine walk(first_stmt: i32, cursor: i32, limit: i32, found: i32) {
         transition cursor < limit {
             true -> inspect(first_stmt, cursor, limit, found, self.parser.statements[cursor])
-            _ -> return found
+            _ -> found
         }
     }
     machine inspect(first_stmt: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
@@ -2728,13 +2728,13 @@ machine OmegaScalarCompiler::joined_match_meets_bound(
     machine prove_arm_expr(first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
         transition self.joined_match_arm_meets_bound(source, state_index, cursor - first_stmt, expr, bound) == 1 {
             true -> walk(first_stmt, cursor + 1, limit, 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine prove_arm_join_close(first_stmt: i32, cursor: i32, limit: i32, found: i32) {
         transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
             true -> walk(first_stmt, cursor + 1, limit, found)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -2743,23 +2743,23 @@ machine OmegaScalarCompiler::joined_match_bound_stable(
     @mutable self, state_index: i32, bound: OmegaMatchBound
 ) -> i32 {
     transition bound {
-        OmegaMatchBound::Interval{minimum, maximum} -> return 1
-        OmegaMatchBound::Word{low, high} -> return 1
+        OmegaMatchBound::Interval{minimum, maximum} -> 1
+        OmegaMatchBound::Word{low, high} -> 1
         OmegaMatchBound::ScalarUpper{upper, strict} ->
-            return (self.immutable_integer_place(state_index, upper) == 1) ||
+            (self.immutable_integer_place(state_index, upper) == 1) ||
                 (self.interval_literal(upper) >= 0) ||
                 (self.stable_predicate(state_index, upper) == 1)
         OmegaMatchBound::ScalarLower{lower, strict} ->
-            return (self.immutable_integer_place(state_index, lower) == 1) ||
+            (self.immutable_integer_place(state_index, lower) == 1) ||
                 (self.interval_literal(lower) >= 0) ||
                 (self.stable_predicate(state_index, lower) == 1)
         OmegaMatchBound::SliceLength{slot, strict} ->
-            return (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+            (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
                 ((slot >= 65536) && (slot < 81920) &&
                  (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
                  (omega_slice_element(self.view_cell_type(slot)) > 0))
-        OmegaMatchBound::LiteralSet{lit_first, lit_count} -> return 1
-        OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} -> return 1
+        OmegaMatchBound::LiteralSet{lit_first, lit_count} -> 1
+        OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} -> 1
     }
 }
 
@@ -2768,33 +2768,33 @@ machine OmegaScalarCompiler::joined_match_arm_meets_bound(
 ) -> i32 {
     transition bound {
         OmegaMatchBound::Interval{minimum, maximum} ->
-            return self.prove_bound(source, state_index, before, value, minimum, maximum, -1, 0)
+            self.prove_bound(source, state_index, before, value, minimum, maximum, -1, 0)
         OmegaMatchBound::Word{low, high} ->
-            return self.prove_word_ceiling(source, state_index, before, value, low, high, -1, 0)
+            self.prove_word_ceiling(source, state_index, before, value, low, high, -1, 0)
         OmegaMatchBound::ScalarUpper{upper, strict} ->
-            return self.prove_actual_scalar_order(source, state_index, before, value, upper, -1, 0, strict)
+            self.prove_actual_scalar_order(source, state_index, before, value, upper, -1, 0, strict)
         OmegaMatchBound::ScalarLower{lower, strict} ->
-            return self.prove_actual_scalar_order(source, state_index, before, lower, value, -1, 0, strict)
+            self.prove_actual_scalar_order(source, state_index, before, lower, value, -1, 0, strict)
         OmegaMatchBound::SliceLength{slot, strict} ->
-            return self.prove_index_at_length(source, state_index, before, value, slot, -1, 0, strict)
+            self.prove_index_at_length(source, state_index, before, value, slot, -1, 0, strict)
         OmegaMatchBound::LiteralSet{lit_first, lit_count} ->
-            return self.prove_literal_set(source, state_index, before, value, lit_first, lit_count, -1, 0)
+            self.prove_literal_set(source, state_index, before, value, lit_first, lit_count, -1, 0)
         OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
-            return self.prove_signed_range(source, state_index, before, value, has_min, minimum, has_max, maximum, -1, 0)
+            self.prove_signed_range(source, state_index, before, value, has_min, minimum, has_max, maximum, -1, 0)
     }
 }
 
 machine OmegaScalarCompiler::checked_slice_length_slot(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
-        _ -> return -1
+        _ -> -1
     }
     machine place(slot: i32) {
         transition (slot >= 0) && (slot < 65536) && (self.place_offsets[expression] == 8) &&
             (self.place_fields[expression] < 0) && (self.place_types[expression] == 64) &&
             (self.place_extent[expression] == 8) && (omega_slice_element(self.view_cell_type(slot)) > 0) {
-            true -> return slot
-            _ -> return -1
+            true -> slot
+            _ -> -1
         }
     }
 }
@@ -2803,10 +2803,10 @@ machine OmegaScalarCompiler::checked_slice_length_slot(@mutable self, expression
 machine OmegaScalarCompiler::checked_known_slice_length(@mutable self, value: i32) -> i32 {
     let resolved: i32 = self.immutable_value_source(value);
     transition self.value_kinds[resolved] {
-        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[self.quoted_byte_row(resolved)].payload2
-        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[resolved].length
+        OmegaCheckedValueKind::QuotedBytes -> self.parser.expressions[self.quoted_byte_row(resolved)].payload2
+        OmegaCheckedValueKind::SliceRange -> self.slice_ranges[resolved].length
         OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[resolved])
-        _ -> return -1
+        _ -> -1
     }
     machine range(view: OmegaSliceSubrange) {
         transition view.end >= 0 {
@@ -2817,35 +2817,35 @@ machine OmegaScalarCompiler::checked_known_slice_length(@mutable self, value: i3
     machine range_end(view: OmegaSliceSubrange, limit: i32) {
         transition limit >= 0 {
             true -> start(view, view.start, limit)
-            _ -> return self.slice_subrange_fixed_length(view)
+            _ -> self.slice_subrange_fixed_length(view)
         }
     }
     machine backing(first: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backing_start(first, extent)
             OmegaSliceBacking::Constant{image, extent} -> backing_start(first, extent)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine backing_start(first: i32, limit: i32) {
         transition first >= 0 {
             true -> backing_span(self.interval_literal(first), limit)
-            _ -> return limit
+            _ -> limit
         }
     }
     machine backing_span(first: i32, limit: i32) {
-        transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
+        transition (first >= 0) && (limit >= first) { true -> limit - first _ -> -1 }
     }
     machine start(view: OmegaSliceSubrange, first: i32, limit: i32) {
         transition first >= 0 {
             true -> span(view, self.interval_literal(first), limit)
-            _ -> return limit
+            _ -> limit
         }
     }
     machine span(view: OmegaSliceSubrange, first: i32, limit: i32) {
         transition (first >= 0) && (limit >= first) {
-            true -> return limit - first
-            _ -> return self.slice_subrange_fixed_length(view)
+            true -> limit - first
+            _ -> self.slice_subrange_fixed_length(view)
         }
     }
 }
@@ -2856,11 +2856,11 @@ machine OmegaScalarCompiler::checked_known_slice_length(@mutable self, value: i3
 machine OmegaScalarCompiler::slice_subrange_fixed_length(@mutable self, view: OmegaSliceSubrange) -> i32 {
     transition (view.start >= 0) && (view.end >= 0) {
         true -> check_equal(self.immutable_value_source(view.start), self.immutable_value_source(view.end))
-        _ -> return -1
+        _ -> -1
     }
     machine check_equal(lo: i32, hi: i32) {
         transition self.same_unsigned_value(lo, hi) {
-            1 -> return 0
+            1 -> 0
             _ -> end_sum(lo, hi)
         }
     }
@@ -2869,27 +2869,27 @@ machine OmegaScalarCompiler::slice_subrange_fixed_length(@mutable self, view: Om
             OmegaCheckedValueKind::ExactAddition -> addends(lo, self.parser.binary_expressions[self.value_payloads[hi]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_add(lo, self.parser.binary_expressions[self.parser.expressions[hi].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_add(lo, self.parser.binary_expressions[self.parser.expressions[hi].payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine word_add(lo: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> addends(lo, row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine addends(lo: i32, row: OmegaBinaryExpressionSyntax) {
         let kr: i32 = self.interval_literal(row.right);
         transition (kr >= 0) && (self.same_unsigned_value(row.left, lo) == 1) {
-            true -> return kr
+            true -> kr
             _ -> swapped(lo, row)
         }
     }
     machine swapped(lo: i32, row: OmegaBinaryExpressionSyntax) {
         let kl: i32 = self.interval_literal(row.left);
         transition (kl >= 0) && (self.same_unsigned_value(row.right, lo) == 1) {
-            true -> return kl
-            _ -> return -1
+            true -> kl
+            _ -> -1
         }
     }
 }
@@ -2897,12 +2897,12 @@ machine OmegaScalarCompiler::slice_subrange_fixed_length(@mutable self, view: Om
 machine OmegaScalarCompiler::local_slice_known_length(@mutable self, slot: i32) -> i32 {
     transition (slot >= 65536) && (slot < 81920) {
         true -> check_local(self.parser.local_data_statements[slot - 65536])
-        _ -> return -1
+        _ -> -1
     }
     machine check_local(row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> return self.checked_known_slice_length(row.initial_value)
-            _ -> return -1
+            true -> self.checked_known_slice_length(row.initial_value)
+            _ -> -1
         }
     }
 }
@@ -2912,10 +2912,10 @@ machine OmegaScalarCompiler::local_slice_known_length(@mutable self, slot: i32) 
 machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], value: i32) -> i32 {
     let resolved: i32 = self.immutable_value_source(value);
     transition self.value_kinds[resolved] {
-        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[self.quoted_byte_row(resolved)].payload2
-        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[resolved].length
+        OmegaCheckedValueKind::QuotedBytes -> self.parser.expressions[self.quoted_byte_row(resolved)].payload2
+        OmegaCheckedValueKind::SliceRange -> self.slice_ranges[resolved].length
         OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[resolved])
-        _ -> return -1
+        _ -> -1
     }
     machine range(view: OmegaSliceSubrange) {
         transition view.end >= 0 {
@@ -2926,35 +2926,35 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     machine range_end(view: OmegaSliceSubrange, limit: i32) {
         transition limit >= 0 {
             true -> start(view, view.start, limit)
-            _ -> return self.slice_subrange_fixed_length(view)
+            _ -> self.slice_subrange_fixed_length(view)
         }
     }
     machine backing(first: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backing_start(first, extent)
             OmegaSliceBacking::Constant{image, extent} -> backing_start(first, extent)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine backing_start(first: i32, limit: i32) {
         transition first >= 0 {
             true -> backing_span(self.slice_range_bound(source, 1, first, 0), limit)
-            _ -> return limit
+            _ -> limit
         }
     }
     machine backing_span(first: i32, limit: i32) {
-        transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
+        transition (first >= 0) && (limit >= first) { true -> limit - first _ -> -1 }
     }
     machine start(view: OmegaSliceSubrange, first: i32, limit: i32) {
         transition first >= 0 {
             true -> span(view, self.slice_range_bound(source, 1, first, 0), limit)
-            _ -> return limit
+            _ -> limit
         }
     }
     machine span(view: OmegaSliceSubrange, first: i32, limit: i32) {
         transition (first >= 0) && (limit >= first) {
-            true -> return limit - first
-            _ -> return self.slice_subrange_fixed_length(view)
+            true -> limit - first
+            _ -> self.slice_subrange_fixed_length(view)
         }
     }
 }
@@ -2967,11 +2967,11 @@ machine OmegaScalarCompiler::subrange_exact_length_expr(
 ) -> i32 {
     transition sub.end >= 0 {
         true -> start_kind()
-        _ -> return -1
+        _ -> -1
     }
     machine start_kind() {
         transition (sub.start < 0) || (self.interval_literal(sub.start) == 0) {
-            true -> return sub.end
+            true -> sub.end
             _ -> end_source(self.immutable_value_source(sub.end))
         }
     }
@@ -2980,13 +2980,13 @@ machine OmegaScalarCompiler::subrange_exact_length_expr(
             OmegaCheckedValueKind::ExactAddition -> add(origin, self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine word(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add(origin, row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine add(origin: i32, row: OmegaBinaryExpressionSyntax) {
@@ -2994,21 +2994,21 @@ machine OmegaScalarCompiler::subrange_exact_length_expr(
             ((origin == sub.end) ||
              ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) {
             true -> check_left(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check_left(row: OmegaBinaryExpressionSyntax) {
         transition (self.same_sum_operand(state_index, row.left, sub.start) == 1) &&
             (self.stable_predicate(state_index, row.right) == 1) {
-            true -> return row.right
+            true -> row.right
             _ -> check_right(row)
         }
     }
     machine check_right(row: OmegaBinaryExpressionSyntax) {
         transition (self.same_sum_operand(state_index, row.right, sub.start) == 1) &&
             (self.stable_predicate(state_index, row.left) == 1) {
-            true -> return row.left
-            _ -> return -1
+            true -> row.left
+            _ -> -1
         }
     }
 }
@@ -3031,7 +3031,7 @@ machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
     machine subrange_exact(len_expr: i32) {
         transition (len_expr >= 0) &&
             (self.prove_actual_scalar_order(source, state_index, before, len_expr, scalar, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> known(self.known_slice_length(source, slice))
         }
     }
@@ -3043,26 +3043,26 @@ machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
     }
     machine known(count: i32) {
         transition (count >= 0) && (count <= 2147483647 - strict) {
-            true -> return self.prove_bound(source, state_index, before, scalar, count + strict, -1, guard, truth)
-            _ -> return 0
+            true -> self.prove_bound(source, state_index, before, scalar, count + strict, -1, guard, truth)
+            _ -> 0
         }
     }
     machine forwarded(slot: i32) {
         transition (strict == 0) && (self.slice_length_operand(scalar, slot) == 1) {
-            true -> return 1
+            true -> 1
             _ -> forwarded_cell(slot, self.ordered_scalar_cell(source, state_index, before, scalar, 1, 1))
         }
     }
     machine forwarded_cell(slot: i32, cell: i32) {
         transition cell >= 0 {
-            true -> return self.parameter_order(source, state_index, before, slot, 8, cell, 0, guard, truth, strict)
+            true -> self.parameter_order(source, state_index, before, slot, 8, cell, 0, guard, truth, strict)
             _ -> literal(slot, self.interval_literal(scalar))
         }
     }
     machine literal(slot: i32, count: i32) {
         transition count >= strict {
-            true -> return self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, 0, count - strict, guard, truth)
-            _ -> return 0
+            true -> self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, 0, count - strict, guard, truth)
+            _ -> 0
         }
     }
 }
@@ -3112,7 +3112,7 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_subrange_both_exact(sub: OmegaSliceSubrange, rsub: OmegaSliceSubrange, l_len: i32, r_len: i32) {
         transition (l_len >= 0) && (r_len >= 0) &&
             (self.prove_actual_scalar_order(source, state_index, before, l_len, r_len, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> left_subrange_known(sub, self.known_slice_length(source, right))
         }
     }
@@ -3124,35 +3124,35 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     }
     machine left_subrange_forwarded(sub: OmegaSliceSubrange, right_slot: i32) {
         transition self.prove_index_at_length(source, state_index, before, sub.end, right_slot, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> left_subrange_forwarded_exact(sub, right_slot, self.subrange_exact_length_expr(state_index, sub))
         }
     }
     machine left_subrange_forwarded_exact(sub: OmegaSliceSubrange, right_slot: i32, len_expr: i32) {
         transition (len_expr >= 0) &&
             (self.prove_index_at_length(source, state_index, before, len_expr, right_slot, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> left_known(self.known_slice_length(source, left))
         }
     }
     machine left_subrange_known(sub: OmegaSliceSubrange, count: i32) {
         transition (count >= strict) &&
             (self.prove_bound(source, state_index, before, sub.end, 0, count - strict, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> left_subrange_known_exact(count, self.subrange_exact_length_expr(state_index, sub))
         }
     }
     machine left_subrange_known_exact(count: i32, len_expr: i32) {
         transition (count >= strict) && (len_expr >= 0) &&
             (self.prove_bound(source, state_index, before, len_expr, 0, count - strict, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> left_known(self.known_slice_length(source, left))
         }
     }
     machine left_forwarded(left_slot: i32) {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::ForwardedReference ->
-                return self.parameter_order(source, state_index, before,
+                self.parameter_order(source, state_index, before,
                     left_slot, 8, self.value_payloads[right], 8, guard, truth, strict)
             OmegaCheckedValueKind::SliceSubrange -> left_forwarded_right_sub(left_slot, self.slice_subranges[right])
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
@@ -3167,28 +3167,28 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_forwarded_right_exact(left_slot: i32, len_expr: i32) {
         transition (len_expr >= 0) &&
             (self.prove_actual_slice_length_to_scalar(source, state_index, before, left, len_expr, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
         }
     }
     machine left_forwarded_right_backing(left_slot: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Descriptor{slot} ->
-                return self.parameter_order(source, state_index, before, left_slot, 8, slot, 8, guard, truth, strict)
+                self.parameter_order(source, state_index, before, left_slot, 8, slot, 8, guard, truth, strict)
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
         }
     }
     machine left_forwarded_right_known(left_slot: i32, count: i32) {
         transition count >= strict {
-            true -> return self.prove_place_bound(source, state_index, before,
+            true -> self.prove_place_bound(source, state_index, before,
                 left_slot, 8, -1, 64, 0, count - strict, guard, truth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine left_known(count: i32) {
         transition count >= 0 {
             true -> left_known_right(count)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine left_known_right(count: i32) {
@@ -3212,9 +3212,9 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     }
     machine right_forwarded(count: i32, right_slot: i32) {
         transition count <= 2147483647 - strict {
-            true -> return self.prove_place_bound(source, state_index, before,
+            true -> self.prove_place_bound(source, state_index, before,
                 right_slot, 8, -1, 64, count + strict, -1, guard, truth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine both_known(left_count: i32, right_count: i32) {
@@ -3227,7 +3227,7 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
     index: i32, slice: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     transition (strict == 0) && (self.interval_literal(index) == 0) {
-        true -> return 1
+        true -> 1
         _ -> dispatch()
     }
     machine dispatch() {
@@ -3264,13 +3264,13 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
     machine subrange_exact_len(sub: OmegaSliceSubrange, len_expr: i32) {
         transition (len_expr >= 0) &&
             (self.prove_actual_scalar_order(source, state_index, before, index, len_expr, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> subrange_diff(sub, self.immutable_value_source(index))
         }
     }
     machine subrange_end_only(end: i32) {
         transition self.prove_actual_scalar_order(source, state_index, before, index, end, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> length(self.known_slice_length(source, slice))
         }
     }
@@ -3303,32 +3303,32 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
                 (self.prove_actual_scalar_order(source, state_index, before, sub.start, row.right, guard, truth, 0) == 1)) ||
                ((self.prove_actual_scalar_order(source, state_index, before, row.left, sub.end, guard, truth, 0) == 1) &&
                 (self.prove_actual_scalar_order(source, state_index, before, sub.start, row.right, guard, truth, 1) == 1))))) {
-            true -> return 1
+            true -> 1
             _ -> length(self.known_slice_length(source, slice))
         }
     }
     machine length(count: i32) {
         transition count >= strict {
-            true -> return self.prove_bound(source, state_index, before, index, 0, count - strict, guard, truth)
-            _ -> return 0
+            true -> self.prove_bound(source, state_index, before, index, 0, count - strict, guard, truth)
+            _ -> 0
         }
     }
     machine forward(slot: i32) {
         transition self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> forward_local(slot)
         }
     }
     machine forward_local(slot: i32) {
         transition (slot >= 65536) && (slot < 81920) {
             true -> forward_local_decl(self.parser.local_data_statements[slot - 65536])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine forward_local_decl(decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> forward_local_init(decl.initial_value)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine forward_local_init(init_expr: i32) {
@@ -3344,19 +3344,19 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     let literal: i32 = self.slice_range_bound(source, 1, index, 0);
     transition (literal >= 0) && (literal <= 2147483647 - strict) &&
         (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, literal + strict, -1, guard, truth) == 1) {
-        true -> return 1
+        true -> 1
         _ -> same_length()
     }
     machine same_length() {
         transition (strict == 0) && (self.slice_length_operand(index, slot) == 1) {
-            true -> return 1
+            true -> 1
             _ -> direct()
         }
     }
     machine direct() {
         transition self.parameter_order(source, state_index, before,
             self.ordered_scalar_cell(source, state_index, before, index, 1, 1), 0, slot, 8, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> direct_record_field(self.immutable_value_source(index))
         }
     }
@@ -3374,7 +3374,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (origin != index) && (inner >= 0) && (src_w > 0) && (dst_w >= src_w) &&
             (self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, origin, 1, 1), 0, slot, 8, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> base(self.order_base(index))
         }
     }
@@ -3387,7 +3387,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.immutable_integer_place(state_index, origin) == 1) &&
             (self.parameter_order(source, state_index, before, self.place_roots[origin], self.place_offsets[origin],
                 slot, 8, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> direct_local_struct_field(origin)
         }
     }
@@ -3409,7 +3409,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
                 self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 8) == 1) ||
              (self.prove_local_struct_field_cond_upper(source, state_index, before, 65536 + lslot,
                 self.local_befores[lslot], lrow.initial_value, fld, slot, 1, strict, guard, truth, 8) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> base(self.order_base(index))
         }
     }
@@ -3418,7 +3418,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (value != index) && (needed <= 1) &&
             (self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, value, 1, 1), 0, slot, 8, guard, truth, needed) == 1) {
-            true -> return 1
+            true -> 1
             _ -> base_local_struct_field(value, needed, self.immutable_value_source(value))
         }
     }
@@ -3451,21 +3451,21 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
                 self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 8) == 1) ||
              (self.prove_local_struct_field_cond_upper(source, state_index, before, 65536 + lslot,
                 self.local_befores[lslot], lrow.initial_value, fld, slot, 1, needed, guard, truth, 8) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> slice_base(value, needed, self.checked_slice_length_slot(value))
         }
     }
     machine slice_base(value: i32, needed: i32, other_slot: i32) {
         transition (needed <= 1) && (other_slot >= 0) &&
             (self.parameter_order(source, state_index, before, other_slot, 8, slot, 8, guard, truth, needed) == 1) {
-            true -> return 1
+            true -> 1
             _ -> succ_base(value)
         }
     }
     machine succ_base(value: i32) {
         transition (strict == 0) && (value != index) &&
             (self.prove_index_at_length(source, state_index, before, value, slot, guard, truth, 1) == 1) {
-            true -> return 1
+            true -> 1
             _ -> guarded()
         }
     }
@@ -3474,7 +3474,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.guard_implies(OmegaGuardGoal::IndexAtLength(index, slot, strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::IndexAtLength(index, slot, strict)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> guarded_origin(self.immutable_value_source(index))
         }
     }
@@ -3484,7 +3484,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
                 (self.guard_implies(OmegaGuardGoal::IndexAtLength(expr, slot, strict), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::IndexAtLength(expr, slot, strict)) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> guarded_place(expr)
         }
     }
@@ -3515,7 +3515,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine guarded_indexed_check(expr: i32, check_before: i32) {
         transition self.statement_arm_indexed_goal(state_index, check_before, expr,
             OmegaGuardGoal::IndexAtLength(expr, slot, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> subtraction(expr)
         }
     }
@@ -3550,7 +3550,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             self.place_roots[expr], self.place_offsets[expr],
             self.place_fields[expr], self.place_types[expr],
             slot, 8, -1, 64, OmegaGuardGoal::IndexAtLength(expr, slot, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> subtraction(expr)
         }
     }
@@ -3563,7 +3563,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             OmegaCheckedValueKind::ExactSubtraction -> difference(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::MatchExpr -> match_length(expr)
             OmegaCheckedValueKind::CaseMatch -> case_match_length(expr)
-            OmegaCheckedValueKind::JoinedMatchValue -> return self.joined_match_meets_bound(source, state_index,
+            OmegaCheckedValueKind::JoinedMatchValue -> self.joined_match_meets_bound(source, state_index,
                 self.value_payloads[expr], OmegaMatchBound::SliceLength(slot, strict))
             OmegaCheckedValueKind::WordOperation -> word_op_length(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             OmegaCheckedValueKind::ExactAddition -> midpoint_len_add(expr, self.parser.binary_expressions[self.value_payloads[expr]])
@@ -3590,7 +3590,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition ((expr == index) || (self.immutable_integer_place(state_index, row.left) == 1) ||
             (self.interval_literal(row.left) >= 0) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> divide_len_strict(expr, row)
         }
     }
@@ -3602,7 +3602,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.operand_floor_at_read(source, state_index, before, row.right, 2, guard, truth) == 1) &&
             (self.prove_bound(source, state_index, before, row.left, 1, -1, guard, truth) == 1) &&
             (self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> entry_minimum()
         }
     }
@@ -3610,7 +3610,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition ((expr == index) || (self.immutable_integer_place(state_index, row.right) == 1) ||
             (self.interval_literal(row.right) >= 0) || (self.stable_predicate(state_index, row.right) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, row.right, slot, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> bit_and_len_left(expr, row)
         }
     }
@@ -3618,7 +3618,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition ((expr == index) || (self.immutable_integer_place(state_index, row.left) == 1) ||
             (self.interval_literal(row.left) >= 0) || (self.stable_predicate(state_index, row.left) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> entry_minimum()
         }
     }
@@ -3626,7 +3626,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition ((expr == index) || (self.immutable_integer_place(state_index, row.right) == 1) ||
             (self.interval_literal(row.right) >= 0) || (self.stable_predicate(state_index, row.right) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, row.right, slot, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> entry_minimum()
         }
     }
@@ -3648,7 +3648,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) &&
             ((self.prove_slice_sub_offset_order(source, state_index, before, slot, row.left, row.right, guard, truth, strict) == 1) ||
              (self.prove_slice_sub_offset_order(source, state_index, before, slot, row.right, row.left, guard, truth, strict) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> midpoint_len_here(expr, row, self.midpoint_upper_operand(source, state_index, before,
                 row.left, row.right, guard, truth, strict, expr != index))
         }
@@ -3692,7 +3692,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine midpoint_len_check(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32, try_local: i32) {
         transition self.prove_index_at_length(source, state_index, before, hi, slot, guard, truth, 0) {
-            1 -> return 1
+            1 -> 1
             _ -> midpoint_len_retry(expr, row, try_local)
         }
     }
@@ -3706,7 +3706,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine midpoint_len_varsum(expr: i32, row: OmegaBinaryExpressionSyntax, vs_slot: i32) {
         transition (vs_slot >= 0) &&
             (self.parameter_order(source, state_index, before, vs_slot, 0, slot, 8, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> midpoint_len_varsum_local(expr, row)
         }
     }
@@ -3734,21 +3734,21 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], strict, 0);
         transition (vs_slot >= 0) &&
             (self.parameter_order(source, state_index, before, vs_slot, 0, slot, 8, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> entry_minimum()
         }
     }
     machine match_length(expr: i32) {
         transition self.match_meets_bound(source, state_index, before,
             self.parser.expressions[expr], OmegaMatchBound::SliceLength(slot, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> entry_minimum()
         }
     }
     machine case_match_length(expr: i32) {
         transition self.case_match_meets_bound(source, state_index, before,
             self.parser.expressions[expr], OmegaMatchBound::SliceLength(slot, strict)) {
-            1 -> return 1
+            1 -> 1
             _ -> entry_minimum()
         }
     }
@@ -3770,24 +3770,24 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (strict == 1) &&
             (self.prove_bound(source, state_index, before, row.right, 1, -1, guard, truth) == 1) &&
             (self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> difference_minuend(row)
         }
     }
     machine difference_minuend(row: OmegaBinaryExpressionSyntax) {
         transition self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> entry_minimum()
         }
     }
     machine difference_strict(amount: i32) {
         transition strict {
-            0 -> return 1
+            0 -> 1
             _ -> difference_positive(self.prove_bound(source, state_index, before, amount, 1, -1, guard, truth))
         }
     }
     machine difference_positive(proved: i32) {
-        transition proved { 1 -> return 1 _ -> entry_minimum() }
+        transition proved { 1 -> 1 _ -> entry_minimum() }
     }
     // If slot.length has an entry lower bound M >= strict (or an immutable local
     // slice has known fixed length M >= strict) and index <= M - strict, then
@@ -3807,7 +3807,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine local_known(known: i32) {
         transition (known >= strict) &&
             (self.prove_bound(source, state_index, before, index, 0, known - strict, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> local_subrange()
         }
     }
@@ -3834,7 +3834,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (len_expr >= 0) &&
             (self.stable_predicate(state_index, len_expr) == 1) &&
             (self.prove_actual_scalar_order(source, state_index, before, index, len_expr, guard, truth, strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> entry_preserved()
         }
     }
@@ -3846,7 +3846,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine slice_term_or_field() {
         transition self.slice_term_proves_index(source, state_index, before, slot, index, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> strict_from_ne()
         }
     }
@@ -3870,7 +3870,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
              (self.statement_arm_stable_goal(state_index, before,
               OmegaGuardGoal::CellsNotEqual(root, 0, slot, 8)) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> strict_ne_expr()
         }
     }
@@ -3889,7 +3889,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         let ok: i32 = self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, 0);
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> result_field_slice_length()
         }
     }
@@ -3904,14 +3904,14 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         let min_len: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
         transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (min_len >= strict) &&
             (self.prove_bound(source, state_index, before, index, 0, min_len - strict, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next_bound(cursor + 1)
         }
     }
     machine check_minimum(cursor: i32, row: OmegaEntryBound) {
         transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (row.minimum >= strict) &&
             (self.prove_bound(source, state_index, before, index, 0, row.minimum - strict, guard, truth) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next_bound(cursor + 1)
         }
     }
@@ -3982,7 +3982,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition ((b.strict >= strict) && (self.arg_forwards_slice(arg, slot) == 1)) ||
             (self.rf_len_slice_transitive(source, state_index, before, arg, slot, guard, truth,
                 (strict == 1) && (b.strict == 0)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> rf_len_param_bound(lroot, origin, fld, callee, crow, offset, b)
         }
     }
@@ -4015,7 +4015,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition ((b.strict >= strict) && (self.arg_forwards_slice(arg, slot) == 1)) ||
             (self.rf_len_slice_transitive(source, state_index, before, arg, slot, guard, truth,
                 (strict == 1) && (b.strict == 0)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
         }
     }
@@ -4023,7 +4023,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         let need_strict: i32 = (strict == 1) && (b.strict == 0);
         transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
         }
     }
@@ -4039,13 +4039,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
         transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
-            true -> return 1
+            true -> 1
             _ -> equal_peer()
         }
     }
     machine equal_peer() {
         transition self.equal_index_peer_at_length(source, state_index, before, index, slot, guard, truth, strict) {
-            1 -> return 1
+            1 -> 1
             _ -> succ_strict_mid(self.order_base(index))
         }
     }
@@ -4056,20 +4056,20 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine succ_strict_mid(value: i32) {
         transition (strict == 1) && (value != index) {
             true -> succ_strict_cell(self.ordered_scalar_cell(source, state_index, before, value, 1, 1))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine succ_strict_cell(vcell: i32) {
         transition vcell >= 0 {
             true -> succ_strict_scan(vcell, self.state_first_parameter(state_index),
                 self.state_first_parameter(state_index) + self.state_parameter_count(state_index))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine succ_strict_scan(vcell: i32, mid: i32, limit: i32) {
         transition mid < limit {
             true -> succ_strict_try(vcell, mid, limit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine succ_strict_try(vcell: i32, mid: i32, limit: i32) {
@@ -4077,7 +4077,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.preserve_entry_place(state_index, before, mid, 0) == 1) &&
             (self.parameter_order(source, state_index, before, mid, 0, slot, 8, guard, truth, 1) == 1) &&
             (self.parameter_order(source, state_index, before, vcell, 0, mid, 0, guard, truth, 1) == 1) {
-            true -> return 1
+            true -> 1
             _ -> succ_strict_scan(vcell, mid + 1, limit)
         }
     }
@@ -4091,11 +4091,11 @@ machine OmegaScalarCompiler::equal_index_peer_at_length(
 ) -> i32 {
     transition (self.derived_order_depth < 4) && (self.stable_predicate(state_index, index) == 1) {
         true -> try_guard()
-        _ -> return 0
+        _ -> 0
     }
     machine try_guard() {
         transition (guard >= 0) && (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict, guard, truth, 8) == 1) {
-            true -> return 1
+            true -> 1
             _ -> active_facts()
         }
     }
@@ -4114,7 +4114,7 @@ machine OmegaScalarCompiler::equal_index_peer_at_length(
     machine check_fact(idx: i32, row: OmegaBranchFact) {
         transition (row.condition >= 0) &&
             (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict, row.condition, row.truth, 8) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next_fact(idx)
         }
     }
@@ -4122,7 +4122,7 @@ machine OmegaScalarCompiler::equal_index_peer_at_length(
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (before >= 0) && (before < body.statement_count) {
             true -> next_edge(self.enclosing_match_edges[body.first_statement + before])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine next_edge(edge: i32) {
@@ -4134,14 +4134,14 @@ machine OmegaScalarCompiler::equal_index_peer_at_length(
     machine neg_edge(edge: i32) {
         transition edge < 0 {
             true -> check_edge(-1 - edge, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_edge(test: i32, ctruth: i32) {
         let cond: i32 = self.parser.statements[test].item_index;
         transition (self.pure_value(cond) == 1) &&
             (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict, cond, ctruth, 8) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next_edge(self.enclosing_match_edges[test])
         }
     }
@@ -4154,23 +4154,23 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
 ) -> i32 {
     transition (pred >= 0) && (pdepth > 0) {
         true -> kind()
-        _ -> return 0
+        _ -> 0
     }
     machine kind() {
         transition self.value_kinds[pred] {
             OmegaCheckedValueKind::Place -> snapshot(self.stable_boolean_initializer(state_index, pred))
-            OmegaCheckedValueKind::LogicalNot -> return self.equal_peer_in_pred(
+            OmegaCheckedValueKind::LogicalNot -> self.equal_peer_in_pred(
                 source, state_index, before, index, slot, guard, truth, strict,
                 self.value_payloads[pred], 1 - ptruth, pdepth - 1)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[pred]])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine snapshot(origin: i32) {
         transition origin >= 0 {
-            true -> return self.equal_peer_in_pred(
+            true -> self.equal_peer_in_pred(
                 source, state_index, before, index, slot, guard, truth, strict, origin, ptruth, pdepth - 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
@@ -4183,7 +4183,7 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
             OmegaBinaryOperatorKind::LessEqual -> order_dir_le(row.left, row.right, ptruth == 1)
             OmegaBinaryOperatorKind::Greater -> order_dir(row.right, row.left, ptruth == 1)
             OmegaBinaryOperatorKind::GreaterEqual -> order_dir_le(row.right, row.left, ptruth == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine order_dir(small: i32, big: i32, active: i32) {
@@ -4209,7 +4209,7 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
             ((self.same_unsigned_value(small, index) == 1) || (self.same_scalar_place(small, index) == 1)) &&
             (self.same_unsigned_value(big, index) == 0) {
             true -> order_prove(big, (strict == 1) && (cmp_strict == 0))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine order_prove(upper: i32, need_strict: i32) {
@@ -4221,11 +4221,11 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
     }
     machine conj(row: OmegaBinaryExpressionSyntax, active: i32) {
         transition active == 1 {
-            true -> return (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict,
+            true -> (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict,
                     row.left, ptruth, pdepth - 1) == 1) ||
                 (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict,
                     row.right, ptruth, pdepth - 1) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine eq_check(row: OmegaBinaryExpressionSyntax, active: i32) {
@@ -4233,7 +4233,7 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
             (self.stable_predicate(state_index, row.left) == 1) &&
             (self.stable_predicate(state_index, row.right) == 1) {
             true -> try_left(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine try_left(row: OmegaBinaryExpressionSyntax) {
@@ -4245,7 +4245,7 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
     machine try_right(peer: i32, matched: i32) {
         transition (self.same_unsigned_value(matched, index) == 1) || (self.same_scalar_place(matched, index) == 1) {
             true -> prove_peer(peer, matched, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine prove_peer(peer: i32, other: i32, retry_other: i32) {
@@ -4253,14 +4253,14 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
         let ok: i32 = self.prove_index_at_length(source, state_index, before, peer, slot, guard, truth, strict);
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
-            1 -> return 1
+            1 -> 1
             _ -> retry(other, peer, retry_other)
         }
     }
     machine retry(peer: i32, matched: i32, retry_other: i32) {
         transition retry_other {
             1 -> try_right(peer, matched)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -4271,8 +4271,8 @@ machine OmegaScalarCompiler::rf_len_slice_transitive(
 ) -> i32 {
     let arg_slot: i32 = self.arg_slice_param_slot(arg);
     transition (arg_slot >= 0) && (arg_slot < 65536) {
-        true -> return self.parameter_order(source, state_index, before, arg_slot, 8, slot, 8, guard, truth, need_strict)
-        _ -> return 0
+        true -> self.parameter_order(source, state_index, before, arg_slot, 8, slot, 8, guard, truth, need_strict)
+        _ -> 0
     }
 }
 
@@ -4292,7 +4292,7 @@ machine OmegaScalarCompiler::check_slice_read(
     machine available() {
         transition self.backing_available(slot, 0, 16, 0) {
             1 -> retain()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain() {
@@ -4309,11 +4309,11 @@ machine OmegaScalarCompiler::check_slice_index_bound(@mutable self, source: @[u8
     transition self.check_value(source, self.state_owners[state_index], state_index, before, row.index, 64) {
         1 -> proved(self.prove_index_at_length(source, state_index, before, row.index, slot,
             self.value_guard.condition, self.value_guard.truth, 1))
-        _ -> return 0
+        _ -> 0
     }
     machine proved(proof: i32) {
         transition proof {
-            1 -> return 1
+            1 -> 1
             _ -> unsupported()
         }
     }
@@ -4384,9 +4384,9 @@ machine OmegaScalarCompiler::check_byte_domain_cast(
 // the original string expressions, including those under qualifications.
 machine OmegaScalarCompiler::quoted_byte_row(@mutable self, expression: i32) -> i32 {
     transition self.parser.expressions[expression].kind {
-        OmegaExpressionKind::Cast -> return self.quoted_byte_row(
+        OmegaExpressionKind::Cast -> self.quoted_byte_row(
             self.parser.cast_expressions[self.parser.expressions[expression].payload0].value)
-        _ -> return expression
+        _ -> expression
     }
 }
 
@@ -4439,13 +4439,13 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
     machine borrowed_place(collection: i32) {
         transition self.check_place(source, state, before, collection, target / 100000 - 4) {
             1 -> array(collection, self.fixed_array_row(self.place_types[collection]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine existing_reference() {
         transition self.check_index_base(source, state, before, cast.value, target / 100000 - 4) {
             1 -> reference_root(self.place_roots[cast.value])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine reference_root(slot: i32) {
@@ -4472,7 +4472,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
     }
     machine extent(collection: i32, length: i32) {
         transition length >= 0 {
-            true -> return self.retain_fixed_slice(source, expression, collection, 0, length, target)
+            true -> self.retain_fixed_slice(source, expression, collection, 0, length, target)
             _ -> unsupported()
         }
     }
@@ -4482,7 +4482,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
 
 machine OmegaScalarCompiler::retain_fixed_slice(@mutable self, source: @[u8],
     expression: i32, collection: i32, lo: i32, hi: i32, expected: i32) -> i32 {
-    transition self.retain_array_slice_loan(source, collection, expected / 100000 - 4) { 1 -> retain() _ -> return 0 }
+    transition self.retain_array_slice_loan(source, collection, expected / 100000 - 4) { 1 -> retain() _ -> 0 }
     machine retain() {
         self.slice_ranges[expression].collection = collection;
         self.slice_ranges[expression].constant_image = -1;
@@ -4517,7 +4517,7 @@ machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8
         }
     }
     machine available(elem: i32) {
-        transition self.backing_available(slot, 0, 16, access) { 1 -> retain(elem) _ -> return 0 }
+        transition self.backing_available(slot, 0, 16, access) { 1 -> retain(elem) _ -> 0 }
     }
     machine retain(elem: i32) {
         let slice_kind: i32 = self.view_cell_type(slot);
@@ -4555,7 +4555,7 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
             ((self.same_sum_operand(state, value, len_expr) == 1) ||
              ((self.prove_actual_scalar_order(source, state, before, value, len_expr, guard, truth, 0) == 1) &&
               (self.prove_actual_scalar_order(source, state, before, len_expr, value, guard, truth, 0) == 1))) {
-            true -> return 1
+            true -> 1
             _ -> known(self.known_slice_length(source, slice))
         }
     }
@@ -4564,7 +4564,7 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
     }
     machine forwarded(descriptor: i32) {
         transition self.slice_length_operand(value, descriptor) {
-            1 -> return 1
+            1 -> 1
             _ -> other_slice(descriptor, self.checked_slice_length_slot(value))
         }
     }
@@ -4572,14 +4572,14 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
         transition (other >= 0) &&
             (self.parameter_order(source, state, before, other, 8, descriptor, 8, guard, truth, 0) == 1) &&
             (self.parameter_order(source, state, before, descriptor, 8, other, 8, guard, truth, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> scalar(descriptor, self.sum_operand(state, value))
         }
     }
     machine scalar(descriptor: i32, cell: i32) {
         transition cell >= 0 {
             true -> guarded(descriptor, cell)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine guarded(descriptor: i32, cell: i32) {
@@ -4589,7 +4589,7 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
                     (self.statement_arm_stable_goal(state, before, le_goal) == 1)) &&
             ((self.guard_implies(ge_goal, guard, truth) == 1) ||
              (self.statement_arm_stable_goal(state, before, ge_goal) == 1)) {
-            true -> return 1
+            true -> 1
             _ -> preserved(descriptor, cell)
         }
     }
@@ -4597,13 +4597,13 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
         transition (self.preserve_entry_place(state, before, descriptor, 8) == 1) &&
             (self.preserve_entry_place(state, before, cell, 0) == 1) {
             true -> next(descriptor, cell, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine next(descriptor: i32, cell: i32, index: i32) {
         transition index < self.bound_count[state] {
             true -> fact(descriptor, cell, index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine fact(descriptor: i32, cell: i32, index: i32, bound: OmegaEntryBound) {
@@ -4614,7 +4614,7 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
     }
     machine match_pair(descriptor: i32, cell: i32, index: i32, bound: OmegaEntryBound) {
         transition (bound.root == cell) && (bound.offset == 0) && (bound.right == descriptor) && (bound.right_offset == 8) && (bound.right_field < 0) {
-            true -> return 1
+            true -> 1
             _ -> next(descriptor, cell, index + 1)
         }
     }
@@ -4622,8 +4622,8 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
 
 machine OmegaScalarCompiler::stable_slice_length_arg(@mutable self, source: @[u8], slice: i32) -> i32 {
     transition self.value_kinds[slice] {
-        OmegaCheckedValueKind::ForwardedReference -> return 1
-        _ -> return self.known_slice_length(source, slice) >= 0
+        OmegaCheckedValueKind::ForwardedReference -> 1
+        _ -> self.known_slice_length(source, slice) >= 0
     }
 }
 
@@ -4636,20 +4636,20 @@ machine OmegaScalarCompiler::prove_slice_sub_offset_order(
     let sub: i32 = self.immutable_value_source(base_expr);
     transition (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
         true -> sub_kind(sub)
-        _ -> return 0
+        _ -> 0
     }
     machine sub_kind(sub: i32) {
         transition self.value_kinds[sub] {
             OmegaCheckedValueKind::ExactSubtraction -> check_sub(sub, self.parser.binary_expressions[self.value_payloads[sub]])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_sub(sub: i32, row: OmegaBinaryExpressionSyntax) {
         transition ((sub == base_expr) ||
             ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) &&
             (self.slice_length_operand(row.left, slot) == 1) {
-            true -> return self.prove_actual_scalar_order(source, state_index, before, offset_expr, row.right, guard, truth, strict)
-            _ -> return 0
+            true -> self.prove_actual_scalar_order(source, state_index, before, offset_expr, row.right, guard, truth, strict)
+            _ -> 0
         }
     }
 }

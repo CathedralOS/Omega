@@ -113,7 +113,7 @@ machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
         }
     }
     machine check_equal_edges() {
-        transition self.cycles.equal_edges == 0 { true -> return 1 _ -> sinks(0, 0) }
+        transition self.cycles.equal_edges == 0 { true -> 1 _ -> sinks(0, 0) }
     }
     machine edge(index: i32, row: OmegaStateInvocation) {
         let component: i32 = self.cycles.vertices[row.caller].component;
@@ -209,7 +209,7 @@ machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
         transition true { true -> predecessors(head, tail + 1, row.next) }
     }
     machine complete(tail: i32) {
-        transition tail == self.program_state_count() { true -> return 1 _ -> stalled(0) }
+        transition tail == self.program_state_count() { true -> 1 _ -> stalled(0) }
     }
     machine stalled(edge: i32) {
         transition edge < self.state_invocation_count {

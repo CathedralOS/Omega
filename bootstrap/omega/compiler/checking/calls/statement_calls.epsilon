@@ -9,19 +9,19 @@ machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
     let before: i32 = statement - self.parser.machine_states[local].first_statement;
     let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
     transition self.static_bodies[owner] {
-        OmegaStaticBody::Concrete -> return self.check_statement_destination(source, owner, state, before, statement, terminal, call)
+        OmegaStaticBody::Concrete -> self.check_statement_destination(source, owner, state, before, statement, terminal, call)
         _ -> callback(call, before)
     }
     machine callback(site: OmegaCallStatementSyntax, offset: i32) {
         transition self.check_helper_name(source, state, offset, self.parser.members[site.target_member]) {
             1 -> selected(site, offset)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine selected(site: OmegaCallStatementSyntax, offset: i32) {
         transition self.static_bodies[owner] {
             OmegaStaticBody::Template{signature} -> contract(self.parser.callable_signatures[signature], site, offset)
-            OmegaStaticBody::Specialized{target} -> return self.check_statement_destination(source, owner, state, offset, statement, terminal, site)
+            OmegaStaticBody::Specialized{target} -> self.check_statement_destination(source, owner, state, offset, statement, terminal, site)
             _ -> unsupported(site.start)
         }
     }
@@ -40,8 +40,8 @@ machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
     machine check(row: OmegaCallableSignatureSyntax, site: OmegaCallStatementSyntax, offset: i32) {
         transition self.check_argument_list(source, owner, state, offset, site.first_argument, site.argument_count,
             OmegaArgumentProfile::Signature(row.first_parameter), 0) {
-            1 -> return OmegaStatementCallFlow::Returns
-            _ -> return OmegaStatementCallFlow::Refused
+            1 -> OmegaStatementCallFlow::Returns
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine unsupported(at: i32) { self.record_incomplete(4, at); return OmegaStatementCallFlow::Refused; }
@@ -82,7 +82,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         transition (self.check_helper_name(source, state, before, member) == 1) &&
             (self.check_helper_name(source, state, before, operand) == 1) {
             true -> ordinary(self.parser.machine_items[callee].first_state, selected)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine plain() {
@@ -104,7 +104,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     machine visible(member: OmegaRelativeSpan, target: i32) {
         transition self.check_helper_name(source, state, before, member) {
             1 -> ordinary(target, -1)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine global(member: OmegaRelativeSpan) {
@@ -117,7 +117,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     machine global_shadow(member: OmegaRelativeSpan, callee: i32) {
         transition (call.receiver_member_count != 0) || (self.check_helper_name(source, state, before, member) == 1) {
             true -> demanded_global(callee)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine demanded_global(callee: i32) {
@@ -137,7 +137,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         transition self.check_ordinary_call(source, state, before, target, call.first_argument,
             call.argument_count, call.start, call.acknowledgements, selected) {
             1 -> tail_check(target, before_invocations)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine tail_check(target: i32, before_invocations: i32) {
@@ -183,7 +183,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         transition (self.check_value(source, owner, state, before, self.parser.call_arguments[call.first_argument], 64) == 1) &&
             (self.check_value(source, owner, state, before, self.parser.call_arguments[call.first_argument + 1], 8) == 1) {
             true -> returns(-100)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine service(member: OmegaRelativeSpan) {
@@ -196,7 +196,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     machine console() {
         transition self.check_console_write(source, owner, state, before, call) {
             1 -> returns(-101)
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine process_call(member: OmegaRelativeSpan) {
@@ -204,7 +204,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
             self.terminal_declaration_coordinate(source, call.first_receiver_member, call.receiver_member_count, member),
             call.start, member) {
             1 -> placement()
-            _ -> return OmegaStatementCallFlow::Refused
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine placement() {

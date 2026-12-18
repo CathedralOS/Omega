@@ -23,12 +23,12 @@
 (def epsilon_continuation_start ((continuationValue EpsilonContinuation)) Int
   (match continuationValue
     ((EpsilonExpressionContinuation start end expressionValue) start)
-    ((EpsilonReturnContinuation start end expressionValue) start)))
+    ((EpsilonEmptyContinuation start end) start)))
 
 (def epsilon_continuation_end ((continuationValue EpsilonContinuation)) Int
   (match continuationValue
     ((EpsilonExpressionContinuation start end expressionValue) end)
-    ((EpsilonReturnContinuation start end expressionValue) end)))
+    ((EpsilonEmptyContinuation start end) end)))
 
 (def epsilon_arm_start ((armValue EpsilonArm)) Int
   (match armValue ((EpsilonArmSyntax start end patternValue continuationValue) start)))
@@ -72,63 +72,9 @@
       (EpsilonArmParseRejected UnexpectedEnd start)
       (EpsilonArmParseRejected UnexpectedToken start))))
 
-(def epsilon_probe_binder_names ((source EpsilonSourceView) (cursor Int)) Int
-  (let start Int (epsilon_token_start source cursor)
-    (let code Int (epsilon_token_code source start)
-      (if (eq code 31)
-        (epsilon_token_end source start)
-        (if (eq code 1)
-          (let afterName Int (epsilon_token_end source start)
-            (let followingStart Int (epsilon_token_start source afterName)
-              (let followingCode Int (epsilon_token_code source followingStart)
-                (if (eq followingCode 31)
-                  (epsilon_token_end source followingStart)
-                  (if (eq followingCode 38)
-                    (let afterComma Int (epsilon_token_end source followingStart)
-                      (let nextStart Int (epsilon_token_start source afterComma)
-                        (if (eq (epsilon_token_code source nextStart) 1)
-                          (epsilon_probe_binder_names source afterComma)
-                          -1)))
-                    -1)))))
-          -1)))))
-
 ; Decimal and quoted byte selectors share an integer value and a source span.
 (def epsilon_integer_selector_token ((code Int)) Int
   (if (eq code 2) 1 (eq code 3)))
-
-(def epsilon_probe_pattern_end ((source EpsilonSourceView) (cursor Int)) Int
-  (let start Int (epsilon_token_start source cursor)
-    (let code Int (epsilon_token_code source start)
-      (if (epsilon_integer_selector_token code) (epsilon_token_end source start)
-        (if (eq code 20) (epsilon_token_end source start)
-          (if (eq code 21) (epsilon_token_end source start)
-            (if (eq code 1)
-              (let firstEnd Int (epsilon_token_end source start)
-                (if (epsilon_span_is_1 source start firstEnd 95)
-                  firstEnd
-                  (let scopeStart Int (epsilon_token_start source firstEnd)
-                    (if (eq (epsilon_token_code source scopeStart) 43)
-                      (let secondStart Int (epsilon_token_start source
-                        (epsilon_token_end source scopeStart))
-                        (if (eq (epsilon_token_code source secondStart) 1)
-                          (let secondEnd Int (epsilon_token_end source secondStart)
-                            (let binderStart Int (epsilon_token_start source secondEnd)
-                              (if (eq (epsilon_token_code source binderStart) 30)
-                                (epsilon_probe_binder_names source
-                                  (epsilon_token_end source binderStart))
-                                secondEnd)))
-                          -1))
-                      -1))))
-              -1)))))))
-
-(def epsilon_probe_pattern_arrow ((source EpsilonSourceView) (cursor Int)) Int
-  (let patternEnd Int (epsilon_probe_pattern_end source cursor)
-    (if (lt patternEnd 0)
-      -1
-      (let arrowStart Int (epsilon_token_start source patternEnd)
-        (if (eq (epsilon_token_code source arrowStart) 42)
-          (epsilon_token_end source arrowStart)
-          -1)))))
 
 (def epsilon_parse_binder_names ((source EpsilonSourceView) (binderStart Int) (cursor Int)
   (accumulator EpsilonNameList)) EpsilonBinderParseOutcome
@@ -213,29 +159,13 @@
 
 (def epsilon_parse_continuation ((source EpsilonSourceView) (cursor Int)) EpsilonContinuationParseOutcome
   (let start Int (epsilon_token_start source cursor)
-    (if (eq (epsilon_token_code source start) 18)
-      (let returnEnd Int (epsilon_token_end source start)
-        (let followingStart Int (epsilon_token_start source returnEnd)
-          (let followingCode Int (epsilon_token_code source followingStart)
-            (if (eq followingCode 31)
-              (EpsilonContinuationParsed
-                (EpsilonReturnContinuation start returnEnd NoEpsilonExpression))
-              (if (eq followingCode 0)
-                (EpsilonContinuationParsed
-                  (EpsilonReturnContinuation start returnEnd NoEpsilonExpression))
-                (if (lt (epsilon_probe_pattern_arrow source followingStart) 0)
-                  (let expressionOutcome EpsilonExpressionParseOutcome (epsilon_parse_expression source followingStart)
-                    (match expressionOutcome
-                      ((EpsilonExpressionParseRejected reasonValue errorOffset)
-                        (EpsilonContinuationParseRejected reasonValue errorOffset))
-                      ((EpsilonExpressionParsed expressionValue)
-                        (EpsilonContinuationParsed
-                          (EpsilonReturnContinuation start
-                            (epsilon_expression_end expressionValue)
-                            (SomeEpsilonExpression expressionValue))))))
-                  (EpsilonContinuationParsed
-                    (EpsilonReturnContinuation start returnEnd NoEpsilonExpression))))))))
-      (let expressionOutcome EpsilonExpressionParseOutcome (epsilon_parse_postfix source start)
+    (if (eq (epsilon_token_code source start) 30)
+      (let closeStart Int (epsilon_token_start source (epsilon_token_end source start))
+        (if (eq (epsilon_token_code source closeStart) 31)
+          (EpsilonContinuationParsed
+            (EpsilonEmptyContinuation start (epsilon_token_end source closeStart)))
+          (epsilon_continuation_reject_at source (epsilon_token_end source start))))
+      (let expressionOutcome EpsilonExpressionParseOutcome (epsilon_parse_expression source start)
         (match expressionOutcome
           ((EpsilonExpressionParseRejected reasonValue errorOffset)
             (EpsilonContinuationParseRejected reasonValue errorOffset))

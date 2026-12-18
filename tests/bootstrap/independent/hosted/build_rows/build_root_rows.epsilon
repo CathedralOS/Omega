@@ -25,7 +25,7 @@ machine Main::main(@mutable self) {
 machine Main::copy(@mutable self, text: @[u8], start: i32) {
     transition true { true -> next(0) }
     machine next(index: i32) {
-        transition index < text.len { true -> write(index) _ -> return }
+        transition index < text.len { true -> write(index) _ -> {} }
     }
     machine write(index: i32) {
         self.bytes[start + index] = text[index];
@@ -36,7 +36,7 @@ machine Main::copy(@mutable self, text: @[u8], start: i32) {
 machine Main::fill(@mutable self, text: @[u8], end: i32) {
     transition true { true -> next(0) }
     machine next(start: i32) {
-        transition start < end { true -> more(start) _ -> return }
+        transition start < end { true -> more(start) _ -> {} }
     }
     machine more(start: i32) {
         self.copy(text, start);
@@ -84,7 +84,7 @@ machine Main::check(@mutable self, source: @[u8]) {
 
 machine Main::complete(@mutable self) {
     transition self.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }

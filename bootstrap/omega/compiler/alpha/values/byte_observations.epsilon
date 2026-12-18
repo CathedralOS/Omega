@@ -2,12 +2,12 @@
 // No byte is read until the remaining length has been checked.
 machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
     transition kind {
-        OmegaByteObservation::TrailingZerosU64 -> return self.emit_integer_bit_primitive(kind, parameter)
-        OmegaByteObservation::TrailingZerosU32 -> return self.emit_integer_bit_primitive(kind, parameter)
-        OmegaByteObservation::LeadingZerosU64 -> return self.emit_integer_bit_primitive(kind, parameter)
-        OmegaByteObservation::LeadingZerosU32 -> return self.emit_integer_bit_primitive(kind, parameter)
-        OmegaByteObservation::SwapBytesU64 -> return self.emit_integer_bit_primitive(kind, parameter)
-        OmegaByteObservation::SwapBytesU32 -> return self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::TrailingZerosU64 -> self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::TrailingZerosU32 -> self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::LeadingZerosU64 -> self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::LeadingZerosU32 -> self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::SwapBytesU64 -> self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::SwapBytesU32 -> self.emit_integer_bit_primitive(kind, parameter)
         _ -> slice_observation()
     }
     machine slice_observation() {
@@ -17,18 +17,18 @@ machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByt
             (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_imm(1, 8, 0) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) && (self.tape.emit_rr(10, 3, 0) == 1) {
             true -> select(good, bad)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine select(good: i32, bad: i32) {
         transition kind {
             OmegaByteObservation::NonEmpty -> size(good, bad)
-            OmegaByteObservation::Absent -> return 0
+            OmegaByteObservation::Absent -> 0
             _ -> scan(good, bad, self.tape.new_label())
         }
     }
     machine size(good: i32, bad: i32) {
-        transition self.tape.emit_rx_label(13, 3, bad) { 1 -> finish(good, bad) _ -> return 0 }
+        transition self.tape.emit_rx_label(13, 3, bad) { 1 -> finish(good, bad) _ -> 0 }
     }
     machine scan(good: i32, bad: i32, loop_label: i32) {
         transition (loop_label >= 0) && (self.tape.emit_imm(5, 1, 0) == 1) &&
@@ -36,7 +36,7 @@ machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByt
             (self.tape.emit_rx_label(13, 3, good) == 1) && (self.tape.emit_rr(8, 4, 2) == 1) &&
             (self.tape.emit_rr(3, 2, 5) == 1) && (self.tape.emit_rr(4, 3, 5) == 1) {
             true -> test(good, bad, loop_label)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine test(good: i32, bad: i32, loop_label: i32) {
@@ -44,26 +44,26 @@ machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByt
             OmegaByteObservation::NoNul -> no_nul(good, bad, loop_label)
             OmegaByteObservation::AsciiOnly -> ascii(good, bad, loop_label)
             OmegaByteObservation::ValidUtf8 -> utf8(good, bad, loop_label)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine no_nul(good: i32, bad: i32, loop_label: i32) {
         transition (self.tape.emit_rx_label(14, 4, loop_label) == 1) && (self.tape.emit_jump_label(12, bad) == 1) {
-            true -> finish(good, bad) _ -> return 0
+            true -> finish(good, bad) _ -> 0
         }
     }
     machine ascii(good: i32, bad: i32, loop_label: i32) {
         transition (self.byte_branch(15, 128, loop_label) == 1) && (self.tape.emit_jump_label(12, bad) == 1) {
-            true -> finish(good, bad) _ -> return 0
+            true -> finish(good, bad) _ -> 0
         }
     }
     machine utf8(good: i32, bad: i32, loop_label: i32) {
         transition self.emit_utf8_step(loop_label, bad) {
-            1 -> finish(good, bad) _ -> return 0
+            1 -> finish(good, bad) _ -> 0
         }
     }
     machine finish(good: i32, bad: i32) {
-        transition self.tape.define_label(good) { 1 -> complete(bad) _ -> return 0 }
+        transition self.tape.define_label(good) { 1 -> complete(bad) _ -> 0 }
     }
     machine complete(bad: i32) {
         transition kind {
@@ -72,7 +72,7 @@ machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByt
         }
     }
     machine tails(bad: i32) {
-        transition self.tape.emit_rx_label(14, 6, bad) { 1 -> results(bad) _ -> return 0 }
+        transition self.tape.emit_rx_label(14, 6, bad) { 1 -> results(bad) _ -> 0 }
     }
     machine results(bad: i32) {
         return (self.tape.emit_imm(0, 1, 0) == 1) && (self.tape.emit_ret() == 1) &&
@@ -127,7 +127,7 @@ machine OmegaScalarCompiler::utf8_lead(@mutable self, label: i32, tails: i32, lo
 machine OmegaScalarCompiler::emit_integer_bit_primitive(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
     transition self.emit_value_load(parameter) {
         1 -> select()
-        _ -> return 0
+        _ -> 0
     }
     machine select() {
         transition kind {
@@ -137,7 +137,7 @@ machine OmegaScalarCompiler::emit_integer_bit_primitive(@mutable self, kind: Ome
             OmegaByteObservation::LeadingZerosU32 -> clz(32)
             OmegaByteObservation::SwapBytesU64 -> bswap(8)
             OmegaByteObservation::SwapBytesU32 -> bswap(4)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine ctz(width: i32) {

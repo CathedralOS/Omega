@@ -28,7 +28,7 @@ machine Main::read_u32(@mutable self) -> i32 {
     }
     machine step(index: i32, scale: i32, value: i32) {
         transition index {
-            3 -> return value
+            3 -> value
             _ -> byte(index + 1, scale * 256, value)
         }
     }
@@ -199,7 +199,7 @@ machine Main::check_arm_calls(@mutable self) {
 machine Main::check_qualified_indices(@mutable self) {
     self.parser.parse_view("use limits.omg; machine read(xs:@[u8], i:u64)->u8 { xs[i & |limits|::MASK] } machine part(xs:@[u8]) { let view: @[u8] = @xs[|limits|::START..|limits|::END]; }");
     transition self.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(34)
     }
 }
@@ -257,7 +257,7 @@ machine Main::check_static_domains(@mutable self) {
         assert self.parser.scan.span_equals(source, domain.start, domain.end, "|input|::FileBytes") == 1;
         self.parser.parse_view("machine f() { view::<u8 in , u8>(); }");
         transition self.parser.status {
-            OmegaParserStatus::SyntaxFailure -> return
+            OmegaParserStatus::SyntaxFailure -> {}
             _ -> self.console.exit_process(38)
         }
     }

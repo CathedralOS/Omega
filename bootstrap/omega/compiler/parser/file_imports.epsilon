@@ -4,17 +4,17 @@
 machine OmegaParser::reference_token(@mutable self, source: @[u8]) -> OmegaTokenKind {
     transition self.scan.token_kind {
         OmegaTokenKind::Punctuation -> punctuation()
-        _ -> return self.scan.token_kind
+        _ -> self.scan.token_kind
     }
     machine punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Pipe -> qualify(self.scan.token_start)
-            _ -> return OmegaTokenKind::Punctuation
+            _ -> OmegaTokenKind::Punctuation
         }
     }
     machine qualify(start: i32) {
         transition self.file_selected_name(source, start) {
-            1 -> return OmegaTokenKind::Identifier
+            1 -> OmegaTokenKind::Identifier
             _ -> restore(start)
         }
     }
@@ -32,12 +32,12 @@ machine OmegaParser::file_selected_name(@mutable self, source: @[u8], start: i32
     self.cursor = start + 1;
     transition self.scan_significant_token(source) {
         OmegaParserScanResult::Token -> alias()
-        _ -> return 0
+        _ -> 0
     }
     machine alias() {
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> retain_alias()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain_alias() {
@@ -60,39 +60,39 @@ machine OmegaParser::file_selected_name(@mutable self, source: @[u8], start: i32
     machine scan_close() {
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> close()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine close() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "|") {
             1 -> separator()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine separator() {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> separator_token()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine separator_token() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "::") {
             1 -> member()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine member() {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> member_name()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine member_name() {
         transition self.ordinary_name_token() {
             1 -> retain_member()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain_member() {
@@ -113,7 +113,7 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
     self.uses[self.use_count].package_root.end = 0;
     transition self.scan_significant_token(source) {
         OmegaParserScanResult::Token -> start(self.scan.token_start)
-        _ -> return -1
+        _ -> -1
     }
     machine start(offset: i32) {
         transition source[offset] == '{' {
@@ -125,13 +125,13 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> root_name()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine root_name() {
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> retain_root()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine retain_root() {
@@ -140,39 +140,39 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> root_end()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine root_end() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "}") {
             1 -> root_separator()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine root_separator() {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> slash()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine slash() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "/") {
             1 -> after_root()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine after_root() {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> component(self.scan.token_start, self.scan.token_start, self.scan.token_start)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine component(first: i32, stem: i32, cursor: i32) {
         transition cursor < source.len {
             true -> byte(first, stem, cursor, source[cursor])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine byte(first: i32, stem: i32, cursor: i32, value: i32) {
@@ -190,13 +190,13 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
     machine suffix(first: i32, stem: i32, cursor: i32) {
         transition (cursor > stem) && (source.len - cursor >= 4) {
             true -> extension(first, stem, cursor)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine extension(first: i32, stem: i32, cursor: i32) {
         transition self.scan.span_equals(source, cursor, cursor + 4, ".omg") {
             1 -> filename(first, stem, cursor)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine filename(first: i32, stem: i32, dot: i32) {
@@ -205,7 +205,7 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
         self.cursor = dot + 4;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> alias(stem, dot)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine alias(stem: i32, dot: i32) {
@@ -217,41 +217,41 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
     machine default_alias(stem: i32, dot: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, ";") {
             1 -> legal_alias(stem, dot)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine explicit() {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> explicit_name()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine explicit_name() {
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> semicolon(self.scan.token_start, self.scan.token_end)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine semicolon(first: i32, end: i32) {
         self.cursor = self.scan.next_cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> default_alias(first, end)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine legal_alias(first: i32, end: i32) {
         transition (self.sources.identifier_range(source, first, end) == 1) &&
             (self.reserved_namespace(source, first, end) == 0) {
             true -> alias_token(first, end, self.scan.token_start)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine alias_token(first: i32, end: i32, semicolon: i32) {
         self.scan.scan_preflighted_stage(source[0..end], first);
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> restore(first, end, semicolon)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine restore(first: i32, end: i32, semicolon: i32) {
@@ -261,7 +261,7 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
     machine capacity(first: i32, end: i32) {
         transition self.path_rows_fit(1) == 1 {
             true -> retain(first, end)
-            _ -> return 2
+            _ -> 2
         }
     }
     machine retain(first: i32, end: i32) {

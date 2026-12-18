@@ -21,13 +21,13 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     machine checked_wildcard(kind: i32) {
         transition self.check_value(source, owner, state, before, row.payload2, kind) {
             1 -> otherwise()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine checked(kind: i32) {
         transition self.check_value(source, owner, state, before, row.payload2, kind) {
             1 -> arm(kind - 100000, row.payload0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine arm(declaration: i32, index: i32) {
@@ -40,7 +40,7 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         let slot: i32 = self.check_named_case(source, state, before, row.payload2, declaration, item.pattern);
         transition slot >= 0 {
             true -> result(declaration, index, item, slot, outer)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine result(declaration: i32, index: i32, item: OmegaValueMatchArm, slot: i32, outer: i32) {
@@ -56,12 +56,12 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
         self.pattern_scope = outer;
-        transition ok { 1 -> arm(declaration, item.next_arm) _ -> return 0 }
+        transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine result_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.pattern_scope = outer;
-        transition ok { 1 -> arm(declaration, item.next_arm) _ -> return 0 }
+        transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine fallback(declaration: i32) {
         transition row.payload1 >= 0 {
@@ -80,12 +80,12 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         self.value_tail_expr = row.payload1;
         let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
         self.value_tail_expr = prev_tail;
-        transition ok { 1 -> done() _ -> return 0 }
+        transition ok { 1 -> done() _ -> 0 }
     }
     machine otherwise_plain() {
         transition self.check_value(source, owner, state, before, row.payload1, expected) {
             1 -> done()
-            _ -> return 0
+            _ -> 0
         }
     }
     // Child matches have finished using these marks before coverage begins.
@@ -228,7 +228,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         transition covered {
             1 -> done()
             0 -> nested_incomplete(anchor)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine nested_subjectful(stable: i32, first_off: i32, run_end: i32, subject: i32, anchor: i32) {
@@ -242,7 +242,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         self.restore_branch_scope(outer, outer_first, outer_count);
         transition ok {
             1 -> done()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine nested_incomplete(anchor: i32) {
@@ -277,7 +277,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine local_run(index: i32, stable: i32, slot: i32) {
         transition self.check_declared_local(source, owner, state, index - base, slot) {
             1 -> next(index + 1, stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine store(index: i32, stable: i32, assign: OmegaAssignmentStatementSyntax) {
@@ -306,7 +306,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine invoke_stmt(index: i32, stable: i32) {
         transition self.check_statement_call(source, owner, state, index, 0) {
             OmegaStatementCallFlow::Returns -> next(index + 1, stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine discard_stmt(index: i32, stable: i32, expr: i32) {
@@ -371,7 +371,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine advance(index: i32, stable: i32, ok: i32) {
         transition ok {
             1 -> next(index + 1, stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine final_result(stable: i32) {
@@ -391,12 +391,12 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         self.value_tail_expr = row.payload2;
         let ok: i32 = self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected);
         self.value_tail_expr = prev_tail;
-        transition ok { 1 -> done() _ -> return 0 }
+        transition ok { 1 -> done() _ -> 0 }
     }
     machine final_value_plain() {
         transition self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected) {
             1 -> done()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine final_join() {
@@ -430,33 +430,33 @@ machine OmegaScalarCompiler::case_arm_result_exits(
     machine neg(edge: i32) {
         transition edge < 0 {
             true -> check_test(-1 - edge)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine check_test(test: i32) {
         transition test > arm_start {
             true -> check_end(test, self.parser.match_ends[test])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine check_end(test: i32, end: i32) {
         transition end > test {
             true -> end_kind(test, self.parser.statements[end].kind)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine end_kind(test: i32, kind: OmegaStatementKind) {
         transition kind {
             OmegaStatementKind::ArmJoin -> step(self.enclosing_match_edges[test])
-            _ -> return 0
+            _ -> 0
         }
     }
 }
 
 machine OmegaScalarCompiler::is_arm_join_stmt(@mutable self, index: i32) -> i32 {
     transition self.parser.statements[index].kind {
-        OmegaStatementKind::ArmJoin -> return 1
-        _ -> return 0
+        OmegaStatementKind::ArmJoin -> 1
+        _ -> 0
     }
 }
 
@@ -476,26 +476,26 @@ machine OmegaScalarCompiler::case_arm_result_expected(
     machine neg(edge: i32) {
         transition edge < 0 {
             true -> check_test(-1 - edge)
-            _ -> return outer_expected
+            _ -> outer_expected
         }
     }
     machine check_test(test: i32) {
         transition test > arm_start {
             true -> check_end(test, self.parser.match_ends[test])
-            _ -> return outer_expected
+            _ -> outer_expected
         }
     }
     machine check_end(test: i32, end: i32) {
         transition end > test {
             true -> end_kind(test, self.parser.statements[end].kind)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine end_kind(test: i32, kind: OmegaStatementKind) {
         transition kind {
             OmegaStatementKind::ArmJoin -> step(self.enclosing_match_edges[test])
-            OmegaStatementKind::MatchEnd -> return self.arm_value_expected(source, state, statement)
-            _ -> return -1
+            OmegaStatementKind::MatchEnd -> self.arm_value_expected(source, state, statement)
+            _ -> -1
         }
     }
 }

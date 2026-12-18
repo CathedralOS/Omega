@@ -239,7 +239,7 @@ def main():
     hook = b'1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))'
     if driver.count(hook) != 1:
         raise ValueError('missing final Build stage in the production sequence')
-    driver = driver.replace(hook, b'1 -> return self.observe_hosted_builds(source, prepared, row)')
+    driver = driver.replace(hook, b'1 -> self.observe_hosted_builds(source, prepared, row)')
     driver += (ROOT / 'tests/bootstrap/independent/hosted/hosted_build_stage.epsilon').read_bytes()
     driver += Path(__file__).with_suffix('.epsilon').read_bytes()
     (work / 'observer.epsilon').write_bytes(driver)

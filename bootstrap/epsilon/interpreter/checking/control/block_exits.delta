@@ -108,11 +108,12 @@
         (NoEpsilonStateApplicationReference
           (match (epsilon_find_resolved_callable_reference_normalized
             expressionValue callables)
-            (NoEpsilonResolvedCallableReference NoEpsilonBlockExit)
+            (NoEpsilonResolvedCallableReference
+              (epsilon_expression_result_block_exit expressionValue types))
             ((OneEpsilonResolvedCallableReference callable)
               (match callable
                 ((EpsilonResolvedConstructorCallable ownerDeclaration caseValue)
-                  NoEpsilonBlockExit)
+                  (epsilon_expression_result_block_exit expressionValue types))
                 ((EpsilonResolvedDataMachineCallable ownerDeclaration
                   machineDeclaration)
                   (if (epsilon_expression_has_authored_application
@@ -136,14 +137,14 @@
   (returnType EpsilonOptionalType) (scan EpsilonLocalResolutionScan))
   EpsilonLocalResolutionScan
   (match continuation
-    ((EpsilonReturnContinuation start end expressionValue) scan)
+    ((EpsilonEmptyContinuation start end) scan)
     ((EpsilonExpressionContinuation start end expressionValue)
       (match (epsilon_machine_continuation_block_exit expressionValue scan)
         (NoEpsilonBlockExit scan)
         ((SomeEpsilonBlockExit effect)
           (match effect
             ((EpsilonReturnValue typeValue)
-              (epsilon_local_scan_add_candidate TypeMismatch
+              (epsilon_local_scan_block_exit source effect returnType
                 (epsilon_expression_start expressionValue) scan))
             (EpsilonFalloff
               (epsilon_local_scan_block_exit source effect returnType

@@ -4,12 +4,12 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     let requester: i32 = self.parser.sources.units[owner].package;
     transition row.package_root.end > row.package_root.start {
         true -> root(requester)
-        _ -> return self.package_file(source, requester, row.file_path)
+        _ -> self.package_file(source, requester, row.file_path)
     }
     machine root(requester: i32) {
         transition self.span_equals(source, row.package_root.start, row.package_root.end, "omega") {
             1 -> toolchain()
-            _ -> return self.dependency_file(source, requester, row.package_root, row.file_path)
+            _ -> self.dependency_file(source, requester, row.package_root, row.file_path)
         }
     }
     machine toolchain() {
@@ -17,19 +17,19 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
         transition (row.file_path.end - start > 14) &&
             (self.span_equals(source, start, start + 14, "language/core/") == 1) {
             true -> core(self.parser.sources.trusted_package[1])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine core(index: i32) {
         transition (index >= 0) && (index < self.parser.sources.package_count) {
             true -> role(index)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine role(index: i32) {
         transition self.parser.sources.packages[index].role == 1 {
             true -> core_file(index)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine core_file(package: i32) {
@@ -47,12 +47,12 @@ machine OmegaScalarCompiler::dependency_file(@mutable self, source: @[u8], reque
     machine dependency(index: i32) {
         transition index < self.parser.sources.dependency_count {
             true -> edge(index, self.parser.sources.dependencies[index])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine edge(index: i32, edge: OmegaSourceDependency) {
         transition self.parser.sources.equal_name(source, alias, edge.alias) {
-            1 -> return self.package_file(source, edge.target, path)
+            1 -> self.package_file(source, edge.target, path)
             _ -> dependency(self.parser.sources.next_dependency[index])
         }
     }
@@ -66,12 +66,12 @@ machine omega_file_bucket(source: @[u8], package: i32, path: OmegaRelativeSpan, 
     transition size > 0 {
         true -> sample(package + (size & 1023) * 67 + source[path.start] * 3 +
             source[path.start + size / 2] * 5)
-        _ -> return package % count
+        _ -> package % count
     }
     machine sample(key: i32) {
         transition path.end - path.start > 4 {
-            true -> return (key + source[path.end - 5] * 7) % count
-            _ -> return key % count
+            true -> (key + source[path.end - 5] * 7) % count
+            _ -> key % count
         }
     }
 }
@@ -88,7 +88,7 @@ machine OmegaScalarCompiler::package_file(@mutable self, source: @[u8], package:
     machine file(index: i32, selected: i32, linked: i32) {
         transition (index >= 0) && (index < self.parser.sources.unit_count) {
             true -> candidate(index, selected, linked, self.parser.sources.units[index])
-            _ -> return selected
+            _ -> selected
         }
     }
     machine candidate(index: i32, selected: i32, linked: i32, unit: OmegaSourceUnit) {
@@ -100,7 +100,7 @@ machine OmegaScalarCompiler::package_file(@mutable self, source: @[u8], package:
     machine found(index: i32, selected: i32, linked: i32) {
         transition selected < 0 {
             true -> advance(index, index, linked)
-            _ -> return -2
+            _ -> -2
         }
     }
     machine advance(index: i32, selected: i32, linked: i32) {
@@ -120,7 +120,7 @@ machine OmegaScalarCompiler::file_import_named(
 ) -> i32 {
     transition (owner >= 0) && (owner < self.parser.sources.unit_count) {
         true -> range(self.parser.sources.units[owner].start, self.parser.sources.units[owner].end)
-        _ -> return -1
+        _ -> -1
     }
     machine range(start: i32, end: i32) {
         transition owner < self.parser.build_file_count {
@@ -131,7 +131,7 @@ machine OmegaScalarCompiler::file_import_named(
     machine product(start: i32, end: i32) {
         transition self.parser.sources.unit_included(owner) {
             1 -> imports(self.parser.build_file_starts[owner].imports, self.parser.build_file_starts[owner + 1].imports, start, end)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine suffix(start: i32, end: i32) {
@@ -143,13 +143,13 @@ machine OmegaScalarCompiler::file_import_named(
     machine imports(index: i32, limit: i32, start: i32, end: i32) {
         transition (index < limit) && (index < self.parser.use_count) {
             true -> binding(index, limit, start, end, self.parser.uses[index])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine binding(index: i32, limit: i32, start: i32, end: i32, row: OmegaUseSyntax) {
         transition (start <= row.start) && (row.start < end) &&
             (self.parser.sources.equal_name(source, alias, self.parser.members[row.first_member]) == 1) {
-            true -> return index
+            true -> index
             _ -> imports(index + 1, limit, start, end)
         }
     }
@@ -162,7 +162,7 @@ machine OmegaScalarCompiler::bind_import(@mutable self, owner: i32, index: i32, 
     let row: i32 = self.construction.units[owner].import_count + index;
     transition (row == self.construction.bound_imports) && (row < 16384) {
         true -> retain(row)
-        _ -> return
+        _ -> {}
     }
     machine retain(row: i32) {
         self.construction.import_targets[row] = unit;
@@ -178,7 +178,7 @@ machine OmegaScalarCompiler::import_target(@mutable self, source: @[u8], owner: 
     }
     machine directory(row: i32) {
         transition row < self.construction.bound_imports {
-            true -> return self.construction.import_targets[row]
+            true -> self.construction.import_targets[row]
             _ -> resolve()
         }
     }
@@ -191,12 +191,12 @@ machine OmegaScalarCompiler::file_declaration(
     let index: i32 = self.file_import_named(source, owner, alias);
     transition index >= 0 {
         true -> target(self.import_target(source, owner, index))
-        _ -> return -1
+        _ -> -1
     }
     machine target(unit: i32) {
         transition unit >= 0 {
-            true -> return self.unit_declaration(source, owner, unit, member.start, member.end, kind)
-            _ -> return unit
+            true -> self.unit_declaration(source, owner, unit, member.start, member.end, kind)
+            _ -> unit
         }
     }
 }
@@ -217,19 +217,19 @@ machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32,
     machine product() {
         transition self.parser.sources.unit_included(unit) {
             1 -> pooled(unit + past)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine pooled(index: i32) {
         transition kind {
-            OmegaDeclarationKind::Machine -> return self.parser.build_file_starts[index].machines
-            OmegaDeclarationKind::OrdinaryTrait -> return self.parser.build_file_starts[index].traits
-            OmegaDeclarationKind::Data -> return self.parser.build_file_starts[index].records
-            OmegaDeclarationKind::Const -> return self.parser.build_file_starts[index].constants
+            OmegaDeclarationKind::Machine -> self.parser.build_file_starts[index].machines
+            OmegaDeclarationKind::OrdinaryTrait -> self.parser.build_file_starts[index].traits
+            OmegaDeclarationKind::Data -> self.parser.build_file_starts[index].records
+            OmegaDeclarationKind::Const -> self.parser.build_file_starts[index].constants
             _ -> full()
         }
     }
-    machine full() { transition past { 0 -> return 0 _ -> return self.declaration_count(kind) } }
+    machine full() { transition past { 0 -> 0 _ -> self.declaration_count(kind) } }
 }
 
 // A checked prefix only contains unique signatures. Stop at the first earlier
@@ -250,7 +250,7 @@ machine OmegaScalarCompiler::matching_in_file(
         (unit >= 0) && (unit < self.parser.sources.unit_count) &&
         (start >= 0) && (end > start) && (end <= source.len) {
         true -> lookup()
-        _ -> return -1
+        _ -> -1
     }
     machine lookup() {
         let group: i32 = omega_indexed_declaration_group(kind);
@@ -262,7 +262,7 @@ machine OmegaScalarCompiler::matching_in_file(
     machine declarations(index: i32, selected: i32) {
         transition (index >= 0) && (index < limit) && ((before < 0) || (index < before)) {
             true -> named(index, selected, self.declaration_name(kind, index))
-            _ -> return selected
+            _ -> selected
         }
     }
     machine named(index: i32, selected: i32, name: OmegaRelativeSpan) {
@@ -294,12 +294,12 @@ machine OmegaScalarCompiler::matching_in_file(
         }
     }
     machine found(index: i32, selected: i32) {
-        transition before >= 0 { true -> return index _ -> unique(index, selected) }
+        transition before >= 0 { true -> index _ -> unique(index, selected) }
     }
     machine unique(index: i32, selected: i32) {
         transition selected < 0 {
             true -> advance(index, index)
-            _ -> return -2
+            _ -> -2
         }
     }
     machine advance(index: i32, selected: i32) {

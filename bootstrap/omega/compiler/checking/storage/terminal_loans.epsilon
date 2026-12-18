@@ -11,7 +11,7 @@ machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32)
     self.terminal_loans.unknown[state] = 0;
     transition true { true -> clear(self.state_first_parameter(state), self.state_parameter_count(state)) }
     machine clear(slot: i32, remaining: i32) {
-        transition remaining > 0 { true -> reset(slot, remaining) _ -> return }
+        transition remaining > 0 { true -> reset(slot, remaining) _ -> {} }
     }
     machine reset(slot: i32, remaining: i32) {
         self.terminal_loans.forwarded[slot] = 0;
@@ -22,17 +22,17 @@ machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32)
 machine OmegaScalarCompiler::note_terminal_loan_source(@mutable self, state: i32, value: i32) {
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ForwardedReference -> origin(self.value_payloads[value])
-        OmegaCheckedValueKind::QuotedBytes -> return
+        OmegaCheckedValueKind::QuotedBytes -> {}
         OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[value].constant_image)
         OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[value].backing)
         _ -> unknown()
     }
     machine slice_range(image: i32) {
-        transition image >= 0 { true -> return _ -> unknown() }
+        transition image >= 0 { true -> {} _ -> unknown() }
     }
     machine subrange(backing: OmegaSliceBacking) {
         transition backing {
-            OmegaSliceBacking::Constant{image, extent} -> return
+            OmegaSliceBacking::Constant{image, extent} -> {}
             _ -> unknown()
         }
     }
@@ -55,7 +55,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
     machine edge(index: i32) {
         transition index < self.state_invocation_count {
             true -> inspect(index, self.state_invocations[index])
-            _ -> return
+            _ -> {}
         }
     }
     machine inspect(index: i32, row: OmegaStateInvocation) {

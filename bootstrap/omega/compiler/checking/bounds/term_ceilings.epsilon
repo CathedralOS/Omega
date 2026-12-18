@@ -34,38 +34,38 @@ machine OmegaScalarCompiler::bound_equation_term(@mutable self, state: i32, befo
     term: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, depth: i32) -> i32 {
     transition depth < 64 {
         true -> inspect(self.equation_terms[term])
-        _ -> return -1
+        _ -> -1
     }
     machine inspect(node: OmegaEquationTerm) {
         transition node {
-            OmegaEquationTerm::Constant{n} -> return n
+            OmegaEquationTerm::Constant{n} -> n
             OmegaEquationTerm::Parameter{slot} -> arg_bound(self.equation_argument(slot, first, count, target))
-            OmegaEquationTerm::Addition{a, b} -> return omega_small_unsigned_sum(
+            OmegaEquationTerm::Addition{a, b} -> omega_small_unsigned_sum(
                 self.bound_equation_term(state, before, a, first, count, target, guard, truth, depth + 1),
                 self.bound_equation_term(state, before, b, first, count, target, guard, truth, depth + 1))
-            OmegaEquationTerm::Product{a, b} -> return omega_small_unsigned_product(
+            OmegaEquationTerm::Product{a, b} -> omega_small_unsigned_product(
                 self.bound_equation_term(state, before, a, first, count, target, guard, truth, depth + 1),
                 self.bound_equation_term(state, before, b, first, count, target, guard, truth, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine arg_bound(expr: i32) {
         transition expr >= 0 {
             true -> arg_lit(expr, self.interval_literal(expr))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine arg_lit(expr: i32, lit: i32) {
         transition lit >= 0 {
-            true -> return lit
+            true -> lit
             _ -> arg_ceil(expr, self.checked_unsigned_ceiling(state, before, expr, 0),
                 self.guard_expr_small_ceiling(state, before, expr, guard, truth, 0))
         }
     }
     machine arg_ceil(expr: i32, c1: i32, c2: i32) {
         transition (c1 >= 0) && ((c2 < 0) || (c1 <= c2)) {
-            true -> return c1
-            _ -> return c2
+            true -> c1
+            _ -> c2
         }
     }
 }
@@ -73,23 +73,23 @@ machine OmegaScalarCompiler::bound_equation_term(@mutable self, state: i32, befo
 machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, before: i32, term: i32, maximum: i32,
     first: i32, count: i32, target: i32, guard: i32, truth: i32) -> i32 {
     let grounded: i32 = self.evaluate_equation_term(term, first, count, target);
-    transition (grounded >= 0) && (grounded <= maximum) { true -> return 1 _ -> bounded() }
+    transition (grounded >= 0) && (grounded <= maximum) { true -> 1 _ -> bounded() }
     machine bounded() {
         let cap: i32 = self.bound_equation_term(state, before, term, first, count, target, guard, truth, 0);
-        transition (cap >= 0) && (cap <= maximum) { true -> return 1 _ -> path() }
+        transition (cap >= 0) && (cap <= maximum) { true -> 1 _ -> path() }
     }
     machine path() {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
         transition (self.guard_implies(OmegaGuardGoal::TermCeiling(state, term, bindings, maximum), guard, truth) == 1) ||
             (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::TermCeiling(state, term, bindings, maximum)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next(0)
         }
     }
     machine next(index: i32) {
         transition index < self.bound_count[state] {
             true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine fact(index: i32, bound: OmegaEntryBound) {
@@ -102,7 +102,7 @@ machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, befor
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
         transition (ceiling <= maximum) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Captured(prior), bindings) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next(index + 1)
         }
     }
@@ -112,11 +112,11 @@ machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, befor
 // bound against its current operands, or combine their independent ceilings.
 machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, before: i32, expression: i32, maximum: i32) -> i32 {
     let upper: i32 = self.checked_unsigned_ceiling(state, before, expression, 0);
-    transition (upper >= 0) && (upper <= maximum) { true -> return 1 _ -> next(0) }
+    transition (upper >= 0) && (upper <= maximum) { true -> 1 _ -> next(0) }
     machine next(index: i32) {
         transition index < self.bound_count[state] {
             true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine fact(index: i32, bound: OmegaEntryBound) {
@@ -128,7 +128,7 @@ machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, befor
     machine matches(index: i32, term: i32, upper: i32) {
         transition (upper <= maximum) && (self.match_equation_term(state, term,
             OmegaEquationValue::Checked(expression), OmegaEquationBindings::Current) == 1) {
-            true -> return 1
+            true -> 1
             _ -> next(index + 1)
         }
     }
@@ -138,10 +138,10 @@ machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, befor
 // prove_bound at the use site; recursively expanding them here would duplicate
 // work when the same local occurs on both sides of an operator.
 machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32, before: i32, expression: i32, depth: i32) -> i32 {
-    transition depth < 128 { true -> inspect() _ -> return -1 }
+    transition depth < 128 { true -> inspect() _ -> -1 }
     machine inspect() {
         transition self.value_kinds[expression] {
-            OmegaCheckedValueKind::Literal -> return self.interval_literal(expression)
+            OmegaCheckedValueKind::Literal -> self.interval_literal(expression)
             OmegaCheckedValueKind::RepresentationCast -> cast()
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::MatchExpr -> match_ceiling(self.parser.expressions[expression])
@@ -149,13 +149,13 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
             OmegaCheckedValueKind::ExactSubtraction -> binary()
             OmegaCheckedValueKind::ExactWordArithmetic -> binary()
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine cast() {
         transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
-            true -> return self.checked_unsigned_ceiling(state, before, self.value_payloads[expression], depth + 1)
-            _ -> return -1
+            true -> self.checked_unsigned_ceiling(state, before, self.value_payloads[expression], depth + 1)
+            _ -> -1
         }
     }
     machine place() {
@@ -168,42 +168,42 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         transition (before >= 0) && (omega_unsigned_width(self.place_types[expression]) > 0) &&
             (self.preserve_entry_place(state, before, root, offset) == 1) {
             true -> bounds(root, offset, field, 0, -1)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine binary() {
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> return omega_small_unsigned_sum(self.checked_unsigned_ceiling(state, before, row.left, depth + 1),
+            OmegaBinaryOperatorKind::Add -> omega_small_unsigned_sum(self.checked_unsigned_ceiling(state, before, row.left, depth + 1),
                 self.checked_unsigned_ceiling(state, before, row.right, depth + 1))
             OmegaBinaryOperatorKind::Subtract -> subtract_ceiling(row)
-            OmegaBinaryOperatorKind::Multiply -> return omega_small_unsigned_product(self.checked_unsigned_ceiling(state, before, row.left, depth + 1),
+            OmegaBinaryOperatorKind::Multiply -> omega_small_unsigned_product(self.checked_unsigned_ceiling(state, before, row.left, depth + 1),
                 self.checked_unsigned_ceiling(state, before, row.right, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine subtract_ceiling(row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
             true -> subtract_cap(row, self.checked_unsigned_ceiling(state, before, row.left, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine subtract_cap(row: OmegaBinaryExpressionSyntax, cap: i32) {
         transition cap >= 0 {
             true -> subtract_sub(cap, self.interval_literal(row.right))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine subtract_sub(cap: i32, sub: i32) {
         transition sub < 0 {
-            true -> return cap
+            true -> cap
             _ -> subtract_exact(cap, sub)
         }
     }
     machine subtract_exact(cap: i32, sub: i32) {
         transition cap >= sub {
-            true -> return cap - sub
-            _ -> return -1
+            true -> cap - sub
+            _ -> -1
         }
     }
     machine formal(slot: i32) {
@@ -224,19 +224,19 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
             true -> local_init(root - 65536, self.parser.local_data_statements[root - 65536])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine local_init(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> return self.checked_unsigned_ceiling(state, self.local_befores[index], row.initial_value, depth + 1)
-            _ -> return -1
+            true -> self.checked_unsigned_ceiling(state, self.local_befores[index], row.initial_value, depth + 1)
+            _ -> -1
         }
     }
     machine match_ceiling(row: OmegaExpressionSyntax) {
         transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) && (row.payload1 >= 0) {
             true -> match_arm(row, row.payload0, -1)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, arm_idx: i32, best: i32) {
@@ -255,13 +255,13 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
     machine match_arm_guard(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, best: i32) {
         transition (self.pure_value(arm.condition) == 1) && (self.pure_value(arm.value) == 1) {
             true -> match_arm_guarded(row, arm.next_arm, best, self.guard_expr_small_ceiling(state, before, arm.value, arm.condition, 1, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_arm_guarded(row: OmegaExpressionSyntax, next_idx: i32, best: i32, cap: i32) {
         transition cap >= 0 {
             true -> match_arm_merge(row, next_idx, best, cap)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_arm_merge(row: OmegaExpressionSyntax, next_idx: i32, best: i32, cap: i32) {
@@ -280,31 +280,31 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
     machine match_fallback_single(row: OmegaExpressionSyntax, best: i32) {
         transition (row.payload0 >= 0) && (self.parser.match_arms[row.payload0].next_arm < 0) {
             true -> match_fallback_guard(row, self.parser.match_arms[row.payload0].condition, best)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_fallback_guard(row: OmegaExpressionSyntax, cond: i32, best: i32) {
         transition (self.pure_value(cond) == 1) && (self.pure_value(row.payload1) == 1) {
             true -> match_fallback_guarded(best, self.guard_expr_small_ceiling(state, before, row.payload1, cond, 0, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_fallback_guarded(best: i32, cap: i32) {
         transition cap >= 0 {
             true -> match_done(best, cap)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_done(best: i32, cap: i32) {
         transition (best < 0) || (cap > best) {
-            true -> return cap
-            _ -> return best
+            true -> cap
+            _ -> best
         }
     }
     machine bounds(slot: i32, offset: i32, field: i32, index: i32, best: i32) {
         transition index < self.bound_count[state] {
             true -> candidate(slot, offset, field, index, best, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return best
+            _ -> best
         }
     }
     machine candidate(slot: i32, offset: i32, field: i32, index: i32, best: i32, bound: OmegaEntryBound) {
@@ -336,18 +336,18 @@ machine OmegaScalarCompiler::guard_expr_small_ceiling(
 ) -> i32 {
     transition depth < 128 {
         true -> kind()
-        _ -> return -1
+        _ -> -1
     }
     machine kind() {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> check_place()
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check_place() {
         transition (self.place_extent[value] == 8) && (omega_unsigned_width(self.place_types[value]) > 0) {
-            true -> return self.guard_place_small_ceiling(state, before, self.place_roots[value], self.place_offsets[value], guard, truth, depth)
-            _ -> return -1
+            true -> self.guard_place_small_ceiling(state, before, self.place_roots[value], self.place_offsets[value], guard, truth, depth)
+            _ -> -1
         }
     }
 }
@@ -355,12 +355,12 @@ machine OmegaScalarCompiler::guard_expr_small_ceiling(
 machine OmegaScalarCompiler::guard_place_small_ceiling(
     @mutable self, state: i32, before: i32, root: i32, offset: i32, guard: i32, truth: i32, depth: i32
 ) -> i32 {
-    transition (guard >= 0) && (depth < 128) { true -> kind() _ -> return -1 }
+    transition (guard >= 0) && (depth < 128) { true -> kind() _ -> -1 }
     machine kind() {
         transition self.value_kinds[guard] {
-            OmegaCheckedValueKind::LogicalNot -> return self.guard_place_small_ceiling(state, before, root, offset, self.value_payloads[guard], 1 - truth, depth + 1)
+            OmegaCheckedValueKind::LogicalNot -> self.guard_place_small_ceiling(state, before, root, offset, self.value_payloads[guard], 1 - truth, depth + 1)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[guard]])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
@@ -372,20 +372,20 @@ machine OmegaScalarCompiler::guard_place_small_ceiling(
             OmegaBinaryOperatorKind::Greater -> cmp_pair(row.right, row.left, 1, truth)
             OmegaBinaryOperatorKind::GreaterEqual -> cmp_pair(row.right, row.left, 0, truth)
             OmegaBinaryOperatorKind::Equal -> eq_pair(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine combine(row: OmegaBinaryExpressionSyntax, active: i32) {
         transition active {
             1 -> pick_min(self.guard_place_small_ceiling(state, before, root, offset, row.left, truth, depth + 1),
                 self.guard_place_small_ceiling(state, before, root, offset, row.right, truth, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine pick_min(a: i32, b: i32) {
         transition (a >= 0) && ((b < 0) || (a <= b)) {
-            true -> return a
-            _ -> return b
+            true -> a
+            _ -> b
         }
     }
     // Normalized: a < b (strict=1) or a <= b (strict=0). When truth == 0,
@@ -399,19 +399,19 @@ machine OmegaScalarCompiler::guard_place_small_ceiling(
     machine check_upper(subject: i32, bound: i32, strict: i32) {
         transition (self.guard_place(subject, root, offset) == 1) && (self.guard_place(bound, root, offset) == 0) {
             true -> check_bound(self.checked_unsigned_ceiling(state, before, bound, depth + 1), strict)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check_bound(k: i32, strict: i32) {
         transition k >= strict {
-            true -> return k - strict
-            _ -> return -1
+            true -> k - strict
+            _ -> -1
         }
     }
     machine eq_pair(row: OmegaBinaryExpressionSyntax) {
         transition truth {
             1 -> eq_left(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine eq_left(row: OmegaBinaryExpressionSyntax) {
@@ -422,20 +422,20 @@ machine OmegaScalarCompiler::guard_place_small_ceiling(
     }
     machine eq_left_bound(row: OmegaBinaryExpressionSyntax, kr: i32) {
         transition kr >= 0 {
-            true -> return kr
+            true -> kr
             _ -> eq_right(row)
         }
     }
     machine eq_right(row: OmegaBinaryExpressionSyntax) {
         transition (self.guard_place(row.right, root, offset) == 1) && (self.guard_place(row.left, root, offset) == 0) {
             true -> eq_right_bound(self.checked_unsigned_ceiling(state, before, row.left, depth + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine eq_right_bound(kl: i32) {
         transition kl >= 0 {
-            true -> return kl
-            _ -> return -1
+            true -> kl
+            _ -> -1
         }
     }
 }

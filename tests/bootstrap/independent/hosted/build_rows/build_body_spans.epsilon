@@ -55,7 +55,7 @@ machine Main::unclosed(@mutable self, source: @[u8]) {
 machine Main::invalid(@mutable self, source: @[u8]) {
     self.parse(source);
     transition self.parser.status {
-        OmegaParserStatus::LexicalFailure -> return
+        OmegaParserStatus::LexicalFailure -> {}
         _ -> self.console.exit_process(12)
     }
 }

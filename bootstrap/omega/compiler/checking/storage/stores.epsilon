@@ -9,13 +9,13 @@ machine OmegaScalarCompiler::check_store_value(@mutable self, source: @[u8], own
 }
 machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, target: i32, value: i32, at: i32) -> i32 {
-    transition self.check_place(source, state, before, target, 1) { 1 -> access() _ -> return 0 }
+    transition self.check_place(source, state, before, target, 1) { 1 -> access() _ -> 0 }
     machine access() {
         transition self.place_writable[target] == 1 { true -> available() _ -> reject() }
     }
     machine available() {
         transition (self.place_available(source, target, 1) == 1) &&
-            (self.require_cell(source, state, 98304 + target, 32) == 1) { true -> copy() _ -> return 0 }
+            (self.require_cell(source, state, 98304 + target, 32) == 1) { true -> copy() _ -> 0 }
     }
     machine copy() {
         transition self.type_copy(source, self.place_types[target]) { 1 -> loan() _ -> incomplete() }
@@ -30,22 +30,22 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
     machine indexed() {
         // The address is captured. Shared reads can finish before the store;
         // a mutable loan of this backing could invalidate the captured place.
-        transition self.retain_index_loan(target, 0) { 1 -> operand() _ -> return 0 }
+        transition self.retain_index_loan(target, 0) { 1 -> operand() _ -> 0 }
     }
     machine projected() {
-        transition self.retain_place_loan(target, 0) { 1 -> operand() _ -> return 0 }
+        transition self.retain_place_loan(target, 0) { 1 -> operand() _ -> 0 }
     }
     machine operand() {
         transition self.check_value(source, owner, state, before, value, self.place_types[target]) {
             1 -> destination()
-            _ -> return 0
+            _ -> 0
         }
     }
     // A nested call in the value may have consumed the captured destination.
     machine destination() {
         transition self.root_live(self.place_roots[target]) {
             1 -> field(self.place_fields[target])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine field(slot: i32) {
@@ -55,7 +55,7 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
         }
     }
     machine bound(slot: i32) {
-        transition slot >= 0 { true -> return self.check_field_bound(source, slot, value) _ -> return 1 }
+        transition slot >= 0 { true -> self.check_field_bound(source, slot, value) _ -> 1 }
     }
     machine incomplete() { self.record_incomplete(4, at); return 0; }
     machine reject() { self.record_reject(-1, 4, at); return 0; }
@@ -67,10 +67,10 @@ machine OmegaScalarCompiler::check_declared_local(
 ) -> i32 {
     let local: OmegaLocalDataStatementSyntax = self.parser.local_data_statements[slot];
     transition local.role {
-        OmegaLocalBindingRole::Declared -> return self.check_typed_local(source, index, state_index, statement_offset, slot, local)
-        OmegaLocalBindingRole::Subject{pattern} -> return self.check_pattern_subject(source, index, state_index, statement_offset, slot, pattern)
-        OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.check_pattern_local(source, state_index, statement_offset, slot, pattern_field)
-        OmegaLocalBindingRole::MatchSubject{subject} -> return self.check_match_subject_local(source, state_index, statement_offset, slot, local, subject)
+        OmegaLocalBindingRole::Declared -> self.check_typed_local(source, index, state_index, statement_offset, slot, local)
+        OmegaLocalBindingRole::Subject{pattern} -> self.check_pattern_subject(source, index, state_index, statement_offset, slot, pattern)
+        OmegaLocalBindingRole::Field{subject, pattern_field} -> self.check_pattern_local(source, state_index, statement_offset, slot, pattern_field)
+        OmegaLocalBindingRole::MatchSubject{subject} -> self.check_match_subject_local(source, state_index, statement_offset, slot, local, subject)
     }
 }
 
@@ -133,20 +133,20 @@ machine OmegaScalarCompiler::check_typed_local(
     machine local_storage(kind: i32) {
         transition self.require_cell(source, state_index, 65536 + local_index, kind) {
             1 -> local_initial_value()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine local_initial_value() {
         transition local.has_initial_value {
-            0 -> return 1
+            0 -> 1
             _ -> local_check_initial()
         }
     }
     machine local_check_initial() {
         let kind: i32 = self.scalar_type(source, local.type_reference);
         transition self.check_local_initial_value(source, index, state_index, statement_offset, local, kind) {
-            1 -> return 1
-            _ -> return 0
+            1 -> 1
+            _ -> 0
         }
     }
     machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }

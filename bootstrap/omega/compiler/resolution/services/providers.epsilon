@@ -8,7 +8,7 @@ machine OmegaScalarCompiler::core_file_name(
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
         true -> owner(self.parser.sources.units[unit])
-        _ -> return 0
+        _ -> 0
     }
     machine owner(unit: OmegaSourceUnit) {
         return (self.parser.sources.packages[unit.package].role == 1) &&
@@ -23,7 +23,7 @@ machine OmegaScalarCompiler::package_root_name(
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
         true -> owner(self.parser.sources.units[unit])
-        _ -> return 0
+        _ -> 0
     }
     machine owner(unit: OmegaSourceUnit) {
         return (self.parser.sources.packages[unit.package].role == role) &&
@@ -40,7 +40,7 @@ machine OmegaScalarCompiler::supplier_name_count(
     machine scan(unit: i32, index: i32, count: i32) {
         transition index < self.declaration_count(kind) {
             true -> candidate(unit, index, count, self.declaration_name(kind, index))
-            _ -> return count
+            _ -> count
         }
     }
     machine candidate(unit: i32, index: i32, count: i32, other: OmegaRelativeSpan) {
@@ -66,7 +66,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     self.exit_provider_machine = -1;
     transition self.parser.boundary_machine_count + self.parser.implementation_count > 0 {
         true -> check_exit_service()
-        _ -> return 1
+        _ -> 1
     }
     machine check_exit_service() {
         transition self.exit_service >= 0 {
@@ -115,7 +115,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine load_primitive(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::BoundaryMachine, index)) {
             1 -> boundary_item(index, self.parser.owned_machines[self.parser.boundary_machines[index]])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine boundary_item(index: i32, row: OmegaMachineSyntax) {
@@ -155,14 +155,14 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine implementation(index: i32) {
         transition index < self.parser.implementation_count {
             true -> load_implementation(index)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine load_implementation(index: i32) {
         self.build.deferred_exit_body[index].end = 0;
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Implementation, index)) {
             1 -> provider(index, self.parser.implementations[index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine provider(index: i32, row: OmegaImplementationSyntax) {
@@ -341,12 +341,12 @@ machine OmegaScalarCompiler::forwards_exit_status(
 ) -> i32 {
     transition entry.statement_count == 1 {
         true -> statement(self.parser.statements[entry.first_statement])
-        _ -> return 0
+        _ -> 0
     }
     machine statement(row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::Call -> call(self.parser.call_statements[row.item_index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine call(row: OmegaCallStatementSyntax) {
@@ -356,19 +356,19 @@ machine OmegaScalarCompiler::forwards_exit_status(
             (row.argument_count == 1) && (self.forwarded_primitive(source, self.parser.members[row.first_receiver_member].start,
                 name.end) == 1) {
             true -> argument(self.parser.expressions[self.parser.call_arguments[row.first_argument]])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine argument(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Path -> path(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine path(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> parameter(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine parameter(row: OmegaExpressionSyntax) {
@@ -389,12 +389,12 @@ machine OmegaScalarCompiler::forwarded_primitive(@mutable self, source: @[u8], s
 machine OmegaScalarCompiler::implementation_service(@mutable self, source: @[u8], implementation: OmegaImplementationSyntax) -> i32 {
     transition implementation.static_parameter_count {
         0 -> concrete(self.parser.type_references[implementation.trait_type])
-        _ -> return -1
+        _ -> -1
     }
     machine concrete(target: OmegaTypeReferenceSyntax) {
         transition target.kind {
-            OmegaTypeReferenceKind::Named -> return self.resolve_declaration(source, target.payload0, target.payload1, OmegaDeclarationKind::Service)
-            _ -> return -1
+            OmegaTypeReferenceKind::Named -> self.resolve_declaration(source, target.payload0, target.payload1, OmegaDeclarationKind::Service)
+            _ -> -1
         }
     }
 }
@@ -406,12 +406,12 @@ machine OmegaScalarCompiler::first_inline_binder(@mutable self, item: OmegaMachi
     machine state(offset: i32) {
         transition offset < item.state_count {
             true -> header(offset, self.parser.machine_states[item.first_state + offset])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine header(offset: i32, row: OmegaMachineStateSyntax) {
         transition row.static_parameter_count > 0 {
-            true -> return self.parser.static_parameters[row.first_static_parameter].name.start
+            true -> self.parser.static_parameters[row.first_static_parameter].name.start
             _ -> state(offset + 1)
         }
     }

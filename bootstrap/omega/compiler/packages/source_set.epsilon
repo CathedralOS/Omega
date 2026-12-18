@@ -27,18 +27,18 @@ machine OmegaSourceSet::equal_name(
 ) -> i32 {
     transition left.end - left.start == right.end - right.start {
         true -> byte(0)
-        _ -> return 0
+        _ -> 0
     }
     machine byte(offset: i32) {
         transition offset < left.end - left.start {
             true -> compare(offset)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine compare(offset: i32) {
         transition source[left.start + offset] == source[right.start + offset] {
             true -> byte(offset + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -50,24 +50,24 @@ machine OmegaSourceSet::identifier(@mutable self, source: @[u8], name: OmegaRela
 machine OmegaSourceSet::identifier_range(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition (start >= 0) && (start < end) && (end <= source.len) {
         true -> first()
-        _ -> return 0
+        _ -> 0
     }
     machine first() {
         transition omega_is_identifier_start(source[start]) {
             1 -> byte(start + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine byte(index: i32) {
         transition index < end {
             true -> continuation(index)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine continuation(index: i32) {
         transition omega_is_identifier_continue(source[index]) {
             1 -> byte(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -79,7 +79,7 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
         (self.unit_count > 0) && (self.unit_count <= 16384) &&
         (self.dependency_count >= 0) && (self.dependency_count <= 4096) {
         true -> package(0)
-        _ -> return 0
+        _ -> 0
     }
     machine package(index: i32) {
         transition index < self.package_count {
@@ -92,7 +92,7 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
             ((self.package_count == 1) && (self.dependency_count == 0) &&
              (name.start == 0) && (name.end == 0)) {
             true -> package_role(index)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine package_role(index: i32) {
@@ -101,13 +101,13 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
             0 -> package(index + 1)
             1 -> trusted(index, 1)
             2 -> trusted(index, 2)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine trusted(index: i32, role: i32) {
         transition self.trusted_package[role] < 0 {
             true -> retain(index, role)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain(index: i32, role: i32) {
@@ -127,13 +127,13 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
             (row.target >= 0) && (row.target < self.package_count) &&
             (row.requester != row.target) && (self.identifier(source, row.alias) == 1) {
             true -> own_name(index, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine own_name(index: i32, row: OmegaSourceDependency) {
         transition self.equal_name(source, row.alias, self.packages[row.requester].name) {
             0 -> sibling(index, row, self.first_dependency[row.requester])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine sibling(index: i32, row: OmegaSourceDependency, other: i32) {
@@ -144,7 +144,7 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     }
     machine distinct_alias(index: i32, row: OmegaSourceDependency, other: i32) {
         transition self.equal_name(source, row.alias, self.dependencies[other].alias) {
-            1 -> return 0
+            1 -> 0
             _ -> sibling(index, row, self.next_dependency[other])
         }
     }
@@ -156,13 +156,13 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     machine unit(index: i32, previous_end: i32) {
         transition index < self.unit_count {
             true -> unit_shape(index, previous_end, self.units[index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine unit_shape(index: i32, previous_end: i32, row: OmegaSourceUnit) {
         transition self.valid_unit(source, previous_end, row) {
             true -> unit(index + 1, row.end)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -182,7 +182,7 @@ machine OmegaSourceSet::unit_at(@mutable self, offset: i32) -> i32 {
     machine locate(low: i32, high: i32) {
         transition low < high {
             true -> inspect(low, high, (low + high) / 2)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine inspect(low: i32, high: i32, middle: i32) {
@@ -193,7 +193,7 @@ machine OmegaSourceSet::unit_at(@mutable self, offset: i32) -> i32 {
     }
     machine check_end(high: i32, middle: i32) {
         transition offset < self.units[middle].end {
-            true -> return middle
+            true -> middle
             _ -> locate(middle + 1, high)
         }
     }

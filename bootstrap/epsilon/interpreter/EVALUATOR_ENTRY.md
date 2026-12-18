@@ -21,10 +21,10 @@ slice, canonical observation format, and an unmistakable refusal frame.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 623,705 | `cc3cb7ad48a67d84befe2bb6b4cd3fc24135439498bd9584ef4d04ab4975113e` |
-| canonical entry `interpreter.delta` | 6,359 | `7cb84514a07c3d2812e58342fe55dade828ac90619ac04c76bc3f2bea82414f1` |
+| packed Epsilon evaluator closure | 619,996 | `e0caf5bb6425ed65dfd5ada275769fe44b48693b08dce321afd76f5d5c55ebf0` |
+| canonical entry `interpreter.delta` | 6,359 | `32b9a6de4fea9e729e59ff5722ab14021ec926f4a415e1bedb31298b25be3352` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| canonical evaluator receipt | 710,112 | `c9f6044dab7bafe38261ba2b7f9ed150df5957edc07647ba5acde330bc964051` |
+| canonical evaluator receipt | 707,877 | `819fca0cbc8314c52c508d22c44bfcb86e78dc274fc694fe6d000aa4bd5b7901` |
 
 The entry embeds the SHA-256 hash of the packed library. To build the Delta
 input, concatenate the packed library and

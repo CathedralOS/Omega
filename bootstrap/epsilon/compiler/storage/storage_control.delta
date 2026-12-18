@@ -9,8 +9,8 @@
 (def epsilon_delta_stored_continuation ((context EpsilonDeltaContext)
   (continuation EpsilonContinuation) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match continuation
-    ((EpsilonReturnContinuation start end expression)
-      (epsilon_delta_stored_return context expression store output))
+    ((EpsilonEmptyContinuation start end)
+      (EpsilonDeltaCompiled (epsilon_emit_stored_resultless (epsilon_delta_context_pool context) store output)))
     ((EpsilonExpressionContinuation start end expression)
       (epsilon_delta_stored_expression context expression store output))))
 

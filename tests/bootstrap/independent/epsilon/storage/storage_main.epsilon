@@ -3,7 +3,7 @@ data Marker { case Clear; case Set; }
 data Main { console: Console; counter: Counter; bytes: [u8; 8]; marker: Marker; }
 
 machine marker_score(value: Marker) -> i32 {
-    transition value { Marker::Clear -> return 0 Marker::Set -> return 1 }
+    transition value { Marker::Clear -> 0 Marker::Set -> 1 }
 }
 
 machine Counter::increment(@mutable self) -> i32 {

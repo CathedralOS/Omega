@@ -55,8 +55,8 @@ machine Main::literal_bounds(@mutable self) -> i32 {
     assert tail[2] == 255;
     assert "\\x41".len == 4;
     transition self.console.read_byte() {
-        255 -> return tail[3]
-        _ -> return tail[2]
+        255 -> tail[3]
+        _ -> tail[2]
     }
 }
 

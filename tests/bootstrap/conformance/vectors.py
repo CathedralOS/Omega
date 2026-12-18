@@ -179,12 +179,65 @@ def epsilon_syntax_controls(closure):
     console = _epsilon_console(b"@[u8]", b"@mutable self")
     for first, second in ((b"'/'", b"47"), (b"47", br"'\x2f'"),
                           (b"true", br"'\x01'")):
-        source = (console + b"transition 0 { " + first + b" -> return "
-                  + second + b" -> return } }")
-        offset = source.index(second + b" -> return }")
+        source = (console + b"transition 0 { " + first + b" -> {} "
+                  + second + b" -> {} } }")
+        offset = source.index(second + b" -> {} }")
         label = f"duplicate selectors {first!r} and {second!r}"
         yield label, epsilon_request(closure, source, b""), (
             0, struct.pack("<BBI", 2, 25, offset))
+
+    # epsilon-expression-arm-results positive and negative controls:
+    # direct value results, forwarded machine-call results, explicit {} for
+    # resultless completion, state transfers, never calls, ordinary return;,
+    # and malformed-legacy arm-return / non-empty brace controls.
+    arm_value_program = (
+        console
+        + b"let b: i32 = self.console.read_byte(); "
+        + b"noop(b); "
+        + b"let t: Tag = make_tag(b); "
+        + b"let extra: i32 = eval(b); "
+        + b"transition t { "
+        + b"Tag::Zero -> self.console.exit_process(extra) "
+        + b"Tag::One { v } -> self.console.exit_process(extra + v) } } "
+        + b"data Tag { case One(value: i32); case Zero; } "
+        + b"machine helper(x: i32) -> i32 { return x + 10; } "
+        + b"machine noop(x: i32) { transition x { 0 -> {} _ -> {} } } "
+        + b"machine make_tag(x: i32) -> Tag { "
+        + b"transition x { 0 -> Tag::Zero _ -> Tag::One(x) } } "
+        + b"machine eval(x: i32) -> i32 { "
+        + b"transition x { 0 -> 7 1 -> -3 2 -> x + 40 3 -> helper(x) _ -> step(x) } "
+        + b"machine step(y: i32) { return y * 2; } }"
+    )
+    for label, inp, code in (
+        ("arm direct literal and empty", b"\x00", 7),
+        ("arm direct unary negate", b"\x01", -2),
+        ("arm direct binary", b"\x02", 44),
+        ("arm forwarded machine call", b"\x03", 16),
+        ("arm state transfer", b"\x05", 15),
+    ):
+        yield label, epsilon_request(closure, arm_value_program, inp), (
+            0, struct.pack("<Bi", 0, code))
+
+    for label, body, reason, anchor in (
+        ("legacy bare arm return", b"transition 0 { 0 -> return }", 7, b"return"),
+        ("legacy value arm return", b"transition 0 { 0 -> return 1 }", 7, b"return"),
+        ("non-empty brace arm", b"transition 0 { 0 -> { 1 } }", 7, b"1"),
+    ):
+        source = console + body + b" }"
+        yield label, epsilon_request(closure, source, b""), (
+            0, struct.pack("<BBI", 2, reason, len(console) + body.index(anchor)))
+
+    for label, decl, reason, anchor in (
+        ("empty arm in value machine",
+         b"machine f() -> i32 { transition 0 { _ -> {} } }", 18, b"{}"),
+        ("value arm in resultless machine",
+         b"machine f() { transition 0 { _ -> 1 } }", 18, b"1"),
+        ("empty arm in never machine",
+         b"machine f() -> never { transition 0 { _ -> {} } }", 18, b"{}"),
+    ):
+        source = console + b"self.console.exit_process(0); } " + decl
+        yield label, epsilon_request(closure, source, b""), (
+            0, struct.pack("<BBI", 2, reason, source.index(anchor)))
 
 
 def epsilon_envelope_observations(closure):

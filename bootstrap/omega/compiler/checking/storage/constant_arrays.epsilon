@@ -14,13 +14,13 @@ machine OmegaConstantImage::decode_quoted(@mutable self, source: @[u8], literal:
     machine quoted_body(cursor: i32, limit: i32, at: i32, target: i32) {
         transition cursor < limit {
             true -> quoted_byte(cursor, limit, at, target)
-            _ -> return at == target
+            _ -> at == target
         }
     }
     machine quoted_byte(cursor: i32, limit: i32, at: i32, target: i32) {
         transition at < target {
             true -> quoted_symbol(cursor, limit, at, target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine quoted_symbol(cursor: i32, limit: i32, at: i32, target: i32) {
@@ -32,7 +32,7 @@ machine OmegaConstantImage::decode_quoted(@mutable self, source: @[u8], literal:
     machine quoted_escape(cursor: i32, limit: i32, at: i32, target: i32) {
         transition cursor + 1 < limit {
             true -> quoted_escaped(cursor + 1, limit, at, target, source[cursor + 1])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine quoted_escaped(code: i32, limit: i32, at: i32, target: i32, value: i32) {
@@ -44,20 +44,20 @@ machine OmegaConstantImage::decode_quoted(@mutable self, source: @[u8], literal:
             34 -> quoted_write(code + 1, limit, at, target, 34)
             92 -> quoted_write(code + 1, limit, at, target, 92)
             120 -> quoted_hex(code, limit, at, target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine quoted_hex(code: i32, limit: i32, at: i32, target: i32) {
         transition code + 2 < limit {
             true -> quoted_digits(code, limit, at, target,
                 omega_hex_value(source[code + 1]), omega_hex_value(source[code + 2]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine quoted_digits(code: i32, limit: i32, at: i32, target: i32, high: i32, low: i32) {
         transition (high >= 0) && (low >= 0) {
             true -> quoted_write(code + 3, limit, at, target, high * 16 + low)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine quoted_write(next: i32, limit: i32, at: i32, target: i32, value: i32) {
@@ -126,7 +126,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     machine evaluate_extent(scalar: i32, extent: i32, next_pos: i32, limit: i32) {
         transition self.eval_const_decl(source, extent, self.parser.unit_index) {
             1 -> count_scan(scalar, next_pos, limit)
-            _ -> return 0
+            _ -> 0
         }
     }
     // Resolve a named inner extent before interning the row. Retain the
@@ -201,7 +201,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     machine evaluate_alias(target: i32) {
         transition self.eval_const_decl(source, target, self.parser.unit_index) {
             1 -> compare_alias(target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine compare_alias(target: i32) {
@@ -234,7 +234,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         self.constant_image.offsets[index] = start;
         transition omega_row_element(scalar) {
             1 -> rows(self.fixed_array_row(scalar), self.type_size(source, scalar), literal, start, start + size, 0)
-            _ -> return self.write_constant_row(source, scalar, literal, start, start + size)
+            _ -> self.write_constant_row(source, scalar, literal, start, start + size)
         }
     }
     machine rows(shape: i32, stride: i32, outer: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
@@ -259,7 +259,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     machine write_row(shape: i32, stride: i32, outer: OmegaExpressionSyntax, at: i32, end: i32, item: i32, inner: OmegaExpressionSyntax) {
         transition self.write_constant_row(source, self.array_element_kind(source, shape), inner, at, at + stride) {
             1 -> rows(shape, stride, outer, at + stride, end, item + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine padding(at: i32, end: i32) { return self.constant_image.clear_padding(at, end); }
@@ -283,13 +283,13 @@ machine OmegaScalarCompiler::write_constant_row(@mutable self, source: @[u8], el
     machine elements(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
         transition item < literal.payload1 {
             true -> evaluate(scalar, literal, at, end, item)
-            _ -> return self.constant_image.clear_padding(at, end)
+            _ -> self.constant_image.clear_padding(at, end)
         }
     }
     machine evaluate(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
         transition self.eval_const_expr(source, self.parser.call_arguments[literal.payload0 + item], scalar) {
             1 -> store(scalar, literal, at, end, item, omega_scalar_stride(scalar))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine store(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32, stride: i32) {
@@ -316,7 +316,7 @@ machine OmegaScalarCompiler::write_constant_row(@mutable self, source: @[u8], el
 machine OmegaConstantImage::clear_padding(@mutable self, start: i32, limit: i32) -> i32 {
     transition true { true -> padding(start, limit) }
     machine padding(at: i32, end: i32) {
-        transition at < end { true -> zero(at, end) _ -> return 1 }
+        transition at < end { true -> zero(at, end) _ -> 1 }
     }
     machine zero(at: i32, end: i32) {
         self.bytes[at] = 0;
@@ -331,7 +331,7 @@ machine OmegaScalarCompiler::visible_array_constant(@mutable self, source: @[u8]
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Path -> path(row)
-        _ -> return -1
+        _ -> -1
     }
     machine path(row: OmegaExpressionSyntax) {
         transition row.payload3 > 1 {
@@ -342,17 +342,17 @@ machine OmegaScalarCompiler::visible_array_constant(@mutable self, source: @[u8]
     machine single(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> visible(self.parser.members[row.payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine visible(name: OmegaRelativeSpan) {
         transition (self.pattern_binding(source, name) < 0) && (self.value_cell(source, state, before, name.start, name.end) < 0) {
             true -> array(self.resolve_const_path(source, expression))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine array(index: i32) {
-        transition (index >= 0) && (self.fixed_array_row(self.const_types[index]) >= 0) { true -> return index _ -> return -1 }
+        transition (index >= 0) && (self.fixed_array_row(self.const_types[index]) >= 0) { true -> index _ -> -1 }
     }
 }
 
@@ -372,7 +372,7 @@ machine OmegaScalarCompiler::check_constant_element(@mutable self, source: @[u8]
         self.index_plans[expression].extent = self.array_count(source, array);
         self.index_plans[expression].bound_kind = OmegaIndexBoundKind::Unproved;
         transition (self.check_integer_index(source, state, before, row.index) == 1) &&
-            (self.check_index_bound(source, expression, row.index) == 1) { true -> retain() _ -> return 0 }
+            (self.check_index_bound(source, expression, row.index) == 1) { true -> retain() _ -> 0 }
     }
     machine retain() {
         self.value_kinds[expression] = OmegaCheckedValueKind::ConstantElement;
@@ -396,7 +396,7 @@ machine OmegaConstantImage::write_word(@mutable self, at: i32, low: i32, high: i
 machine OmegaConstantImage::copy_bytes(@mutable self, src: i32, dst: i32, count: i32) {
     transition true { true -> step(0) }
     machine step(index: i32) {
-        transition index < count { true -> byte(index) _ -> return }
+        transition index < count { true -> byte(index) _ -> {} }
     }
     machine byte(index: i32) {
         self.bytes[dst + index] = self.bytes[src + index];
@@ -408,8 +408,8 @@ machine OmegaScalarCompiler::resolve_const_or_attached(
     @mutable self, source: @[u8], expression: i32, row: OmegaExpressionSyntax
 ) -> i32 {
     transition row.payload3 > 1 {
-        true -> return self.resolve_attached_const(source, row)
-        _ -> return self.resolve_const_path(source, expression)
+        true -> self.resolve_attached_const(source, row)
+        _ -> self.resolve_const_path(source, expression)
     }
 }
 
@@ -434,13 +434,13 @@ machine OmegaScalarCompiler::check_record_consts(@mutable self, source: @[u8]) -
     machine run_one(index: i32, saved_unit: i32) {
         transition self.eval_record_const_decl(source, index, -1) {
             1 -> evaluate(index + 1, saved_unit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine finish(saved_unit: i32) {
         transition (self.construction.active == 1) && (saved_unit >= 0) && (self.parser.unit_index != saved_unit) {
-            true -> return self.select_construction_unit(source, saved_unit)
-            _ -> return 1
+            true -> self.select_construction_unit(source, saved_unit)
+            _ -> 1
         }
     }
 }
@@ -449,7 +449,7 @@ machine OmegaScalarCompiler::eval_record_const_decl(
     @mutable self, source: @[u8], index: i32, resume_unit: i32
 ) -> i32 {
     transition self.const_states[index] {
-        2 -> return 1
+        2 -> 1
         4 -> load(resume_unit)
         _ -> unavailable()
     }
@@ -475,7 +475,7 @@ machine OmegaScalarCompiler::eval_record_const_definition(
     machine select_unit(prev_unit: i32) {
         transition self.select_construction_unit(source, self.construction.consts[index].unit) {
             1 -> start(prev_unit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine start(prev_unit: i32) {
@@ -508,7 +508,7 @@ machine OmegaScalarCompiler::eval_record_const_definition(
     machine eval_alias(prev_unit: i32, row: OmegaConstSyntax, kind: i32, target: i32) {
         transition self.eval_record_const_decl(source, target, self.parser.unit_index) {
             1 -> match_alias(prev_unit, row, kind, target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_alias(prev_unit: i32, row: OmegaConstSyntax, kind: i32, target: i32) {
@@ -533,14 +533,14 @@ machine OmegaScalarCompiler::eval_record_const_definition(
         let cleared: i32 = self.constant_image.clear_padding(start, start + size);
         transition (cleared == 1) && (self.write_constant_record_value(source, data_id, row.value_expression, start, 32) == 1) {
             true -> finish(prev_unit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine finish(prev_unit: i32) {
         self.const_states[index] = 2;
         transition (self.construction.active == 1) && (prev_unit >= 0) && (self.parser.unit_index != prev_unit) {
-            true -> return self.select_construction_unit(source, prev_unit)
-            _ -> return 1
+            true -> self.select_construction_unit(source, prev_unit)
+            _ -> 1
         }
     }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
@@ -617,7 +617,7 @@ machine OmegaScalarCompiler::write_constant_record_value(
     machine fields(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32) {
         transition offset < lit.field_count {
             true -> field(lit, case_slot, offset, self.parser.struct_literal_fields[lit.first_field + offset])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine field(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32, item: OmegaStructLiteralFieldSyntax) {
@@ -655,7 +655,7 @@ machine OmegaScalarCompiler::write_constant_record_value(
         transition self.write_constant_field_value(source, slot, item.value,
             start + self.field_offsets[slot], depth - 1) {
             1 -> fields(lit, case_slot, offset + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine path_value(node: OmegaExpressionSyntax) {
@@ -668,7 +668,7 @@ machine OmegaScalarCompiler::write_constant_record_value(
     machine copy_const(node: OmegaExpressionSyntax, target: i32) {
         transition self.eval_record_const_decl(source, target, self.parser.unit_index) {
             1 -> copy_const_check(node, target)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine copy_const_check(node: OmegaExpressionSyntax, target: i32) {
@@ -737,7 +737,7 @@ machine OmegaScalarCompiler::write_constant_field_value(
     machine scalar(kind: i32) {
         transition self.eval_const_expr(source, expression, kind) {
             1 -> scalar_bound()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine scalar_bound() {
@@ -754,7 +754,7 @@ machine OmegaScalarCompiler::write_constant_field_value(
     }
     machine compound(kind: i32) {
         transition (kind >= 100000) && (kind < 104096) {
-            true -> return self.write_constant_record_value(source, kind - 100000, expression, at, depth)
+            true -> self.write_constant_record_value(source, kind - 100000, expression, at, depth)
             _ -> array_check(kind, self.fixed_array_row(kind))
         }
     }
@@ -793,7 +793,7 @@ machine OmegaScalarCompiler::write_constant_field_value(
     }
     machine array_literal_count(node: OmegaExpressionSyntax, elem: i32, count: i32) {
         transition node.payload1 == count {
-            true -> return self.write_constant_row(source, elem, node, at, at + self.field_extents[slot])
+            true -> self.write_constant_row(source, elem, node, at, at + self.field_extents[slot])
             _ -> rejected(node.payload2)
         }
     }
@@ -811,7 +811,7 @@ machine OmegaScalarCompiler::write_constant_field_value(
     }
     machine array_string_decode(node: OmegaExpressionSyntax) {
         transition self.constant_image.decode_quoted(source, node, at) {
-            1 -> return 1
+            1 -> 1
             _ -> unsupported(self.diagnostic_offset)
         }
     }
@@ -829,20 +829,20 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Path -> check_path(row)
-        _ -> return -1
+        _ -> -1
     }
     machine check_path(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> check_shape(row)
             OmegaPathExpressionKind::Member -> check_shape(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check_shape(row: OmegaExpressionSyntax) {
         transition (row.payload2 == 0) &&
             (((row.payload3 <= 1) && (row.payload1 > 1)) || ((row.payload3 >= 2) && (row.payload1 > row.payload3))) {
             true -> dispatch_prefix(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine dispatch_prefix(row: OmegaExpressionSyntax) {
@@ -854,7 +854,7 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
     machine check_shadow(row: OmegaExpressionSyntax, first: OmegaRelativeSpan) {
         transition (self.pattern_binding(source, first) >= 0) ||
             (self.value_cell(source, state_index, before, first.start, first.end) >= 0) {
-            true -> return -1
+            true -> -1
             _ -> check_const(row, self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const), 1)
         }
     }
@@ -870,14 +870,14 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
     machine check_attached(row: OmegaExpressionSyntax) {
         transition (self.has_attached_constants == 1) && (row.payload3 == 2) {
             true -> attached_owner(row, self.parser.members[row.payload0], self.parser.members[row.payload0 + 1])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine attached_owner(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         let carrier: i32 = self.resolve_data(source, scope.start, scope.end);
         transition carrier >= 0 {
             true -> attached_find(row, scope, member, carrier, self.declaration_name(OmegaDeclarationKind::Data, carrier))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine attached_find(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan,
@@ -891,7 +891,7 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
         transition (const_idx >= 0) && (self.const_states[const_idx] == 2) {
             true -> walk(const_idx, row.payload0 + prefix_len, row.payload0 + row.payload1,
                 self.const_types[const_idx], 0, 0)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine walk(const_idx: i32, cursor: i32, limit: i32, current: i32, offset: i32, extent: i32) {
@@ -904,7 +904,7 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
         transition (current >= 100000) && (current < 104096) &&
             (self.parser.data_items[current - 100000].case_count == 0) {
             true -> lookup_field(const_idx, cursor, limit, current - 100000, offset, self.parser.members[cursor])
-            _ -> return 0 - cursor - 2
+            _ -> 0 - cursor - 2
         }
     }
     machine lookup_field(const_idx: i32, cursor: i32, limit: i32, data_id: i32, offset: i32, member: OmegaRelativeSpan) {
@@ -912,7 +912,7 @@ machine OmegaScalarCompiler::resolve_const_field_chain(
         transition slot >= 0 {
             true -> walk(const_idx, cursor + 1, limit, self.field_types[slot],
                 offset + self.field_offsets[slot], self.field_extents[slot])
-            _ -> return 0 - cursor - 2
+            _ -> 0 - cursor - 2
         }
     }
     machine finish(const_idx: i32, current: i32, offset: i32, extent: i32) {

@@ -6,7 +6,7 @@ machine OmegaScalarCompiler::terminal_argument_backing(
 ) -> i32 {
     transition true { true -> next(0, 0) }
     machine next(offset: i32, retain: i32) {
-        transition offset < count { true -> parameter(offset, retain) _ -> return retain }
+        transition offset < count { true -> parameter(offset, retain) _ -> retain }
     }
     machine parameter(offset: i32, retain: i32) {
         transition self.parameter_types[parameters + offset] >= 400000 {
@@ -41,14 +41,14 @@ machine OmegaScalarCompiler::terminal_argument_backing(
     machine computed_frame(offset: i32, expression: i32) {
         transition omega_slice_element(self.parameter_types[parameters + offset]) > 0 {
             true -> local_view(offset, expression)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine local_view(offset: i32, expression: i32) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Call -> next(offset + 1, 1)
             OmegaCheckedValueKind::MatchExpr -> next(offset + 1, 1)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine subrange(offset: i32, retain: i32, backing: OmegaSliceBacking) {

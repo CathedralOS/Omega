@@ -11,8 +11,8 @@ data OmegaInvocationKind {
 
 machine OmegaScalarCompiler::cell_address(@mutable self, cell: i32) -> i32 {
     transition self.dynamic_frames {
-        1 -> return self.frame_offsets[cell]
-        _ -> return omega_storage_base() + self.cell_offsets[cell]
+        1 -> self.frame_offsets[cell]
+        _ -> omega_storage_base() + self.cell_offsets[cell]
     }
 }
 
@@ -23,10 +23,10 @@ machine OmegaScalarCompiler::emit_cell_address(@mutable self, reg: i32, address:
 machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address: i32, base: i32) -> i32 {
     transition self.tape.emit_imm(reg, address, 0) {
         1 -> frame()
-        _ -> return 0
+        _ -> 0
     }
     machine frame() {
-        transition self.dynamic_frames { 1 -> return self.tape.emit_rr(3, reg, base) _ -> return 1 }
+        transition self.dynamic_frames { 1 -> self.tape.emit_rr(3, reg, base) _ -> 1 }
     }
 }
 
@@ -35,12 +35,12 @@ machine OmegaScalarCompiler::emit_arguments(
 ) -> i32 {
     transition count > 0 {
         true -> layout(self.parameter_types[self.state_first_parameter(target) + count - 1])
-        _ -> return self.emit_staged_invocation(first_argument, count, target, label, kind, 0)
+        _ -> self.emit_staged_invocation(first_argument, count, target, label, kind, 0)
     }
     machine layout(last_type: i32) {
         transition omega_value_is_indirect(last_type) {
-            1 -> return self.emit_staged_invocation(first_argument, count, target, label, kind, count)
-            _ -> return self.emit_staged_invocation(first_argument, count, target, label, kind, count - 1)
+            1 -> self.emit_staged_invocation(first_argument, count, target, label, kind, count)
+            _ -> self.emit_staged_invocation(first_argument, count, target, label, kind, count - 1)
         }
     }
 }
@@ -58,7 +58,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
         transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
             ((offset == staged) || (self.emit_value_store(81920 + slot) == 1)) {
             true -> evaluate(offset + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine destination() {
@@ -74,14 +74,14 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
         }
     }
     machine next_frame() {
-        transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) { 1 -> install_last(198) _ -> return 0 }
+        transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) { 1 -> install_last(198) _ -> 0 }
     }
     // Frame selection writes r198; the last scalar survives in r0. Store it
     // before loading the earlier snapshots into that same result register.
     machine install_last(base: i32) {
         transition (staged == count) || (self.emit_parameter_store(target, staged, base) == 1) {
             true -> transfer(0, base)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine transfer(offset: i32, base: i32) {
@@ -91,7 +91,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
         transition (self.emit_value_load(81920 + first_argument + offset) == 1) &&
             (self.emit_parameter_store(target, offset, base) == 1) {
             true -> transfer(offset + 1, base)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine invoke(base: i32) {
@@ -102,7 +102,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
         }
     }
     machine call(base: i32) {
-        transition base { 198 -> framed_call() _ -> return self.tape.emit_jump_label(19, label) }
+        transition base { 198 -> framed_call() _ -> self.tape.emit_jump_label(19, label) }
     }
     machine framed_call() {
         return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(19, label) == 1) &&
@@ -110,14 +110,14 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
             (self.tape.emit_rr(4, 199, 1) == 1);
     }
     machine jump(base: i32) {
-        transition base { 198 -> framed_jump() _ -> return self.tape.emit_jump_label(12, label) }
+        transition base { 198 -> framed_jump() _ -> self.tape.emit_jump_label(12, label) }
     }
     machine framed_jump() {
         return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(12, label) == 1);
     }
     machine tail(base: i32) {
         transition base { 198 -> replace_frame(self.state_first_parameter(target) + count - 1)
-                         _ -> return self.tape.emit_jump_label(12, label) }
+                         _ -> self.tape.emit_jump_label(12, label) }
     }
     // A cross-machine tail transfer discards the current invocation. Pending
     // arguments can overlap the target's parameter homes, so assemble that

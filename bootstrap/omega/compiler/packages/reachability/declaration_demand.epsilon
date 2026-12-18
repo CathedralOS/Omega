@@ -34,8 +34,8 @@ data OmegaDeclarationDemand {
 machine OmegaScalarCompiler::is_subject_unit(@mutable self, unit: i32) -> i32 {
     transition (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) &&
         (unit >= 0) && (unit < self.parser.sources.unit_count) {
-        true -> return self.parser.sources.units[unit].package == self.parser.sources.units[self.entry_unit].package
-        _ -> return 1
+        true -> self.parser.sources.units[unit].package == self.parser.sources.units[self.entry_unit].package
+        _ -> 1
     }
 }
 
@@ -46,29 +46,29 @@ machine OmegaScalarCompiler::declaration_unit(@mutable self, kind: OmegaDeclarat
     }
     machine staged() {
         transition kind {
-            OmegaDeclarationKind::Machine -> return self.construction.machines[index].unit
-            OmegaDeclarationKind::Data -> return self.construction.types[index].unit
-            OmegaDeclarationKind::Service -> return self.construction.services[index].unit
-            OmegaDeclarationKind::OrdinaryTrait -> return self.construction.traits[index].unit
-            OmegaDeclarationKind::Domain -> return self.construction.domains[index].unit
-            OmegaDeclarationKind::Const -> return self.construction.consts[index].unit
-            OmegaDeclarationKind::Alias -> return self.construction.aliases[index].unit
-            OmegaDeclarationKind::BoundaryMachine -> return self.construction.boundary_machines[index].unit
-            OmegaDeclarationKind::Implementation -> return self.construction.implementations[index].unit
+            OmegaDeclarationKind::Machine -> self.construction.machines[index].unit
+            OmegaDeclarationKind::Data -> self.construction.types[index].unit
+            OmegaDeclarationKind::Service -> self.construction.services[index].unit
+            OmegaDeclarationKind::OrdinaryTrait -> self.construction.traits[index].unit
+            OmegaDeclarationKind::Domain -> self.construction.domains[index].unit
+            OmegaDeclarationKind::Const -> self.construction.consts[index].unit
+            OmegaDeclarationKind::Alias -> self.construction.aliases[index].unit
+            OmegaDeclarationKind::BoundaryMachine -> self.construction.boundary_machines[index].unit
+            OmegaDeclarationKind::Implementation -> self.construction.implementations[index].unit
         }
     }
     machine pooled() {
         transition kind {
-            OmegaDeclarationKind::Machine -> return self.parser.sources.unit_at(self.parser.machine_items[index].start)
-            OmegaDeclarationKind::Data -> return self.parser.sources.unit_at(self.parser.data_items[index].start)
-            OmegaDeclarationKind::Service -> return self.parser.sources.unit_at(self.parser.boundary_traits[index].boundary_keyword.start)
-            OmegaDeclarationKind::OrdinaryTrait -> return self.parser.sources.unit_at(self.parser.ordinary_traits[index].keyword.start)
-            OmegaDeclarationKind::Domain -> return self.parser.sources.unit_at(self.parser.domains[index].keyword_start)
-            OmegaDeclarationKind::Const -> return self.parser.sources.unit_at(self.parser.consts[index].start)
-            OmegaDeclarationKind::Alias -> return self.parser.sources.unit_at(self.parser.type_aliases[index].start)
-            OmegaDeclarationKind::BoundaryMachine -> return self.parser.sources.unit_at(
+            OmegaDeclarationKind::Machine -> self.parser.sources.unit_at(self.parser.machine_items[index].start)
+            OmegaDeclarationKind::Data -> self.parser.sources.unit_at(self.parser.data_items[index].start)
+            OmegaDeclarationKind::Service -> self.parser.sources.unit_at(self.parser.boundary_traits[index].boundary_keyword.start)
+            OmegaDeclarationKind::OrdinaryTrait -> self.parser.sources.unit_at(self.parser.ordinary_traits[index].keyword.start)
+            OmegaDeclarationKind::Domain -> self.parser.sources.unit_at(self.parser.domains[index].keyword_start)
+            OmegaDeclarationKind::Const -> self.parser.sources.unit_at(self.parser.consts[index].start)
+            OmegaDeclarationKind::Alias -> self.parser.sources.unit_at(self.parser.type_aliases[index].start)
+            OmegaDeclarationKind::BoundaryMachine -> self.parser.sources.unit_at(
                 self.parser.owned_machines[self.parser.boundary_machines[index]].start)
-            OmegaDeclarationKind::Implementation -> return self.parser.sources.unit_at(self.parser.implementations[index].start)
+            OmegaDeclarationKind::Implementation -> self.parser.sources.unit_at(self.parser.implementations[index].start)
         }
     }
 }
@@ -78,12 +78,12 @@ machine OmegaScalarCompiler::unit_has_demanded_machines(@mutable self, unit: i32
     machine scan(index: i32, limit: i32) {
         transition index < limit {
             true -> check(index, limit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check(index: i32, limit: i32) {
         transition self.demand.machines[index] {
-            1 -> return 1
+            1 -> 1
             _ -> scan(index + 1, limit)
         }
     }
@@ -93,7 +93,7 @@ machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.machine_count) &&
         (self.demand.machines[index] == 0) {
         true -> add()
-        _ -> return
+        _ -> {}
     }
     machine add() {
         self.demand.machines[index] = 1;
@@ -106,7 +106,7 @@ machine OmegaScalarCompiler::demand_data(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.data_count) &&
         (self.demand.types[index] == 0) {
         true -> add()
-        _ -> return
+        _ -> {}
     }
     machine add() {
         self.demand.types[index] = 1;
@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::demand_const(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.const_count) &&
         (self.demand.consts[index] == 0) {
         true -> add()
-        _ -> return
+        _ -> {}
     }
     machine add() {
         self.demand.consts[index] = 1;
@@ -132,7 +132,7 @@ machine OmegaScalarCompiler::demand_domain(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.declaration_count(OmegaDeclarationKind::Domain)) &&
         (self.demand.domains[index] == 0) {
         true -> add()
-        _ -> return
+        _ -> {}
     }
     machine add() {
         self.demand.domains[index] = 1;
@@ -145,7 +145,7 @@ machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.type_alias_count) &&
         (self.demand.aliases[index] == 0) {
         true -> add()
-        _ -> return
+        _ -> {}
     }
     machine add() {
         self.demand.aliases[index] = 1;
@@ -157,7 +157,7 @@ machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
 machine OmegaScalarCompiler::demand_push_type(@mutable self, type_index: i32) {
     transition (type_index >= 0) && (type_index < self.parser.type_reference_count) && (self.demand.type_top < 512) {
         true -> push()
-        _ -> return
+        _ -> {}
     }
     machine push() {
         self.demand.type_stack[self.demand.type_top] = type_index;
@@ -168,7 +168,7 @@ machine OmegaScalarCompiler::demand_push_type(@mutable self, type_index: i32) {
 machine OmegaScalarCompiler::demand_push_expr(@mutable self, expr_index: i32) {
     transition (expr_index >= 0) && (expr_index < self.parser.expression_count) && (self.demand.expr_top < 2048) {
         true -> push()
-        _ -> return
+        _ -> {}
     }
     machine push() {
         self.demand.expr_stack[self.demand.expr_top] = expr_index;
@@ -187,7 +187,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     machine check_expr() {
         transition self.demand.expr_top > 0 {
             true -> pop_expr()
-            _ -> return
+            _ -> {}
         }
     }
     machine pop_type() {
@@ -578,7 +578,7 @@ machine OmegaScalarCompiler::demand_pattern(@mutable self, source: @[u8], pat: O
         OmegaTransitionGuardKind::Predicate -> pattern_expr()
         OmegaTransitionGuardKind::Path -> pattern_path()
         OmegaTransitionGuardKind::Destructure -> pattern_path()
-        _ -> return
+        _ -> {}
     }
     machine pattern_expr() { self.demand_push_expr(pat.expression); }
     machine pattern_path() {
@@ -596,7 +596,7 @@ machine OmegaScalarCompiler::demand_pattern(@mutable self, source: @[u8], pat: O
     machine fields(first: i32, count: i32) {
         transition count > 0 {
             true -> field(first, count, self.parser.transition_pattern_fields[first])
-            _ -> return
+            _ -> {}
         }
     }
     machine field(slot: i32, remaining: i32, row: OmegaTransitionPatternFieldSyntax) {
@@ -623,7 +623,7 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
         OmegaStatementKind::ArmResult -> expr_stmt(stmt.item_index)
         OmegaStatementKind::MatchTest -> expr_stmt(stmt.item_index)
         OmegaStatementKind::Assembly -> expr_stmt(stmt.item_index)
-        _ -> return
+        _ -> {}
     }
     machine call_stmt(row: OmegaCallStatementSyntax) {
         self.demand_push_type(row.owner_type);
@@ -851,7 +851,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine pop() {
         transition self.demand.head < self.demand.tail {
             true -> dispatch(self.demand.queue[self.demand.head])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine dispatch(item: OmegaDemandedDeclaration) {
@@ -868,7 +868,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Domain, index);
         transition self.select_construction_unit(source, unit) {
             1 -> domain_body(self.parser.domains[self.local_domain_row(unit, index)])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine domain_body(row: OmegaDomainSyntax) {
@@ -887,7 +887,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
             1 -> machine_clauses(index, self.parser.machine_items[index].first_clause,
                 self.parser.machine_items[index].first_clause + self.parser.machine_items[index].clause_count)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine machine_clauses(index: i32, cursor: i32, limit: i32) {
@@ -967,7 +967,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_data(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Data, index)) {
             1 -> data_fields(index, self.parser.data_items[index], 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine data_fields(index: i32, row: OmegaDataSyntax, offset: i32) {
@@ -1012,7 +1012,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_const(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Const, index)) {
             1 -> const_body(self.parser.consts[index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine const_body(row: OmegaConstSyntax) {
@@ -1050,7 +1050,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_alias(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Alias, index)) {
             1 -> alias_body(self.parser.type_aliases[index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine alias_body(row: OmegaTypeAliasSyntax) {

@@ -11,10 +11,7 @@ alter Epsilon by accepting different code.
 
 The ratified [expression-arm result rule](../LANGUAGE.md#8-machines-states-and-transitions)
 matches Omega for transition values and terminal call results, using `{}` for
-resultless completion. The current evaluator and checked-in source still use
-the older arm-return syntax; migrating them and re-verifying hashes is tracked
-under **OMEGA-D** in [TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md) and
-changes no current artifact hash.
+resultless completion.
 
 Declaration identity, type formation, body/control rules, and entry checks are
 specified in the [language contract](../LANGUAGE.md#4-names-types-and-closure-checking).
@@ -160,17 +157,17 @@ bytes without separators. It never parses or compiles Delta. Callers read
 `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES` from the shared registry instead of
 treating the entry file as the whole program.
 
-The packed library is 12,231 lines / 623,705 bytes (SHA-256
-`cc3cb7ad48a67d84befe2bb6b4cd3fc24135439498bd9584ef4d04ab4975113e`). The manifest
+The packed library is 12,165 lines / 619,996 bytes (SHA-256
+`e0caf5bb6425ed65dfd5ada275769fe44b48693b08dce321afd76f5d5c55ebf0`). The manifest
 is 16,915 bytes (SHA-256
-`88fbfb8101725d570ec2793d005e2ef5e12a02725ebbfab1a0b1948ed7b03423`).
+`9f44c3b20abadf40e6dbe28ef8447a9e23dbe436cfa3b3e45317ed5206e9bf2e`).
 `tools/bootstrap/epsilon/evaluator_env.sh` verifies both hashes on every build.
 The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks mismatch refusals for every byte of the closure hash. A hash verifies
 byte identity, not that the evaluator implements Epsilon correctly.
 
 The public entry appends [interpreter.delta](../interpreter.delta) to the packed
-library. Compiling that with Delta produces a 710,112-byte Gamma receipt; see
+library. Compiling that with Delta produces a 707,877-byte Gamma receipt; see
 the [entry contract](EVALUATOR_ENTRY.md) for its hash and request format. One
 [executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
 appends its own diagnostic driver for private-frame tests instead.

@@ -66,8 +66,8 @@ machine OmegaScalarCompiler::check_pattern_subject(
     }
     machine subject(value: i32, kind: i32) {
         transition self.require_cell(source, state, 65536 + slot, kind) {
-            1 -> return self.check_value(source, owner, state, before, value, kind)
-            _ -> return 0
+            1 -> self.check_value(source, owner, state, before, value, kind)
+            _ -> 0
         }
     }
     machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
@@ -79,7 +79,7 @@ machine OmegaScalarCompiler::check_pattern_local(
 ) -> i32 {
     let local: OmegaLocalDataStatementSyntax = self.parser.local_data_statements[slot];
     let field: i32 = self.pattern_field_definitions[pattern_field];
-    transition field >= 0 { true -> check_name(local.name, field) _ -> return 0 }
+    transition field >= 0 { true -> check_name(local.name, field) _ -> 0 }
     machine check_name(name: OmegaRelativeSpan, field: i32) {
         transition self.value_cell(source, state, before, name.start, name.end) < 0 {
             true -> retain(field)

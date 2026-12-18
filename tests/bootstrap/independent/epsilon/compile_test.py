@@ -347,7 +347,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     bad_arg_offset = bad_arg.index(b'Entry::Pair(self.default_entry, 7)')
     assert observe(compiler, bad_arg) == b'rejected 18 ' + str(bad_arg_offset).encode()
     assert reference(bad_arg, b'', 'payload-sums-wrong-arg') == b'\x02\x12' + struct.pack('<I', bad_arg_offset)
-    bad_pat = payload_source.replace(b'Entry::Pair{x, tag} -> return x * 10 + tag', b'Entry::Pair{x} -> return x', 1)
+    bad_pat = payload_source.replace(b'Entry::Pair{x, tag} -> x * 10 + tag', b'Entry::Pair{x} -> x', 1)
     bad_pat_offset = bad_pat.index(b'Entry::Pair{x}')
     assert observe(compiler, bad_pat) == b'rejected 19 ' + str(bad_pat_offset).encode()
     assert reference(bad_pat, b'', 'payload-sums-wrong-binder') == b'\x02\x13' + struct.pack('<I', bad_pat_offset)

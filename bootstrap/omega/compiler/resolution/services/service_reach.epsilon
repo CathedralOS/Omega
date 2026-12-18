@@ -21,7 +21,7 @@ machine OmegaScalarCompiler::check_reach_clause(
     machine member(row: OmegaMachineClauseSyntax, index: i32) {
         transition index < row.reach_operand_count {
             true -> operand(row, index, self.parser.reach_operands[row.first_reach_operand + index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine operand(row: OmegaMachineClauseSyntax, index: i32, service: OmegaReachOperand) {
@@ -49,7 +49,7 @@ machine OmegaScalarCompiler::check_reach_clause(
     }
     machine empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
         transition row.reach_operand_count == 1 {
-            true -> return 1
+            true -> 1
             _ -> rejected(name.start)
         }
     }
@@ -90,8 +90,8 @@ machine OmegaScalarCompiler::check_reach_clause(
 machine OmegaScalarCompiler::authored_reach(@mutable self, state_index: i32) -> i32 {
     let first: i32 = self.reach_clauses[state_index];
     transition first >= 0 {
-        true -> return self.reach_includes(first, first + self.reach_counts[state_index])
-        _ -> return -1
+        true -> self.reach_includes(first, first + self.reach_counts[state_index])
+        _ -> -1
     }
 }
 
@@ -100,12 +100,12 @@ machine OmegaScalarCompiler::reach_includes(@mutable self, first: i32, end: i32)
     machine member(cursor: i32, limit: i32) {
         transition cursor < limit {
             true -> compare(cursor, limit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine compare(cursor: i32, limit: i32) {
         transition self.service_parents.contributes(self.reach_members[cursor]) == 1 {
-            true -> return 1
+            true -> 1
             _ -> member(cursor + 1, limit)
         }
     }
@@ -120,10 +120,10 @@ machine OmegaScalarCompiler::check_service_calls(@mutable self, source: @[u8]) -
         _ -> service(0)
     }
     machine prepare_edges() {
-        transition self.prepare_dependency_reach(source) { 1 -> service(0) _ -> return 0 }
+        transition self.prepare_dependency_reach(source) { 1 -> service(0) _ -> 0 }
     }
     machine service(index: i32) {
-        transition index < self.parser.boundary_trait_count { true -> select(index) _ -> return 1 }
+        transition index < self.parser.boundary_trait_count { true -> select(index) _ -> 1 }
     }
     machine select(index: i32) {
         self.service_parents.select_ancestor(index);

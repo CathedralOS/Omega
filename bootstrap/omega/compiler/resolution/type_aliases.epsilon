@@ -28,7 +28,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         let unit: i32 = self.parser.sources.unit_at(name.start);
         transition (unit >= 0) && (self.select_construction_unit(source, unit) == 1) {
             true -> declaration(index, name, self.parser.type_aliases[index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine declaration(index: i32, name: OmegaRelativeSpan, row: OmegaTypeAliasSyntax) {
@@ -250,7 +250,7 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     transition (row.static_parameter_count <= 2) && (row.lifetime_count == 0) && (row.is_opaque == 0) &&
         (row.requirement_count == 0) && (row.field_count > 0) && (row.case_count == 0) {
         true -> binder(0)
-        _ -> return 0
+        _ -> 0
     }
     machine binder(offset: i32) {
         transition offset < row.static_parameter_count {
@@ -261,13 +261,13 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     machine parameter(offset: i32, item: OmegaStaticParameterSyntax) {
         transition item.kind {
             OmegaStaticParameterKind::Type -> property(offset, item)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine property(offset: i32, item: OmegaStaticParameterSyntax) {
         transition item.property {
             OmegaMultiplicitySyntax::Unspecified -> name(offset, item.name)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine name(offset: i32, span: OmegaRelativeSpan) {
@@ -275,19 +275,19 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
             (self.scalar_name(source, span.start, span.end) == 0) &&
             (self.span_equals(source, span.start, span.end, source[row.name.start..row.name.end]) == 0) {
             true -> distinct(offset, span, self.parser.static_parameters[row.first_static_parameter].name)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine distinct(offset: i32, span: OmegaRelativeSpan, prior: OmegaRelativeSpan) {
         transition (offset == 0) || (self.span_equals(source, span.start, span.end, source[prior.start..prior.end]) == 0) {
             true -> binder(offset + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine field(offset: i32) {
         transition offset < row.field_count {
             true -> shape(offset, self.parser.type_references[self.parser.data_fields[row.first_field + offset].type_reference])
-            _ -> return 1
+            _ -> 1
         }
     }
     // Template sharing proves only independence. Keep the original qualified
@@ -301,7 +301,7 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     machine qualification(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(ref) >= 0 {
             true -> domain_name(offset, ref.payload0, self.parser.type_domains[ref.payload1].name)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine domain_name(offset: i32, base: i32, span: OmegaRelativeSpan) {
@@ -310,20 +310,20 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
             (self.find_static_binder(source, row.first_static_parameter, row.static_parameter_count,
                 span.start, span.end) < 0)) {
             true -> direct(offset, self.parser.type_references[base])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine direct(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> independent(offset, ref)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine independent(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition self.find_static_binder(source, row.first_static_parameter, row.static_parameter_count,
             ref.payload0, ref.payload1) < 0 {
             true -> field(offset + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -338,46 +338,46 @@ machine OmegaScalarCompiler::record_application(
         transition base.kind {
             OmegaTypeReferenceKind::Named -> constructor(base, last, -1)
             OmegaTypeReferenceKind::Applied -> constructor(self.parser.type_references[base.payload0], base.payload1, last)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine constructor(base: OmegaTypeReferenceSyntax, first: i32, second: i32) {
         transition base.kind {
             OmegaTypeReferenceKind::Named -> lookup(first, second,
                 self.resolve_declaration(source, base.payload0, base.payload1, OmegaDeclarationKind::Data))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine lookup(first: i32, second: i32, owner: i32) {
         transition (owner >= 0) && (self.demand.types[owner] == 1) {
             true -> arity(first, second, owner)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine arity(first: i32, second: i32, owner: i32) {
         let count: i32 = self.parser.data_items[owner].static_parameter_count;
         transition ((count == 1) && (second < 0)) || ((count == 2) && (second >= 0)) {
             true -> visible_owner(first, second, owner)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine visible_owner(first: i32, second: i32, owner: i32) {
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
             true -> arguments(owner, self.closed_record_argument(source, first, expose),
                 self.closed_record_argument(source, second, expose))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine arguments(owner: i32, first: i32, second: i32) {
         transition (first < 0) || (second < 0) {
-            true -> return -1
+            true -> -1
             _ -> checked_arguments(owner, first, second)
         }
     }
     machine checked_arguments(owner: i32, first: i32, second: i32) {
         transition (first > 0) && (second > 0) {
-            true -> return self.intern_record_application(owner, first, second)
-            _ -> return 0
+            true -> self.intern_record_application(owner, first, second)
+            _ -> 0
         }
     }
 }
@@ -387,8 +387,8 @@ machine OmegaScalarCompiler::record_application(
 // and field headers go through the ordinary layout pass as well.
 machine OmegaScalarCompiler::direct_record(@mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax) -> i32 {
     transition self.aliases_ready {
-        1 -> return self.record_application(source, ref, 0)
-        _ -> return 0
+        1 -> self.record_application(source, ref, 0)
+        _ -> 0
     }
 }
 
@@ -432,24 +432,24 @@ machine OmegaScalarCompiler::marker_carrier(@mutable self, row: OmegaDomainSynta
 // 4096 domains occupies a band wider than the largest record carrier.
 // Negative means a private name escaped. Zero means unsupported.
 machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8], index: i32, expose: i32) -> i32 {
-    transition index < 0 { true -> return 1 _ -> argument(self.parser.type_references[index]) }
+    transition index < 0 { true -> 1 _ -> argument(self.parser.type_references[index]) }
     machine argument(ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> named(ref, 0)
             OmegaTypeReferenceKind::Constrained -> qualified(ref)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine qualified(ref: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(ref) >= 0 {
             true -> domain(self.parser.type_references[ref.payload0], self.parser.type_domains[ref.payload1])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine domain(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> path(ref, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine path(ref: OmegaTypeReferenceSyntax, row: OmegaTypeDomainSyntax) {
@@ -460,10 +460,10 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
         }
     }
     machine attached(ref: OmegaTypeReferenceSyntax, selected: i32) {
-        transition selected >= 0 { true -> marker(ref, selected) _ -> return 0 }
+        transition selected >= 0 { true -> marker(ref, selected) _ -> 0 }
     }
     machine family(ref: OmegaTypeReferenceSyntax, selected: i32) {
-        transition selected >= 0 { true -> policy(ref, selected) _ -> return 0 }
+        transition selected >= 0 { true -> policy(ref, selected) _ -> 0 }
     }
     machine policy(ref: OmegaTypeReferenceSyntax, selected: i32) {
         transition self.family_policy(source, selected) > 0 {
@@ -483,26 +483,26 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
         transition (span.end > span.start) && (self.parser.sources.identifier(source, span) == 1) &&
             (self.scalar_name(source, ref.payload0, ref.payload1) == 0) {
             true -> declared(ref, selected, self.resolve_declaration(source, span.start, span.end, OmegaDeclarationKind::Data))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine declared(ref: OmegaTypeReferenceSyntax, selected: i32, owner: i32) {
         transition (owner >= 0) && (self.resolve_declaration(source, ref.payload0, ref.payload1,
             OmegaDeclarationKind::Data) == owner) {
             true -> visible(ref, selected)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine visible(ref: OmegaTypeReferenceSyntax, selected: i32) {
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Domain, selected) == 1) {
             true -> named(ref, 110000 * (selected + 1))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine named(ref: OmegaTypeReferenceSyntax, base: i32) {
         let scalar: i32 = self.scalar_name(source, ref.payload0, ref.payload1);
         transition scalar > 0 {
-            true -> return base + scalar
+            true -> base + scalar
             _ -> nominal(base, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
         }
     }
@@ -510,13 +510,13 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
         transition (selected >= 0) && (self.demand.types[selected] == 1) &&
             (self.parser.data_items[selected].static_parameter_count == 0) {
             true -> record(base, selected)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine record(base: i32, selected: i32) {
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, selected) == 1) {
-            true -> return base + 100000 + selected
-            _ -> return -1
+            true -> base + 100000 + selected
+            _ -> -1
         }
     }
 }
@@ -524,8 +524,8 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
 machine OmegaScalarCompiler::attached_type_domain(@mutable self, source: @[u8], owner: i32, term: OmegaTypeDomainSyntax) -> i32 {
     transition (owner >= 0) && (term.carrier_end > 0) &&
         (self.resolve_declaration(source, term.name.start, term.carrier_end, OmegaDeclarationKind::Data) == owner) {
-        true -> return self.attached_domain(source, owner, term.member_start, term.name.end)
-        _ -> return -1
+        true -> self.attached_domain(source, owner, term.member_start, term.name.end)
+        _ -> -1
     }
 }
 
@@ -535,30 +535,30 @@ machine OmegaScalarCompiler::attached_type_domain(@mutable self, source: @[u8], 
 machine OmegaScalarCompiler::qualified_loan_domain(@mutable self, source: @[u8], row: OmegaTypeReferenceSyntax) -> i32 {
     transition self.simple_type_domain(row) >= 0 {
         true -> base(self.parser.type_references[row.payload0], self.parser.type_domains[row.payload1])
-        _ -> return -1
+        _ -> -1
     }
     machine base(ref: OmegaTypeReferenceSyntax, term: OmegaTypeDomainSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> record(term, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine record(term: OmegaTypeDomainSyntax, owner: i32) {
         transition owner >= 0 {
             true -> multiplicity(term, owner)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine multiplicity(term: OmegaTypeDomainSyntax, owner: i32) {
         transition self.parser.data_items[owner].multiplicity {
             OmegaDataMultiplicity::Linear -> lookup(term, owner)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine lookup(term: OmegaTypeDomainSyntax, owner: i32) {
         transition term.carrier_end {
-            0 -> return self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain)
-            _ -> return self.attached_type_domain(source, owner, term)
+            0 -> self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain)
+            _ -> self.attached_type_domain(source, owner, term)
         }
     }
 }
@@ -567,25 +567,25 @@ machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], ind
     let plain: i32 = self.scalar_type(source, index);
     transition plain == 0 {
         true -> field(self.parser.type_references[index])
-        _ -> return plain
+        _ -> plain
     }
     machine field(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Constrained -> qualification(row, self.qualified_loan_domain(source, row))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine qualification(row: OmegaTypeReferenceSyntax, selected: i32) {
         transition (selected >= 0) && (self.demand.domains[selected] == 1) {
             true -> base(selected, self.parser.type_references[row.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine base(selected: i32, ref: OmegaTypeReferenceSyntax) {
         let owner: i32 = self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data);
         transition (owner >= 0) && (self.demand.types[owner] == 1) && (self.parser.data_items[owner].static_parameter_count == 0) {
-            true -> return self.intern_record_application(owner, 0, selected)
-            _ -> return 0
+            true -> self.intern_record_application(owner, 0, selected)
+            _ -> 0
         }
     }
 }
@@ -593,13 +593,13 @@ machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], ind
 machine OmegaScalarCompiler::verified_application(@mutable self, item: OmegaRecordApplication) -> i32 {
     transition item.first {
         0 -> qualified(self.extent_domains[item.second])
-        _ -> return 1
+        _ -> 1
     }
     machine qualified(domain: OmegaExtentDomain) {
         transition domain {
-            OmegaExtentDomain::Range{owner, base, length} -> return (owner == item.declaration) &&
+            OmegaExtentDomain::Range{owner, base, length} -> (owner == item.declaration) &&
                 (self.borrow_only_extent(100000 + owner) > 0)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -616,12 +616,12 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
     }
     machine compare(slot: i32, item: OmegaRecordApplication) {
         transition (owner == item.declaration) && (first == item.first) && (second == item.second) {
-            true -> return 100000 + slot
+            true -> 100000 + slot
             _ -> find(slot + 1)
         }
     }
     machine room(slot: i32) {
-        transition slot < 4096 { true -> install(slot) _ -> return 0 }
+        transition slot < 4096 { true -> install(slot) _ -> 0 }
     }
     machine install(slot: i32) {
         self.record_applications[slot].declaration = owner;
@@ -640,11 +640,11 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
 
 machine OmegaScalarCompiler::named_alias_carrier(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     let alias: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias);
-    transition alias >= 0 { true -> resolved(alias) _ -> return 0 }
+    transition alias >= 0 { true -> resolved(alias) _ -> 0 }
     machine resolved(index: i32) {
         transition self.aliases[index] {
-            OmegaAliasResolution::Carrier{value} -> return value
-            _ -> return 0
+            OmegaAliasResolution::Carrier{value} -> value
+            _ -> 0
         }
     }
 }
