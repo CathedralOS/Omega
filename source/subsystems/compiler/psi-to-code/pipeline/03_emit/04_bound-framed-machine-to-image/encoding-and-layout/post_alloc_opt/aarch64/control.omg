@@ -7,7 +7,7 @@
 //   an in-place `ADD`/`SUB Xd, Xd, #imm12` loop counter update.
 // - `flags_unused_along_straight_path`: 32-step bounded NZCV liveness lookahead.
 
-use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+use post_alloc_opt/aarch64/ldpstp.omg as ldp;
 
 const A64_SET_FLAGS_BIT: u32 = 0x2000_0000u32;
 const A64_WIDTH_BIT: u32 = 0x8000_0000u32;

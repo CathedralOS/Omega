@@ -1,9 +1,14 @@
-// Package facade wiring all 12 direct canonical `encoding_and_layout` modules:
-// `branches/{branch_patching, jump_threading, relative_branches,
-// x86_branch_relaxation}`, `encoding/publication_and_control_encoding`,
-// `layout/{ordinary_order, text_placement}`, `post_alloc_opt/{aarch64_ldpstp,
-// post_alloc_decode_and_liveness, post_alloc_scheduler, spill_reload}`, and
-// `resolve_layout`.
+// Entry point and package facade for `encoding_and_layout`.
+//
+// Directory map:
+// - `branches/`: `branch_patching`, `jump_threading`, `relative_branches`, `x86_branch_relaxation`
+// - `encoding/`: `publication_and_control_encoding` + target encoder subpackages
+// - `functions/`: function emission subpackages
+// - `layout/`: `ordinary_order`, `text_placement` + layout subpackages
+// - `objects/`: object/fragment emission subpackages
+// - `post_alloc_opt/`: `aarch64/{arguments, arithmetic, bounds, control, ldpstp}`,
+//   `x86_peephole/`, `post_alloc_decode_and_liveness`, `post_alloc_scheduler`, `spill_reload`
+// - `resolve_layout.omg` + `resolve_layout_and_views/`
 
 use {wire}/codec_bytes.omg as cb;
 use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
@@ -14,11 +19,11 @@ use branches/x86_branch_relaxation.omg as br;
 use encoding/publication_and_control_encoding.omg as pce;
 use layout/ordinary_order.omg as oo;
 use layout/text_placement.omg as tplace;
-use post_alloc_opt/aarch64_arguments.omg as aarg;
-use post_alloc_opt/aarch64_arithmetic.omg as aa;
-use post_alloc_opt/aarch64_bounds.omg as abnd;
-use post_alloc_opt/aarch64_control.omg as actl;
-use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+use post_alloc_opt/aarch64/arguments.omg as aarg;
+use post_alloc_opt/aarch64/arithmetic.omg as aa;
+use post_alloc_opt/aarch64/bounds.omg as abnd;
+use post_alloc_opt/aarch64/control.omg as actl;
+use post_alloc_opt/aarch64/ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use post_alloc_opt/post_alloc_scheduler.omg as pas;
 use post_alloc_opt/spill_reload.omg as sr;
