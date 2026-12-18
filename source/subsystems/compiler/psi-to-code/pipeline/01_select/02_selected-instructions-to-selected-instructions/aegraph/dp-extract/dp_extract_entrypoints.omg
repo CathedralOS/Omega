@@ -1,7 +1,7 @@
-// Package facade wiring all 11 Stage 02 `selected_aegraph_dp_extract` modules
+// Package facade wiring all 12 Stage 02 `selected_aegraph_dp_extract` modules
 // (`bounded`, `byte_cost`, `byte_oracle`, `byte_placement`, `copy_validation`,
 // `cost_model`, `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`,
-// `schedule_oracle`, `width_elimination`) behind a single package entrypoint.
+// `schedule_oracle`, `simd`, `width_elimination`) behind a single package entrypoint.
 
 use bounded.omg as bd;
 use byte_cost.omg as bc;
@@ -13,6 +13,7 @@ use dag_oracle_and_calibrator.omg as doc;
 use dp_extract.omg as dp;
 use noltis_cover.omg as nc;
 use schedule_oracle.omg as so;
+use simd.omg as sm;
 use width_elimination.omg as we;
 
 public machine dpe_mask128_zero(
@@ -414,4 +415,36 @@ public machine dpe_cover_matching_unit_csr_u32(
         queue,
         selected
     )
+}
+
+public machine dpe_simd_vector_roots(
+    canonical: @[u32],
+    costs: @[|dp|::ClassCost],
+    model: |cm|::TargetCostModel,
+    roots: @[u32]
+) -> bool {
+    |sm|::simd_vector_roots(canonical, costs, model, roots)
+}
+
+public machine dpe_simd_graph_score(
+    canonical: @[u32],
+    nodes: @[|dp|::ENodeRecord],
+    costs: @[|dp|::ClassCost],
+    model: |cm|::TargetCostModel,
+    schedule: @[u32],
+    roots: @[u32],
+    tails: @mutable [u32]
+) -> u32 {
+    |sm|::simd_graph_score(canonical, nodes, costs, model, schedule, roots, tails)
+}
+
+public machine dpe_simd_placed_score(
+    model: |cm|::TargetCostModel,
+    copy_cost: |cm|::OpCost,
+    instructions: @[|sm|::PlacedInstructionSpec],
+    arithmetic: @[|cm|::OpCost],
+    outputs: @[u32],
+    tails: @mutable [u32]
+) -> |sm|::PlacedScoreResult {
+    |sm|::simd_placed_score(model, copy_cost, instructions, arithmetic, outputs, tails)
 }
