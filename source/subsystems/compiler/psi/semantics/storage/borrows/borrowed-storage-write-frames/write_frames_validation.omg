@@ -544,3 +544,216 @@ public machine pack_callee_scalar_spans(
         true -> pack_callee_scalar_spans_loop(callee_descriptors, site_callee_indices, source_scalar_ids, 0u64, flat_scalar_ids, 0u64, site_spans)
     }
 }
+
+// =========================================================================
+// 1:1 Omega port of `write_frames.rs::ForwardedWriteFrameArgTargets` (#21142):
+// Flat u32-offset CSR argument target table per callee formal at a forwarded
+// generic call site, with in-place per-slot sort/dedup, strict cross-slot
+// boundary isolation, and fail-closed capacity/u32-offset guards.
+// =========================================================================
+
+public const ARG_TARGET_EXACT: u8 = 0u8;
+public const ARG_TARGET_WHOLE: u8 = 1u8;
+public const ARG_TARGET_OPAQUE: u8 = 2u8;
+const ARG_TARGET_U32_MAX: u64 = 4294967295u64;
+
+public data ForwardedArgTarget [copy] {
+    kind: u8;
+    formal: u32;
+    field_path_id: u64;
+}
+
+public data ForwardedArgTargetsCursor [copy] {
+    slot_count: u64;
+    target_count: u64;
+}
+
+public data ForwardedArgSlotSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine arg_target_eq(
+    left: ForwardedArgTarget,
+    right: ForwardedArgTarget
+) -> bool {
+    left.kind == right.kind && left.formal == right.formal && left.field_path_id == right.field_path_id
+}
+
+public machine arg_target_less(
+    left: ForwardedArgTarget,
+    right: ForwardedArgTarget
+) -> bool {
+    left.kind < right.kind || (left.kind == right.kind && (left.formal < right.formal || (left.formal == right.formal && left.field_path_id < right.field_path_id)))
+}
+
+public machine forwarded_arg_targets_init(
+    cursor: @mutable ForwardedArgTargetsCursor,
+    offsets: @mutable [u32]
+) -> bool {
+    transition offsets.length >= 1u64 {
+        false -> false,
+        true -> {
+            offsets[0u64] = 0u32;
+            cursor.slot_count = 0u64;
+            cursor.target_count = 0u64;
+            true
+        }
+    }
+}
+
+public machine forwarded_arg_targets_push(
+    cursor: @mutable ForwardedArgTargetsCursor,
+    targets: @mutable [ForwardedArgTarget],
+    target: ForwardedArgTarget
+) -> bool {
+    let idx: u64 = cursor.target_count;
+    transition target.kind <= ARG_TARGET_OPAQUE && idx < targets.length && idx < ARG_TARGET_U32_MAX {
+        false -> false,
+        true -> {
+            targets[idx] = target;
+            cursor.target_count = idx + 1u64;
+            true
+        }
+    }
+}
+
+public machine forwarded_arg_targets_finish_slot(
+    cursor: @mutable ForwardedArgTargetsCursor,
+    offsets: @mutable [u32],
+    targets: @mutable [ForwardedArgTarget]
+) -> bool {
+    let slot_idx: u64 = cursor.slot_count;
+    let total: u64 = cursor.target_count;
+    transition slot_idx < offsets.length && slot_idx + 1u64 < offsets.length && total <= targets.length && total <= ARG_TARGET_U32_MAX {
+        false -> false,
+        true -> {
+            let slot_start: u64 = offsets[slot_idx] as u64;
+            transition slot_start <= total {
+                false -> false,
+                true -> {
+                    let final_end: u64 = match slot_start + 1u64 < total && !is_strictly_sorted(targets, slot_start + 1u64, total) {
+                        false -> total,
+                        true -> {
+                            let next: u64 = slot_start + 1u64;
+                            insertion_sort(targets, slot_start, total, next);
+                            dedup_sorted(targets, slot_start, total, next, next)
+                        }
+                    };
+                    cursor.target_count = final_end;
+                    offsets[slot_idx + 1u64] = final_end as u32;
+                    cursor.slot_count = slot_idx + 1u64;
+                    true
+                }
+            }
+        }
+    }
+
+    machine is_strictly_sorted(
+        targets: @[ForwardedArgTarget],
+        pos: u64,
+        end: u64
+    ) -> bool
+        requires pos > 0u64 && pos <= end && end <= targets.length
+        terminates by end - pos
+    {
+        transition pos < end {
+            false -> true,
+            true -> {
+                transition arg_target_less(targets[pos - 1u64], targets[pos]) {
+                    false -> false,
+                    true -> is_strictly_sorted(targets, pos + 1u64, end)
+                }
+            }
+        }
+    }
+
+    machine insert_down(
+        targets: @mutable [ForwardedArgTarget],
+        start: u64,
+        pos: u64
+    )
+        requires start <= pos && pos < targets.length
+        terminates by pos - start
+    {
+        transition pos > start {
+            false -> {},
+            true -> {
+                let prev: ForwardedArgTarget = targets[pos - 1u64];
+                let curr: ForwardedArgTarget = targets[pos];
+                transition arg_target_less(curr, prev) {
+                    false -> {},
+                    true -> {
+                        targets[pos - 1u64] = curr;
+                        targets[pos] = prev;
+                        insert_down(targets, start, pos - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insertion_sort(
+        targets: @mutable [ForwardedArgTarget],
+        start: u64,
+        end: u64,
+        idx: u64
+    )
+        requires start <= idx && idx <= end && end <= targets.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> {},
+            true -> {
+                insert_down(targets, start, idx);
+                insertion_sort(targets, start, end, idx + 1u64)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        targets: @mutable [ForwardedArgTarget],
+        start: u64,
+        end: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires start < write_idx && write_idx <= read_idx && read_idx <= end && end <= targets.length
+        ensures result >= start && result <= end
+        terminates by end - read_idx
+    {
+        transition read_idx < end {
+            false -> write_idx,
+            true -> {
+                let curr: ForwardedArgTarget = targets[read_idx];
+                let prev: ForwardedArgTarget = targets[write_idx - 1u64];
+                transition arg_target_eq(curr, prev) {
+                    true -> dedup_sorted(targets, start, end, read_idx + 1u64, write_idx),
+                    false -> {
+                        targets[write_idx] = curr;
+                        dedup_sorted(targets, start, end, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine forwarded_arg_targets_slot_span(
+    cursor: @ForwardedArgTargetsCursor,
+    offsets: @[u32],
+    callee_formal: u32
+) -> ForwardedArgSlotSpan {
+    let idx: u64 = callee_formal as u64;
+    transition idx < cursor.slot_count && idx + 1u64 < offsets.length {
+        false -> ForwardedArgSlotSpan { start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = offsets[idx] as u64;
+            let end: u64 = offsets[idx + 1u64] as u64;
+            transition start <= end && end <= cursor.target_count {
+                true -> ForwardedArgSlotSpan { start: start, end: end },
+                false -> ForwardedArgSlotSpan { start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
