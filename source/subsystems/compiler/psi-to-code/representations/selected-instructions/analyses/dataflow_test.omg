@@ -6,6 +6,7 @@ use machine_effects.omg as me;
 use simd_cost.omg as sc;
 use auto_vectorize_disjointness.omg as avd;
 use auto_vectorize_widening.omg as avw;
+use auto_vectorize_saturating.omg as avs;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -1728,4 +1729,161 @@ public machine test_auto_vectorize_widening_fusion_and_compaction(
         @mutable pos[..]
     );
     require_true(!sel_raw.ok);
+}
+
+public machine test_auto_vectorize_saturating_scale_and_clamp(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    // 1. Scale parsing and capability checks.
+    require_true(|avs|::saturating_range_bytes(|avs|::RANGE_SIGNED_HALFWORD) == 2u8);
+    require_true(|avs|::saturating_range_bytes(|avs|::RANGE_UNSIGNED_BYTE) == 1u8);
+    require_true(|avs|::saturating_scale_supported(false, 7u32));
+    require_true(!|avs|::saturating_scale_supported(true, 7u32));
+    require_true(|avs|::saturating_scale_supported(true, 31u32));
+
+    let add_ok: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_ADDRESS_OFFSET,
+        param: 128u32,
+        src_vreg: 1u32,
+        dst_vreg: 2u32
+    };
+    let ext_ok: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_SIGN_EXTEND_I32,
+        param: 0u32,
+        src_vreg: 2u32,
+        dst_vreg: 3u32
+    };
+    let shr_ok: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_SHIFT_RIGHT_IMM,
+        param: 8u32,
+        src_vreg: 3u32,
+        dst_vreg: 4u32
+    };
+    let shr_bad: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_SHIFT_RIGHT_IMM,
+        param: 32u32,
+        src_vreg: 3u32,
+        dst_vreg: 4u32
+    };
+    let sp_ok: |avs|::ScaleParseResult = |ae|::an_saturating_scale_parse(1u32, @add_ok, @ext_ok, @shr_ok);
+    require_true(sp_ok.ok && sp_ok.bias == 128u32 && sp_ok.shift == 8u8 && sp_ok.result_vreg == 4u32);
+    let sp_bad: |avs|::ScaleParseResult = |ae|::an_saturating_scale_parse(1u32, @add_ok, @ext_ok, @shr_bad);
+    require_true(!sp_bad.ok);
+
+    // 2. Entry constant resolution through CopyI64 chain and clamp proving for UnsignedByte & SignedHalfword.
+    let entry: [|avs|::EntryConstInstSpec; 5] = [
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 10u32,
+            src_vreg: 0u32,
+            immediate: 0i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 11u32,
+            src_vreg: 0u32,
+            immediate: 255i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 12u32,
+            src_vreg: 0u32,
+            immediate: -32768i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 13u32,
+            src_vreg: 0u32,
+            immediate: 32767i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_COPY_I64,
+            has_def: true,
+            def_vreg: 14u32,
+            src_vreg: 13u32,
+            immediate: 0i64
+        }
+    ];
+
+    // UnsignedByte clamp [0, 255] via CompareI64Zero + CompareI64Immediate.
+    let cmp_u8_lo: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64_ZERO,
+        left_vreg: 1u32,
+        right_vreg: 0u32,
+        immediate: 0i64
+    };
+    let sel_u8_lo: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_LT,
+        yes_vreg: 10u32,
+        no_vreg: 1u32,
+        result_vreg: 2u32
+    };
+    let cmp_u8_hi: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64_IMM,
+        left_vreg: 2u32,
+        right_vreg: 0u32,
+        immediate: 255i64
+    };
+    let sel_u8_hi: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_GT,
+        yes_vreg: 11u32,
+        no_vreg: 2u32,
+        result_vreg: 3u32
+    };
+    let c_u8: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_u8_lo, @cmp_u8_hi, @sel_u8_hi);
+    require_true(c_u8.ok && c_u8.range == |avs|::RANGE_UNSIGNED_BYTE && c_u8.result_vreg == 3u32);
+
+    // SignedHalfword clamp [-32768, 32767] with reversed compare, inverted select, and copied constant v14 -> v13 (32767).
+    let cmp_i16_hi: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64,
+        left_vreg: 14u32,
+        right_vreg: 1u32,
+        immediate: 0i64
+    };
+    let sel_i16_hi: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_GE,
+        yes_vreg: 1u32,
+        no_vreg: 14u32,
+        result_vreg: 2u32
+    };
+    let cmp_i16_lo: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64,
+        left_vreg: 2u32,
+        right_vreg: 12u32,
+        immediate: 0i64
+    };
+    let sel_i16_lo: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_LE,
+        yes_vreg: 12u32,
+        no_vreg: 2u32,
+        result_vreg: 3u32
+    };
+    let c_i16: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_i16_hi, @sel_i16_hi, @cmp_i16_lo, @sel_i16_lo);
+    require_true(c_i16.ok && c_i16.range == |avs|::RANGE_SIGNED_HALFWORD && c_i16.result_vreg == 3u32);
+
+    // Negative twin: duplicate lower bounds and unsupported condition both fail closed.
+    let sel_bad_cond: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_OTHER,
+        yes_vreg: 10u32,
+        no_vreg: 1u32,
+        result_vreg: 2u32
+    };
+    let c_bad_cond: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_bad_cond, @cmp_u8_hi, @sel_u8_hi);
+    require_true(!c_bad_cond.ok);
+    let c_dup_lo: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_u8_lo, @cmp_i16_lo, @sel_i16_lo);
+    require_true(!c_dup_lo.ok);
 }

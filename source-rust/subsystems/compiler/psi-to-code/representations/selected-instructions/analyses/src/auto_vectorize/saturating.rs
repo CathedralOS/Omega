@@ -234,38 +234,44 @@ fn bound(
     let Kind::SelectI64 { condition } = select.kind else {
         return None;
     };
-    let [yes, no, result] = select.operands.as_slice() else {
-        return None;
-    };
-    let (endpoint, inverted) = if no.virtual_register == fallback {
-        (literal(yes.virtual_register)?, false)
-    } else if yes.virtual_register == fallback {
-        (literal(no.virtual_register)?, true)
-    } else {
-        return None;
-    };
-    let is_value = |operand: &SelectedOperand| {
-        operand.virtual_register == word || operand.virtual_register == fallback
-    };
-    let (threshold, reversed) = match (compare.kind, compare.operands.as_slice()) {
-        (Kind::CompareI64, [left, right]) if is_value(left) => {
-            (literal(right.virtual_register)?, false)
-        }
-        (Kind::CompareI64, [left, right]) if is_value(right) => {
-            (literal(left.virtual_register)?, true)
-        }
-        (Kind::CompareI64Immediate { immediate }, [input]) if is_value(input) => {
-            (bits(immediate)?, false)
-        }
-        (Kind::CompareI64Zero, [input]) if is_value(input) => (0, false),
-        _ => return None,
-    };
     let (below, inclusive) = match condition {
         I64LessThan => (true, false),
         I64LessOrEqual => (true, true),
         I64GreaterThan => (false, false),
         I64GreaterOrEqual => (false, true),
         _ => return None,
+    };
+    let [yes, no, result] = select.operands.as_slice() else {
+        return None;
+    };
+    let (endpoint_vreg, inverted) = if no.virtual_register == fallback {
+        (yes.virtual_register, false)
+    } else if yes.virtual_register == fallback {
+        (no.virtual_register, true)
+    } else {
+        return None;
+    };
+    let is_value = |operand: &SelectedOperand| {
+        operand.virtual_register == word || operand.virtual_register == fallback
+    };
+    let (threshold_vreg, immediate_threshold, reversed) =
+        match (compare.kind, compare.operands.as_slice()) {
+            (Kind::CompareI64, [left, right]) if is_value(left) => {
+                (Some(right.virtual_register), 0, false)
+            }
+            (Kind::CompareI64, [left, right]) if is_value(right) => {
+                (Some(left.virtual_register), 0, true)
+            }
+            (Kind::CompareI64Immediate { immediate }, [input]) if is_value(input) => {
+                (None, bits(immediate)?, false)
+            }
+            (Kind::CompareI64Zero, [input]) if is_value(input) => (None, 0, false),
+            _ => return None,
+        };
+    let endpoint = literal(endpoint_vreg)?;
+    let threshold = match threshold_vreg {
+        Some(register) => literal(register)?,
+        None => immediate_threshold,
     };
     let lower = below ^ reversed ^ inverted;
     let includes_equal = inclusive ^ inverted;
@@ -303,4 +309,165 @@ pub(super) fn clamp(
         _ => return None,
     };
     Some((result, range))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{SelectedInstruction, SelectedInstructionProvenance};
+    use std::cell::Cell;
+
+    fn operand(vreg: u32, access: RegisterOperandAccess, ordinal: u16) -> SelectedOperand {
+        SelectedOperand {
+            operand: ordinal,
+            virtual_register: VirtualRegisterId(vreg),
+            access,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn inst(id: u32, kind: Kind, operands: Vec<SelectedOperand>) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn bound_skips_literal_lookup_on_non_matching_select_or_compare_and_clamps_ranges() {
+        let word = VirtualRegisterId(1);
+        let partial = VirtualRegisterId(2);
+        let result = VirtualRegisterId(3);
+        let v_zero = VirtualRegisterId(10);
+        let v_255 = VirtualRegisterId(11);
+        let v_min_i16 = VirtualRegisterId(12);
+        let v_max_i16 = VirtualRegisterId(13);
+
+        // 1. Non-ordering SelectI64 condition short-circuits before calling `literal`.
+        let calls = Cell::new(0usize);
+        let bad_select = inst(
+            1,
+            Kind::SelectI64 {
+                condition: SelectI64Condition::Equal,
+            },
+            vec![
+                operand(10, RegisterOperandAccess::Use, 0),
+                operand(1, RegisterOperandAccess::Use, 1),
+                operand(2, RegisterOperandAccess::Def, 2),
+            ],
+        );
+        let cmp_zero = inst(
+            0,
+            Kind::CompareI64Zero,
+            vec![operand(1, RegisterOperandAccess::Use, 0)],
+        );
+        assert_eq!(
+            bound(&cmp_zero, &bad_select, word, word, &|_| {
+                calls.set(calls.get() + 1);
+                Some(0)
+            }),
+            None
+        );
+        assert_eq!(calls.get(), 0);
+
+        // 2. UnsignedByte clamp [0, 255] via CompareI64Zero + CompareI64Immediate.
+        let sel_low_u8 = inst(
+            1,
+            Kind::SelectI64 {
+                condition: SelectI64Condition::I64LessThan,
+            },
+            vec![
+                operand(v_zero.0, RegisterOperandAccess::Use, 0),
+                operand(word.0, RegisterOperandAccess::Use, 1),
+                operand(partial.0, RegisterOperandAccess::Def, 2),
+            ],
+        );
+        let cmp_hi_u8 = inst(
+            2,
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Signed(255),
+            },
+            vec![operand(partial.0, RegisterOperandAccess::Use, 0)],
+        );
+        let sel_hi_u8 = inst(
+            3,
+            Kind::SelectI64 {
+                condition: SelectI64Condition::I64GreaterThan,
+            },
+            vec![
+                operand(v_255.0, RegisterOperandAccess::Use, 0),
+                operand(partial.0, RegisterOperandAccess::Use, 1),
+                operand(result.0, RegisterOperandAccess::Def, 2),
+            ],
+        );
+        let seq_u8 = [sel_low_u8, cmp_hi_u8, sel_hi_u8];
+        let mut iter_u8 = seq_u8.iter();
+        let lookup = |v: VirtualRegisterId| match v {
+            v if v == v_zero => Some(0),
+            v if v == v_255 => Some(255),
+            v if v == v_min_i16 => Some(-32768),
+            v if v == v_max_i16 => Some(32767),
+            _ => None,
+        };
+        assert_eq!(
+            clamp(word, &cmp_zero, &mut iter_u8, lookup),
+            Some((result, Range::UnsignedByte))
+        );
+
+        // 3. SignedHalfword clamp [-32768, 32767] with reversed compare & inverted select.
+        let cmp_hi_i16 = inst(
+            4,
+            Kind::CompareI64,
+            vec![
+                operand(v_max_i16.0, RegisterOperandAccess::Use, 0),
+                operand(word.0, RegisterOperandAccess::Use, 1),
+            ],
+        );
+        let sel_hi_i16 = inst(
+            5,
+            Kind::SelectI64 {
+                condition: SelectI64Condition::I64GreaterOrEqual,
+            },
+            vec![
+                operand(word.0, RegisterOperandAccess::Use, 0),
+                operand(v_max_i16.0, RegisterOperandAccess::Use, 1),
+                operand(partial.0, RegisterOperandAccess::Def, 2),
+            ],
+        );
+        let cmp_lo_i16 = inst(
+            6,
+            Kind::CompareI64,
+            vec![
+                operand(partial.0, RegisterOperandAccess::Use, 0),
+                operand(v_min_i16.0, RegisterOperandAccess::Use, 1),
+            ],
+        );
+        let sel_lo_i16 = inst(
+            7,
+            Kind::SelectI64 {
+                condition: SelectI64Condition::I64LessOrEqual,
+            },
+            vec![
+                operand(v_min_i16.0, RegisterOperandAccess::Use, 0),
+                operand(partial.0, RegisterOperandAccess::Use, 1),
+                operand(result.0, RegisterOperandAccess::Def, 2),
+            ],
+        );
+        let seq_i16 = [sel_hi_i16, cmp_lo_i16, sel_lo_i16];
+        let mut iter_i16 = seq_i16.iter();
+        assert_eq!(
+            clamp(word, &cmp_hi_i16, &mut iter_i16, lookup),
+            Some((result, Range::SignedHalfword))
+        );
+    }
 }
