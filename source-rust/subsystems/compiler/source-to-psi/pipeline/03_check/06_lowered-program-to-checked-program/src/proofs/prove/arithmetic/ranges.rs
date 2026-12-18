@@ -116,8 +116,12 @@ impl Prover<'_> {
             Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing) => {
                 let guards = integer_affine_wrapping_evidence(form, &root_bound.conclusion).ok()?;
                 let mut proofs = vec![root_bound];
+                // Wrapping guards inside bound derivation must stay direct: an outer
+                // obligation that genuinely depends on case-splitting splits first and
+                // then proves each arm's guard directly, whereas nested splitting here
+                // explodes across chained join disjunctions during `literal_bounds`.
                 for guard in guards {
-                    proofs.push(self.prove(&guard).ok()?);
+                    proofs.push(self.prove_direct_subgoal(&guard).ok()?);
                 }
                 let premises =
                     Proposition::Conjunction(proofs.iter().map(|p| p.conclusion.clone()).collect());

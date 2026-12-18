@@ -159,6 +159,10 @@ name = "stage_validator_requests"
 path = "tests/commands/checks/stage_validator_requests.rs"
 
 [[test]]
+name = "compiler_torture_limits"
+path = "tests/commands/checks/compiler_torture_limits.rs"
+
+[[test]]
 name = "admitted_provider_body"
 path = "tests/commands/packages/admitted_provider_body.rs"
 
