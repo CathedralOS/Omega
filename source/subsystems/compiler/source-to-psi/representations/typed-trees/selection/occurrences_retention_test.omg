@@ -476,3 +476,116 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
         }
     }
 }
+
+public machine test_type_occurrences_unbounded_slices_above_64(
+    _bufs: @mutable OccurrencesRetentionTestBufs
+)
+    satisfies OccurrencesRetentionTests::run
+    crashes? Trap
+{
+    // 80 symbols, 80 copies, 80 owners, and 82 occurrences (> legacy 64 caps across every table).
+    // Owner 80 has two conflicting copies (ambiguous -> skipped), leaving 79 accepted owners/descriptions.
+    mutable symbols: [|to|::SymbolRow; 80];
+    mutable copies: [|to|::DeclarationCopyRow; 81];
+    mutable owners: [u32; 80];
+    mutable occurrences: [|to|::TypeOccurrenceRow; 82];
+    fill_graph(@mutable symbols[..], @mutable copies[..], @mutable owners[..], @mutable occurrences[..], 0u64);
+    copies[80u64] = |to|::DeclarationCopyRow {
+        symbol: 80u32,
+        kind: |to|::TO_KIND_MACHINE,
+        is_current: false,
+        header_sig: 999999u64,
+        desc_id: 9999u32
+    };
+    occurrences[80u64] = |to|::TypeOccurrenceRow { lexical_owner: 80u32, occurrence_id: 8000u32 };
+    occurrences[81u64] = |to|::TypeOccurrenceRow { lexical_owner: 1u32, occurrence_id: 8001u32 };
+
+    mutable requested_out: [u32; 80];
+    mutable ancestors_out: [u32; 80];
+    mutable desc_owners_out: [u32; 80];
+    mutable descriptions_out: [u32; 80];
+    mutable scope_scratch: [u32; 80];
+
+    let plan: |to|::OccurrencePlanCounts = |to|::to_plan_authored_occurrences_slices(
+        @symbols[..],
+        @copies[..],
+        @owners[..],
+        @mutable requested_out[..],
+        @mutable ancestors_out[..],
+        @mutable desc_owners_out[..],
+        @mutable descriptions_out[..],
+        @mutable scope_scratch[..]
+    );
+    assert_check(plan.status == |to|::TO_OK);
+    assert_check(plan.requested_len == 79u64 && plan.ancestors_len == 79u64);
+    assert_check(plan.description_owners_len == 79u64 && plan.descriptions_len == 79u64);
+    assert_check(|to|::to_set_contains_slice(@requested_out[..], plan.requested_len, 1u32));
+    assert_check(|to|::to_set_contains_slice(@requested_out[..], plan.requested_len, 79u32));
+    assert_check(!|to|::to_set_contains_slice(@requested_out[..], plan.requested_len, 80u32));
+
+    // Filter 82 occurrences: skips owner 80 (not requested) twice -> 80 matching occurrences (> 64 cap).
+    mutable filtered_ids: [u32; 80];
+    let filtered: |to|::FilterOccurrencesOutcome = |to|::to_filter_occurrences_for_requested_slices(
+        @requested_out[..],
+        plan.requested_len,
+        @occurrences[..],
+        @mutable filtered_ids[..]
+    );
+    assert_check(filtered.status == |to|::TO_OK && filtered.len == 80u64);
+    assert_check(filtered_ids[0u64] == 1001u32 && filtered_ids[79u64] == 8001u32);
+
+    // Undersized output buffer fails closed with TO_ERR_OVERFLOW.
+    let overflow_filter: |to|::FilterOccurrencesOutcome = |to|::to_filter_occurrences_for_requested_slices(
+        @requested_out[..],
+        plan.requested_len,
+        @occurrences[..],
+        @mutable filtered_ids[..79u64]
+    );
+    assert_check(overflow_filter.status == |to|::TO_ERR_OVERFLOW);
+
+    let overflow_plan: |to|::OccurrencePlanCounts = |to|::to_plan_authored_occurrences_slices(
+        @symbols[..],
+        @copies[..],
+        @owners[..],
+        @mutable requested_out[..78u64],
+        @mutable ancestors_out[..],
+        @mutable desc_owners_out[..],
+        @mutable descriptions_out[..],
+        @mutable scope_scratch[..]
+    );
+    assert_check(overflow_plan.status == |to|::TO_ERR_OVERFLOW);
+
+    machine fill_graph(
+        syms: @mutable [|to|::SymbolRow],
+        cps: @mutable [|to|::DeclarationCopyRow],
+        owns: @mutable [u32],
+        occs: @mutable [|to|::TypeOccurrenceRow],
+        idx: u64
+    )
+        requires syms.length == 80u64 && cps.length == 81u64 && owns.length == 80u64 && occs.length == 82u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let sym_id: u32 = (idx + 1u64) as u32;
+                let owner_desc: u32 = (80u64 - idx) as u32;
+                syms[idx] = |to|::SymbolRow {
+                    symbol: sym_id,
+                    parent: |to|::TO_INVALID_SYM,
+                    kind: |to|::TO_KIND_MACHINE
+                };
+                cps[idx] = |to|::DeclarationCopyRow {
+                    symbol: sym_id,
+                    kind: |to|::TO_KIND_MACHINE,
+                    is_current: false,
+                    header_sig: 100u64 + (sym_id as u64),
+                    desc_id: 500u32 + sym_id
+                };
+                owns [idx] = owner_desc;
+                occs[idx] = |to|::TypeOccurrenceRow { lexical_owner: sym_id, occurrence_id: 1000u32 + sym_id };
+                fill_graph(syms, cps, owns, occs, idx + 1u64)
+            }
+        }
+    }
+}
