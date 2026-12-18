@@ -3527,3 +3527,176 @@ public machine test_wired_all_encoding_and_layout_entrypoints()
     let sealed_bad: |resolve_views|::SealedRouteResult = |el_ep|::el_admit_sealed_bound_form(999u64, false);
     require_true(!sealed_bad.accepted);
 }
+
+public machine test_jump_threading_heapsort_and_in_place_path_compression()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 48 unsorted blocks (> MAX_THREAD_BLOCKS = 32):
+    //   - logical block 0: entry block (2 branches: cond to chain head 1, jump to cycle head 42)
+    //   - logical blocks 1..40: 40-hop direct x86 jump trampoline chain -> landing block 41
+    //   - logical block 41: landing block (BRANCH_NONE)
+    //   - logical blocks 42..45: 4-block trampoline cycle (42 -> 43 -> 44 -> 45 -> 42)
+    //   - logical block 46: self-loop trampoline (46 -> 46)
+    //   - logical block 47: jump to self-loop 46
+    // Stored in reverse order (logical 47 down to 0) with non-trivial block IDs (1000 + logical)
+    // so `build_block_index_table` exercises heapsort and `resolve_all_chains` exercises
+    // in-place path compression across chains, cycles, and self-loops.
+    mutable blocks: [|jt|::ThreadBlock; 48];
+    mutable insts: [|jt|::ThreadInst; 49];
+    mutable indices: [|jt|::BlockIndexEntry; 48];
+    mutable exits: [|jt|::DestinationEntry; 48];
+    populate_48_unsorted(@mutable blocks[..], @mutable insts[..], 0u64);
+
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 4u64,
+        rule_evaluations: 128u64,
+        candidates: 128u64,
+        validation_steps: 128u64,
+        commits: 128u64
+    };
+    let out: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+        @blocks[..],
+        48u64,
+        @mutable insts[..],
+        49u64,
+        @mutable indices[..],
+        @mutable exits[..],
+        budget
+    );
+    require_true(out.status == |jt|::THREAD_OK);
+    // Entry conditional branch (inst 47) redirected across all 40 trampolines to block 1041 (offset 410).
+    require_true(insts[47u64].target_block == 1041u64);
+    require_true(insts[47u64].target_offset == 410u64);
+    // Entry unconditional branch to cycle head 1042 stays on 1042.
+    require_true(insts[48u64].target_block == 1042u64);
+    // Block 47's branch to self-loop 1046 stays on 1046.
+    require_true(insts[0u64].target_block == 1046u64);
+    // Every trampoline block in the 40-hop chain (array indices 7..46) redirected directly to 1041.
+    verify_chain_redirected(@insts[..], 7u64);
+    // Cycle entries (array indices 2..5 for logical 45..42) and self-loop (array index 1 for logical 46) resolved to DEST_CYCLE.
+    require_true(exits[1u64].state == |jt|::DEST_CYCLE);
+    require_true(exits[2u64].state == |jt|::DEST_CYCLE);
+    require_true(exits[3u64].state == |jt|::DEST_CYCLE);
+    require_true(exits[4u64].state == |jt|::DEST_CYCLE);
+    require_true(exits[5u64].state == |jt|::DEST_CYCLE);
+
+    // Negative twin: unsorted duplicate block ID fails closed after heapsort.
+    blocks[12u64] = |jt|::ThreadBlock {
+        block_id: blocks[37u64].block_id,
+        offset: blocks[12u64].offset,
+        inst_start: blocks[12u64].inst_start,
+        inst_len: blocks[12u64].inst_len
+    };
+    let dup_out: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+        @blocks[..],
+        48u64,
+        @mutable insts[..],
+        49u64,
+        @mutable indices[..],
+        @mutable exits[..],
+        budget
+    );
+    require_true(dup_out.status == |jt|::THREAD_DUPLICATE_BLOCK);
+
+    machine populate_48_unsorted(
+        blocks: @mutable [|jt|::ThreadBlock],
+        insts: @mutable [|jt|::ThreadInst],
+        idx: u64
+    )
+        requires idx <=
+        blocks.length &&
+        blocks.length == 48u64 && insts.length == 49u64
+        terminates by
+        blocks.length - idx
+    {
+        transition idx < 48u64 {
+            true -> {
+                let logical: u64 = 47u64 - idx;
+                let bid: u64 = 1000u64 + logical;
+                let off: u64 = logical * 10u64;
+                transition logical == 0u64 {
+                    true -> {
+                        blocks[idx] = |jt|::ThreadBlock {
+                            block_id: bid,
+                            offset: off,
+                            inst_start: 47u64,
+                            inst_len: 2u64
+                        };
+                        insts[47u64] = |jt|::ThreadInst {
+                            inst_id: 47u64,
+                            offset: 0u64,
+                            byte_len: 6u64,
+                            is_direct_x86_jump: false,
+                            branch_kind: |br|::BRANCH_CONDITIONAL,
+                            target_block: 1001u64,
+                            target_offset: 10u64,
+                            displacement: 4i64,
+                            reference_offset: 6u64,
+                            is_short_form: false
+                        };
+                        insts[48u64] = |jt|::ThreadInst {
+                            inst_id: 48u64,
+                            offset: 6u64,
+                            byte_len: 5u64,
+                            is_direct_x86_jump: true,
+                            branch_kind: |br|::BRANCH_JUMP,
+                            target_block: 1042u64,
+                            target_offset: 420u64,
+                            displacement: 409i64,
+                            reference_offset: 5u64,
+                            is_short_form: false
+                        };
+                        populate_48_unsorted(blocks, insts, idx + 1u64)
+                    },
+                    false -> {
+                        blocks[idx] = |jt|::ThreadBlock { block_id: bid, offset: off, inst_start: idx, inst_len: 1u64 };
+                        let tgt_logical: u64 = match logical {
+                            41u64 -> 41u64,
+                            45u64 -> 42u64,
+                            46u64 -> 46u64,
+                            47u64 -> 46u64,
+                            _ -> logical + 1u64
+                        };
+                        let is_landing: bool = logical == 41u64;
+                        let bkind: u8 = match is_landing {
+                            true -> |br|::BRANCH_NONE,
+                            false -> |br|::BRANCH_JUMP
+                        };
+                        insts[idx] = |jt|::ThreadInst {
+                            inst_id: idx,
+                            offset: off,
+                            byte_len: 5u64,
+                            is_direct_x86_jump: !is_landing,
+                            branch_kind: bkind,
+                            target_block: 1000u64 + tgt_logical,
+                            target_offset: tgt_logical * 10u64,
+                            displacement: 0i64,
+                            reference_offset: 5u64,
+                            is_short_form: false
+                        };
+                        populate_48_unsorted(blocks, insts, idx + 1u64)
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_chain_redirected(
+        insts: @[|jt|::ThreadInst],
+        idx: u64
+    )
+        requires idx <= 47u64 && insts.length == 49u64
+        terminates by 47u64 - idx
+        crashes? Trap
+    {
+        transition idx < 47u64 {
+            true -> {
+                require_true(insts[idx].target_block == 1041u64 && insts[idx].target_offset == 410u64);
+                verify_chain_redirected(insts, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
