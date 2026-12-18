@@ -347,6 +347,184 @@ machine scan_terminal_ops_loop(
     }
 }
 
+machine copy_requested_keys_loop(
+    keys: @[CallbackOpKey],
+    key_count: u64,
+    idx: u64,
+    entries: @mutable [RequestedCallbackOp]
+)
+    requires key_count <= keys.length && key_count <= entries.length && idx <= key_count
+    terminates by key_count - idx
+{
+    match idx < key_count {
+        false -> {},
+        true -> {
+            entries[idx] = RequestedCallbackOp {
+                key: keys[idx],
+                has_first: false,
+                first_index: 0u64,
+                match_count: 0u64
+            };
+            copy_requested_keys_loop(keys, key_count, idx + 1u64, entries)
+        }
+    }
+}
+
+machine requested_keys_nondecreasing(
+    entries: @[RequestedCallbackOp],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match key_less(entries[idx].key, entries[idx - 1u64].key) {
+                true -> false,
+                false -> requested_keys_nondecreasing(entries, count, idx + 1u64)
+            }
+    }
+}
+
+machine requested_keys_sift_down(
+    entries: @mutable [RequestedCallbackOp],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= entries.length && root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < entries.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match key_less(entries[root].key, entries[left].key) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < entries.length {
+                        true ->
+                            match key_less(entries[best_left].key, entries[right].key) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: RequestedCallbackOp = entries[root];
+                            entries[root] = entries[best];
+                            entries[best] = saved;
+                            requested_keys_sift_down(entries, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine requested_keys_heapify_loop(
+    entries: @mutable [RequestedCallbackOp],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= entries.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            requested_keys_sift_down(entries, heap_len, root, 64u64);
+            requested_keys_heapify_loop(entries, heap_len, root)
+        }
+    }
+}
+
+machine requested_keys_extract_loop(
+    entries: @mutable [RequestedCallbackOp],
+    heap_len: u64
+)
+    requires heap_len <= entries.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: RequestedCallbackOp = entries[0u64];
+            entries[0u64] = entries[last];
+            entries[last] = top;
+            requested_keys_sift_down(entries, last, 0u64, 64u64);
+            requested_keys_extract_loop(entries, last)
+        }
+    }
+}
+
+machine dedup_sorted_requested_keys_loop(
+    entries: @mutable [RequestedCallbackOp],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= entries.length && read_idx <= count && write_idx <= read_idx && write_idx > 0u64
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: RequestedCallbackOp = entries[read_idx];
+            let prev: RequestedCallbackOp = entries[write_idx - 1u64];
+            match prev.key.machine_id == cur.key.machine_id && prev.key.operation_id == cur.key.operation_id {
+                true -> dedup_sorted_requested_keys_loop(entries, count, read_idx + 1u64, write_idx),
+                false -> {
+                    entries[write_idx] = cur;
+                    dedup_sorted_requested_keys_loop(entries, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_requested_keys_heapsort(
+    keys: @[CallbackOpKey],
+    key_count: u64,
+    entries: @mutable [RequestedCallbackOp]
+) -> u64
+    requires key_count <= keys.length && key_count <= entries.length
+    ensures result <= key_count
+{
+    match key_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            copy_requested_keys_loop(keys, key_count, 0u64, entries);
+            match key_count <= 1u64 {
+                true -> key_count,
+                false -> {
+                    match requested_keys_nondecreasing(@entries[..], key_count, 1u64) {
+                        true -> {},
+                        false -> {
+                            requested_keys_heapify_loop(entries, key_count, key_count / 2u64);
+                            requested_keys_extract_loop(entries, key_count);
+                        }
+                    };
+                    dedup_sorted_requested_keys_loop(entries, key_count, 1u64, 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine build_callback_terminal_operations(
     keys: @[CallbackOpKey],
     key_count: u64,
@@ -359,7 +537,10 @@ public machine build_callback_terminal_operations(
     transition (out_entries.length >= CALLBACK_TABLE_OVERFLOW) {
         true -> CALLBACK_TABLE_OVERFLOW,
         false -> {
-            let len: u64 = build_requested_keys_loop(keys, key_count, 0u64, 0u64, out_entries);
+            let len: u64 = match key_count <= out_entries.length {
+                true -> build_requested_keys_heapsort(keys, key_count, out_entries),
+                false -> build_requested_keys_loop(keys, key_count, 0u64, 0u64, out_entries)
+            };
             transition (len == CALLBACK_TABLE_OVERFLOW || len > out_entries.length) {
                 true -> CALLBACK_TABLE_OVERFLOW,
                 false -> {
