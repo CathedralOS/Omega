@@ -331,8 +331,10 @@ machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, b
     machine field_check(root: i32, offset: i32) {
         let first: i32 = self.state_first_parameter(state);
         return (self.place_fields[expression] >= 0) && (offset >= 0) && (self.place_extent[expression] == 8) &&
-            (root >= first) && (root - first < self.state_parameter_count(state)) &&
-            (self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096) &&
+            (((root >= first) && (root - first < self.state_parameter_count(state)) &&
+              (self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096)) ||
+             ((root >= 65536) && (root < 81920) &&
+              (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000))) &&
             (self.statement_preserves_place(state, before, root, offset, 8) == 1);
     }
 }

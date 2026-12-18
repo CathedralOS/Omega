@@ -29761,6 +29761,146 @@ machine main() -> u8 { 42u8 }
 
 
 
+
+
+def snapshot_place_order_sub_extent_byval_ceiling_and_local_record_guard_cases():
+    """PR #146: snapshot place order, subtraction-shifted SliceExtent slack, by-value record UnsignedCeiling, and local record guard preservation."""
+    pos_snapshot_place_order = b"""data Tape { length: u64; }
+machine touch(t: @mutable Tape) -> bool { t.length = t.length; true }
+machine compute_len(base: u64, delta: u64) -> u64
+    requires base <= 1000u64, delta <= 1000u64
+{
+    mutable t: Tape;
+    t.length = base + delta;
+    transition {
+        !touch(@mutable t) -> 0u64,
+        t.length < base -> 0u64,
+        _ -> {
+            let end_addr: u64 = t.length;
+            let length: u64 = end_addr - base;
+            t.length = base;
+            length
+        }
+    }
+}
+public machine main() -> u8 {
+    match compute_len(100u64, 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_snapshot_mutated_before_let = b"""data Tape { length: u64; }
+machine compute_len(base: u64, delta: u64) -> u64
+    requires base <= 1000u64, delta <= 1000u64
+{
+    mutable t: Tape;
+    t.length = base + delta;
+    transition {
+        t.length < base -> 0u64,
+        _ -> {
+            t.length = 0u64;
+            let end_addr: u64 = t.length;
+            let length: u64 = end_addr - base;
+            length
+        }
+    }
+}
+public machine main() -> u8 {
+    match compute_len(100u64, 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_sub_slice_extent = b"""machine find_sep(input: @[u8], idx: u64) -> u8
+    requires input.length >= 2u64, idx <= input.length - 2u64
+    terminates by idx
+{
+    transition input[idx] == 58u8 && input[idx + 1u64] == 58u8 {
+        true -> 42u8,
+        _ -> {
+            transition idx > 0u64 {
+                true -> find_sep(input, idx - 1u64),
+                _ -> 1u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable b: [u8; 5] = [97u8, 58u8, 58u8, 98u8, 99u8];
+    find_sep(@b[..], 3u64)
+}
+"""
+    neg_sub_slice_extent_too_tight = b"""machine need_four(input: @[u8], idx: u64) -> u8
+    requires input.length >= 4u64, idx <= input.length - 4u64
+{
+    42u8
+}
+machine caller(input: @[u8], idx: u64) -> u8
+    requires input.length >= 4u64, idx <= input.length - 2u64
+{
+    transition idx > 0u64 {
+        true -> need_four(input, idx - 1u64),
+        _ -> 1u8
+    }
+}
+public machine main() -> u8 {
+    mutable b: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    caller(@b[..], 4u64)
+}
+"""
+    pos_byval_record_u64_ceiling = b"""data Roots { marker: u64; }
+machine consume(roots: Roots) -> u8
+    requires roots.marker <= 4294967295u64
+{
+    let low: u32 = roots.marker as u32;
+    match low == 42u32 { true -> 42u8, _ -> 1u8 }
+}
+machine seal(roots: Roots) -> u8 {
+    transition roots.marker > 4294967295u64 {
+        true -> 1u8,
+        _ -> consume(roots)
+    }
+}
+public machine main() -> u8 {
+    mutable r: Roots;
+    r.marker = 42u64;
+    seal(r)
+}
+"""
+    neg_byval_record_u64_ceiling_too_loose = b"""data Roots { marker: u64; }
+machine consume(roots: Roots) -> u8
+    requires roots.marker <= 4294967295u64
+{
+    42u8
+}
+machine seal(roots: Roots) -> u8 {
+    transition roots.marker > 4294967296u64 {
+        true -> 1u8,
+        _ -> consume(roots)
+    }
+}
+public machine main() -> u8 {
+    mutable r: Roots;
+    r.marker = 42u64;
+    seal(r)
+}
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_snapshot_place_order)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_sub_slice_extent)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_byval_record_u64_ceiling)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_snapshot_mutated_before_let)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_sub_slice_extent_too_tight)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_byval_record_u64_ceiling_too_loose)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("snapshot-place-order-pr146", p1, 42),
+            ("sub-slice-extent-slack-pr146", p2, 42),
+            ("byval-record-u64-ceiling-pr146", p3, 42),
+        ],
+        [
+            ("snapshot-mutated-before-let-pr146", n1, (2, n1r[0][1] + neg_snapshot_mutated_before_let.index(b"end_addr - base") + b"end_addr - base".index(b"-"))),
+            ("sub-slice-extent-too-tight-pr146", n2, (2, n2r[0][1] + neg_sub_slice_extent_too_tight.index(b"need_four(input, idx - 1u64)"))),
+            ("byval-record-u64-ceiling-too-loose-pr146", n3, (2, n3r[0][1] + neg_byval_record_u64_ceiling_too_loose.index(b"consume(roots)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30208,6 +30348,9 @@ if __name__ == "__main__":
     fw_pr145_pos, fw_pr145_neg = facade_wire_const_extent_shifted_subrange_and_pfield_eq_cases()
     programs.extend(fw_pr145_pos)
     refusals.extend(fw_pr145_neg)
+    sp_pr146_pos, sp_pr146_neg = snapshot_place_order_sub_extent_byval_ceiling_and_local_record_guard_cases()
+    programs.extend(sp_pr146_pos)
+    refusals.extend(sp_pr146_neg)
     run_cases(__doc__, programs, refusals)
 
 

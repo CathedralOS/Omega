@@ -542,8 +542,68 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, state: i32, befo
                 self.place_roots[a], self.place_offsets[a], self.place_fields[a],
                 self.place_roots[b], self.place_offsets[b], self.place_fields[b],
                 strict) == 1) ||
-            ((strict == 0) && (self.post_match_join_place_order(state, before, a, b) == 1));
+            ((strict == 0) && (self.post_match_join_place_order(state, before, a, b) == 1)) ||
+            (self.snapshot_place_order(state, before, left, right, a, b, guard, truth, strict) == 1);
     }
+}
+
+machine OmegaScalarCompiler::is_immutable_scalar_place(@mutable self, state: i32, place: i32) -> i32 {
+    return ((self.place_fields[place] < 0) && (self.place_offsets[place] == 0) &&
+            (self.immutable_integer_cell(state, self.place_roots[place], self.place_types[place]) == 1)) ||
+        (self.immutable_record_field_cell(state, self.place_roots[place], self.place_offsets[place],
+            self.place_fields[place], self.place_types[place]) == 1) ||
+        (self.immutable_slice_length_cell(state, self.place_roots[place], self.place_offsets[place],
+            self.place_fields[place]) == 1);
+}
+
+machine OmegaScalarCompiler::guarded_place_order_at(
+    @mutable self, state: i32, at_before: i32, p_left: i32, p_right: i32, strict: i32
+) -> i32 {
+    let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
+        self.place_roots[p_left], self.place_offsets[p_left], self.place_fields[p_left],
+        self.place_roots[p_right], self.place_offsets[p_right], self.place_fields[p_right],
+        strict);
+    return (self.statement_arm_stable_goal(state, at_before, goal) == 1) ||
+        (self.statement_arm_place_pair_goal(state, at_before,
+            self.place_roots[p_left], self.place_offsets[p_left], self.place_fields[p_left], self.place_types[p_left],
+            self.place_roots[p_right], self.place_offsets[p_right], self.place_fields[p_right], self.place_types[p_right],
+            goal) == 1) ||
+        (self.entry_field_pair_order(state, at_before,
+            self.place_roots[p_left], self.place_offsets[p_left], self.place_fields[p_left],
+            self.place_roots[p_right], self.place_offsets[p_right], self.place_fields[p_right],
+            strict) == 1);
+}
+
+// An immutable local initialized from a guarded mutable place retains its
+// order relative to another place either through an active guard while the
+// source place is unchanged since initialization, or at its initialization
+// point when the peer place is immutable.
+machine OmegaScalarCompiler::snapshot_place_order(
+    @mutable self, state: i32, before: i32, left: i32, right: i32, a: i32, b: i32,
+    guard: i32, truth: i32, strict: i32
+) -> i32 {
+    let b_src: i32 = self.unsigned_place_read(self.immutable_value_source(right));
+    let a_src: i32 = self.unsigned_place_read(self.immutable_value_source(left));
+    return ((b_src >= 0) && (b_src != b) && (self.value_states[b_src] == state) &&
+            (((guard >= 0) &&
+              (self.place_unchanged_between(state, self.value_befores[b_src], before,
+                  self.place_roots[b_src], self.place_offsets[b_src], self.place_extent[b_src]) == 1) &&
+              (self.guard_implies(OmegaGuardGoal::PlaceOrder(
+                  self.place_roots[a], self.place_offsets[a], self.place_fields[a],
+                  self.place_roots[b_src], self.place_offsets[b_src], self.place_fields[b_src],
+                  strict), guard, truth) == 1)) ||
+             ((self.is_immutable_scalar_place(state, a) == 1) &&
+              (self.guarded_place_order_at(state, self.value_befores[b_src], a, b_src, strict) == 1)))) ||
+        ((a_src >= 0) && (a_src != a) && (self.value_states[a_src] == state) &&
+            (((guard >= 0) &&
+              (self.place_unchanged_between(state, self.value_befores[a_src], before,
+                  self.place_roots[a_src], self.place_offsets[a_src], self.place_extent[a_src]) == 1) &&
+              (self.guard_implies(OmegaGuardGoal::PlaceOrder(
+                  self.place_roots[a_src], self.place_offsets[a_src], self.place_fields[a_src],
+                  self.place_roots[b], self.place_offsets[b], self.place_fields[b],
+                  strict), guard, truth) == 1)) ||
+             ((self.is_immutable_scalar_place(state, b) == 1) &&
+              (self.guarded_place_order_at(state, self.value_befores[a_src], a_src, b, strict) == 1))));
 }
 
 // An immutable scalar copy still names the current field value when the
