@@ -14,10 +14,74 @@ use legalized_operations::{
 use semantic_vocabulary::IeeeFloatFormat;
 use target_vocabulary::{LegalizedCallUnitParameter, NativeCallTarget};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScalarLocation {
     IntRegister(u8),
     FloatRegister(u8),
     Stack(i64),
+}
+
+const fn align_up_16(bytes: i64) -> i64 {
+    (bytes + 15) & !15
+}
+
+const fn float_precision_for_bytes(byte_size: u32) -> FloatPrecision {
+    if byte_size == 4 {
+        FloatPrecision::Single
+    } else {
+        FloatPrecision::Double
+    }
+}
+
+const fn float_move_from_int(format: IeeeFloatFormat) -> FloatMoveOp {
+    match format {
+        IeeeFloatFormat::Binary32 => FloatMoveOp::SingleFromInt,
+        IeeeFloatFormat::Binary64 => FloatMoveOp::DoubleFromInt,
+    }
+}
+
+const fn float_move_to_int(format: IeeeFloatFormat) -> FloatMoveOp {
+    match format {
+        IeeeFloatFormat::Binary32 => FloatMoveOp::IntFromSingle,
+        IeeeFloatFormat::Binary64 => FloatMoveOp::IntFromDouble,
+    }
+}
+
+const fn syscall_expected_arguments(number: i64) -> Option<usize> {
+    match number {
+        64 => Some(3),
+        93 | 94 => Some(1),
+        _ => None,
+    }
+}
+
+fn outgoing_stack_end(location: &ValueLocation) -> i64 {
+    match *location {
+        ValueLocation::Stack {
+            stack_byte_offset,
+            byte_size,
+            ..
+        } => i64::from(stack_byte_offset) + i64::from(byte_size.max(8)),
+        ValueLocation::Indirect {
+            pointer,
+            copy_stack_byte_offset,
+            byte_size,
+            ..
+        } => {
+            let mut end = 0i64;
+            if let IndirectPointerLocation::Stack {
+                stack_byte_offset, ..
+            } = pointer
+            {
+                end = end.max(i64::from(stack_byte_offset) + 8);
+            }
+            if let Some(copy_offset) = copy_stack_byte_offset {
+                end = end.max(i64::from(copy_offset) + i64::from(byte_size));
+            }
+            end
+        }
+        ValueLocation::Register { .. } => 0,
+    }
 }
 
 fn scalar_location(placement: &ValuePlacement) -> Result<ScalarLocation, String> {
@@ -61,12 +125,8 @@ impl Selector<'_> {
                         self.float_copy(Value(parameter.value), FixedFloat(number));
                     }
                     ScalarLocation::IntRegister(number) => {
-                        let move_op = match format {
-                            IeeeFloatFormat::Binary32 => FloatMoveOp::SingleFromInt,
-                            IeeeFloatFormat::Binary64 => FloatMoveOp::DoubleFromInt,
-                        };
                         self.unary(
-                            Operation::FloatMove(move_op),
+                            Operation::FloatMove(float_move_from_int(format)),
                             Value(parameter.value),
                             Fixed(number),
                         );
@@ -148,11 +208,7 @@ impl Selector<'_> {
                             value_byte_offset,
                             byte_size,
                         } => {
-                            let prec = if byte_size == 4 {
-                                FloatPrecision::Single
-                            } else {
-                                FloatPrecision::Double
-                            };
+                            let prec = float_precision_for_bytes(byte_size);
                             self.emit(
                                 Operation::FloatStore(prec, i64::from(value_byte_offset)),
                                 NONE,
@@ -329,11 +385,7 @@ impl Selector<'_> {
                             value_byte_offset,
                             byte_size,
                         } => {
-                            let prec = if byte_size == 4 {
-                                FloatPrecision::Single
-                            } else {
-                                FloatPrecision::Double
-                            };
+                            let prec = float_precision_for_bytes(byte_size);
                             self.unary(
                                 Operation::FloatLoad(prec, i64::from(value_byte_offset)),
                                 FixedFloat(number),
@@ -372,40 +424,13 @@ impl Selector<'_> {
         }
 
         // Compute total outgoing stack area needed (stack args + indirect copy slots).
-        let mut stack_bytes = 0i64;
+        let mut max_end = 0i64;
         for argument in &call.arguments {
             for location in &argument.placement().locations {
-                match *location {
-                    ValueLocation::Stack {
-                        stack_byte_offset,
-                        byte_size,
-                        ..
-                    } => {
-                        let end = i64::from(stack_byte_offset) + i64::from(byte_size.max(8));
-                        stack_bytes = stack_bytes.max((end + 15) & !15);
-                    }
-                    ValueLocation::Indirect {
-                        pointer,
-                        copy_stack_byte_offset,
-                        byte_size,
-                        ..
-                    } => {
-                        if let IndirectPointerLocation::Stack {
-                            stack_byte_offset, ..
-                        } = pointer
-                        {
-                            let end = i64::from(stack_byte_offset) + 8;
-                            stack_bytes = stack_bytes.max((end + 15) & !15);
-                        }
-                        if let Some(copy_offset) = copy_stack_byte_offset {
-                            let end = i64::from(copy_offset) + i64::from(byte_size);
-                            stack_bytes = stack_bytes.max((end + 15) & !15);
-                        }
-                    }
-                    ValueLocation::Register { .. } => {}
-                }
+                max_end = max_end.max(outgoing_stack_end(location));
             }
         }
+        let stack_bytes = align_up_16(max_end);
         if stack_bytes > 0 {
             self.unary(Operation::AddImmediate(-stack_bytes), Fixed(SP), Fixed(SP));
         }
@@ -442,12 +467,8 @@ impl Selector<'_> {
                                     self.float_copy(FixedFloat(number), Value(source.value));
                                 }
                                 ScalarLocation::IntRegister(number) => {
-                                    let move_op = match format {
-                                        IeeeFloatFormat::Binary32 => FloatMoveOp::IntFromSingle,
-                                        IeeeFloatFormat::Binary64 => FloatMoveOp::IntFromDouble,
-                                    };
                                     self.unary(
-                                        Operation::FloatMove(move_op),
+                                        Operation::FloatMove(float_move_to_int(format)),
                                         Fixed(number),
                                         Value(source.value),
                                     );
@@ -557,11 +578,7 @@ impl Selector<'_> {
                                 value_byte_offset,
                                 byte_size,
                             } => {
-                                let prec = if byte_size == 4 {
-                                    FloatPrecision::Single
-                                } else {
-                                    FloatPrecision::Double
-                                };
+                                let prec = float_precision_for_bytes(byte_size);
                                 self.emit(
                                     Operation::FloatStore(prec, i64::from(value_byte_offset)),
                                     NONE,
@@ -599,37 +616,61 @@ impl Selector<'_> {
             ] => {
                 // Compute source address into SECOND.
                 self.address_of_path(place, path, indices, SECOND)?;
-                let ptr_reg = if let Some(copy_offset) = *copy_stack_byte_offset {
-                    self.unary(
-                        Operation::AddImmediate(i64::from(copy_offset)),
-                        TEMP,
-                        Fixed(SP),
-                    );
+                if let Some(copy_offset) = *copy_stack_byte_offset {
+                    let copy_offset = i64::from(copy_offset);
+                    if copy_offset == 0 {
+                        self.copy(TEMP, Fixed(SP));
+                    } else {
+                        self.unary(Operation::AddImmediate(copy_offset), TEMP, Fixed(SP));
+                    }
                     self.copy_bytes(TEMP, SECOND, *byte_size);
-                    self.unary(
-                        Operation::AddImmediate(i64::from(copy_offset)),
-                        TEMP,
-                        Fixed(SP),
-                    );
-                    TEMP
+                    match pointer {
+                        IndirectPointerLocation::Register(MachineRegister::RiscvX(number)) => {
+                            if copy_offset == 0 {
+                                self.copy(Fixed(*number), Fixed(SP));
+                            } else {
+                                self.unary(
+                                    Operation::AddImmediate(copy_offset),
+                                    Fixed(*number),
+                                    Fixed(SP),
+                                );
+                            }
+                        }
+                        IndirectPointerLocation::Stack {
+                            stack_byte_offset, ..
+                        } => {
+                            let ptr_reg = if copy_offset == 0 {
+                                Fixed(SP)
+                            } else {
+                                self.unary(Operation::AddImmediate(copy_offset), TEMP, Fixed(SP));
+                                TEMP
+                            };
+                            self.emit(
+                                Operation::Store(Access::Double, i64::from(*stack_byte_offset)),
+                                NONE,
+                                Fixed(SP),
+                                ptr_reg,
+                            );
+                        }
+                        _ => return Err("unsupported RISC-V indirect argument pointer".into()),
+                    }
                 } else {
-                    SECOND
-                };
-                match pointer {
-                    IndirectPointerLocation::Register(MachineRegister::RiscvX(number)) => {
-                        self.copy(Fixed(*number), ptr_reg);
+                    match pointer {
+                        IndirectPointerLocation::Register(MachineRegister::RiscvX(number)) => {
+                            self.copy(Fixed(*number), SECOND);
+                        }
+                        IndirectPointerLocation::Stack {
+                            stack_byte_offset, ..
+                        } => {
+                            self.emit(
+                                Operation::Store(Access::Double, i64::from(*stack_byte_offset)),
+                                NONE,
+                                Fixed(SP),
+                                SECOND,
+                            );
+                        }
+                        _ => return Err("unsupported RISC-V indirect argument pointer".into()),
                     }
-                    IndirectPointerLocation::Stack {
-                        stack_byte_offset, ..
-                    } => {
-                        self.emit(
-                            Operation::Store(Access::Double, i64::from(*stack_byte_offset)),
-                            NONE,
-                            Fixed(SP),
-                            ptr_reg,
-                        );
-                    }
-                    _ => return Err("unsupported RISC-V indirect argument pointer".into()),
                 }
             }
             locations => {
@@ -653,11 +694,7 @@ impl Selector<'_> {
                             value_byte_offset,
                             byte_size,
                         } => {
-                            let prec = if byte_size == 4 {
-                                FloatPrecision::Single
-                            } else {
-                                FloatPrecision::Double
-                            };
+                            let prec = float_precision_for_bytes(byte_size);
                             self.unary(
                                 Operation::FloatLoad(prec, i64::from(value_byte_offset)),
                                 FixedFloat(number),
@@ -700,16 +737,20 @@ impl Selector<'_> {
             .binding
             .system_call()
             .ok_or("linux_riscv64 requires a Linux syscall binding")?;
+        let Some(expected) = syscall_expected_arguments(binding.number) else {
+            return Err("unsupported linux_riscv64 syscall binding".into());
+        };
         if binding.target != target::TargetProfile::LinuxRiscv64
             || !call.binding.matches_execution(call.provider_execution)
             || !call.binding.has_valid_entry_mechanism()
             || !call.callbacks.is_empty()
             || call.suspension_crossing.is_some()
-            || !matches!(binding.number, 64 | 93 | 94)
         {
             return Err("unsupported linux_riscv64 syscall binding".into());
         }
-        let expected = if binding.number == 64 { 3 } else { 1 };
+        if call.scalar_arguments.len() + call.structural_arguments.len() != expected {
+            return Err("incomplete linux_riscv64 syscall arguments".into());
+        }
         let mut assigned = 0u8;
         for argument in &call.scalar_arguments {
             let ScalarLocation::IntRegister(number) = scalar_location(&argument.placement)? else {
@@ -780,9 +821,7 @@ impl Selector<'_> {
                 assigned |= 2;
             }
         }
-        if assigned != (1 << expected) - 1
-            || call.scalar_arguments.len() + call.structural_arguments.len() != expected
-        {
+        if assigned != (1 << expected) - 1 {
             return Err("incomplete linux_riscv64 syscall arguments".into());
         }
         self.constant(Fixed(A7), binding.number);
@@ -794,5 +833,95 @@ impl Selector<'_> {
             self.normalize(Value(result.value), Fixed(A0), result.scalar_type);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calling_conventions::{ValueLocation, ValueShape};
+
+    #[test]
+    fn lp64d_call_selection_helpers_match_abi() {
+        let int_reg = ValuePlacement {
+            shape: ValueShape::integer(8, 8),
+            locations: vec![ValueLocation::Register {
+                register: MachineRegister::RiscvX(A0 + 3),
+                value_byte_offset: 0,
+                byte_size: 8,
+            }],
+        };
+        assert_eq!(
+            scalar_location(&int_reg),
+            Ok(ScalarLocation::IntRegister(13))
+        );
+
+        let float_reg = ValuePlacement {
+            shape: ValueShape::float(8),
+            locations: vec![ValueLocation::Register {
+                register: MachineRegister::RiscvF(FA0 + 7),
+                value_byte_offset: 0,
+                byte_size: 8,
+            }],
+        };
+        assert_eq!(
+            scalar_location(&float_reg),
+            Ok(ScalarLocation::FloatRegister(17))
+        );
+
+        let stack_arg = ValuePlacement {
+            shape: ValueShape::integer(8, 8),
+            locations: vec![ValueLocation::Stack {
+                stack_byte_offset: 16,
+                value_byte_offset: 0,
+                byte_size: 8,
+                alignment: 8,
+            }],
+        };
+        assert_eq!(scalar_location(&stack_arg), Ok(ScalarLocation::Stack(16)));
+
+        let unaligned_stack = ValuePlacement {
+            shape: ValueShape::integer(4, 4),
+            locations: vec![ValueLocation::Stack {
+                stack_byte_offset: 12,
+                value_byte_offset: 0,
+                byte_size: 4,
+                alignment: 4,
+            }],
+        };
+        assert!(scalar_location(&unaligned_stack).is_err());
+
+        assert_eq!(align_up_16(0), 0);
+        assert_eq!(align_up_16(1), 16);
+        assert_eq!(align_up_16(16), 16);
+        assert_eq!(align_up_16(24), 32);
+
+        assert_eq!(outgoing_stack_end(&stack_arg.locations[0]), 24);
+        assert_eq!(
+            outgoing_stack_end(&ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Stack {
+                    stack_byte_offset: 8,
+                    alignment: 8,
+                },
+                copy_stack_byte_offset: Some(24),
+                byte_size: 20,
+                alignment: 8,
+            }),
+            44
+        );
+        assert_eq!(float_precision_for_bytes(4), FloatPrecision::Single);
+        assert_eq!(float_precision_for_bytes(8), FloatPrecision::Double);
+        assert_eq!(
+            float_move_from_int(IeeeFloatFormat::Binary32),
+            FloatMoveOp::SingleFromInt
+        );
+        assert_eq!(
+            float_move_to_int(IeeeFloatFormat::Binary64),
+            FloatMoveOp::IntFromDouble
+        );
+        assert_eq!(syscall_expected_arguments(64), Some(3));
+        assert_eq!(syscall_expected_arguments(93), Some(1));
+        assert_eq!(syscall_expected_arguments(94), Some(1));
+        assert_eq!(syscall_expected_arguments(63), None);
     }
 }

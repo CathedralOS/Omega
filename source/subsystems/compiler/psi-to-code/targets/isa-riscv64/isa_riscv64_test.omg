@@ -2,6 +2,7 @@ use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
 use float_selection.omg as fsel;
+use call_selection.omg as csel;
 use isa_riscv64_entrypoints.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -558,4 +559,130 @@ public machine test_rv64_float_selection_tables_and_emitters()
         zero
     );
     require_true(cvt_len == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_CONVERT && sel[0u64].aux0 == |enc|::FP_CVT_D_S);
+}
+
+public machine test_rv64_call_selection_abi_and_chunks()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. LP64D scalar location validation.
+    let loc_int: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_INT_REG, 13u8, 0u32, 0u32);
+    require_true(loc_int.kind == |csel|::SCALAR_LOC_INT_REG && loc_int.reg_num == 13u8);
+    let loc_flt: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_FLOAT_REG, 17u8, 0u32, 0u32);
+    require_true(loc_flt.kind == |csel|::SCALAR_LOC_FLOAT_REG && loc_flt.reg_num == 17u8);
+    let loc_stk: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_STACK, 0u8, 16u32, 0u32);
+    require_true(loc_stk.kind == |csel|::SCALAR_LOC_STACK && loc_stk.stack_offset == 16i64);
+    require_true(|entry|::riscv64_scalar_location(|csel|::ABI_LOC_STACK, 0u8, 12u32, 0u32).kind == |csel|::SCALAR_LOC_INVALID);
+    require_true(|entry|::riscv64_scalar_location(|csel|::ABI_LOC_INT_REG, 18u8, 0u32, 0u32).kind == |csel|::SCALAR_LOC_INVALID);
+
+    // 2. Outgoing stack area calculation (single 16-byte roundup) and syscall arity.
+    let abi_locs: [|csel|::RvAbiLocation; 3] = [
+        |csel|::RvAbiLocation {
+            stack_byte_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u32,
+            copy_stack_byte_offset: 0u32,
+            kind: |csel|::ABI_LOC_INT_REG,
+            reg_num: |enc|::RV_A0,
+            indirect_pointer_on_stack: false,
+            has_copy_stack_offset: false
+        },
+        |csel|::RvAbiLocation {
+            stack_byte_offset: 16u32,
+            value_byte_offset: 0u32,
+            byte_size: 4u32,
+            copy_stack_byte_offset: 0u32,
+            kind: |csel|::ABI_LOC_STACK,
+            reg_num: 0u8,
+            indirect_pointer_on_stack: false,
+            has_copy_stack_offset: false
+        },
+        |csel|::RvAbiLocation {
+            stack_byte_offset: 8u32,
+            value_byte_offset: 0u32,
+            byte_size: 20u32,
+            copy_stack_byte_offset: 24u32,
+            kind: |csel|::ABI_LOC_INDIRECT,
+            reg_num: 0u8,
+            indirect_pointer_on_stack: true,
+            has_copy_stack_offset: true
+        }
+    ];
+    // Max end is 24 + 20 = 44 -> aligned up to 48.
+    require_true(|entry|::riscv64_outgoing_stack_area_bytes(@abi_locs[..], 3u64) == 48i64);
+    require_true(|entry|::riscv64_outgoing_stack_area_bytes(@abi_locs[..], 1u64) == 0i64);
+    require_true(|entry|::riscv64_syscall_expected_arguments(64i64) == 3u8);
+    require_true(|entry|::riscv64_syscall_expected_arguments(93i64) == 1u8);
+    require_true(|entry|::riscv64_syscall_expected_arguments(63i64) == 0u8);
+
+    // 3. Outgoing scalar u32 sign-extension vs normal copy.
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let a0: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_A0
+    };
+    let second: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |csel|::RV_SELECT_SECOND
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable sel: [|bnd|::RvSelectedInst; 16] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    let out_u32: u64 = |entry|::riscv64_select_outgoing_scalar_into(@mutable sel[..], 0u64, a0, v1, 32u8, false);
+    require_true(out_u32 == 2u64 && sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 32u8);
+    require_true(sel[1u64].op == |prog|::OP_SHIFT_RIGHT && sel[1u64].aux0 == 32u8 && sel[1u64].aux1 == 1u8);
+
+    // 4. Chunk store & load (power-of-two direct + 3-byte fragment lowering).
+    let st3: u64 = |entry|::riscv64_select_store_chunk_from_int_into(@mutable sel[..], 0u64, second, 8i64, a0, 3u32);
+    // copy + 3 byte stores + 2 right shifts = 6 instructions.
+    require_true(st3 == 6u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[1u64].op == |bnd|::OP_STORE && sel[1u64].imm == 8i64);
+    require_true(sel[2u64].op == |prog|::OP_SHIFT_RIGHT && sel[2u64].aux0 == 8u8 && sel[5u64].imm == 10i64);
+
+    let ld3: u64 = |entry|::riscv64_select_load_chunk_to_int_into(@mutable sel[..], 0u64, a0, second, 8i64, 3u32);
+    // const 0 + (load+or) + 2*(slli+load+or) = 9 instructions.
+    require_true(ld3 == 9u64 && sel[0u64].op == |bnd|::OP_CONSTANT && sel[1u64].op == |bnd|::OP_LOAD && sel[1u64].imm == 10i64);
+    require_true(sel[2u64].op == |csel|::OP_BINARY_OR && sel[3u64].op == |prog|::OP_SHIFT_LEFT && sel[7u64].imm == 8i64);
+
+    // 5. Scalar parameter lowering (float-in-int-reg soft/varargs transfer & stack-loaded int normalize).
+    let pf: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 9u64, true, |enc|::FP_SINGLE, 0u8, false, loc_int);
+    require_true(pf == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_MOVE && sel[0u64].aux0 == |enc|::FP_MV_W_X && sel[0u64].left.reg_num == 13u8);
+
+    let pi: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 10u64, false, 0u8, 16u8, true, loc_stk);
+    // Load double from FP+16 into TEMP, then slli 48 + srai 48 into value 10.
+    require_true(pi == 3u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[0u64].imm == 16i64 && sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].dest.value_id == 10u64);
 }
