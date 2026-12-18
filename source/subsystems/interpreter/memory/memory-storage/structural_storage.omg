@@ -978,8 +978,9 @@ public machine retained_insert_whole_in_slices(
             match whole_slots.length == 0u64 {
                 true -> false,
                 false -> {
-                    let inserted: bool = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, whole_slots.length), whole_slots.length);
-                    match inserted && header.whole_count < whole_slots.length {
+                    let slot_cap: u64 = whole_slots.length;
+                    let inserted: bool = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, slot_cap), slot_cap);
+                    match inserted && header.whole_count < slot_cap {
                         true -> {
                             header.whole_count = header.whole_count + 1u64;
                             true

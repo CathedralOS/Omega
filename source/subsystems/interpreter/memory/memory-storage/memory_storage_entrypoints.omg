@@ -455,3 +455,45 @@ public machine retained_insert_frame_array_in_slices(
 ) -> bool {
     |sstor|::retained_insert_frame_array_in_slices(header, frame_arrays, depth, slot_id)
 }
+
+public machine sab_publish_packed_slice(
+    header: @mutable |sab|::ScalarArrayBindingHeader,
+    rows: @mutable [|sab|::PackedBindingRow],
+    slot_id: u64,
+    payload_token: u64,
+    cell_count: u64
+) -> u32 {
+    |sab|::sab_publish_packed_slice(header, rows, slot_id, payload_token, cell_count)
+}
+
+public machine sab_get_live_slice(
+    header: @|sab|::ScalarArrayBindingHeader,
+    rows: @[|sab|::PackedBindingRow],
+    slot_id: u64
+) -> |sab|::BindingLookupOutcome {
+    |sab|::sab_get_live_slice(header, rows, slot_id)
+}
+
+public machine sab_remove_slice(
+    header: @mutable |sab|::ScalarArrayBindingHeader,
+    rows: @mutable [|sab|::PackedBindingRow],
+    slot_id: u64
+) -> bool {
+    |sab|::sab_remove_slice(header, rows, slot_id)
+}
+
+public machine sab_collect_retired_slice(
+    header: @mutable |sab|::ScalarArrayBindingHeader,
+    rows: @mutable [|sab|::PackedBindingRow],
+    retained_slots: @[u64]
+) -> u64 {
+    |sab|::sab_collect_retired_slice(header, rows, retained_slots)
+}
+
+public machine array_init_children_covered_with_scratch(
+    child_indices: @[u64],
+    literal_length: u64,
+    seen_words: @mutable [u64]
+) -> u32 {
+    |sab|::array_init_children_covered_with_scratch(child_indices, literal_length, seen_words)
+}
