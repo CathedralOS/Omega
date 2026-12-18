@@ -270,3 +270,55 @@ public machine rc_detect_root_role_contract_break(
 ) -> u8 {
     |asm|::detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role)
 }
+
+public machine rc_build_bfs_paths_csr(
+    pkg_count: u64,
+    root_idx: u64,
+    edges: @[|pth|::DependencyEdgeRecord],
+    budget: @mutable |lim|::Budget,
+    parents: @mutable [|pth|::ParentLink],
+    queue: @mutable [u32]
+) -> u8 {
+    |pth|::build_bfs_paths_csr(pkg_count, root_idx, edges, budget, parents, queue)
+}
+
+public machine rc_reconstruct_path_csr(
+    pkg_count: u64,
+    root_idx: u64,
+    parents: @[|pth|::ParentLink],
+    pkg_digests: @[[u8; 32]],
+    edges: @[|pth|::DependencyEdgeRecord],
+    target_idx: u64,
+    budget: @mutable |lim|::Budget,
+    dst: @mutable [|pth|::DependencyPathStep]
+) -> |pth|::ReconstructPathResult {
+    |pth|::reconstruct_path_csr(pkg_count, root_idx, parents, pkg_digests, edges, target_idx, budget, dst)
+}
+
+public machine rc_validate_candidate_reviews_unbounded(
+    reviews: @[|prj|::CandidateReviewHeader],
+    custodies: @[|prj|::CustodyHeader],
+    roster: @[|prj|::RosterOccurrence],
+    product_target: @[u8],
+    budget: @mutable |lim|::Budget,
+    out_order: @mutable [u64],
+    custody_order_scratch: @mutable [u64]
+) -> |prj|::CandidateProjectionResult {
+    |prj|::validate_candidate_reviews_unbounded(reviews, custodies, roster, product_target, budget, out_order, custody_order_scratch)
+}
+
+public machine rc_compare_replacements_unbounded(
+    has_baseline: bool,
+    old_root: [u8; 32],
+    new_root: [u8; 32],
+    old_deps: @[|rep|::DependencySelectionRecord],
+    new_deps: @[|rep|::DependencySelectionRecord],
+    comparison_fp: @[u8; 32],
+    budget: @mutable |lim|::Budget,
+    enc: @mutable |dde|::DomainDigestEncoder,
+    old_ord: @mutable [u32],
+    new_ord: @mutable [u32],
+    out: @mutable [|rep|::SourceReplacementRecord]
+) -> |rep|::ReplacementsResult {
+    |rep|::compare_replacements_unbounded(has_baseline, old_root, new_root, old_deps, new_deps, comparison_fp, budget, enc, old_ord, new_ord, out)
+}
