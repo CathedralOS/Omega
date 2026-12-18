@@ -443,4 +443,48 @@ public machine test_wired_build_imports_and_source_activation()
     mutable out_ids: |build_mod|::BuildIdList;
     |cbe|::cb_canonicalize_frontier_build_sources(@raw_ids[..], @mutable out_ids);
     require_true(out_ids.count == 2u64 && out_ids.ids[0u64] == 3u64 && out_ids.ids[1u64] == 9u64);
+
+    // Full facade entrypoints: canonicalize, receiver validation, and constant reads.
+    mutable out_canon: |build_mod|::BuildIdList;
+    |cbe|::canonicalize_frontier_build_sources(@raw_ids[..], @mutable out_canon);
+    require_true(out_canon.count == 2u64 && out_canon.ids[0u64] == 3u64 && out_canon.ids[1u64] == 9u64);
+
+    let targets: [u64; 1] = [7u64];
+    require_true(|cbe|::validate_build_provider_production_inputs(true, @targets[..], 7u64) == |build_mod|::BUILD_PROVIDER_OK);
+    require_true(|cbe|::validate_build_provider_production_inputs(true, @targets[..], 8u64) == |build_mod|::BUILD_PROVIDER_UNSELECTED_TARGET);
+
+    let path_bytes: @[u8] = "build.omg<build-prelude>";
+    let files: [|custody|::SourceFile; 2] = [
+        source_file(1u64, |custody|::SOURCE_ORIGIN_USER, 0u64, 9u64),
+        source_file(2u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64)
+    ];
+    let name_bytes: @[u8] = "BuildPlan";
+    let valid_param: |build_mod|::BuildReceiverParameterFact = |build_mod|::BuildReceiverParameterFact {
+        is_const: false,
+        is_erased: false,
+        reference_access: |build_mod|::REF_ACCESS_MUTABLE,
+        has_referee_symbol: true,
+        referee_symbol_id: 42u64,
+        referee_is_data: true,
+        referee_name: |custody|::TextSpan { start: 0u64, len: 9u64 },
+        has_referee_source_id: true,
+        referee_source_id: 2u64
+    };
+    let params: [|build_mod|::BuildReceiverParameterFact; 1] = [valid_param];
+    let recv_ok: |build_mod|::BuildReceiverValidationResult = |cbe|::validate_side_table_build_receiver(
+        @files[..],
+        path_bytes,
+        name_bytes,
+        10u64,
+        10u64,
+        true,
+        true,
+        @params[..]
+    );
+    require_true(recv_ok.status == |build_mod|::BUILD_RECEIVER_OK && recv_ok.build_plan_symbol_id == 42u64);
+
+    let items: [|build_mod|::RootConstItemFact; 1] = [|build_mod|::RootConstItemFact { is_const_item: true, source_id: 1u64, span_start: 0u64, span_end: 8u64, name: |custody|::TextSpan { start: 0u64, len: 8u64 }, has_symbol: true, has_prepared_const: true, const_kind: |build_mod|::PREPARED_CONST_UINT, value_bits: 99u64, has_evaluated_ref_value: false }];
+    mutable const_out: [|build_mod|::EvaluatedBuildConstantRead; 2];
+    let const_res: |build_mod|::EvaluatedConstantsCollectionResult = |cbe|::collect_evaluated_constant_reads(@files[..], @items[..], @mutable const_out[..]);
+    require_true(const_res.status == |build_mod|::BUILD_INVOCATION_OK && const_res.count == 1u64 && const_res.all_evaluated && const_out[0u64].value_bits == 99u64);
 }

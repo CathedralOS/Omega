@@ -1,7 +1,108 @@
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_driver_compile_build}/compile_build.omg;
+use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as judge_lowered;
+use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
 use driver_compile_and_handoff.omg as compile_phase;
 use driver_providers_and_policy.omg as policy_phase;
 use driver_request_and_staging.omg as request_phase;
 use source_to_psi_driver.omg as driver;
+
+public machine orchestrate_build_compilation(
+    input: |compile_phase|::BuildOrchestrationInput,
+    calling_targets: @[u64],
+    build_files: @[|custody|::SourceFile],
+    build_bytes: @[u8],
+    build_selection: @|sources|::SourceSelection,
+    override_choices: @[|compile_build|::BuildProviderChoice],
+    default_choices: @[|compile_build|::BuildProviderChoice],
+    override_provider_ids: @[u64],
+    default_provider_ids: @[u64],
+    raw_frontier_sources: @[u64],
+    handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
+    handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
+    sorted_build_paths: @[u64]
+) -> |compile_phase|::BuildOrchestrationOutcome
+    reaches none
+{
+    |compile_phase|::orchestrate_build_compilation(
+        input,
+        calling_targets,
+        build_files,
+        build_bytes,
+        build_selection,
+        override_choices,
+        default_choices,
+        override_provider_ids,
+        default_provider_ids,
+        raw_frontier_sources,
+        handoff_overrides,
+        handoff_defaults,
+        sorted_build_paths
+    )
+}
+
+public machine validate_build_entry_receiver(
+    files: @[|custody|::SourceFile],
+    path_bytes: @[u8],
+    name_bytes: @[u8],
+    requested_selected_symbol: u64,
+    context_selected_symbol: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[|compile_build|::BuildReceiverParameterFact]
+) -> |compile_build|::BuildReceiverValidationResult
+    reaches none
+{
+    |compile_phase|::validate_build_entry_receiver(
+        files,
+        path_bytes,
+        name_bytes,
+        requested_selected_symbol,
+        context_selected_symbol,
+        is_free_root_machine,
+        has_entry_state,
+        entry_parameters
+    )
+}
+
+public machine collect_build_evaluated_constants(
+    files: @[|custody|::SourceFile],
+    items: @[|compile_build|::RootConstItemFact],
+    output: @mutable [|compile_build|::EvaluatedBuildConstantRead]
+) -> |compile_build|::EvaluatedConstantsCollectionResult
+    reaches none
+{
+    |compile_phase|::collect_build_evaluated_constants(files, items, output)
+}
+
+public machine evaluate_lowered_source_judgment(
+    specialized_demand_gate: |judge_lowered|::SpecializedDemandGate,
+    frozen_override_count: u64,
+    frozen_default_count: u64,
+    initial_judgment_accepted: bool,
+    used_mutable_stubs: bool,
+    has_roster: bool,
+    has_failing_witnesses: bool,
+    failing_witness_indices: @[u64],
+    prior_closure_instructions: u64,
+    total_closure_instructions: u64
+) -> |compile_phase|::LoweredSourceJudgmentOutcome
+    reaches none
+{
+    |compile_phase|::evaluate_lowered_source_judgment(
+        specialized_demand_gate,
+        frozen_override_count,
+        frozen_default_count,
+        initial_judgment_accepted,
+        used_mutable_stubs,
+        has_roster,
+        has_failing_witnesses,
+        failing_witness_indices,
+        prior_closure_instructions,
+        total_closure_instructions
+    )
+}
 
 public machine combine_source_to_psi_driver_phases(
     request_outcome: |request_phase|::RequestStagingOutcome,

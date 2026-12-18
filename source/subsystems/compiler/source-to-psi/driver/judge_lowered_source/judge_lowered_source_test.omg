@@ -1,4 +1,5 @@
 use judge_lowered_source.omg as judge_mod;
+use judge_lowered_source_entrypoints.omg as judge_entry;
 
 public trait CompilerDriverJudgeLoweredSourceTests {
     machine run()
@@ -12,8 +13,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -75,4 +75,39 @@ public machine test_witness_retry_decision_and_completion_delta()
 
     require_true(|judge_mod|::compute_closure_completion_delta(120u64, 175u64) == 55u64);
     require_true(|judge_mod|::compute_closure_completion_delta(120u64, 100u64) == 0u64);
+}
+
+public machine test_judge_lowered_source_entrypoints_facade()
+    satisfies CompilerDriverJudgeLoweredSourceTests::run
+    crashes? Trap
+{
+    let gate_grew: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
+        has_demand: true,
+        original_machine_count: 2u64,
+        current_machine_count: 3u64,
+        original_type_count: 4u64,
+        current_type_count: 4u64
+    };
+    let gate_unchanged: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
+        has_demand: true,
+        original_machine_count: 2u64,
+        current_machine_count: 2u64,
+        original_type_count: 4u64,
+        current_type_count: 4u64
+    };
+    require_true(|judge_entry|::should_evaluate_specialized_demand(gate_grew));
+    require_true(!|judge_entry|::should_evaluate_specialized_demand(gate_unchanged));
+
+    let plan_active: |judge_mod|::FrozenJudgmentPlan = |judge_entry|::plan_frozen_judgment_providers(0u64, 2u64);
+    let plan_empty: |judge_mod|::FrozenJudgmentPlan = |judge_entry|::plan_frozen_judgment_providers(0u64, 0u64);
+    require_true(plan_active.prepare_provider_choices && !plan_empty.prepare_provider_choices);
+
+    let witnesses: [u64; 1] = [5u64];
+    mutable decision: |judge_mod|::WitnessRetryDecision;
+    require_true(|judge_entry|::decide_witness_retry_action(false, true, true, true, @witnesses[..], @mutable decision) == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE);
+    require_true(decision.retry_witness_count == 1u64 && decision.retry_witness_indices[0u64] == 5u64);
+    require_true(|judge_entry|::decide_witness_retry_action(false, false, true, true, @witnesses[..], @mutable decision) == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
+
+    require_true(|judge_entry|::compute_closure_completion_delta(10u64, 25u64) == 15u64);
+    require_true(|judge_entry|::compute_closure_completion_delta(25u64, 10u64) == 0u64);
 }

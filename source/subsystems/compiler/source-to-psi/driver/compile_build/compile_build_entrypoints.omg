@@ -1,8 +1,14 @@
-// Parent facade wiring `build_imports_and_source_activation` into
-// `compiler_driver_compile_build`.
+// Parent facade wiring `compile_build.omg` and `build_imports_and_source_activation`
+// into `compiler_driver_compile_build` so callers do not bypass `compile_build`.
 
-use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as dbi;
-use compile_build.omg as cb;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_driver_build_imports_and_source_activation}/build_imports_and_source_activation_entrypoints.omg as activation_entry;
+use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as deferred_imports;
+use {compiler_driver_build_imports_and_source_activation}/source_activation.omg;
+use compile_build.omg as build_mod;
+
+// --- build_imports_and_source_activation ---
 
 public machine cb_span_key_less(
     left_source: u64,
@@ -11,14 +17,16 @@ public machine cb_span_key_less(
     right_source: u64,
     right_start: u64,
     right_end: u64
-) -> bool {
-    |dbi|::span_key_less(
-        |dbi|::DeclarationSpanKey {
+) -> bool
+    reaches none
+{
+    |activation_entry|::span_key_less(
+        |deferred_imports|::DeclarationSpanKey {
             source_id: left_source,
             span_start: left_start,
             span_end: left_end
         },
-        |dbi|::DeclarationSpanKey {
+        |deferred_imports|::DeclarationSpanKey {
             source_id: right_source,
             span_start: right_start,
             span_end: right_end
@@ -26,12 +34,141 @@ public machine cb_span_key_less(
     )
 }
 
-// Wires direct module `compile_build`.
+public machine check_pending_imports_have_declarations(
+    declaration_counts: @[u64]
+) -> u8
+    reaches none
+{
+    |activation_entry|::check_pending_imports_have_declarations(declaration_counts)
+}
+
+public machine require_deferred_build_imports(
+    sorted_links: @[|deferred_imports|::DeclarationImportLink],
+    required_declarations: @[|deferred_imports|::DeclarationSpanKey],
+    report: @mutable |deferred_imports|::MissingImportReport
+) -> u8
+    reaches none
+{
+    |activation_entry|::require_deferred_build_imports(sorted_links, required_declarations, report)
+}
+
+public machine check_snapshot_compatibility(
+    current_purpose: u8,
+    current_build_helper_identity_id: u64,
+    candidate: |source_activation|::RetainedSnapshotCandidate
+) -> u8
+    reaches none
+{
+    |activation_entry|::check_snapshot_compatibility(current_purpose, current_build_helper_identity_id, candidate)
+}
+
+public machine select_best_retained_snapshot(
+    current_purpose: u8,
+    current_build_helper_identity_id: u64,
+    candidates: @[|source_activation|::RetainedSnapshotCandidate]
+) -> |source_activation|::SourceActivationSelection
+    reaches none
+{
+    |activation_entry|::select_best_retained_snapshot(current_purpose, current_build_helper_identity_id, candidates)
+}
+
+// --- compile_build ---
+
+public machine collect_build_subject_files(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @|sources|::SourceSelection,
+    entry_source_id: u64,
+    check_entry_file: bool,
+    output: @mutable |build_mod|::BuildIdList
+) -> u8
+    reaches none
+{
+    |build_mod|::collect_build_subject_files(files, bytes, selection, entry_source_id, check_entry_file, output)
+}
+
+public machine collect_build_provider_conformances(
+    overrides: @[|build_mod|::BuildProviderChoice],
+    defaults: @[|build_mod|::BuildProviderChoice],
+    output: @mutable |build_mod|::BuildIdList
+) -> bool
+    reaches none
+{
+    |build_mod|::collect_build_provider_conformances(overrides, defaults, output)
+}
+
+public machine canonicalize_frontier_build_sources(
+    raw_sources: @[u64],
+    output: @mutable |build_mod|::BuildIdList
+)
+    reaches none
+    requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS
+{
+    |build_mod|::canonicalize_frontier_build_sources(raw_sources, output);
+}
+
 public machine cb_canonicalize_frontier_build_sources(
     raw_sources: @[u64],
-    output: @mutable |cb|::BuildIdList
+    output: @mutable |build_mod|::BuildIdList
 )
-    requires raw_sources.length <= |cb|::MAX_BUILD_ITEMS
+    reaches none
+    requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS
 {
-    |cb|::canonicalize_frontier_build_sources(raw_sources, output);
+    |build_mod|::canonicalize_frontier_build_sources(raw_sources, output);
+}
+
+public machine collect_build_invocation_roots(
+    entry_has_source_span: bool,
+    entry_symbol_id: u64,
+    override_providers: @[u64],
+    default_providers: @[u64],
+    output: @mutable |build_mod|::BuildIdList
+) -> u8
+    reaches none
+{
+    |build_mod|::collect_build_invocation_roots(entry_has_source_span, entry_symbol_id, override_providers, default_providers, output)
+}
+
+public machine validate_build_provider_production_inputs(
+    has_subject_package: bool,
+    calling_targets: @[u64],
+    requested_deployment_target: u64
+) -> u8
+    reaches none
+{
+    |build_mod|::validate_build_provider_production_inputs(has_subject_package, calling_targets, requested_deployment_target)
+}
+
+public machine validate_side_table_build_receiver(
+    files: @[|custody|::SourceFile],
+    path_bytes: @[u8],
+    name_bytes: @[u8],
+    requested_selected_symbol: u64,
+    context_selected_symbol: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[|build_mod|::BuildReceiverParameterFact]
+) -> |build_mod|::BuildReceiverValidationResult
+    reaches none
+{
+    |build_mod|::validate_side_table_build_receiver(
+        files,
+        path_bytes,
+        name_bytes,
+        requested_selected_symbol,
+        context_selected_symbol,
+        is_free_root_machine,
+        has_entry_state,
+        entry_parameters
+    )
+}
+
+public machine collect_evaluated_constant_reads(
+    files: @[|custody|::SourceFile],
+    items: @[|build_mod|::RootConstItemFact],
+    output: @mutable [|build_mod|::EvaluatedBuildConstantRead]
+) -> |build_mod|::EvaluatedConstantsCollectionResult
+    reaches none
+{
+    |build_mod|::collect_evaluated_constant_reads(files, items, output)
 }
