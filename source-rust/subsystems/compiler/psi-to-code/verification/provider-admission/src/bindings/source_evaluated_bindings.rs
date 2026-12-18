@@ -26,13 +26,33 @@ use provider_stack_contribution::{
 };
 use std::borrow::Cow;
 
-fn demanded_contains(demanded: &[String], demanded_is_sorted: bool, requirement: &str) -> bool {
-    if demanded_is_sorted {
-        demanded
-            .binary_search_by(|entry| entry.as_str().cmp(requirement))
-            .is_ok()
-    } else {
-        demanded.iter().any(|entry| entry == requirement)
+enum DemandedLookup<'a> {
+    Linear(&'a [String]),
+    DirectSorted(&'a [String]),
+    SortedRefs(Vec<&'a str>),
+}
+
+impl<'a> DemandedLookup<'a> {
+    fn new(demanded: &'a [String]) -> Self {
+        if demanded.len() <= 8 {
+            Self::Linear(demanded)
+        } else if demanded.is_sorted() {
+            Self::DirectSorted(demanded)
+        } else {
+            let mut refs: Vec<&'a str> = demanded.iter().map(String::as_str).collect();
+            refs.sort_unstable();
+            Self::SortedRefs(refs)
+        }
+    }
+
+    fn contains(&self, requirement: &str) -> bool {
+        match self {
+            Self::Linear(slice) => slice.iter().any(|entry| entry == requirement),
+            Self::DirectSorted(slice) => slice
+                .binary_search_by(|entry| entry.as_str().cmp(requirement))
+                .is_ok(),
+            Self::SortedRefs(refs) => refs.binary_search(&requirement).is_ok(),
+        }
     }
 }
 
@@ -86,12 +106,19 @@ pub fn prepare_source_evaluated_bindings<'input>(
     supplied: &[SourceEvaluatedImportSettlement<'input>],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<PreparedSourceEvaluatedBindings<'input>, Vec<Diagnostic>> {
-    let demanded_is_sorted = demanded.len() > 8 && demanded.is_sorted();
-    let imports = demanded_imports(plans, demanded, demanded_is_sorted)?;
-    let evidence = if imports.is_empty() && supplied.is_empty() {
+    let demanded_lookup = DemandedLookup::new(demanded);
+    let collected = collect_demanded_bindings(plans, demanded, &demanded_lookup);
+    let evidence = if collected.imports.is_empty() && supplied.is_empty() {
         SourceImportEvidence::Derived(Vec::new())
+    } else if supplied.is_empty() {
+        ensure_unique_demanded_imports(&collected.imports)?;
+        SourceImportEvidence::Derived(mint_source_evaluated_imports(
+            &collected.imports,
+            identities,
+        )?)
     } else {
-        let mut exact_plans: Vec<_> = imports
+        let mut exact_plans: Vec<_> = collected
+            .imports
             .iter()
             .map(|import| (import.requirement, import.plan))
             .collect();
@@ -113,22 +140,20 @@ pub fn prepare_source_evaluated_bindings<'input>(
                 ));
             }
         }
-        if supplied.is_empty() {
-            SourceImportEvidence::Derived(mint_source_evaluated_imports(&imports, identities)?)
-        } else {
-            SourceImportEvidence::Supplied(rejoin_external_import_settlements(
-                &exact_plans,
-                supplied,
-            )?)
-        }
+        SourceImportEvidence::Supplied(rejoin_external_import_settlements(&exact_plans, supplied)?)
     };
-    let syscalls = prepare_system_calls(plans, demanded, demanded_is_sorted)?;
+    let syscalls = prepare_system_calls(collected.syscalls, collected.demanded_row_requirements)?;
     Ok(PreparedSourceEvaluatedBindings { evidence, syscalls })
 }
 
 impl PreparedSourceEvaluatedBindings<'_> {
     pub fn settlements(&self) -> Cow<'_, [NativeProviderSettlement<'_>]> {
         match &self.evidence {
+            SourceImportEvidence::Derived(imports)
+                if imports.is_empty() && self.syscalls.is_empty() =>
+            {
+                Cow::Borrowed(&[])
+            }
             SourceImportEvidence::Derived(imports) => {
                 let mut settlements = Vec::with_capacity(imports.len() + self.syscalls.len());
                 settlements.extend(imports.iter().map(|import| NativeProviderSettlement {
@@ -230,34 +255,90 @@ struct DemandedImport<'plan> {
     stack_bytes: u64,
 }
 
-fn demanded_imports<'plan>(
+struct DemandedSyscall<'plan> {
+    plan: &'plan ProviderPlan,
+    requirement: &'plan str,
+    number: i64,
+}
+
+struct CollectedDemandedBindings<'plan> {
+    imports: Vec<DemandedImport<'plan>>,
+    syscalls: Vec<DemandedSyscall<'plan>>,
+    demanded_row_requirements: Vec<&'plan str>,
+}
+
+fn collect_demanded_bindings<'plan>(
     plans: &'plan [ProviderPlan],
     demanded: &[String],
-    demanded_is_sorted: bool,
-) -> Result<Vec<DemandedImport<'plan>>, Vec<Diagnostic>> {
+    demanded_lookup: &DemandedLookup<'_>,
+) -> CollectedDemandedBindings<'plan> {
     if demanded.is_empty() || plans.is_empty() {
-        return Ok(Vec::new());
+        return CollectedDemandedBindings {
+            imports: Vec::new(),
+            syscalls: Vec::new(),
+            demanded_row_requirements: Vec::new(),
+        };
     }
     let mut imports = Vec::new();
+    let mut syscalls = Vec::new();
+    let mut demanded_row_requirements = Vec::new();
     for plan in plans {
         for row in &plan.rows {
             let requirement = plan.identities.text(row.requirement_identity);
-            if !demanded_contains(demanded, demanded_is_sorted, requirement) {
+            if !demanded_lookup.contains(requirement) {
                 continue;
             }
-            let ProviderBinding::Import { evaluated } = &row.binding else {
-                continue;
-            };
-            let locator = Some(evaluated.locator());
-            imports.push(DemandedImport {
-                plan,
-                requirement,
-                locator,
-                stack_bytes: row.admitted_same_stack_bytes,
-            });
+            demanded_row_requirements.push(requirement);
+            match &row.binding {
+                ProviderBinding::Import { evaluated } => {
+                    imports.push(DemandedImport {
+                        plan,
+                        requirement,
+                        locator: Some(evaluated.locator()),
+                        stack_bytes: row.admitted_same_stack_bytes,
+                    });
+                }
+                ProviderBinding::Syscall { number } => {
+                    syscalls.push(DemandedSyscall {
+                        plan,
+                        requirement,
+                        number: *number,
+                    });
+                }
+                _ => {}
+            }
         }
     }
-    Ok(imports)
+    CollectedDemandedBindings {
+        imports,
+        syscalls,
+        demanded_row_requirements,
+    }
+}
+
+fn ensure_unique_demanded_imports(imports: &[DemandedImport<'_>]) -> Result<(), Vec<Diagnostic>> {
+    if imports.len() <= 1
+        || imports
+            .windows(2)
+            .all(|pair| pair[0].requirement < pair[1].requirement)
+    {
+        return Ok(());
+    }
+    let mut names: Vec<&str> = imports.iter().map(|import| import.requirement).collect();
+    if !names.is_sorted() {
+        names.sort_unstable();
+    }
+    if let Some(repeated) = names.chunk_by(|a, b| a == b).find(|group| group.len() > 1) {
+        return Err(diagnostics::error_in_context(
+            "Terminal native proposal",
+            format!(
+                "demanded source-evaluated import `{}` resolves to {} selected import plans",
+                repeated[0],
+                repeated.len()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn mint_source_evaluated_imports<'plan>(
@@ -350,63 +431,64 @@ fn mint_source_evaluated_imports<'plan>(
 }
 
 fn prepare_system_calls<'plan>(
-    plans: &'plan [ProviderPlan],
-    demanded: &[String],
-    demanded_is_sorted: bool,
+    syscalls: Vec<DemandedSyscall<'plan>>,
+    mut demanded_row_requirements: Vec<&'plan str>,
 ) -> Result<Vec<PreparedSystemCall<'plan>>, Vec<Diagnostic>> {
-    if demanded.is_empty() || plans.is_empty() {
+    if syscalls.is_empty() {
         return Ok(Vec::new());
     }
-    let mut prepared = Vec::new();
-    for plan in plans {
-        for row in &plan.rows {
-            let ProviderBinding::Syscall { number } = row.binding else {
-                continue;
-            };
-            let requirement = plan.identities.text(row.requirement_identity);
-            if !demanded_contains(demanded, demanded_is_sorted, requirement) {
-                continue;
-            }
-            let count = plans
+    let use_sorted = demanded_row_requirements.len() > 8;
+    if use_sorted && !demanded_row_requirements.is_sorted() {
+        demanded_row_requirements.sort_unstable();
+    }
+    let mut prepared = Vec::with_capacity(syscalls.len());
+    for DemandedSyscall {
+        plan,
+        requirement,
+        number,
+    } in syscalls
+    {
+        let count = if use_sorted {
+            let start = demanded_row_requirements.partition_point(|entry| *entry < requirement);
+            demanded_row_requirements[start..]
                 .iter()
-                .flat_map(|plan| {
-                    plan.rows.iter().filter(move |row| {
-                        plan.identities.text(row.requirement_identity) == requirement
-                    })
-                })
-                .count();
-            if count != 1 {
-                return Err(diagnostics::error_in_context(
-                    "source-evaluated syscall",
-                    format!(
-                        "demanded requirement `{requirement}` resolves to {count} selected rows"
-                    ),
-                ));
-            }
-            let plan_report_identity = plan.report_fingerprint();
-            let commitment = plan.identity_digest();
-            let execution = SourceEvaluatedBindingExecution {
-                requirement_identity: requirement.to_owned(),
-                provider_plan_report_identity: plan_report_identity,
-                provider_execution_report_identity: nonzero(fnv1a(&[
-                    b"source-evaluated-syscall-execution",
-                    requirement.as_bytes(),
-                    commitment.as_bytes(),
-                ])),
-                provider_execution_report_fingerprint: nonzero(fnv1a(&[
-                    b"source-evaluated-syscall-fingerprint",
-                    requirement.as_bytes(),
-                    commitment.as_bytes(),
-                    &number.to_le_bytes(),
-                ])),
-                boundary_contract_report_fingerprint: nonzero(fnv1a(&[
-                    b"source-evaluated-syscall-contract",
-                    commitment.as_bytes(),
-                    &number.to_le_bytes(),
-                ])),
-            };
-            prepared.push(PreparedSystemCall { plan, execution });
+                .take_while(|entry| **entry == requirement)
+                .count()
+        } else {
+            demanded_row_requirements
+                .iter()
+                .filter(|entry| **entry == requirement)
+                .count()
+        };
+        if count != 1 {
+            return Err(diagnostics::error_in_context(
+                "source-evaluated syscall",
+                format!("demanded requirement `{requirement}` resolves to {count} selected rows"),
+            ));
         }
+        let plan_report_identity = plan.report_fingerprint();
+        let commitment = plan.identity_digest();
+        let execution = SourceEvaluatedBindingExecution {
+            requirement_identity: requirement.to_owned(),
+            provider_plan_report_identity: plan_report_identity,
+            provider_execution_report_identity: nonzero(fnv1a(&[
+                b"source-evaluated-syscall-execution",
+                requirement.as_bytes(),
+                commitment.as_bytes(),
+            ])),
+            provider_execution_report_fingerprint: nonzero(fnv1a(&[
+                b"source-evaluated-syscall-fingerprint",
+                requirement.as_bytes(),
+                commitment.as_bytes(),
+                &number.to_le_bytes(),
+            ])),
+            boundary_contract_report_fingerprint: nonzero(fnv1a(&[
+                b"source-evaluated-syscall-contract",
+                commitment.as_bytes(),
+                &number.to_le_bytes(),
+            ])),
+        };
+        prepared.push(PreparedSystemCall { plan, execution });
     }
     Ok(prepared)
 }
@@ -424,6 +506,48 @@ fn nonzero(value: u64) -> u64 {
     if value == 0 { 1 } else { value }
 }
 
+enum SeenSettlements {
+    Inline(u64),
+    Heap(Vec<bool>),
+}
+
+impl SeenSettlements {
+    fn new(len: usize) -> Self {
+        if len <= 64 {
+            Self::Inline(0)
+        } else {
+            Self::Heap(vec![false; len])
+        }
+    }
+
+    fn mark(&mut self, index: usize) -> bool {
+        match self {
+            Self::Inline(mask) => {
+                let bit = 1u64 << index;
+                let was_seen = (*mask & bit) != 0;
+                *mask |= bit;
+                was_seen
+            }
+            Self::Heap(seen) => std::mem::replace(&mut seen[index], true),
+        }
+    }
+
+    fn first_unseen(&self, len: usize) -> Option<usize> {
+        match self {
+            Self::Inline(mask) => {
+                let valid = if len == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << len) - 1
+                };
+                let missing = valid & !*mask;
+                (missing != 0).then(|| missing.trailing_zeros() as usize)
+            }
+            Self::Heap(seen) => seen.iter().position(|present| !*present),
+        }
+    }
+}
+
 fn rejoin_external_import_settlements<'proposal, 'evidence>(
     exact_plans: &[(&str, &'proposal ProviderPlan)],
     imports: &[SourceEvaluatedImportSettlement<'evidence>],
@@ -431,7 +555,7 @@ fn rejoin_external_import_settlements<'proposal, 'evidence>(
 where
     'evidence: 'proposal,
 {
-    let mut seen = vec![false; exact_plans.len()];
+    let mut seen = SeenSettlements::new(exact_plans.len());
     let mut remaining = exact_plans.len();
     let mut settlements = Vec::with_capacity(imports.len());
     for import in imports {
@@ -444,13 +568,12 @@ where
                     format!("requirement `{requirement}` is not a demanded selected import"),
                 )
             })?;
-        if seen[index] {
+        if seen.mark(index) {
             return Err(diagnostics::error_in_context(
                 "source-evaluated import settlement",
                 format!("requirement `{requirement}` was supplied more than once"),
             ));
         }
-        seen[index] = true;
         remaining -= 1;
         let provider_plan = exact_plans[index].1;
         if provider_plan.report_fingerprint()
@@ -470,12 +593,9 @@ where
         });
     }
     if remaining > 0
-        && let Some((missing, _)) = exact_plans
-            .iter()
-            .zip(&seen)
-            .find(|(_, present)| !**present)
-            .map(|(plan, _)| *plan)
+        && let Some(missing_index) = seen.first_unseen(exact_plans.len())
     {
+        let missing = exact_plans[missing_index].0;
         return Err(diagnostics::error_in_context(
             "source-evaluated import settlement",
             format!("demanded import `{missing}` has no supplied execution and stack custody"),

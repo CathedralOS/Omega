@@ -462,3 +462,216 @@ public machine test_unbounded_slice_preparation()
     );
     require_true(hdr_bad_sup.status == |seb|::SEB_ERR_SUPPLIED_REPORT_MISMATCH && hdr_bad_sup.settlement_count == 0);
 }
+
+machine fill_indexed_64_fixture(
+    demanded: @mutable [u64],
+    plan_rows: @mutable [|seb|::PlanRow],
+    supplied: @mutable [|seb|::SuppliedSettlement],
+    i: u64
+)
+    requires i <= 64 && demanded.length >= 64 && plan_rows.length >= 64 && supplied.length >= 48
+    terminates by 64 - i
+{
+    transition i < 64 {
+        true -> {
+            let req_id: u64 = (i + 1) * 10;
+            demanded[i] = req_id;
+            // Insert plan rows in reverse order so both exact_plans and row_reqs heapsorts run.
+            let rev: u64 = 63 - i;
+            match i < 48 {
+                true -> {
+                    plan_rows[rev] = |seb|::PlanRow {
+                        plan_report_fingerprint: req_id * 100,
+                        plan_commitment: req_id * 100 + 1,
+                        requirement_id: req_id,
+                        binding_kind: |seb|::BIND_IMPORT,
+                        locator_digest: req_id * 100 + 2,
+                        syscall_number: 0,
+                        admitted_same_stack_bytes: 0
+                    };
+                    supplied[47 - i] = |seb|::SuppliedSettlement {
+                        requirement_id: req_id,
+                        provider_plan_report_identity: req_id * 100,
+                        same_stack_bytes: 4096 + i * 16
+                    };
+                },
+                _ -> {
+                    plan_rows[rev] = |seb|::PlanRow {
+                        plan_report_fingerprint: req_id * 100,
+                        plan_commitment: req_id * 100 + 1,
+                        requirement_id: req_id,
+                        binding_kind: |seb|::BIND_SYSCALL,
+                        locator_digest: 0,
+                        syscall_number: i,
+                        admitted_same_stack_bytes: 0
+                    };
+                }
+            };
+            fill_indexed_64_fixture(demanded, plan_rows, supplied, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_sorted_syscalls_32(
+    demanded: @mutable [u64],
+    plan_rows: @mutable [|seb|::PlanRow],
+    i: u64
+)
+    requires i <= 32 && demanded.length >= 32 && plan_rows.length >= 32
+    terminates by 32 - i
+{
+    transition i < 32 {
+        true -> {
+            let req_id: u64 = 1000 + i * 10;
+            demanded[i] = req_id;
+            plan_rows[i] = |seb|::PlanRow {
+                plan_report_fingerprint: req_id * 10,
+                plan_commitment: req_id * 10 + 1,
+                requirement_id: req_id,
+                binding_kind: |seb|::BIND_SYSCALL,
+                locator_digest: 0,
+                syscall_number: i + 1,
+                admitted_same_stack_bytes: 0
+            };
+            fill_sorted_syscalls_32(demanded, plan_rows, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_indexed_inline_bitmask_and_unsorted_syscalls_64()
+    satisfies SourceEvaluatedBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable demanded: [u64; 64];
+    mutable plan_rows: [|seb|::PlanRow; 64];
+    mutable supplied: [|seb|::SuppliedSettlement; 48];
+    mutable empty_ids: [u64; 1];
+    mutable exact_scratch: [|seb|::ExactPlanEntry; 48];
+    mutable row_reqs_scratch: [u64; 64];
+    // 1-slot seen_scratch proves inline u64 bitmask is used for <= 64 imports.
+    mutable tiny_seen: [bool; 1];
+    mutable out_settlements: [|seb|::PreparedSettlement; 64];
+
+    fill_indexed_64_fixture(@mutable demanded[..], @mutable plan_rows[..], @mutable supplied[..], 0);
+
+    // 1. 48 supplied imports (inline u64 mask) + 16 unsorted syscalls (O(R log R) sorted index).
+    let hdr_ok: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @demanded[..],
+        64,
+        @plan_rows[..],
+        64,
+        @supplied[..],
+        48,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable row_reqs_scratch[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_ok.status == |seb|::SEB_OK && hdr_ok.used_supplied && hdr_ok.settlement_count == 64);
+    require_true(out_settlements[0].requirement_id == 480 && out_settlements[47].requirement_id == 10);
+    require_true(out_settlements[48].realization_kind == |seb|::REAL_SYSCALL && out_settlements[63].realization_kind == |seb|::REAL_SYSCALL);
+
+    // 2. Sorted plan_rows (32 syscalls) succeeds with 1-slot row_reqs_scratch (O(1) neighbor check).
+    mutable s_dem: [u64; 32];
+    mutable s_rows: [|seb|::PlanRow; 32];
+    mutable tiny_reqs: [u64; 1];
+    fill_sorted_syscalls_32(@mutable s_dem[..], @mutable s_rows[..], 0);
+    let hdr_sorted_sys: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @s_dem[..],
+        32,
+        @s_rows[..],
+        32,
+        @supplied[..],
+        0,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable tiny_reqs[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_sorted_sys.status == |seb|::SEB_OK && !hdr_sorted_sys.used_supplied && hdr_sorted_sys.settlement_count == 32);
+
+    // 3. Fail-closed twins:
+    // (a) Undersized row_reqs_scratch on unsorted syscalls -> SEB_ERR_CAPACITY.
+    let hdr_small_reqs: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @demanded[..],
+        64,
+        @plan_rows[..],
+        64,
+        @supplied[..],
+        48,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable tiny_reqs[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_small_reqs.status == |seb|::SEB_ERR_CAPACITY && hdr_small_reqs.settlement_count == 0);
+
+    // (b) Duplicate supplied entry caught by inline u64 bitmask -> SEB_ERR_SUPPLIED_DUPLICATE.
+    mutable dup_sup: [|seb|::SuppliedSettlement; 48] = supplied;
+    dup_sup[47] = dup_sup[0];
+    let hdr_dup_sup: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @demanded[..],
+        64,
+        @plan_rows[..],
+        64,
+        @dup_sup[..],
+        48,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable row_reqs_scratch[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_dup_sup.status == |seb|::SEB_ERR_SUPPLIED_DUPLICATE && hdr_dup_sup.settlement_count == 0);
+
+    // (c) Missing demanded import caught by inline remaining counter -> SEB_ERR_SUPPLIED_MISSING_DEMANDED.
+    let hdr_miss_sup: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @demanded[..],
+        64,
+        @plan_rows[..],
+        64,
+        @supplied[..],
+        47,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable row_reqs_scratch[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_miss_sup.status == |seb|::SEB_ERR_SUPPLIED_MISSING_DEMANDED && hdr_miss_sup.settlement_count == 0);
+
+    // (d) Ambiguous syscall in unsorted rows caught by O(log R) sorted index -> SEB_ERR_SYSCALL_AMBIGUOUS.
+    plan_rows[0].requirement_id = plan_rows[1].requirement_id;
+    let hdr_ambig_sys: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @demanded[..],
+        64,
+        @plan_rows[..],
+        64,
+        @supplied[..],
+        48,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable row_reqs_scratch[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_ambig_sys.status == |seb|::SEB_ERR_SYSCALL_AMBIGUOUS && hdr_ambig_sys.settlement_count == 0);
+}
