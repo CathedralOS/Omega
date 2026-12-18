@@ -16,7 +16,7 @@ public data Choice [copy] {
 public data Shape [copy] {
     storage: u64;
     target: bool;
-    cases: [u64; 17];
+    cases: [u64; |product|::TARGET_COUNT];
 }
 
 public machine read(
