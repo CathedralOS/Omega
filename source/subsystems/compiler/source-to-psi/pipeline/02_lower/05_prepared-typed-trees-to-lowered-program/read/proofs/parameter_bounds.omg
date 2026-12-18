@@ -2275,9 +2275,7 @@ machine retain_result_param_equality(
                     transition index < parameters.count {
                         true -> {
                             let position: u32 = index + 1;
-                            program.boundary_result_ranges[count] = |ir|::BoundaryResultRange { member: member, parameter: position, .. };
-                            program.boundary_result_range_count = count + 1;
-                            true
+                            |ir|::append_boundary_result_range(program, |ir|::BoundaryResultRange { member: member, parameter: position,.. })
                         },
                         false -> false
                     }
@@ -2895,11 +2893,8 @@ machine narrow_boundary_result(
                                     program.boundary_result_ranges[found_slot].range = range;
                                     true
                                 },
-                                count < |ir|::MAX_BOUNDARY_RESULT_RANGES -> {
-                                    program.boundary_result_ranges[count] = |ir|::BoundaryResultRange { member: member, range: range, .. };
-                                    program.boundary_result_range_count = count + 1u64;
-                                    true
-                                },
+                                count < |ir|::MAX_BOUNDARY_RESULT_RANGES ->
+                                    |ir|::append_boundary_result_range(program, |ir|::BoundaryResultRange { member: member, range: range,.. }),
                                 _ -> false
                             }
                     }
@@ -2915,14 +2910,50 @@ machine narrow_boundary_result(
         limit: u64
     ) -> u64
         requires index <= limit && limit <= |ir|::MAX_BOUNDARY_RESULT_RANGES
-        terminates by limit - index
     {
-        transition index >= limit {
-            true -> limit,
-            false -> {
-                transition program.boundary_result_ranges[index].member == member {
-                    true -> index,
-                    false -> find_slot(program, member, index + 1u64, limit)
+        match index == 0u64 && limit == program.boundary_result_range_count && |ir|::boundary_result_range_index_ready(program) {
+            true -> find_indexed(program, member, |ir|::first_boundary_result_range_for_member(program, member), limit, limit),
+            false -> find_linear(program, member, index, limit)
+        }
+
+        machine find_indexed(
+            program: @|ir|::LoweredProgram,
+            member: u32,
+            slot_one_based: u64,
+            best: u64,
+            budget: u64
+        ) -> u64
+            terminates by budget
+        {
+            transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > |ir|::MAX_BOUNDARY_RESULT_RANGES {
+                true -> best,
+                false -> {
+                    let slot: u64 = slot_one_based - 1u64;
+                    let next_best: u64 = match program.boundary_result_ranges[slot].member == member && slot < best {
+                        true -> slot,
+                        false -> best
+                    };
+                    find_indexed(program, member, |ir|::next_boundary_result_range_for_member(program, slot_one_based), next_best, budget - 1u64)
+                }
+            }
+        }
+
+        machine find_linear(
+            program: @|ir|::LoweredProgram,
+            member: u32,
+            index: u64,
+            limit: u64
+        ) -> u64
+            requires index <= limit && limit <= |ir|::MAX_BOUNDARY_RESULT_RANGES
+            terminates by limit - index
+        {
+            transition index >= limit {
+                true -> limit,
+                false -> {
+                    transition program.boundary_result_ranges[index].member == member {
+                        true -> index,
+                        false -> find_linear(program, member, index + 1u64, limit)
+                    }
                 }
             }
         }
@@ -3318,14 +3349,7 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |ir|::LoweredProgram,
         row: |ir|::BoundaryRequirementPrecondition
     ) {
-        let count: u64 = program.boundary_requires_count;
-        transition count < program.boundary_requires.length {
-            true -> {
-                program.boundary_requires[count] = row;
-                program.boundary_requires_count = count + 1;
-            },
-            false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, row.member)
-        }
+        _ = |ir|::append_boundary_requires(program, row);
     }
 
     machine append_unproved(

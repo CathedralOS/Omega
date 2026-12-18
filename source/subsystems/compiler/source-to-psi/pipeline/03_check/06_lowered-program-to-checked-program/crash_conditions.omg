@@ -445,11 +445,8 @@ public machine covered_call(
     remaining: u64,
     found: bool
 ) -> bool {
-    match call.op != |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.crash_route_count && !found && |ir|::crash_route_index_ready(
-            program,
-            false
-        ) {
-        true ->
+    match {
+        call.op != |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.crash_route_count && !found && |ir|::crash_route_index_ready(program, false) ->
             scan_indexed(
                 program,
                 typed,
@@ -463,7 +460,62 @@ public machine covered_call(
                 program.crash_route_count,
                 false
             ),
-        false -> scan_linear(program, typed, verdict, owner, callee, call, cause, block, remaining, found)
+        call.op == |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.boundary_crash_count && !found && |ir|::boundary_crash_index_ready(program) ->
+            scan_boundary_indexed(
+                program,
+                typed,
+                verdict,
+                owner,
+                callee,
+                call,
+                cause,
+                block,
+                |ir|::first_boundary_crash_for_member(program, callee),
+                program.boundary_crash_count,
+                false
+            ),
+        _ -> scan_linear(program, typed, verdict, owner, callee, call, cause, block, remaining, found)
+    }
+
+    machine scan_boundary_indexed(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner: u32,
+        callee: u32,
+        call: |ir|::LoweredInst,
+        cause: u32,
+        block: u32,
+        slot_one_based: u64,
+        budget: u64,
+        seen: bool
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_crashes.length {
+            true -> seen,
+            false -> {
+                let row: |ir|::BoundaryCrash = program.boundary_crashes[slot_one_based - 1u64];
+                let applies: bool = row.member == callee && row.cause == cause;
+                transition applies && !discharged(program, typed, verdict, owner, call, cause, block, row.condition) {
+                    true -> false,
+                    false ->
+                        scan_boundary_indexed(
+                            program,
+                            typed,
+                            verdict,
+                            owner,
+                            callee,
+                            call,
+                            cause,
+                            block,
+                            |ir|::next_boundary_crash_for_member(program, slot_one_based),
+                            budget - 1u64,
+                            seen || applies
+                        )
+                }
+            }
+        }
     }
 
     machine scan_indexed(

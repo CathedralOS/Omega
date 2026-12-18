@@ -8284,8 +8284,125 @@ machine check_boundary_preconditions(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
                 true -> {
                     let member: u32 = typed.boundary_applications[app_slot].symbol;
-                    scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
+                    match |lpir|::boundary_requires_index_ready(program) {
+                        true ->
+                            scan_indexed(
+                                program,
+                                typed,
+                                workspace,
+                                inst,
+                                inst_id,
+                                machine_idx,
+                                block_idx,
+                                member,
+                                |lpir|::first_boundary_requires_for_member(program, member),
+                                count,
+                                verdict
+                            ),
+                        false -> scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
+                    }
                 }
+            }
+        }
+    }
+
+    machine check_row(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        inst: |lpir|::LoweredInst,
+        inst_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        member: u32,
+        row: |lpir|::BoundaryRequirementPrecondition,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) {
+        match row.member == member {
+            false -> {},
+            true -> {
+                let arg_idx: u64 = (inst.arg_b as u64) +| (row.param_index as u64);
+                let has_arg: bool = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
+                let holds: bool = match {
+                    row.kind == |lpir|::BOUNDARY_REQ_UNPROVED -> false,
+                    !first_order_arguments(program, typed, inst, inst.imm_u64) -> false,
+                    !has_arg -> false,
+                    row.kind == |lpir|::BOUNDARY_REQ_SCALAR_BOUND -> {
+                        let actual: u32 = program.args[arg_idx];
+                        let slot: u64 = match actual == 0u32 {
+                            true -> |cverdict|::MAX_CHECKED_VALUES,
+                            false -> (actual - 1u32) as u64
+                        };
+                        match slot < |cverdict|::MAX_CHECKED_VALUES {
+                            false -> false,
+                            true -> {
+                                let iv: |cverdict|::Interval = verdict.ranges[slot];
+                                iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
+                                    || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
+                            }
+                        }
+                    },
+                    row.kind == |lpir|::BOUNDARY_REQ_FIELD_BOUND ->
+                        match row.endpoint >= 0i128 && row.endpoint <= 18446744073709551615i128 {
+                            false -> false,
+                            true -> {
+                                let fb: |lpir|::ParameterFieldBound = |lpir|::ParameterFieldBound {
+                                    owner: 0u64,
+                                    param_local: 0u32,
+                                    offsets: row.offsets,
+                                    depth: row.depth,
+                                    lower: row.lower,
+                                    upper: row.upper,
+                                    strict: row.strict,
+                                    endpoint: row.endpoint as u64,
+                                    ..
+                                };
+                                param_field_bound_holds(program, typed, block_idx, machine_idx, inst_id, workspace, verdict, program.args[arg_idx], fb)
+                                    || zeroed_origin_holds(program, block_idx, inst_id, program.args[arg_idx], row)
+                            }
+                        },
+                    _ -> false
+                };
+                match holds {
+                    true -> {},
+                    false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, member)
+                };
+            }
+        }
+    }
+
+    machine scan_indexed(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        inst: |lpir|::LoweredInst,
+        inst_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        member: u32,
+        slot_one_based: u64,
+        budget: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) || slot_one_based > program.boundary_requires.length {
+            true -> {},
+            false -> {
+                check_row(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[slot_one_based - 1u64], verdict);
+                scan_indexed(
+                    program,
+                    typed,
+                    workspace,
+                    inst,
+                    inst_id,
+                    machine_idx,
+                    block_idx,
+                    member,
+                    |lpir|::next_boundary_requires_for_member(program, slot_one_based),
+                    budget - 1u64,
+                    verdict
+                )
             }
         }
     }
@@ -8308,58 +8425,7 @@ machine check_boundary_preconditions(
         transition remaining == 0u64 || !|cverdict|::is_ok(verdict) {
             true -> {},
             false -> {
-                let row: |lpir|::BoundaryRequirementPrecondition = program.boundary_requires[remaining - 1u64];
-                match row.member == member {
-                    false -> {},
-                    true -> {
-                        let arg_idx: u64 = (inst.arg_b as u64) +| (row.param_index as u64);
-                        let has_arg: bool = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
-                        let holds: bool = match {
-                            row.kind == |lpir|::BOUNDARY_REQ_UNPROVED -> false,
-                            !first_order_arguments(program, typed, inst, inst.imm_u64) -> false,
-                            !has_arg -> false,
-                            row.kind == |lpir|::BOUNDARY_REQ_SCALAR_BOUND -> {
-                                let actual: u32 = program.args[arg_idx];
-                                let slot: u64 = match actual == 0u32 {
-                                    true -> |cverdict|::MAX_CHECKED_VALUES,
-                                    false -> (actual - 1u32) as u64
-                                };
-                                match slot < |cverdict|::MAX_CHECKED_VALUES {
-                                    false -> false,
-                                    true -> {
-                                        let iv: |cverdict|::Interval = verdict.ranges[slot];
-                                        iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
-                                            || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
-                                    }
-                                }
-                            },
-                            row.kind == |lpir|::BOUNDARY_REQ_FIELD_BOUND ->
-                                match row.endpoint >= 0i128 && row.endpoint <= 18446744073709551615i128 {
-                                    false -> false,
-                                    true -> {
-                                        let fb: |lpir|::ParameterFieldBound = |lpir|::ParameterFieldBound {
-                                            owner: 0u64,
-                                            param_local: 0u32,
-                                            offsets: row.offsets,
-                                            depth: row.depth,
-                                            lower: row.lower,
-                                            upper: row.upper,
-                                            strict: row.strict,
-                                            endpoint: row.endpoint as u64,
-                                            ..
-                                        };
-                                        param_field_bound_holds(program, typed, block_idx, machine_idx, inst_id, workspace, verdict, program.args[arg_idx], fb)
-                                            || zeroed_origin_holds(program, block_idx, inst_id, program.args[arg_idx], row)
-                                    }
-                                },
-                            _ -> false
-                        };
-                        match holds {
-                            true -> {},
-                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, member)
-                        };
-                    }
-                };
+                check_row(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[remaining - 1u64], verdict);
                 scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, remaining - 1u64, verdict)
             }
         }

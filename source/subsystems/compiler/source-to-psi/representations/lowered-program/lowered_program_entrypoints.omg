@@ -71,6 +71,24 @@ public machine guard_index_ready(
     |ir|::guard_index_ready(program)
 }
 
+public machine boundary_requires_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::boundary_requires_index_ready(program)
+}
+
+public machine boundary_crash_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::boundary_crash_index_ready(program)
+}
+
+public machine boundary_result_range_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::boundary_result_range_index_ready(program)
+}
+
 // lowered_program_subpackages.omg
 
 public machine lp_call_closure_is_analyzable(
