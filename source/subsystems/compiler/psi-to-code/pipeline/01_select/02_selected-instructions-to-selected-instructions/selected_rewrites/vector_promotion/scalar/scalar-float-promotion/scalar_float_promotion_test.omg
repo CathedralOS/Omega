@@ -741,7 +741,7 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
     mutable edge_dsts: [u64; 70];
     mutable edge_deltas: [u32; 70];
 
-    |sfp|::collect_non_escaping_frame_addrs_with_scratch(
+    |entry|::scalar_float_promotion_collect_non_escaping_frame_addrs_with_scratch(
         @insts[..],
         70u64,
         @non_escaping[..],
@@ -757,6 +757,23 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
     require_true(addrs[0u64].known && addrs[0u64].slot == 1u32 && addrs[0u64].byte_offset == 4u32);
     require_true(addrs[69u64].known && addrs[69u64].slot == 1u32 && addrs[69u64].byte_offset == 280u32);
     require_true(!addrs[71u64].known);
+
+    // Undersized scratch fallback twin: still computes exact results deterministically.
+    mutable fallback_addrs: [|sfp|::FrameAddrEntry; 72];
+    |entry|::scalar_float_promotion_collect_non_escaping_frame_addrs_with_scratch(
+        @insts[..],
+        70u64,
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable fallback_addrs[..],
+        @mutable worklist[0u64..0u64],
+        @mutable edge_counts[0u64..0u64],
+        @mutable edge_offsets[0u64..0u64],
+        @mutable write_cursors[0u64..0u64],
+        @mutable edge_dsts[0u64..0u64],
+        @mutable edge_deltas[0u64..0u64]
+    );
+    require_true(fallback_addrs[0u64].known && fallback_addrs[69u64].known && fallback_addrs[69u64].byte_offset == 280u32 && !fallback_addrs[71u64].known);
 
     machine fill_reverse_insts(
         buf: @mutable [|sfp|::FrameAddrInst],
@@ -882,4 +899,52 @@ public machine test_compute_rpo_into_exceeding_8_blocks()
         @mutable stack_expanded120[0u64..40u64],
         @mutable post_order40[..]
     ) == 0u64);
+}
+
+public machine test_wired_float_param_csr_offsets_and_lookup()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    let planned: [|bp|::PlannedFloatBlockParam; 3] = [
+        |bp|::PlannedFloatBlockParam {
+            block_index: 1u32,
+            original_param_index: 0u32,
+            shadow_param_index: 4u32,
+            param_gpr: 10u32,
+            is_double: false
+        },
+        |bp|::PlannedFloatBlockParam {
+            block_index: 1u32,
+            original_param_index: 2u32,
+            shadow_param_index: 5u32,
+            param_gpr: 12u32,
+            is_double: true
+        },
+        |bp|::PlannedFloatBlockParam {
+            block_index: 3u32,
+            original_param_index: 1u32,
+            shadow_param_index: 3u32,
+            param_gpr: 20u32,
+            is_double: false
+        }
+    ];
+    mutable offsets: [u64; 5];
+    |entry|::scalar_float_promotion_build_float_param_csr_offsets(4u64, @planned[..], 3u64, @mutable offsets[..]);
+    require_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64 && offsets[3u64] == 2u64 && offsets[4u64] == 3u64);
+
+    let span0: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 0u64);
+    let span1: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 1u64);
+    let span2: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 2u64);
+    let span3: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 3u64);
+    require_true(span0.start_index == 0u64 && span0.param_count == 0u64);
+    require_true(span1.start_index == 0u64 && span1.param_count == 2u64);
+    require_true(span2.start_index == 2u64 && span2.param_count == 0u64);
+    require_true(span3.start_index == 2u64 && span3.param_count == 1u64);
+
+    // Negative twins: out-of-range block index and inverted offsets fail closed with empty span.
+    let oob: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 4u64);
+    require_true(oob.start_index == 0u64 && oob.param_count == 0u64);
+    let inverted_offsets: [u64; 3] = [0u64, 5u64, 2u64];
+    let bad: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@inverted_offsets[..], 1u64);
+    require_true(bad.start_index == 0u64 && bad.param_count == 0u64);
 }
