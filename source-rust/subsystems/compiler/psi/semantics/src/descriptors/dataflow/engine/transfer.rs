@@ -585,30 +585,28 @@ impl<'a> DescriptorDataflow<'a> {
         state: &State,
         location: &DescriptorLocation,
         reads: &DescriptorReadDepth<'_>,
-    ) -> Option<Vec<Vec<DescriptorPathSegment>>> {
+    ) -> Option<crate::borrowed_storage::SegmentPool<DescriptorPathSegment>> {
         let (_, endpoint) = self.resolved_location(machine, state, location, reads)?;
+        let mut slots = crate::borrowed_storage::SegmentPool::default();
         if let Some(endpoint) = endpoint {
             let inventory = self.slot_kind.owned_inventory_indexed(
                 &self.type_index,
                 location.root,
                 endpoint,
             )?;
-            return Some(
-                inventory
-                    .into_observations()
-                    .map(|slot| slot.path)
-                    .collect(),
-            );
+            for slot in inventory.into_observations() {
+                slots.push(&slot.path)?;
+            }
+            return Some(slots);
         }
         if matches!(
             self.slot_kind,
             DescriptorSlotKind::Views | DescriptorSlotKind::BorrowedStorage
         ) && self.location_carries_backing(machine, state, location, reads)?
         {
-            Some(vec![Vec::new()])
-        } else {
-            Some(Vec::new())
+            slots.push(&[])?;
         }
+        Some(slots)
     }
 
     fn project_payload_targets(
@@ -703,7 +701,10 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                     let relative_slots =
                         self.relative_tracked_slots(machine, before, location, reads);
-                    if matches!(relative_slots.as_deref(), Some([])) {
+                    if relative_slots
+                        .as_ref()
+                        .is_some_and(crate::borrowed_storage::SegmentPool::is_empty)
+                    {
                         return Some(TransferDestination::Slot(slot));
                     }
                     // An opaque projection keeps the carrier but cannot establish
@@ -852,12 +853,12 @@ impl<'a> DescriptorDataflow<'a> {
                     (None, false, None)
                 };
             if let Some((mut targets, relative_slots)) = family_targets {
-                let mut relative_slots = relative_slots.into_iter();
+                let mut relative_slots = relative_slots.iter();
                 while let Some(relative) = relative_slots.next() {
                     let value = if !relative.is_empty() {
                         let projected = DescriptorLocation {
                             root: source.root,
-                            path: [source.path.as_slice(), relative.as_slice()].concat(),
+                            path: [source.path.as_slice(), relative].concat(),
                         };
                         self.read_with_depth(machine, before, &projected, reads)
                     } else if is_storage_derivation {
@@ -868,11 +869,8 @@ impl<'a> DescriptorDataflow<'a> {
                         self.read_with_depth(machine, before, source, reads)
                     };
                     let value = self.project(machine, value, projection);
-                    let extended = Self::project_payload_targets(
-                        &mut targets,
-                        &relative,
-                        relative_slots.len(),
-                    );
+                    let extended =
+                        Self::project_payload_targets(&mut targets, relative, relative_slots.len());
                     if self
                         .apply_target_replacements(
                             machine,
@@ -890,10 +888,11 @@ impl<'a> DescriptorDataflow<'a> {
                         assigned_target_slots.binary_search_by(|(assigned, path)| {
                             assigned
                                 .cmp(destination)
-                                .then_with(|| path.as_slice().cmp(relative.as_slice()))
+                                .then_with(|| path.as_slice().cmp(relative))
                         })
                     {
-                        assigned_target_slots.insert(index, (destination.clone(), relative));
+                        assigned_target_slots
+                            .insert(index, (destination.clone(), relative.to_vec()));
                     }
                 }
             }
@@ -957,20 +956,20 @@ impl<'a> DescriptorDataflow<'a> {
         }
         sort_and_merge_assigned(&mut assigned);
         for (definition, mut targets, relative_slots) in target_definitions {
-            let mut relative_slots = relative_slots.into_iter();
+            let mut relative_slots = relative_slots.iter();
             while let Some(relative) = relative_slots.next() {
                 if assigned_target_slots
                     .binary_search_by(|(assigned, path)| {
                         assigned
                             .cmp(&definition)
-                            .then_with(|| path.as_slice().cmp(relative.as_slice()))
+                            .then_with(|| path.as_slice().cmp(relative))
                     })
                     .is_ok()
                 {
                     continue;
                 }
                 let extended =
-                    Self::project_payload_targets(&mut targets, &relative, relative_slots.len());
+                    Self::project_payload_targets(&mut targets, relative, relative_slots.len());
                 if self
                     .apply_target_replacements(
                         machine,
@@ -1614,10 +1613,10 @@ impl<'a> DescriptorDataflow<'a> {
                                     sources.sort();
                                     sources.dedup();
                                 }
-                                let mut worker_result =
-                                    Vec::with_capacity(backing.worker_result.len());
-                                for (path, inputs) in &backing.worker_result {
-                                    let mut bound = Vec::new();
+                                let mut worker_result = super::super::WorkerResultTable::default();
+                                let mut bound = Vec::new();
+                                for (path, inputs) in backing.worker_result.iter() {
+                                    bound.clear();
                                     for input in inputs {
                                         bound.extend(
                                             self.substitute_with_depth(
@@ -1634,7 +1633,7 @@ impl<'a> DescriptorDataflow<'a> {
                                         bound.sort();
                                         bound.dedup();
                                     }
-                                    worker_result.push((path.clone(), bound));
+                                    worker_result.push(path, bound.drain(..));
                                 }
                                 Some(ActivationBacking {
                                     preparation: backing.preparation,

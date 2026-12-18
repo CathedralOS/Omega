@@ -62,14 +62,14 @@ fn local_storage_regions(
                 budget,
             )
             .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            for selected in selected {
+            for selected in selected.iter() {
                 let leaf = live
                     .references
-                    .get(&(carrier, selected.clone()))
+                    .get(&(carrier, selected.to_vec()))
                     .cloned()
-                    .or_else(|| observations::observe(function, live, types, carrier, &selected))
+                    .or_else(|| observations::observe(function, live, types, carrier, selected))
                     .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-                if leaf_type(types, root, &selected) != Some(leaf.carrier_type) {
+                if leaf_type(types, root, selected) != Some(leaf.carrier_type) {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
                 for origin in leaf.root.origins() {

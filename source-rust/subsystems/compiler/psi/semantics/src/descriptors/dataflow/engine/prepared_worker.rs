@@ -93,18 +93,12 @@ pub(super) fn prepared_worker_summary(
         return None;
     };
     let output_backing = owner.activation_backing.as_mut()?;
-    for ((_, sources), &count) in output_backing
-        .worker_result
-        .iter_mut()
-        .zip(additions.iter())
-    {
-        sources.reserve_exact(count);
-    }
-    for (slot, &destination) in body_slots().zip(destinations.iter()) {
-        output_backing.worker_result[destination]
-            .1
-            .extend_from_slice(&slot.origins);
-    }
+    output_backing.worker_result.append_sources_by_row(
+        additions,
+        body_slots()
+            .zip(destinations.iter())
+            .map(|(slot, &destination)| (destination, slot.origins.as_slice())),
+    );
     Some(Summary {
         result: ResultObservations::Observed {
             slots: Some(results.clone()),
@@ -127,6 +121,10 @@ mod tests {
         worker_result: Vec<(Vec<DescriptorPathSegment>, Vec<DescriptorStoredOrigin>)>,
     ) -> DescriptorInvocationTarget {
         let worker = MachineId::new(1).unwrap();
+        let mut worker_result_table = super::super::WorkerResultTable::default();
+        for (path, origins) in worker_result {
+            worker_result_table.push(&path, origins);
+        }
         let owner = ProducedContents {
             producer: DescriptorInvocationSite {
                 machine: MachineId::new(2).unwrap(),
@@ -138,7 +136,7 @@ mod tests {
             activation_backing: Some(ActivationBacking {
                 preparation: BoundaryMachineId::new(1).unwrap(),
                 sources: vec![],
-                worker_result,
+                worker_result: worker_result_table,
             }),
         };
         DescriptorInvocationTarget::PrepareWorker {

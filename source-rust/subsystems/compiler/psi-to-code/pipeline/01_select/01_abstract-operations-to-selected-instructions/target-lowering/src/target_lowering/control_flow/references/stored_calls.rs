@@ -528,10 +528,10 @@ else {
                 let destinations = row.writable_paths(
                     types.catalog(), parameter.place, parameter.structural_type, parameter.access,
                 ).ok_or("stored-reference destination has no finite set of writable slots")?
-                    .into_iter().map(|path| {
+                    .iter().map(|path| {
                         Ok(StructuralArgument {
                             place: parameter.place,
-                            path: descriptor_path(types.catalog(), parameter.structural_type, &path)
+                            path: descriptor_path(types.catalog(), parameter.structural_type, path)
                                 .ok_or("stored-reference destination path has no typed storage")?,
                             access: parameter.access,
                         })

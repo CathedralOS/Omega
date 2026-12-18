@@ -72,6 +72,163 @@ pub struct DescriptorResultContents {
     pub(crate) case_facts: case_flow::ResultCases,
 }
 
+/// Flat CSR table of sorted unique `(path, sources)` rows for worker result slots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkerResultTable<Source> {
+    path_segments: Vec<DescriptorPathSegment>,
+    path_ends: Vec<u32>,
+    sources: Vec<Source>,
+    source_ends: Vec<u32>,
+}
+
+impl<Source> Default for WorkerResultTable<Source> {
+    fn default() -> Self {
+        Self {
+            path_segments: Vec::new(),
+            path_ends: Vec::new(),
+            sources: Vec::new(),
+            source_ends: Vec::new(),
+        }
+    }
+}
+
+impl<Source: PartialOrd> PartialOrd for WorkerResultTable<Source> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        self.iter().partial_cmp(other.iter())
+    }
+}
+
+impl<Source: Ord> Ord for WorkerResultTable<Source> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.iter().cmp(other.iter())
+    }
+}
+
+impl<Source> WorkerResultTable<Source> {
+    pub(crate) fn len(&self) -> usize {
+        self.path_ends.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.path_ends.is_empty()
+    }
+
+    pub(crate) fn path(&self, index: usize) -> &[DescriptorPathSegment] {
+        let start = if index == 0 {
+            0
+        } else {
+            self.path_ends[index - 1] as usize
+        };
+        let end = self.path_ends[index] as usize;
+        &self.path_segments[start..end]
+    }
+
+    pub(crate) fn sources(&self, index: usize) -> &[Source] {
+        let start = if index == 0 {
+            0
+        } else {
+            self.source_ends[index - 1] as usize
+        };
+        let end = self.source_ends[index] as usize;
+        &self.sources[start..end]
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&[DescriptorPathSegment], &[Source])> + '_ {
+        (0..self.path_ends.len()).map(|index| (self.path(index), self.sources(index)))
+    }
+
+    pub(crate) fn index_of(&self, path: &[DescriptorPathSegment]) -> Option<usize> {
+        let mut low = 0usize;
+        let mut high = self.path_ends.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            match self.path(mid).cmp(path) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Some(mid),
+            }
+        }
+        None
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        path: &[DescriptorPathSegment],
+        sources: impl IntoIterator<Item = Source>,
+    ) {
+        self.path_segments.extend_from_slice(path);
+        self.path_ends.push(
+            u32::try_from(self.path_segments.len())
+                .expect("WorkerResultTable path offset fits u32"),
+        );
+        self.sources.extend(sources);
+        self.source_ends.push(
+            u32::try_from(self.sources.len()).expect("WorkerResultTable source offset fits u32"),
+        );
+    }
+
+    pub(crate) fn try_map_sources<Out>(
+        &self,
+        mut map: impl FnMut(&Source) -> Option<Out>,
+    ) -> Option<WorkerResultTable<Out>> {
+        let mut mapped_sources = Vec::with_capacity(self.sources.len());
+        for source in &self.sources {
+            mapped_sources.push(map(source)?);
+        }
+        Some(WorkerResultTable {
+            path_segments: self.path_segments.clone(),
+            path_ends: self.path_ends.clone(),
+            sources: mapped_sources,
+            source_ends: self.source_ends.clone(),
+        })
+    }
+
+    pub(crate) fn append_sources_by_row<'a>(
+        &mut self,
+        additions: &[usize],
+        entries: impl Iterator<Item = (usize, &'a [Source])>,
+    ) where
+        Source: Clone + 'a,
+    {
+        let total_added: usize = additions.iter().sum();
+        if total_added == 0 {
+            return;
+        }
+        let row_count = self.path_ends.len();
+        let mut row_starts = Vec::with_capacity(row_count);
+        let mut new_ends = Vec::with_capacity(row_count);
+        let mut cursor = 0usize;
+        for (row_index, &added) in additions.iter().enumerate() {
+            let old_len = self.sources(row_index).len();
+            row_starts.push(cursor);
+            cursor += old_len + added;
+            new_ends.push(u32::try_from(cursor).expect("WorkerResultTable source offset fits u32"));
+        }
+        let mut write_cursors = row_starts;
+        let mut merged: Vec<Option<Source>> = vec![None; cursor];
+        for (row_index, slot_cursor) in write_cursors.iter_mut().enumerate() {
+            for source in self.sources(row_index) {
+                merged[*slot_cursor] = Some(source.clone());
+                *slot_cursor += 1;
+            }
+        }
+        for (row_index, extra) in entries {
+            let slot_cursor = &mut write_cursors[row_index];
+            for source in extra {
+                merged[*slot_cursor] = Some(source.clone());
+                *slot_cursor += 1;
+            }
+        }
+        self.sources = merged
+            .into_iter()
+            .map(|entry| entry.expect("WorkerResultTable row slot initialized"))
+            .collect();
+        self.source_ends = new_ends;
+    }
+}
+
 /// Only a checked preparation associates a private, caller-supplied stack
 /// with an execution owner. Its address becomes available on normal return.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,19 +236,17 @@ pub struct ActivationBacking<Source> {
     pub(crate) preparation: semantic_vocabulary::BoundaryMachineId,
     pub(crate) sources: Vec<Source>,
     /// Sorted unique `(path, sources)` rows preserving each worker result slot's origins.
-    pub(crate) worker_result: Vec<(Vec<DescriptorPathSegment>, Vec<Source>)>,
+    pub(crate) worker_result: WorkerResultTable<Source>,
 }
 
 impl<Source> ActivationBacking<Source> {
     fn worker_result_index(&self, path: &[DescriptorPathSegment]) -> Option<usize> {
-        self.worker_result
-            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
-            .ok()
+        self.worker_result.index_of(path)
     }
 
     pub(crate) fn worker_result_get(&self, path: &[DescriptorPathSegment]) -> Option<&[Source]> {
         let index = self.worker_result_index(path)?;
-        Some(&self.worker_result[index].1)
+        Some(self.worker_result.sources(index))
     }
 }
 
@@ -275,9 +430,11 @@ impl DescriptorStoredEffect {
         root: PlaceId,
         root_type: StructuralTypeId,
         access: StructuralAccess,
-    ) -> Option<Vec<Vec<DescriptorPathSegment>>> {
+    ) -> Option<crate::borrowed_storage::SegmentPool<DescriptorPathSegment>> {
         if let Some(path) = self.exact_path() {
-            return Some(vec![path]);
+            let mut pool = crate::borrowed_storage::SegmentPool::default();
+            pool.push(&path)?;
+            return Some(pool);
         }
         let query = DescriptorContentsQuery {
             root,
@@ -287,12 +444,14 @@ impl DescriptorStoredEffect {
         if !query.is_symbolic_location() || !query.inline_layout(types, root_type)?.is_inline() {
             return None;
         }
-        let paths: Vec<_> = DescriptorSlotKind::References
+        let mut paths = crate::borrowed_storage::SegmentPool::default();
+        for slot in DescriptorSlotKind::References
             .writable_slots(types, root, root_type, access)?
             .into_iter()
             .filter(|slot| query.selects_inline_slot(slot))
-            .map(|slot| slot.path)
-            .collect();
+        {
+            paths.push(&slot.path)?;
+        }
         (!paths.is_empty()).then_some(paths)
     }
 

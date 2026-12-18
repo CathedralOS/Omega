@@ -867,7 +867,7 @@ pub(super) enum TransferDestination {
     ProjectedSlot {
         slot: DescriptorLocation,
         targets: super::super::contents_queries::PayloadTargetSet,
-        relative_slots: Vec<Vec<DescriptorPathSegment>>,
+        relative_slots: crate::borrowed_storage::SegmentPool<DescriptorPathSegment>,
     },
     /// Singular projected address carrying tracked slots whose underlying
     /// targets could not be resolved; keeps local slot tracking and marks
@@ -876,7 +876,7 @@ pub(super) enum TransferDestination {
     /// Multiple captured addresses carrying tracked slots.
     TargetFamily {
         targets: super::super::contents_queries::PayloadTargetSet,
-        relative_slots: Vec<Vec<DescriptorPathSegment>>,
+        relative_slots: crate::borrowed_storage::SegmentPool<DescriptorPathSegment>,
     },
     /// A write to one of several captured addresses, whose value has no
     /// descriptor slots. It can change a case, but cannot replace a loan.

@@ -104,14 +104,14 @@ pub(crate) fn window_descriptors(
         let root = source_contract(function, live, carrier).ok_or_else(invalid)?;
         let candidates = stored_descriptor_paths(types.declarations(), root, &prefix, budget)
             .ok_or_else(invalid)?;
-        for candidate in candidates {
+        for candidate in candidates.iter() {
             let leaf = live
                 .references
-                .get(&(carrier, candidate.clone()))
+                .get(&(carrier, candidate.to_vec()))
                 .cloned()
-                .or_else(|| observations::observe(function, live, types, carrier, &candidate))
+                .or_else(|| observations::observe(function, live, types, carrier, candidate))
                 .ok_or_else(invalid)?;
-            if leaf_type(types, root, &candidate) != Some(leaf.carrier_type) {
+            if leaf_type(types, root, candidate) != Some(leaf.carrier_type) {
                 return Err(invalid());
             }
             descriptors.push(leaf);

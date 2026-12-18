@@ -443,7 +443,7 @@ pub fn owned_activation_prepare_invocation(
     let activation_backing = (!stack_sources.is_empty()).then_some(dataflow::ActivationBacking {
         preparation: declaration.id,
         sources: stack_sources,
-        worker_result: Vec::new(),
+        worker_result: Default::default(),
     });
     let hidden = vec![
         DescriptorPathSegment::Case(ready_id),
