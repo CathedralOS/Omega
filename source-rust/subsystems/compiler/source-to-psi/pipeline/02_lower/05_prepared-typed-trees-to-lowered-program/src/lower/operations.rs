@@ -8,13 +8,22 @@ use crate::body::Qualification;
 use semantic_vocabulary::{ObligationId, OperationId, ScalarType, ValueId};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::ValueOrigin;
-use terminal_check_tables::{Checked, Construct, ProgramPoint};
+use terminal_check_tables::{Checked, Construct, ProgramPoint, Refusal, RefusalReason};
 use terminal_psi::{Operation, OperationKind, OperationResult};
 
 use super::places::{Bound, Witness};
 use super::{Evaluation, Lowering, Reached, Value, declaration};
 use crate::body::{Expression, ExpressionKind, Policy, Strict, ValueType};
 use crate::{SourceOrigin, Unserved, refuse};
+
+// Synthetic operations inherit the closest authored expression. A nested
+// operand may already have identified a more precise site.
+fn expression_refusal(source: SourceOrigin, mut failure: Refusal) -> Refusal {
+    if failure.reason == RefusalReason::ForeignIdentity && failure.source_span.is_none() {
+        failure.source_span = source.span();
+    }
+    failure
+}
 
 impl Lowering<'_> {
     pub(super) fn operation_identity(&mut self, source: SourceOrigin) -> OperationId {
@@ -562,6 +571,11 @@ impl Lowering<'_> {
     }
 
     pub(super) fn expression(&mut self, expression: &Expression) -> Evaluation<Value> {
+        self.qualified_expression(expression)
+            .map_err(|failure| expression_refusal(expression.source, failure))
+    }
+
+    fn qualified_expression(&mut self, expression: &Expression) -> Evaluation<Value> {
         let mut evaluated = self.expression_inner(expression)?;
         if let Reached::Value(Value::Scalar(value)) = evaluated
             && let Some(ValueType::Scalar(carrier, qualification)) = expression.result
@@ -1710,4 +1724,27 @@ impl crate::policy::IntegerComputation for IntegerOperations<'_, '_> {
                 .internal("an integer computation has no scalar result")),
         }
     }
+}
+
+#[test]
+fn internal_refusals_keep_the_innermost_authored_expression() {
+    use source_text::{SourceId, SourceSpan, Span};
+    use terminal_check_tables::RefusalSite;
+
+    let site = |start, end| {
+        SourceOrigin::of(SourceSpan {
+            source_id: SourceId(1),
+            span: Span { start, end },
+        })
+    };
+    let missing = Refusal::at(RefusalReason::ForeignIdentity, RefusalSite::Program, "cast");
+    let synthetic = expression_refusal(site(0, 0), missing.clone());
+    assert_eq!(synthetic, missing);
+    let operand = site(12, 26);
+    let child = expression_refusal(operand, synthetic);
+    let outer = expression_refusal(site(5, 30), child);
+    assert_eq!(outer, missing.with_source_span(operand.span()));
+
+    let rule = Refusal::at(RefusalReason::Violation, RefusalSite::Program, "rule");
+    assert_eq!(expression_refusal(operand, rule.clone()), rule);
 }
