@@ -122,3 +122,95 @@ public machine test_register_targets_and_checked_site_dedup()
     assert_true(!bad_res.ok && bad_res.count == 0u64);
     assert_true(conflict[0u64].machine_id == 9u64 && conflict[1u64].mechanism_id == 10u64 && conflict[2u64].mechanism_id == 99u64);
 }
+
+public machine test_checked_site_dedup_48_indexed_and_fast_paths()
+    satisfies AuthorityReviewTests::run
+    crashes? Trap
+{
+    mutable sorted48: [|ar|::CheckedSiteRecord; 48];
+    mutable rev_dups48: [|ar|::CheckedSiteRecord; 48];
+    mutable scratch48: [|ar|::CheckedSiteRecord; 48];
+    fill_sites_48(@mutable sorted48[..], @mutable rev_dups48[..], 0u64);
+
+    // 1. Strictly sorted 48 sites hit O(N) zero-mutation fast path on both entrypoints.
+    let s1: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites(@mutable sorted48[..], 48u64);
+    assert_true(s1.ok && s1.count == 48u64 && sorted48[0u64].site_id == 1u64 && sorted48[47u64].site_id == 48u64);
+    let s2: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites_indexed_into(@mutable sorted48[..], 48u64, @mutable scratch48[..]);
+    assert_true(s2.ok && s2.count == 48u64);
+
+    // 2. Undersized scratch fails closed without mutating caller sites.
+    let tiny: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites_indexed_into(@mutable rev_dups48[..], 48u64, @mutable scratch48[0u64..47u64]);
+    assert_true(!tiny.ok && tiny.count == 0u64 && rev_dups48[0u64].site_id == 24u64);
+
+    // 3. Reversed 48 sites with 2x duplicates compact via O(N log N) heapsort to 24 unique ascending sites.
+    mutable copy_a: [|ar|::CheckedSiteRecord; 48] = rev_dups48;
+    let r_idx: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites_indexed_into(@mutable copy_a[..], 48u64, @mutable scratch48[..]);
+    assert_true(r_idx.ok && r_idx.count == 24u64 && copy_a[0u64].site_id == 1u64 && copy_a[23u64].site_id == 24u64);
+
+    mutable copy_b: [|ar|::CheckedSiteRecord; 48] = rev_dups48;
+    let r_plain: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites(@mutable copy_b[..], 48u64);
+    assert_true(r_plain.ok && r_plain.count == 24u64 && copy_b[0u64].site_id == 1u64 && copy_b[23u64].site_id == 24u64);
+
+    // 4. Conflicting unsorted 48-site buffer fails closed WITHOUT mutating caller buffer order.
+    mutable conflict48: [|ar|::CheckedSiteRecord; 48] = rev_dups48;
+    conflict48[40u64].mechanism_id = 7777u64;
+    let c_res: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites_indexed_into(@mutable conflict48[..], 48u64, @mutable scratch48[..]);
+    assert_true(!c_res.ok && c_res.count == 0u64);
+    assert_true(conflict48[0u64].site_id == 24u64 && conflict48[40u64].mechanism_id == 7777u64);
+
+    // 5. Nondecreasing buffer with adjacent conflict also fails closed without mutating caller buffer.
+    mutable nondec_conflict: [|ar|::CheckedSiteRecord; 3] = [
+        |ar|::CheckedSiteRecord {
+            machine_id: 1u64,
+            site_id: 1u64,
+            service_id: 1u64,
+            mechanism_id: 10u64
+        },
+        |ar|::CheckedSiteRecord {
+            machine_id: 1u64,
+            site_id: 2u64,
+            service_id: 1u64,
+            mechanism_id: 20u64
+        },
+        |ar|::CheckedSiteRecord {
+            machine_id: 1u64,
+            site_id: 2u64,
+            service_id: 1u64,
+            mechanism_id: 99u64
+        }
+    ];
+    let nd_res: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites_indexed_into(@mutable nondec_conflict[..], 3u64, @mutable scratch48[0u64..3u64]);
+    assert_true(!nd_res.ok && nd_res.count == 0u64 && nondec_conflict[2u64].mechanism_id == 99u64);
+
+    machine fill_sites_48(
+        sorted_out: @mutable [|ar|::CheckedSiteRecord],
+        rev_dup_out: @mutable [|ar|::CheckedSiteRecord],
+        idx: u64
+    )
+        requires sorted_out.length == 48u64 && rev_dup_out.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> done(),
+            true -> {
+                sorted_out[idx] = |ar|::CheckedSiteRecord {
+                    machine_id: idx / 16u64 + 1u64,
+                    site_id: idx + 1u64,
+                    service_id: 1u64,
+                    mechanism_id: (idx + 1u64) * 10u64
+                };
+                let dup_key: u64 = (47u64 - idx) / 2u64;
+                rev_dup_out[idx] = |ar|::CheckedSiteRecord {
+                    machine_id: dup_key / 8u64 + 1u64,
+                    site_id: dup_key + 1u64,
+                    service_id: 1u64,
+                    mechanism_id: (dup_key + 1u64) * 10u64
+                };
+                fill_sites_48(sorted_out, rev_dup_out, idx + 1u64)
+            }
+        }
+
+        machine done() {
+        }
+    }
+}

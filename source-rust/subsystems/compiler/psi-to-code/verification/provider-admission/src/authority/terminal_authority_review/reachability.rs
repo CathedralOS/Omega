@@ -29,12 +29,99 @@ pub(crate) struct ReachableAuthorityEdges {
     pub(crate) checked_operations: Vec<ReachableCheckedOperation>,
 }
 
+enum FunctionIndex<'a> {
+    Direct(&'a [AbstractFunction]),
+    Sorted(Vec<(MachineId, &'a AbstractFunction)>),
+}
+
+impl<'a> FunctionIndex<'a> {
+    fn build(functions: &'a [AbstractFunction]) -> Result<Self, String> {
+        if functions.len() <= 1
+            || functions
+                .windows(2)
+                .all(|pair| pair[0].machine < pair[1].machine)
+        {
+            return Ok(Self::Direct(functions));
+        }
+        let mut sorted: Vec<_> = functions
+            .iter()
+            .map(|function| (function.machine, function))
+            .collect();
+        sorted.sort_unstable_by_key(|(machine, _)| *machine);
+        if let Some(pair) = sorted.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(format!(
+                "abstract operation plan repeats machine {:?}",
+                pair[0].0
+            ));
+        }
+        Ok(Self::Sorted(sorted))
+    }
+
+    fn get(&self, machine: MachineId) -> Option<&'a AbstractFunction> {
+        match self {
+            Self::Direct(functions) => functions
+                .binary_search_by_key(&machine, |function| function.machine)
+                .ok()
+                .map(|index| &functions[index]),
+            Self::Sorted(functions) => functions
+                .binary_search_by_key(&machine, |(id, _)| *id)
+                .ok()
+                .map(|index| functions[index].1),
+        }
+    }
+
+    fn contains(&self, machine: MachineId) -> bool {
+        self.get(machine).is_some()
+    }
+}
+
+enum InstalledScopeIndex<'a> {
+    Direct(&'a [crate::AdmittedInstalledInterruptScope]),
+    Sorted(Vec<&'a crate::AdmittedInstalledInterruptScope>),
+}
+
+impl<'a> InstalledScopeIndex<'a> {
+    fn build(scopes: &'a [crate::AdmittedInstalledInterruptScope]) -> Result<Self, String> {
+        if scopes.len() <= 1
+            || scopes.windows(2).all(|pair| {
+                (pair[0].machine(), pair[0].operation()) < (pair[1].machine(), pair[1].operation())
+            })
+        {
+            return Ok(Self::Direct(scopes));
+        }
+        let mut sorted: Vec<_> = scopes.iter().collect();
+        sorted.sort_unstable_by_key(|scope| (scope.machine(), scope.operation()));
+        if sorted.windows(2).any(|pair| {
+            (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
+        }) {
+            return Err("authority review repeats an installed Scope operation".into());
+        }
+        Ok(Self::Sorted(sorted))
+    }
+
+    fn get(
+        &self,
+        operation: (MachineId, OperationId),
+    ) -> Option<&'a crate::AdmittedInstalledInterruptScope> {
+        match self {
+            Self::Direct(scopes) => scopes
+                .binary_search_by_key(&operation, |scope| (scope.machine(), scope.operation()))
+                .ok()
+                .map(|index| &scopes[index]),
+            Self::Sorted(scopes) => scopes
+                .binary_search_by_key(&operation, |scope| (scope.machine(), scope.operation()))
+                .ok()
+                .map(|index| scopes[index]),
+        }
+    }
+}
+
 pub(crate) struct AuthorityGraph<'a> {
     input: &'a crate::AdmissionSource<'a>,
-    functions: Vec<(MachineId, &'a AbstractFunction)>,
+    functions: FunctionIndex<'a>,
     calls: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
     target_profile: target::TargetProfile,
-    installed_scopes: Vec<&'a crate::AdmittedInstalledInterruptScope>,
+    installed_scopes: InstalledScopeIndex<'a>,
     has_install_boundary: bool,
     callback_targets: Vec<((MachineId, OperationId), MachineId)>,
 }
@@ -49,26 +136,8 @@ impl<'a> AuthorityGraph<'a> {
         installed: &'a crate::AdmittedInstalledInterruptCohort,
     ) -> Result<Self, String> {
         let plan = input.plan();
-        let mut functions: Vec<_> = plan
-            .functions
-            .iter()
-            .map(|function| (function.machine, function))
-            .collect();
-        if functions.len() > 1 {
-            if !functions.is_sorted_by_key(|(machine, _)| *machine) {
-                functions.sort_unstable_by_key(|(machine, _)| *machine);
-            }
-            if let Some(pair) = functions.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-                return Err(format!(
-                    "abstract operation plan repeats machine {:?}",
-                    pair[0].0
-                ));
-            }
-        }
-        if functions
-            .binary_search_by_key(&plan.entry, |(machine, _)| *machine)
-            .is_err()
-        {
+        let functions = FunctionIndex::build(&plan.functions)?;
+        if !functions.contains(plan.entry) {
             return Err(format!(
                 "abstract operation plan entry {:?} has no function",
                 plan.entry
@@ -82,17 +151,7 @@ impl<'a> AuthorityGraph<'a> {
         if installed.psi() != plan.psi {
             return Err("authority review installation belongs to another Terminal program".into());
         }
-        let mut scopes: Vec<_> = installed.scopes().iter().collect();
-        if scopes.len() > 1 {
-            if !scopes.is_sorted_by_key(|scope| (scope.machine(), scope.operation())) {
-                scopes.sort_unstable_by_key(|scope| (scope.machine(), scope.operation()));
-            }
-            if scopes.windows(2).any(|pair| {
-                (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
-            }) {
-                return Err("authority review repeats an installed Scope operation".into());
-            }
-        }
+        let installed_scopes = InstalledScopeIndex::build(installed.scopes())?;
         let module = input.module();
         let has_install_boundary = module.interfaces.boundary_machines.iter().any(|row| {
             row.declaration
@@ -110,8 +169,7 @@ impl<'a> AuthorityGraph<'a> {
                     .filter_map(|(index, machine)| {
                         let decl = machine.declaration.as_ref()?;
                         functions
-                            .binary_search_by_key(&machine.id, |(id, _)| *id)
-                            .is_ok()
+                            .contains(machine.id)
                             .then_some((decl.callable, index))
                     })
                     .collect();
@@ -148,28 +206,21 @@ impl<'a> AuthorityGraph<'a> {
             functions,
             calls,
             target_profile,
-            installed_scopes: scopes,
+            installed_scopes,
             has_install_boundary,
             callback_targets,
         })
     }
 
     fn function(&self, machine: MachineId) -> Option<&'a AbstractFunction> {
-        self.functions
-            .binary_search_by_key(&machine, |(id, _)| *id)
-            .ok()
-            .map(|index| self.functions[index].1)
+        self.functions.get(machine)
     }
 
     fn installed_scope(
         &self,
         operation: (MachineId, OperationId),
     ) -> Option<&crate::AdmittedInstalledInterruptScope> {
-        let scopes = &self.installed_scopes;
-        let index = scopes
-            .binary_search_by_key(&operation, |scope| (scope.machine(), scope.operation()))
-            .ok()?;
-        Some(scopes[index])
+        self.installed_scopes.get(operation)
     }
 
     pub(crate) fn reachable_authority_edges(
@@ -508,47 +559,128 @@ impl<'a> AuthorityGraph<'a> {
         if boundaries.len() > 1 && !boundaries.is_sorted() {
             boundaries.sort_unstable();
         }
-        if checked_operations.is_empty() {
-            return Ok(ReachableAuthorityEdges {
-                boundaries,
-                checked_operations: Vec::new(),
-            });
-        }
-        if checked_operations.len() > 1 && !checked_operations.is_sorted_by_key(|(site, _)| *site) {
-            checked_operations.sort_unstable_by_key(|(site, _)| *site);
-        }
-        let mut deduped = Vec::with_capacity(checked_operations.len());
-        let mut previous_site: Option<terminal_authority_receipts::CheckedRootSite> = None;
-        for (site, instruction) in checked_operations {
-            if previous_site == Some(site) {
-                if deduped.last() != Some(&instruction) {
-                    return Err(format!(
-                        "checked operation {site:?} claims distinct mechanisms or services"
-                    ));
-                }
-                continue;
-            }
-            previous_site = Some(site);
-            deduped.push(instruction);
-        }
+        dedup_checked_operations(&mut checked_operations)?;
         Ok(ReachableAuthorityEdges {
             boundaries,
-            checked_operations: deduped,
+            checked_operations,
         })
     }
 }
 
 fn record_checked_operation(
-    operations: &mut Vec<(
-        terminal_authority_receipts::CheckedRootSite,
-        ReachableCheckedOperation,
-    )>,
+    operations: &mut Vec<ReachableCheckedOperation>,
     instruction: ReachableCheckedOperation,
 ) -> Result<(), String> {
-    let site = instruction
+    instruction
         .origin
         .checked_root_site()
         .ok_or_else(|| "checked operation has no machine/operation custody".to_owned())?;
-    operations.push((site, instruction));
+    operations.push(instruction);
     Ok(())
+}
+
+fn dedup_checked_operations(operations: &mut Vec<ReachableCheckedOperation>) -> Result<(), String> {
+    if operations.len() <= 1 {
+        return Ok(());
+    }
+    let strictly_sorted = operations
+        .windows(2)
+        .all(|pair| pair[0].origin.checked_root_site() < pair[1].origin.checked_root_site());
+    if strictly_sorted {
+        return Ok(());
+    }
+    if !operations.is_sorted_by_key(|op| op.origin.checked_root_site()) {
+        operations.sort_unstable_by_key(|op| op.origin.checked_root_site());
+    }
+    let mut write = 1usize;
+    for read in 1..operations.len() {
+        let prev_site = operations[write - 1].origin.checked_root_site();
+        let cur_site = operations[read].origin.checked_root_site();
+        if prev_site == cur_site {
+            if operations[write - 1] != operations[read] {
+                return Err(format!(
+                    "checked operation {:?} claims distinct mechanisms or services",
+                    cur_site.expect("recorded checked operations always have a root site")
+                ));
+            }
+            continue;
+        }
+        if write != read {
+            operations.swap(write, read);
+        }
+        write += 1;
+    }
+    operations.truncate(write);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::ServiceId;
+
+    fn physical_op(machine: u64, op: u64, service: u64, port: u16) -> ReachableCheckedOperation {
+        ReachableCheckedOperation {
+            origin: TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
+                machine: MachineId::new(machine).unwrap(),
+                operation: OperationId::new(op).unwrap(),
+            },
+            service: ServiceId::new(service).unwrap(),
+            mechanism: CheckedPhysicalTerminalMechanismIdentity::port_write(
+                target::TargetProfile::LinuxX64,
+                port,
+            )
+            .into(),
+        }
+    }
+
+    #[test]
+    fn dedup_checked_operations_handles_sorted_unsorted_and_conflicts_in_place() {
+        // Strictly sorted fast path leaves all operations intact.
+        let mut sorted = vec![
+            physical_op(1, 1, 1, 0x3f8),
+            physical_op(1, 2, 1, 0x2f8),
+            physical_op(2, 1, 1, 0x3f8),
+        ];
+        let expected = sorted.clone();
+        dedup_checked_operations(&mut sorted).unwrap();
+        assert_eq!(sorted, expected);
+
+        // Unsorted with exact duplicates compacts in place into canonical site order.
+        let mut dup = vec![
+            physical_op(2, 1, 1, 0x3f8),
+            physical_op(1, 2, 1, 0x2f8),
+            physical_op(2, 1, 1, 0x3f8),
+            physical_op(1, 1, 1, 0x3f8),
+            physical_op(1, 2, 1, 0x2f8),
+        ];
+        dedup_checked_operations(&mut dup).unwrap();
+        assert_eq!(dup, expected);
+
+        // Conflicting mechanism at the same checked root site fails closed.
+        let mut conflict = vec![
+            physical_op(2, 1, 1, 0x3f8),
+            physical_op(1, 1, 1, 0x3f8),
+            physical_op(2, 1, 1, 0x2f8),
+        ];
+        assert!(dedup_checked_operations(&mut conflict).is_err());
+
+        // Missing checked root site fails closed on record.
+        let mut ops = Vec::new();
+        assert!(
+            record_checked_operation(
+                &mut ops,
+                ReachableCheckedOperation {
+                    origin: TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+                    service: ServiceId::new(1).unwrap(),
+                    mechanism: CheckedPhysicalTerminalMechanismIdentity::port_write(
+                        target::TargetProfile::LinuxX64,
+                        0x3f8,
+                    )
+                    .into(),
+                },
+            )
+            .is_err()
+        );
+    }
 }

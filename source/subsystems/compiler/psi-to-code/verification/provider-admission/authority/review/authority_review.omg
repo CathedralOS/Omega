@@ -150,6 +150,13 @@ machine site_gt(
     a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.site_id > b.site_id)
 }
 
+machine site_lt(
+    a: CheckedSiteRecord,
+    b: CheckedSiteRecord
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.site_id < b.site_id)
+}
+
 machine site_eq(
     a: CheckedSiteRecord,
     b: CheckedSiteRecord
@@ -162,6 +169,60 @@ machine record_eq(
     b: CheckedSiteRecord
 ) -> bool {
     a.machine_id == b.machine_id && a.site_id == b.site_id && a.service_id == b.service_id && a.mechanism_id == b.mechanism_id
+}
+
+machine is_strictly_sorted_sites(
+    sites: @[CheckedSiteRecord],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= sites.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 && !site_lt(sites[idx - 1u64], sites[idx]) {
+                true -> false,
+                false -> is_strictly_sorted_sites(sites, count, idx + 1u64)
+            }
+    }
+}
+
+machine is_nondecreasing_sites(
+    sites: @[CheckedSiteRecord],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= sites.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 && site_gt(sites[idx - 1u64], sites[idx]) {
+                true -> false,
+                false -> is_nondecreasing_sites(sites, count, idx + 1u64)
+            }
+    }
+}
+
+machine has_adjacent_conflicting_site(
+    sites: @[CheckedSiteRecord],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= sites.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true ->
+            match idx > 0u64 && site_eq(sites[idx - 1u64], sites[idx]) && !record_eq(sites[idx - 1u64], sites[idx]) {
+                true -> true,
+                false -> has_adjacent_conflicting_site(sites, count, idx + 1u64)
+            }
+    }
 }
 
 machine has_conflicting_partner_loop(
@@ -203,48 +264,139 @@ machine has_conflicting_site_pair_loop(
     }
 }
 
-machine insert_site_loop(
-    sites: @mutable [CheckedSiteRecord],
-    key: CheckedSiteRecord,
-    pos: u64
+machine copy_sites_loop(
+    src: @[CheckedSiteRecord],
+    dst: @mutable [CheckedSiteRecord],
+    count: u64,
+    idx: u64
 )
-    requires pos < sites.length
-    terminates by pos
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx
 {
-    match pos == 0u64 {
+    transition idx < count {
+        false -> done(),
         true -> {
-            sites[0u64] = key;
-        },
-        false -> {
-            let prev: CheckedSiteRecord = sites[pos - 1u64];
-            match site_gt(prev, key) {
-                false -> {
-                    sites[pos] = key;
-                },
-                true -> {
-                    sites[pos] = prev;
-                    insert_site_loop(sites, key, pos - 1u64)
-                }
-            }
+            dst[idx] = src[idx];
+            copy_sites_loop(src, dst, count, idx + 1u64)
         }
+    }
+
+    machine done() {
     }
 }
 
-machine sort_sites_loop(
+machine sift_down_sites(
+    sites: @mutable [CheckedSiteRecord],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= sites.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> done(),
+        true ->
+            match start <= 4611686018427387903u64 {
+                false -> done(),
+                true -> {
+                    let rem: u64 = end - 1u64;
+                    let dbl: u64 = start + start;
+                    let left: u64 = dbl + 1u64;
+                    match left < end {
+                        false -> done(),
+                        true -> {
+                            let best_left: u64 = match site_gt(sites[left], sites[start]) {
+                                true -> left,
+                                false -> start
+                            };
+                            let largest: u64 = match left < rem && best_left < end {
+                                false -> best_left,
+                                true -> {
+                                    let right: u64 = left + 1u64;
+                                    match right < end && site_gt(sites[right], sites[best_left]) {
+                                        true -> right,
+                                        false -> best_left
+                                    }
+                                }
+                            };
+                            match largest > start && largest < end && end - largest < end - start {
+                                false -> done(),
+                                true -> {
+                                    let tmp: CheckedSiteRecord = sites[start];
+                                    sites[start] = sites[largest];
+                                    sites[largest] = tmp;
+                                    sift_down_sites(sites, largest, end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine done() {
+    }
+}
+
+machine build_heap_sites(
     sites: @mutable [CheckedSiteRecord],
     count: u64,
-    index: u64
+    idx: u64
 )
-    requires count <= sites.length && index <= count
-    terminates by count - index
+    requires count <= sites.length && idx <= count
+    terminates by idx
 {
-    match index >= count {
-        true -> {},
-        false -> {
-            let key: CheckedSiteRecord = sites[index];
-            insert_site_loop(sites, key, index);
-            sort_sites_loop(sites, count, index + 1u64)
+    transition idx > 0u64 {
+        false -> done(),
+        true -> {
+            let next: u64 = idx - 1u64;
+            sift_down_sites(sites, next, count);
+            build_heap_sites(sites, count, next)
         }
+    }
+
+    machine done() {
+    }
+}
+
+machine drain_heap_sites(
+    sites: @mutable [CheckedSiteRecord],
+    end: u64
+)
+    requires end <= sites.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> done(),
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: CheckedSiteRecord = sites[0u64];
+            sites[0u64] = sites[last];
+            sites[last] = tmp;
+            sift_down_sites(sites, 0u64, last);
+            drain_heap_sites(sites, last)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_sites_in_place(
+    sites: @mutable [CheckedSiteRecord],
+    count: u64
+)
+    requires count <= sites.length
+{
+    match count > 1u64 {
+        false -> done(),
+        true -> {
+            build_heap_sites(sites, count, count / 2u64);
+            drain_heap_sites(sites, count)
+        }
+    }
+
+    machine done() {
     }
 }
 
@@ -276,6 +428,31 @@ machine dedup_sites_loop(
     }
 }
 
+machine compact_sorted_sites_from_scratch(
+    src: @[CheckedSiteRecord],
+    dst: @mutable [CheckedSiteRecord],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= src.length && count <= dst.length && read_idx <= count && write_idx <= read_idx
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: CheckedSiteRecord = src[read_idx];
+            match write_idx > 0u64 && site_eq(src[read_idx - 1u64], cur) {
+                true -> compact_sorted_sites_from_scratch(src, dst, count, read_idx + 1u64, write_idx),
+                false -> {
+                    dst[write_idx] = cur;
+                    compact_sorted_sites_from_scratch(src, dst, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine dedup_and_verify_checked_sites(
     sites: @mutable [CheckedSiteRecord],
     count: u64
@@ -283,15 +460,59 @@ public machine dedup_and_verify_checked_sites(
     match count <= sites.length {
         false -> CheckedSitesResult { ok: false, count: 0u64 },
         true ->
-            match has_conflicting_site_pair_loop(sites, count, 0u64) {
-                true -> CheckedSitesResult { ok: false, count: 0u64 },
-                false -> {
-                    match count > 1u64 {
-                        true -> sort_sites_loop(sites, count, 1u64),
-                        false -> {}
-                    };
-                    dedup_sites_loop(sites, count, 0u64, 0u64)
-                }
+            match is_strictly_sorted_sites(@sites[..], count, 0u64) {
+                true -> CheckedSitesResult { ok: true, count: count },
+                false ->
+                    match is_nondecreasing_sites(@sites[..], count, 0u64) {
+                        true ->
+                            match has_adjacent_conflicting_site(@sites[..], count, 0u64) {
+                                true -> CheckedSitesResult { ok: false, count: 0u64 },
+                                false -> dedup_sites_loop(sites, count, 0u64, 0u64)
+                            },
+                        false ->
+                            match has_conflicting_site_pair_loop(@sites[..], count, 0u64) {
+                                true -> CheckedSitesResult { ok: false, count: 0u64 },
+                                false -> {
+                                    sort_sites_in_place(sites, count);
+                                    dedup_sites_loop(sites, count, 0u64, 0u64)
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Unbounded O(N log N) checked-site verification and deduplication using caller-supplied
+// scratch (preserves caller buffer untouched on any conflict or undersized scratch).
+public machine dedup_and_verify_checked_sites_indexed_into(
+    sites: @mutable [CheckedSiteRecord],
+    count: u64,
+    scratch: @mutable [CheckedSiteRecord]
+) -> CheckedSitesResult {
+    match count <= sites.length && count <= scratch.length {
+        false -> CheckedSitesResult { ok: false, count: 0u64 },
+        true ->
+            match is_strictly_sorted_sites(@sites[..], count, 0u64) {
+                true -> CheckedSitesResult { ok: true, count: count },
+                false ->
+                    match is_nondecreasing_sites(@sites[..], count, 0u64) {
+                        true ->
+                            match has_adjacent_conflicting_site(@sites[..], count, 0u64) {
+                                true -> CheckedSitesResult { ok: false, count: 0u64 },
+                                false -> dedup_sites_loop(sites, count, 0u64, 0u64)
+                            },
+                        false -> {
+                            copy_sites_loop(@sites[..], scratch, count, 0u64);
+                            sort_sites_in_place(scratch, count);
+                            match has_adjacent_conflicting_site(@scratch[..], count, 0u64) {
+                                true -> CheckedSitesResult { ok: false, count: 0u64 },
+                                false -> {
+                                    let unique_count: u64 = compact_sorted_sites_from_scratch(@scratch[..], sites, count, 0u64, 0u64);
+                                    CheckedSitesResult { ok: true, count: unique_count }
+                                }
+                            }
+                        }
+                    }
             }
     }
 }
