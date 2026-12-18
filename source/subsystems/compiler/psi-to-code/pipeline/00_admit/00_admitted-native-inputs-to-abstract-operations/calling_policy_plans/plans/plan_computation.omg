@@ -12,9 +12,9 @@
 //    materialization synthesis -> policy/callback validation -> opaque
 //    movement validation -> optional non-empty owner & closed-context build.
 
-use boundary_signatures.omg as bs;
-use build_time_decoding.omg as btd;
-use policy_signature.omg as ps;
+use signatures/boundary_signatures.omg as bs;
+use signatures/build_time_decoding.omg as btd;
+use signatures/policy_signature.omg as ps;
 
 public const PC_OK: u8 = 0u8;
 public const PC_ERR_CAP_NATIVE_PARAMS: u8 = 1u8;
