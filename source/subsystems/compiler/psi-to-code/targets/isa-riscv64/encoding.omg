@@ -1,0 +1,712 @@
+// 1:1 port of `targets/isa-riscv64/{mod.rs, encoding.rs}`: RV64IM + RV64FD
+// instruction word encoding, scattered B/J immediates, multi-word 64-bit
+// constant materialization, and PC-relative call/rodata relocation patching.
+// Architectural register numbers.
+public const RV_ZERO: u8 = 0u8;
+public const RV_RA: u8 = 1u8;
+public const RV_SP: u8 = 2u8;
+public const RV_FP: u8 = 8u8;
+public const RV_A0: u8 = 10u8;
+public const RV_A7: u8 = 17u8;
+public const RV_T3: u8 = 28u8;
+public const RV_T4: u8 = 29u8;
+public const RV_T5: u8 = 30u8;
+public const RV_T6: u8 = 31u8;
+
+public const RV_FT0: u8 = 0u8;
+public const RV_FT3: u8 = 3u8;
+public const RV_FT4: u8 = 4u8;
+public const RV_FT5: u8 = 5u8;
+public const RV_FT6: u8 = 6u8;
+public const RV_FA0: u8 = 10u8;
+
+// Alu operator tags.
+public const ALU_ADD: u8 = 0u8;
+public const ALU_SUB: u8 = 1u8;
+public const ALU_MUL: u8 = 2u8;
+public const ALU_MULH: u8 = 3u8;
+public const ALU_MULHU: u8 = 4u8;
+public const ALU_DIV: u8 = 5u8;
+public const ALU_DIVU: u8 = 6u8;
+public const ALU_REM: u8 = 7u8;
+public const ALU_REMU: u8 = 8u8;
+public const ALU_AND: u8 = 9u8;
+public const ALU_OR: u8 = 10u8;
+public const ALU_XOR: u8 = 11u8;
+public const ALU_SLL: u8 = 12u8;
+public const ALU_SRL: u8 = 13u8;
+public const ALU_SRA: u8 = 14u8;
+
+// Branch condition tags.
+public const COND_EQ: u8 = 0u8;
+public const COND_NE: u8 = 1u8;
+public const COND_LT: u8 = 2u8;
+public const COND_GE: u8 = 3u8;
+public const COND_LTU: u8 = 4u8;
+public const COND_GEU: u8 = 5u8;
+
+// Memory access width/sign tags.
+public const ACCESS_BYTE: u8 = 0u8;
+public const ACCESS_BYTE_SIGNED: u8 = 1u8;
+public const ACCESS_HALF: u8 = 2u8;
+public const ACCESS_HALF_SIGNED: u8 = 3u8;
+public const ACCESS_WORD: u8 = 4u8;
+public const ACCESS_WORD_SIGNED: u8 = 5u8;
+public const ACCESS_DOUBLE: u8 = 6u8;
+
+// Float precision tags (matches RV64FD fmt bits).
+public const FP_SINGLE: u8 = 0u8;
+public const FP_DOUBLE: u8 = 1u8;
+
+// Rounding mode tags.
+public const RM_NEAREST_EVEN: u8 = 0u8;
+public const RM_TOWARD_ZERO: u8 = 1u8;
+public const RM_DOWN: u8 = 2u8;
+public const RM_UP: u8 = 3u8;
+public const RM_NEAREST_MAX_MAG: u8 = 4u8;
+
+// Float binary op tags.
+public const FP_BIN_ADD: u8 = 0u8;
+public const FP_BIN_SUB: u8 = 1u8;
+public const FP_BIN_MUL: u8 = 2u8;
+public const FP_BIN_DIV: u8 = 3u8;
+public const FP_BIN_SGNJ: u8 = 4u8;
+public const FP_BIN_SGNJN: u8 = 5u8;
+public const FP_BIN_SGNJX: u8 = 6u8;
+public const FP_BIN_MIN: u8 = 7u8;
+public const FP_BIN_MAX: u8 = 8u8;
+
+// Float compare op tags.
+public const FP_CMP_EQ: u8 = 0u8;
+public const FP_CMP_LT: u8 = 1u8;
+public const FP_CMP_LE: u8 = 2u8;
+
+// Float convert op tags.
+public const FP_CVT_S_D: u8 = 0u8;
+public const FP_CVT_D_S: u8 = 1u8;
+public const FP_CVT_W_S: u8 = 2u8;
+public const FP_CVT_WU_S: u8 = 3u8;
+public const FP_CVT_L_S: u8 = 4u8;
+public const FP_CVT_LU_S: u8 = 5u8;
+public const FP_CVT_W_D: u8 = 6u8;
+public const FP_CVT_WU_D: u8 = 7u8;
+public const FP_CVT_L_D: u8 = 8u8;
+public const FP_CVT_LU_D: u8 = 9u8;
+public const FP_CVT_S_W: u8 = 10u8;
+public const FP_CVT_S_WU: u8 = 11u8;
+public const FP_CVT_S_L: u8 = 12u8;
+public const FP_CVT_S_LU: u8 = 13u8;
+public const FP_CVT_D_W: u8 = 14u8;
+public const FP_CVT_D_WU: u8 = 15u8;
+public const FP_CVT_D_L: u8 = 16u8;
+public const FP_CVT_D_LU: u8 = 17u8;
+
+// Float move op tags.
+public const FP_MV_X_W: u8 = 0u8;
+public const FP_MV_W_X: u8 = 1u8;
+public const FP_MV_X_D: u8 = 2u8;
+public const FP_MV_D_X: u8 = 3u8;
+
+public data EncodeWordResult [copy] {
+    word: u32;
+    ok: bool;
+}
+
+public data EncodePairResult [copy] {
+    word0: u32;
+    word1: u32;
+    ok: bool;
+}
+
+machine shl_u32(
+    val: u32,
+    shift: u32
+) -> u32
+    requires shift < 32u32
+{
+    let wide: u64 = (val as u64) << (shift as u64);
+    (wide & 4294967295u64) as u32
+}
+
+public machine rv_i64_to_bits(
+    value: i64
+) -> u64 {
+    transition value >= 0i64 {
+        true -> value as u64,
+        _ -> {
+            let shifted: i64 = (value + 9223372036854775807i64) + 1i64;
+            (shifted as u64) | 9223372036854775808u64
+        }
+    }
+}
+
+public machine rv_bits_to_i64(
+    bits: u64
+) -> i64 {
+    transition bits <= 9223372036854775807u64 {
+        true -> bits as i64,
+        _ -> {
+            let low: u64 = bits - 9223372036854775808u64;
+            ((low as i64) - 9223372036854775807i64) - 1i64
+        }
+    }
+}
+
+public machine rv_fields(
+    opcode: u32,
+    funct3: u32,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    let rd: u32 = (destination as u32) & 31u32;
+    let f3: u32 = funct3 & 7u32;
+    let rs1: u32 = (left as u32) & 31u32;
+    let rs2: u32 = (right as u32) & 31u32;
+    (opcode & 127u32) | shl_u32(rd, 7u32) | shl_u32(f3, 12u32) | shl_u32(rs1, 15u32) | shl_u32(rs2, 20u32)
+}
+
+machine i64_low32(
+    value: i64
+) -> u32 {
+    (rv_i64_to_bits(value) & 4294967295u64) as u32
+}
+
+public machine rv_immediate(
+    base: u32,
+    value: i64
+) -> u32 {
+    let bits: u32 = i64_low32(value);
+    base | shl_u32(bits & 4095u32, 20u32)
+}
+
+public machine rv_store_word(
+    opcode: u32,
+    funct3: u32,
+    base: u8,
+    value: u8,
+    offset: i64
+) -> u32 {
+    let bits: u32 = i64_low32(offset);
+    rv_fields(opcode, funct3, RV_ZERO, base, value) | shl_u32(bits & 31u32, 7u32) | shl_u32(bits & 4064u32, 20u32)
+}
+
+public machine rv_binary(
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    let high: u32 = match operator {
+        1u8 -> 32u32,
+        2u8 -> 1u32,
+        3u8 -> 1u32,
+        4u8 -> 1u32,
+        5u8 -> 1u32,
+        6u8 -> 1u32,
+        7u8 -> 1u32,
+        8u8 -> 1u32,
+        14u8 -> 32u32,
+        _ -> 0u32
+    };
+    let low: u32 = match operator {
+        3u8 -> 1u32,
+        4u8 -> 3u32,
+        5u8 -> 4u32,
+        6u8 -> 5u32,
+        7u8 -> 6u32,
+        8u8 -> 7u32,
+        9u8 -> 7u32,
+        10u8 -> 6u32,
+        11u8 -> 4u32,
+        12u8 -> 1u32,
+        13u8 -> 5u32,
+        14u8 -> 5u32,
+        _ -> 0u32
+    };
+    rv_fields(51u32, low, destination, left, right) | shl_u32(high, 25u32)
+}
+
+public machine rv_load(
+    access: u8,
+    destination: u8,
+    base: u8,
+    offset: i64
+) -> u32 {
+    let funct3: u32 = match access {
+        1u8 -> 0u32,
+        3u8 -> 1u32,
+        5u8 -> 2u32,
+        6u8 -> 3u32,
+        0u8 -> 4u32,
+        2u8 -> 5u32,
+        _ -> 6u32
+    };
+    rv_immediate(rv_fields(3u32, funct3, destination, base, 0u8), offset)
+}
+
+public machine rv_store(
+    access: u8,
+    base: u8,
+    value: u8,
+    offset: i64
+) -> u32 {
+    let funct3: u32 = match access {
+        0u8 -> 0u32,
+        1u8 -> 0u32,
+        2u8 -> 1u32,
+        3u8 -> 1u32,
+        4u8 -> 2u32,
+        5u8 -> 2u32,
+        _ -> 3u32
+    };
+    rv_store_word(35u32, funct3, base, value, offset)
+}
+
+public machine rv_float_load(
+    precision: u8,
+    destination: u8,
+    base: u8,
+    offset: i64
+) -> u32 {
+    let funct3: u32 = match precision == FP_SINGLE {
+        true -> 2u32,
+        false -> 3u32
+    };
+    rv_immediate(rv_fields(7u32, funct3, destination, base, 0u8), offset)
+}
+
+public machine rv_float_store(
+    precision: u8,
+    base: u8,
+    value: u8,
+    offset: i64
+) -> u32 {
+    let funct3: u32 = match precision == FP_SINGLE {
+        true -> 2u32,
+        false -> 3u32
+    };
+    rv_store_word(39u32, funct3, base, value, offset)
+}
+
+machine fp_fmt_bits(
+    precision: u8
+) -> u32 {
+    transition precision == FP_SINGLE {
+        true -> 0u32,
+        _ -> 1u32
+    }
+}
+
+public machine rv_float_binary(
+    precision: u8,
+    operator: u8,
+    rounding: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    let fmt: u32 = fp_fmt_bits(precision);
+    let rm: u32 = (rounding as u32) & 7u32;
+    let funct7_base: u32 = match operator {
+        0u8 -> 0u32,
+        1u8 -> 4u32,
+        2u8 -> 8u32,
+        3u8 -> 12u32,
+        4u8 -> 16u32,
+        5u8 -> 16u32,
+        6u8 -> 16u32,
+        _ -> 20u32
+    };
+    let funct3: u32 = match operator {
+        4u8 -> 0u32,
+        5u8 -> 1u32,
+        6u8 -> 2u32,
+        7u8 -> 0u32,
+        8u8 -> 1u32,
+        _ -> rm
+    };
+    rv_fields(83u32, funct3, destination, left, right) | shl_u32(funct7_base | fmt, 25u32)
+}
+
+public machine rv_float_sqrt(
+    precision: u8,
+    rounding: u8,
+    destination: u8,
+    source: u8
+) -> u32 {
+    let funct7: u32 = 44u32 | fp_fmt_bits(precision);
+    rv_fields(83u32, (rounding as u32) & 7u32, destination, source, 0u8) | shl_u32(funct7, 25u32)
+}
+
+public machine rv_float_fma(
+    precision: u8,
+    rounding: u8,
+    destination: u8,
+    left: u8,
+    right: u8,
+    addend: u8
+) -> u32 {
+    let rs3: u32 = (addend as u32) & 31u32;
+    rv_fields(67u32, (rounding as u32) & 7u32, destination, left, right) | shl_u32(fp_fmt_bits(precision), 25u32) | shl_u32(rs3, 27u32)
+}
+
+public machine rv_float_compare(
+    precision: u8,
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    let funct7: u32 = 80u32 | fp_fmt_bits(precision);
+    let funct3: u32 = match operator {
+        2u8 -> 0u32,
+        1u8 -> 1u32,
+        _ -> 2u32
+    };
+    rv_fields(83u32, funct3, destination, left, right) | shl_u32(funct7, 25u32)
+}
+
+public machine rv_float_classify(
+    precision: u8,
+    destination: u8,
+    source: u8
+) -> u32 {
+    let funct7: u32 = 112u32 | fp_fmt_bits(precision);
+    rv_fields(83u32, 1u32, destination, source, 0u8) | shl_u32(funct7, 25u32)
+}
+
+public machine rv_float_convert(
+    operator: u8,
+    rounding: u8,
+    destination: u8,
+    source: u8
+) -> u32 {
+    let funct7: u32 = match operator {
+        0u8 -> 32u32,
+        1u8 -> 33u32,
+        2u8 -> 96u32,
+        3u8 -> 96u32,
+        4u8 -> 96u32,
+        5u8 -> 96u32,
+        6u8 -> 97u32,
+        7u8 -> 97u32,
+        8u8 -> 97u32,
+        9u8 -> 97u32,
+        10u8 -> 104u32,
+        11u8 -> 104u32,
+        12u8 -> 104u32,
+        13u8 -> 104u32,
+        _ -> 105u32
+    };
+    let rs2: u8 = match operator {
+        0u8 -> 1u8,
+        1u8 -> 0u8,
+        2u8 -> 0u8,
+        3u8 -> 1u8,
+        4u8 -> 2u8,
+        5u8 -> 3u8,
+        6u8 -> 0u8,
+        7u8 -> 1u8,
+        8u8 -> 2u8,
+        9u8 -> 3u8,
+        10u8 -> 0u8,
+        11u8 -> 1u8,
+        12u8 -> 2u8,
+        13u8 -> 3u8,
+        14u8 -> 0u8,
+        15u8 -> 1u8,
+        16u8 -> 2u8,
+        _ -> 3u8
+    };
+    rv_fields(83u32, (rounding as u32) & 7u32, destination, source, rs2) | shl_u32(funct7, 25u32)
+}
+
+public machine rv_float_move(
+    operator: u8,
+    destination: u8,
+    source: u8
+) -> u32 {
+    let funct7: u32 = match operator {
+        0u8 -> 112u32,
+        1u8 -> 120u32,
+        2u8 -> 113u32,
+        _ -> 121u32
+    };
+    rv_fields(83u32, 0u32, destination, source, 0u8) | shl_u32(funct7, 25u32)
+}
+
+public machine rv_branch(
+    condition: u8,
+    left: u8,
+    right: u8,
+    offset: i64
+) -> EncodeWordResult {
+    let odd: bool = (i64_low32(offset) & 1u32) != 0u32;
+    transition offset < -4096i64 || offset >= 4096i64 || odd {
+        true -> EncodeWordResult { word: 0u32, ok: false },
+        _ -> {
+            let funct3: u32 = match condition {
+                0u8 -> 0u32,
+                1u8 -> 1u32,
+                2u8 -> 4u32,
+                3u8 -> 5u32,
+                4u8 -> 6u32,
+                _ -> 7u32
+            };
+            let bits: u32 = i64_low32(offset);
+            let encoded: u32 = rv_fields(99u32, funct3, RV_ZERO, left, right) | shl_u32(bits & 4096u32, 19u32) | shl_u32(bits & 2016u32, 20u32) | shl_u32(
+                bits & 30u32,
+                7u32
+            ) | ((bits & 2048u32) >> 4u32);
+            EncodeWordResult { word: encoded, ok: true }
+        }
+    }
+}
+
+public machine rv_jal(
+    destination: u8,
+    offset: i64
+) -> EncodeWordResult {
+    let odd: bool = (i64_low32(offset) & 1u32) != 0u32;
+    transition offset < -1048576i64 || offset >= 1048576i64 || odd {
+        true -> EncodeWordResult { word: 0u32, ok: false },
+        _ -> {
+            let bits: u32 = i64_low32(offset);
+            let encoded: u32 = rv_fields(111u32, 0u32, destination, 0u8, 0u8) | shl_u32(bits & 1048576u32, 11u32) | shl_u32(bits & 2046u32, 20u32) | shl_u32(
+                bits & 2048u32,
+                9u32
+            ) | (bits & 1044480u32);
+            EncodeWordResult { word: encoded, ok: true }
+        }
+    }
+}
+
+public machine rv_signed_low(
+    value: i64
+) -> i64
+    ensures result >= -2048i64 && result <= 2047i64
+{
+    let raw12: u64 = rv_i64_to_bits(value) & 4095u64;
+    transition raw12 < 2048u64 {
+        true -> raw12 as i64,
+        _ -> {
+            let res: i64 = (raw12 as i64) - 4096i64;
+            transition res >= -2048i64 && res <= 2047i64 {
+                true -> res,
+                _ -> 0i64
+            }
+        }
+    }
+}
+
+machine arith_shr12(
+    value: i64
+) -> i64
+    ensures result >= -2251799813685248i64 && result <= 2251799813685247i64
+{
+    let bits: u64 = rv_i64_to_bits(value);
+    let logical: u64 = bits >> 12u64;
+    transition value < 0i64 {
+        true -> {
+            let s: i64 = rv_bits_to_i64(logical | 18442240474082181120u64);
+            transition s >= -2251799813685248i64 && s <= 2251799813685247i64 {
+                true -> s,
+                _ -> 0i64
+            }
+        },
+        _ -> {
+            transition logical <= 2251799813685247u64 {
+                true -> logical as i64,
+                _ -> 0i64
+            }
+        }
+    }
+}
+
+machine fits_i32(
+    value: i64
+) -> bool {
+    value >= -2147483648i64 && value <= 2147483647i64
+}
+
+machine push_word_if_room(
+    out: @mutable [u32],
+    count: u64,
+    word: u32
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition count < out.length {
+        true -> {
+            out[count] = word;
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+data SplitConstant [copy] {
+    base_value: i64;
+    low_count: u64;
+}
+
+machine constant_split_loop(
+    value: i64,
+    lows: @mutable [i64],
+    low_count: u64
+) -> SplitConstant
+    requires low_count <= lows.length
+    ensures result.low_count <= lows.length
+    terminates by lows.length - low_count
+{
+    transition fits_i32(value) || low_count >= lows.length {
+        true -> SplitConstant { base_value: value, low_count: low_count },
+        _ -> {
+            let low: i64 = rv_signed_low(value);
+            let shifted: i64 = arith_shr12(value);
+            let carry: i64 = match low < 0i64 {
+                true -> 1i64,
+                false -> 0i64
+            };
+            let high: i64 = shifted + carry;
+            lows[low_count] = low;
+            constant_split_loop(high, lows, low_count + 1u64)
+        }
+    }
+}
+
+machine emit_base_constant_into(
+    out: @mutable [u32],
+    count: u64,
+    destination: u8,
+    value: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition value >= -2048i64 && value <= 2047i64 {
+        true -> push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 0u32, destination, RV_ZERO, 0u8), value)),
+        _ -> {
+            let low: i64 = rv_signed_low(value);
+            let shifted: i64 = arith_shr12(value);
+            let carry: i64 = match low < 0i64 {
+                true -> 1i64,
+                false -> 0i64
+            };
+            let high: i64 = shifted + carry;
+            let lui: u32 = rv_fields(55u32, 0u32, destination, 0u8, 0u8) | shl_u32(i64_low32(high) & 1048575u32, 12u32);
+            let c1: u64 = push_word_if_room(out, count, lui);
+            transition low != 0i64 {
+                true -> push_word_if_room(out, c1, rv_immediate(rv_fields(27u32, 0u32, destination, destination, 0u8), low)),
+                _ -> c1
+            }
+        }
+    }
+}
+
+machine constant_drain_loop(
+    out: @mutable [u32],
+    count: u64,
+    destination: u8,
+    lows: @[i64],
+    rem: u64
+) -> u64
+    requires count <= out.length && rem <= lows.length
+    ensures result <= out.length
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> count,
+        _ -> {
+            let next_rem: u64 = rem - 1u64;
+            let low: i64 = lows[next_rem];
+            let c1: u64 = push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 1u32, destination, destination, 0u8), 12i64));
+            let c2: u64 = match low != 0i64 {
+                true -> push_word_if_room(out, c1, rv_immediate(rv_fields(19u32, 0u32, destination, destination, 0u8), low)),
+                false -> c1
+            };
+            constant_drain_loop(out, c2, destination, lows, next_rem)
+        }
+    }
+}
+
+public machine rv_constant_into(
+    out: @mutable [u32],
+    count: u64,
+    destination: u8,
+    value: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    mutable lows: [i64; 4] = [0i64, 0i64, 0i64, 0i64];
+    let split: SplitConstant = constant_split_loop(value, @mutable lows[..], 0u64);
+    let c1: u64 = emit_base_constant_into(out, count, destination, split.base_value);
+    constant_drain_loop(out, c1, destination, @lows[..], split.low_count)
+}
+
+public machine rv_patch_call_pair(
+    offset: i64
+) -> EncodePairResult {
+    transition offset < -2147485696i64 || offset > 2147485695i64 {
+        true -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false },
+        _ -> {
+            let low: i64 = rv_signed_low(offset);
+            let high_i64: i64 = offset - low;
+            transition fits_i32(high_i64) {
+                true -> {
+                    let auipc: u32 = rv_fields(23u32, 0u32, RV_RA, 0u8, 0u8) | (i64_low32(high_i64) & 4294963200u32);
+                    let jalr: u32 = rv_immediate(rv_fields(103u32, 0u32, RV_RA, RV_RA, 0u8), low);
+                    EncodePairResult { word0: auipc, word1: jalr, ok: true }
+                },
+                _ -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false }
+            }
+        }
+    }
+}
+
+public machine rv_patch_data_address_pair(
+    destination: u8,
+    offset: i64
+) -> EncodePairResult {
+    transition offset < -2147485696i64 || offset > 2147485695i64 {
+        true -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false },
+        _ -> {
+            let low: i64 = rv_signed_low(offset);
+            let high_i64: i64 = offset - low;
+            transition fits_i32(high_i64) {
+                true -> {
+                    let auipc: u32 = rv_fields(23u32, 0u32, destination, 0u8, 0u8) | (i64_low32(high_i64) & 4294963200u32);
+                    let addi: u32 = rv_immediate(rv_fields(19u32, 0u32, destination, destination, 0u8), low);
+                    EncodePairResult { word0: auipc, word1: addi, ok: true }
+                },
+                _ -> EncodePairResult { word0: 0u32, word1: 0u32, ok: false }
+            }
+        }
+    }
+}
+
+public machine rv_return_word(
+) -> u32 {
+    rv_fields(103u32, 0u32, RV_ZERO, RV_RA, 0u8)
+}
+
+public machine rv_ecall_word(
+) -> u32 {
+    115u32
+}
+
+public machine rv_trap_word(
+) -> u32 {
+    1048691u32
+}
+
+public machine rv_align_up_8(
+    cursor: u64
+) -> u64
+    requires cursor <= 18446744073709551608u64
+{
+    (cursor + 7u64) & 18446744073709551608u64
+}

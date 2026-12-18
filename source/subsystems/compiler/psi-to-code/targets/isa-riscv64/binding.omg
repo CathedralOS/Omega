@@ -1,0 +1,473 @@
+// 1:1 port of `targets/isa-riscv64/binding.rs`: saved-register bitmask
+// collection, frame/spill/large-offset expansion, no-op move elision, and
+// binary-searched home lookup.
+
+use encoding.omg as enc;
+
+// Operand home location kinds.
+public const LOC_INT_REG: u8 = 0u8;
+public const LOC_FLOAT_REG: u8 = 1u8;
+public const LOC_INT_SPILL: u8 = 2u8;
+public const LOC_FLOAT_SPILL: u8 = 3u8;
+
+// Selected operand kinds.
+public const REG_FIXED_INT: u8 = 0u8;
+public const REG_FIXED_FLOAT: u8 = 1u8;
+public const REG_VALUE: u8 = 2u8;
+
+// Operation tags mirrored for binder expansion.
+public const OP_ENTER: u8 = 1u8;
+public const OP_LEAVE: u8 = 2u8;
+public const OP_CONSTANT: u8 = 3u8;
+public const OP_ADD_IMM: u8 = 4u8;
+public const OP_BINARY_ADD: u8 = 5u8;
+public const OP_LOAD: u8 = 6u8;
+public const OP_STORE: u8 = 7u8;
+public const OP_FLOAT_LOAD: u8 = 8u8;
+public const OP_FLOAT_STORE: u8 = 9u8;
+public const OP_FLOAT_BINARY: u8 = 10u8;
+public const OP_LOAD_LOCAL: u8 = 11u8;
+public const OP_STORE_LOCAL: u8 = 12u8;
+public const OP_LOAD_FLOAT_LOCAL: u8 = 13u8;
+public const OP_STORE_FLOAT_LOCAL: u8 = 14u8;
+public const OP_ADDRESS_LOCAL: u8 = 15u8;
+public const OP_RETURN: u8 = 16u8;
+
+public data RvLocation [copy] {
+    slot_index: u64;
+    kind: u8;
+    reg_num: u8;
+}
+
+public data RvHomeEntry [copy] {
+    value_id: u64;
+    location: RvLocation;
+}
+
+public data RvHomeLookup [copy] {
+    location: RvLocation;
+    found: bool;
+}
+
+public data RvRegSpec [copy] {
+    value_id: u64;
+    kind: u8;
+    reg_num: u8;
+}
+
+public data RvBoundInst [copy] {
+    imm: i64;
+    op: u8;
+    aux0: u8;
+    aux1: u8;
+    aux2: u8;
+    dest: u8;
+    left: u8;
+    right: u8;
+    third: u8;
+}
+
+public data RvSelectedInst [copy] {
+    imm: i64;
+    slot_index: u64;
+    dest: RvRegSpec;
+    left: RvRegSpec;
+    right: RvRegSpec;
+    third: RvRegSpec;
+    op: u8;
+    aux0: u8;
+    aux1: u8;
+    aux2: u8;
+}
+
+public data RvAddressResult [copy] {
+    offset: i64;
+    emitted_count: u64;
+    base: u8;
+}
+
+public data RvSavedSlot [copy] {
+    offset: i64;
+    reg_num: u8;
+}
+
+machine collect_reg_mask_loop(
+    mask: u32,
+    reg: u8,
+    out: @mutable [u8],
+    count: u64
+) -> u64
+    requires count <= out.length && reg <= 32u8
+    ensures result <= out.length
+    terminates by 32u8 - reg
+{
+    transition reg >= 32u8 {
+        true -> count,
+        _ -> {
+            let bit: u32 = 1u32 << (reg as u32);
+            let next_count: u64 = push_reg_if_set(mask, bit, reg, out, count);
+            collect_reg_mask_loop(mask, reg + 1u8, out, next_count)
+        }
+    }
+}
+
+machine push_reg_if_set(
+    mask: u32,
+    bit: u32,
+    reg: u8,
+    out: @mutable [u8],
+    count: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition (mask & bit) != 0u32 && count < out.length {
+        true -> {
+            out[count] = reg;
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+public machine rv_collect_reg_mask_into(
+    mask: u32,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    collect_reg_mask_loop(mask, 0u8, out, 0u64)
+}
+
+public machine rv_is_noop_bound(
+    inst: RvBoundInst
+) -> bool {
+    let is_add0: bool = inst.op == OP_ADD_IMM && inst.imm == 0i64 && inst.dest == inst.left;
+    let is_fmov_self: bool = inst.op == OP_FLOAT_BINARY && inst.aux0 == |enc|::FP_DOUBLE && inst.aux1 == |enc|::FP_BIN_SGNJ && inst.aux2 == |enc|::RM_NEAREST_EVEN
+        && inst.dest == inst.left && inst.dest == inst.right;
+    is_add0 || is_fmov_self
+}
+
+public machine rv_emit_bound_into(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    inst: RvBoundInst
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition rv_is_noop_bound(inst) || count >= out.length {
+        true -> count,
+        _ -> {
+            out[count] = inst;
+            count + 1u64
+        }
+    }
+}
+
+public machine rv_bind_address_into(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    base: u8,
+    offset: i64
+) -> RvAddressResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length
+{
+    transition offset >= -2048i64 && offset < 2048i64 {
+        true -> RvAddressResult { offset: offset, emitted_count: count, base: base },
+        _ -> {
+            let c1: u64 = rv_emit_bound_into(
+                out,
+                count,
+                RvBoundInst {
+                    imm: offset,
+                    op: OP_CONSTANT,
+                    aux0: 0u8,
+                    aux1: 0u8,
+                    aux2: 0u8,
+                    dest: |enc|::RV_T6,
+                    left: |enc|::RV_ZERO,
+                    right: |enc|::RV_ZERO,
+                    third: |enc|::RV_ZERO
+                }
+            );
+            let c2: u64 = rv_emit_bound_into(
+                out,
+                c1,
+                RvBoundInst {
+                    imm: 0i64,
+                    op: OP_BINARY_ADD,
+                    aux0: |enc|::ALU_ADD,
+                    aux1: 0u8,
+                    aux2: 0u8,
+                    dest: |enc|::RV_T6,
+                    left: base,
+                    right: |enc|::RV_T6,
+                    third: |enc|::RV_ZERO
+                }
+            );
+            RvAddressResult { offset: 0i64, emitted_count: c2, base: |enc|::RV_T6 }
+        }
+    }
+}
+
+public machine rv_bind_adjust_into(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    destination: u8,
+    base: u8,
+    offset: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
+    rv_emit_bound_into(
+        out,
+        addr.emitted_count,
+        RvBoundInst {
+            imm: addr.offset,
+            op: OP_ADD_IMM,
+            aux0: 0u8,
+            aux1: 0u8,
+            aux2: 0u8,
+            dest: destination,
+            left: addr.base,
+            right: |enc|::RV_ZERO,
+            third: |enc|::RV_ZERO
+        }
+    )
+}
+
+public machine rv_bind_stack_int_into(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    is_load: bool,
+    reg_num: u8,
+    base: u8,
+    offset: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
+    transition is_load {
+        true ->
+            rv_emit_bound_into(
+                out,
+                addr.emitted_count,
+                RvBoundInst {
+                    imm: addr.offset,
+                    op: OP_LOAD,
+                    aux0: |enc|::ACCESS_DOUBLE,
+                    aux1: 0u8,
+                    aux2: 0u8,
+                    dest: reg_num,
+                    left: addr.base,
+                    right: |enc|::RV_ZERO,
+                    third: |enc|::RV_ZERO
+                }
+            ),
+        _ ->
+            rv_emit_bound_into(
+                out,
+                addr.emitted_count,
+                RvBoundInst {
+                    imm: addr.offset,
+                    op: OP_STORE,
+                    aux0: |enc|::ACCESS_DOUBLE,
+                    aux1: 0u8,
+                    aux2: 0u8,
+                    dest: |enc|::RV_ZERO,
+                    left: addr.base,
+                    right: reg_num,
+                    third: |enc|::RV_ZERO
+                }
+            )
+    }
+}
+
+public machine rv_bind_stack_float_into(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    is_load: bool,
+    reg_num: u8,
+    base: u8,
+    offset: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
+    transition is_load {
+        true ->
+            rv_emit_bound_into(
+                out,
+                addr.emitted_count,
+                RvBoundInst {
+                    imm: addr.offset,
+                    op: OP_FLOAT_LOAD,
+                    aux0: |enc|::FP_DOUBLE,
+                    aux1: 0u8,
+                    aux2: 0u8,
+                    dest: reg_num,
+                    left: addr.base,
+                    right: |enc|::RV_ZERO,
+                    third: |enc|::RV_ZERO
+                }
+            ),
+        _ ->
+            rv_emit_bound_into(
+                out,
+                addr.emitted_count,
+                RvBoundInst {
+                    imm: addr.offset,
+                    op: OP_FLOAT_STORE,
+                    aux0: |enc|::FP_DOUBLE,
+                    aux1: 0u8,
+                    aux2: 0u8,
+                    dest: |enc|::RV_ZERO,
+                    left: addr.base,
+                    right: reg_num,
+                    third: |enc|::RV_ZERO
+                }
+            )
+    }
+}
+
+machine safe_midpoint(
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo < hi
+    ensures result >= lo && result < hi
+{
+    let diff: u64 = hi - lo;
+    let step: u64 = diff / 2u64;
+    transition step < diff {
+        true -> lo + step,
+        _ -> lo
+    }
+}
+
+machine home_bsearch_loop(
+    homes: @[RvHomeEntry],
+    lo: u64,
+    hi: u64,
+    value_id: u64,
+    steps_remaining: u64
+) -> RvHomeLookup
+    requires lo <= hi && hi <= homes.length
+    terminates by steps_remaining
+{
+    transition steps_remaining == 0u64 || lo >= hi {
+        true -> RvHomeLookup {
+                location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
+                found: false
+            },
+        _ -> {
+            let mid: u64 = safe_midpoint(lo, hi);
+            let entry: RvHomeEntry = homes[mid];
+            transition entry.value_id == value_id {
+                true -> RvHomeLookup { location: entry.location, found: true },
+                _ -> {
+                    transition entry.value_id < value_id {
+                        true -> home_bsearch_loop(homes, mid + 1u64, hi, value_id, steps_remaining - 1u64),
+                        _ -> home_bsearch_loop(homes, lo, mid, value_id, steps_remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rv_lookup_home(
+    homes: @[RvHomeEntry],
+    home_count: u64,
+    reg: RvRegSpec
+) -> RvHomeLookup
+    requires home_count <= homes.length
+{
+    transition reg.kind == REG_FIXED_INT {
+        true -> RvHomeLookup {
+                location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: reg.reg_num },
+                found: true
+            },
+        _ -> {
+            transition reg.kind == REG_FIXED_FLOAT {
+                true -> RvHomeLookup {
+                        location: RvLocation { slot_index: 0u64, kind: LOC_FLOAT_REG, reg_num: reg.reg_num },
+                        found: true
+                    },
+                _ -> home_bsearch_loop(homes, 0u64, home_count, reg.value_id, 64u64)
+            }
+        }
+    }
+}
+
+machine emit_saved_int_loop(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    is_load: bool,
+    saved: @[RvSavedSlot],
+    idx: u64
+) -> u64
+    requires count <= out.length && idx <= saved.length
+    ensures result <= out.length
+    terminates by saved.length - idx
+{
+    transition idx >= saved.length {
+        true -> count,
+        _ -> {
+            let slot: RvSavedSlot = saved[idx];
+            let next_count: u64 = rv_bind_stack_int_into(out, count, is_load, slot.reg_num, |enc|::RV_SP, slot.offset);
+            emit_saved_int_loop(out, next_count, is_load, saved, idx + 1u64)
+        }
+    }
+}
+
+machine emit_saved_float_loop(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    is_load: bool,
+    saved: @[RvSavedSlot],
+    idx: u64
+) -> u64
+    requires count <= out.length && idx <= saved.length
+    ensures result <= out.length
+    terminates by saved.length - idx
+{
+    transition idx >= saved.length {
+        true -> count,
+        _ -> {
+            let slot: RvSavedSlot = saved[idx];
+            let next_count: u64 = rv_bind_stack_float_into(out, count, is_load, slot.reg_num, |enc|::RV_SP, slot.offset);
+            emit_saved_float_loop(out, next_count, is_load, saved, idx + 1u64)
+        }
+    }
+}
+
+public machine rv_bind_enter_leave_into(
+    out: @mutable [RvBoundInst],
+    count: u64,
+    entering: bool,
+    frame_size: i64,
+    saved_int: @[RvSavedSlot],
+    saved_float: @[RvSavedSlot]
+) -> u64
+    requires count <= out.length && frame_size >= 0i64 && frame_size <= 1073741824i64
+    ensures result <= out.length
+{
+    let c0: u64 = match entering {
+        true -> rv_bind_adjust_into(out, count, |enc|::RV_SP, |enc|::RV_SP, 0i64 - frame_size),
+        false -> count
+    };
+    let c1: u64 = emit_saved_int_loop(out, c0, !entering, saved_int, 0u64);
+    let c2: u64 = emit_saved_float_loop(out, c1, !entering, saved_float, 0u64);
+    let final_dest: u8 = match entering {
+        true -> |enc|::RV_FP,
+        false -> |enc|::RV_SP
+    };
+    rv_bind_adjust_into(out, c2, final_dest, |enc|::RV_SP, frame_size)
+}
