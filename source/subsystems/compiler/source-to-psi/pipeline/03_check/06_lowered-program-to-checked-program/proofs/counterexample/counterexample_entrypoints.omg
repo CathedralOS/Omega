@@ -12,3 +12,117 @@ public machine counterexample_carrier_interval_u64(
 ) -> |rg|::UnsignedInterval {
     |rg|::carrier_interval_u64(bits)
 }
+
+public machine counterexample_relax_var_orders_csr_worklist(
+    var_count: u64,
+    constraints: @[|rg|::RangeConstraint],
+    lower_offsets: @[u64],
+    lower_edges: @[u64],
+    upper_offsets: @[u64],
+    upper_edges: @[u64],
+    intervals: @mutable [|rg|::UnsignedInterval],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u64],
+    worklist: @mutable [u64]
+)
+    requires var_count >= 1u64
+    requires var_count <= |rg|::MAX_COUNTEREXAMPLE_VARS
+    requires var_count + 1u64 <= lower_offsets.length
+    requires var_count + 1u64 <= upper_offsets.length
+    requires var_count <= intervals.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+{
+    |rg|::relax_var_orders_csr_worklist(
+        var_count,
+        constraints,
+        lower_offsets,
+        lower_edges,
+        upper_offsets,
+        upper_edges,
+        intervals,
+        in_worklist,
+        pop_counts,
+        worklist
+    );
+}
+
+public machine counterexample_propagate_determined_equations_kahn(
+    value_count: u64,
+    rules: @[|rg|::DirectedEquationRule],
+    rule_inputs: @[u64],
+    unreached: @[bool],
+    has_override: bool,
+    override_slot: u64,
+    determined: @mutable [bool],
+    watcher_offsets: @mutable [u64],
+    watcher_rules: @mutable [u64],
+    remaining_inputs: @mutable [u64],
+    queue: @mutable [u64],
+    queued: @mutable [bool]
+) -> u64
+    requires value_count <= |rg|::MAX_COUNTEREXAMPLE_VARS
+    requires unreached.length >= value_count
+    requires determined.length >= value_count
+    requires watcher_offsets.length >= value_count + 1u64
+    requires watcher_rules.length >= rule_inputs.length
+    requires remaining_inputs.length >= rules.length
+    requires queue.length >= value_count
+    requires queued.length >= value_count
+    ensures result <= value_count
+{
+    |rg|::propagate_determined_equations_kahn(
+        value_count,
+        rules,
+        rule_inputs,
+        unreached,
+        has_override,
+        override_slot,
+        determined,
+        watcher_offsets,
+        watcher_rules,
+        remaining_inputs,
+        queue,
+        queued
+    )
+}
+
+public machine counterexample_propagate_equalities_worklist(
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[|kb|::BitEquality],
+    nodes: @[|kb|::BitTermNode],
+    watch_offsets: @[u64],
+    watch_equalities: @[u64],
+    values: @mutable [|kb|::KnownBits],
+    node_bits: @mutable [|kb|::KnownBits],
+    node_targets: @mutable [|kb|::KnownBits],
+    eval_counts: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires eq_count <= |kb|::MAX_KNOWN_BITS_EQUALITIES
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= node_targets.length
+    requires eq_count <= eval_counts.length
+    requires eq_count <= in_worklist.length
+    requires eq_count <= worklist.length
+{
+    |kb|::propagate_equalities_worklist(
+        eq_count,
+        node_count,
+        eqs,
+        nodes,
+        watch_offsets,
+        watch_equalities,
+        values,
+        node_bits,
+        node_targets,
+        eval_counts,
+        in_worklist,
+        worklist
+    )
+}

@@ -4,6 +4,7 @@
 // 1:1 Omega port of `06_lowered-program-to-checked-program/src/proofs/prove/counterexample/ranges.rs`.
 
 public const RANGE_MAX_U64: u64 = 18446744073709551615u64;
+public const MAX_COUNTEREXAMPLE_VARS: u64 = 1048576u64;
 
 // Constraint kinds for unsigned integer range seeding.
 public const CONS_LE_LIT: u8 = 1u8;
@@ -560,7 +561,7 @@ machine seed_csr_worklist_vars(
     worklist: @mutable [u64],
     queue_len: u64
 ) -> u64
-    requires var_count <= 256u64
+    requires var_count <= MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= offsets.length
     requires var_count <= in_worklist.length
     requires var_count <= pop_counts.length
@@ -602,7 +603,7 @@ machine relax_lower_edges_step(
     queue_head: u64,
     queue_len: u64
 ) -> u64
-    requires var_count <= 256u64
+    requires var_count <= MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= lower_offsets.length
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
@@ -752,7 +753,7 @@ machine drain_lower_worklist(
     fuel: u64
 )
     requires var_count >= 1u64
-    requires var_count <= 256u64
+    requires var_count <= MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= lower_offsets.length
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
@@ -878,7 +879,7 @@ machine relax_upper_edges_step(
     queue_head: u64,
     queue_len: u64
 ) -> u64
-    requires var_count <= 256u64
+    requires var_count <= MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= upper_offsets.length
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
@@ -1028,7 +1029,7 @@ machine drain_upper_worklist(
     fuel: u64
 )
     requires var_count >= 1u64
-    requires var_count <= 256u64
+    requires var_count <= MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= upper_offsets.length
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
@@ -1155,7 +1156,7 @@ public machine relax_var_orders_csr_worklist(
     worklist: @mutable [u64]
 )
     requires var_count >= 1u64
-    requires var_count <= 256u64
+    requires var_count <= MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= lower_offsets.length
     requires var_count + 1u64 <= upper_offsets.length
     requires var_count <= intervals.length
@@ -1201,7 +1202,7 @@ public machine propagate_determined_equations_kahn(
     queue: @mutable [u64],
     queued: @mutable [bool]
 ) -> u64
-    requires value_count <= 256u64
+    requires value_count <= MAX_COUNTEREXAMPLE_VARS
     requires unreached.length >= value_count
     requires determined.length >= value_count
     requires watcher_offsets.length >= value_count + 1u64
@@ -1290,7 +1291,7 @@ public machine propagate_determined_equations_kahn(
         end_pos: u64,
         offsets: @mutable [u64]
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64
         requires end_pos <= inputs.length && pos <= end_pos
         terminates by end_pos - pos
     {
@@ -1321,7 +1322,7 @@ public machine propagate_determined_equations_kahn(
         offsets: @mutable [u64],
         rule_index: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && rule_index <= eq_rules.length
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 && rule_index <= eq_rules.length
         terminates by eq_rules.length - rule_index
     {
         transition rule_index < eq_rules.length {
@@ -1343,7 +1344,7 @@ public machine propagate_determined_equations_kahn(
         slot_index: u64,
         running_sum: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && slot_index <= v_count
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 && slot_index <= v_count
         terminates by v_count - slot_index
     {
         transition slot_index < v_count {
@@ -1371,7 +1372,7 @@ public machine propagate_determined_equations_kahn(
         cursors: @mutable [u64],
         watch_list: @mutable [u64]
     )
-        requires v_count <= 256u64 && cursors.length >= v_count + 1u64
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && cursors.length >= v_count + 1u64
         requires end_pos <= inputs.length && pos <= end_pos
         terminates by end_pos - pos
     {
@@ -1405,7 +1406,7 @@ public machine propagate_determined_equations_kahn(
         watch_list: @mutable [u64],
         rule_index: u64
     )
-        requires v_count <= 256u64 && cursors.length >= v_count + 1u64 && rule_index <= eq_rules.length
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && cursors.length >= v_count + 1u64 && rule_index <= eq_rules.length
         terminates by eq_rules.length - rule_index
     {
         transition rule_index < eq_rules.length {
@@ -1425,7 +1426,7 @@ public machine propagate_determined_equations_kahn(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64
     {
         shift_back(offsets, v_count)
 
@@ -1513,7 +1514,7 @@ public machine propagate_determined_equations_kahn(
         rule_index: u64,
         tail: u64
     ) -> u64
-        requires v_count <= 256u64 && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && unreached_flags.length >= v_count && det_flags.length >= v_count
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires rule_index <= eq_rules.length && tail <= wl.length
         ensures result <= wl.length
@@ -1580,7 +1581,7 @@ public machine propagate_determined_equations_kahn(
         in_wl: @mutable [bool],
         tail: u64
     ) -> u64
-        requires v_count <= 256u64 && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && unreached_flags.length >= v_count && det_flags.length >= v_count
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires end_pos <= watch_list.length && pos <= end_pos && tail <= wl.length
         ensures result <= wl.length
@@ -1664,7 +1665,7 @@ public machine propagate_determined_equations_kahn(
         tail: u64,
         budget: u64
     )
-        requires v_count <= 256u64 && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && unreached_flags.length >= v_count && det_flags.length >= v_count
         requires offsets.length >= v_count + 1u64 && rem_inputs.length >= eq_rules.length
         requires wl.length >= v_count && in_wl.length >= v_count
         requires head <= tail && tail <= wl.length
