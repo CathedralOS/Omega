@@ -317,7 +317,6 @@ pub fn review_side_table_providers(
 /// artifact, supporting independent component suppliers (`external_providers`),
 /// `package_permissions`, `semantic_bindings`, `isolated_execution_grant`, and
 /// `installation_assumptions` under `ProductPolicySource::SourceBuild`.
-#[allow(clippy::too_many_arguments)]
 pub fn prepare_side_table_source_cohort_program_with_timings(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],

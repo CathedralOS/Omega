@@ -140,7 +140,6 @@ pub(super) fn plan_published_target_execution(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_published_target_execution_in(
     artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     origins: host_provider_inputs::ProviderExecutionOrigins,

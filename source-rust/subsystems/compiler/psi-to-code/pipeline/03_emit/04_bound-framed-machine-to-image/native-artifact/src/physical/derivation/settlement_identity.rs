@@ -71,7 +71,6 @@ fn hash_builtin_scalar_argument(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn admitted_provider_boundary_trait_settlement_identity(
     occurrence: &OptimizedBoundaryOccurrence,
     requirement_identity: &str,
@@ -122,7 +121,6 @@ pub(crate) fn admitted_provider_boundary_trait_settlement_identity(
     digest.finish()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn admitted_provider_settlement_identity(
     occurrence: &OptimizedBoundaryOccurrence,
     requirement_identity: &str,
@@ -150,7 +148,6 @@ pub(crate) fn admitted_provider_settlement_identity(
     Ok(digest.finish())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn installed_provider_internal_call_identity(
     occurrence: &OptimizedBoundaryOccurrence,
     requirement_identity: &str,

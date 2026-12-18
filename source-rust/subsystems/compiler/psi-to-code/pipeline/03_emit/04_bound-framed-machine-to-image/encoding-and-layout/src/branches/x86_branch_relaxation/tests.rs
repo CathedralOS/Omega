@@ -506,7 +506,6 @@ fn return_block(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn near_conditional_block(
     block: SelectedBlockId,
     offset: u64,

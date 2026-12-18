@@ -27,7 +27,6 @@ use target::NativeTarget;
 use target_vocabulary::BoundaryRealization;
 use terminal_psi::OperationKind;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn derive_admitted_provider_settlement_child(
     module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,

@@ -488,6 +488,5 @@ fn operand_views(machine: &PostAllocationMachineInstruction) -> InlineViews {
     InlineViews::from_machine(machine)
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 mod tests;

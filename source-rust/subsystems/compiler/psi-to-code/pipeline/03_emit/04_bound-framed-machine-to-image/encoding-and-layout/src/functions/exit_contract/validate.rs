@@ -505,7 +505,6 @@ pub(super) fn check_ordinary_exit_roster(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_claimed_return(
     context: &ValidationContext,
     architecture: Architecture,

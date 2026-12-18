@@ -67,7 +67,6 @@ fn push_expected_records(
     super::image_addresses::push_records(out, address.fields, origin, pool.symbol, addend)
 }
 
-#[allow(clippy::type_complexity)]
 pub fn pool_contents(
     source: &ObjectPublication,
     text_offset: usize,

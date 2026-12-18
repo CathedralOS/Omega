@@ -242,7 +242,6 @@ pub struct BehaviorExclusionReceipt {
 }
 
 impl BehaviorExclusionReceipt {
-    #[allow(clippy::too_many_arguments)]
     fn seal(
         artifact_identity: [u8; 32],
         terminal_psi: TerminalPsiIdentity,
@@ -379,7 +378,6 @@ impl BehaviorExclusionReceipt {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compute_receipt_digest(
     schema: u32,
     artifact_identity: &[u8; 32],

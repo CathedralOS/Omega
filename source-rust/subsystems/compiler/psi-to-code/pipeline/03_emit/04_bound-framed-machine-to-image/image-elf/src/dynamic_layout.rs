@@ -599,7 +599,6 @@ fn validate_entry_symbol(image: &FinalImage) -> Result<usize, Diagnostic> {
     Ok(entry.offset)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn section_spec(
     index: DynamicSectionIndex,
     name_offset: u32,

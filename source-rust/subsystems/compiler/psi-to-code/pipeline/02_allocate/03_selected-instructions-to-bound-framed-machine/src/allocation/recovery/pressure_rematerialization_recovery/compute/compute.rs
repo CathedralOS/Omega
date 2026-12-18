@@ -19,7 +19,6 @@ use crate::allocation::{
 
 pub(crate) use function_plans::build_functions;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_terminal_pressure_rematerialization<S: ValidatedSelectedAnalysis>(
     selected: &S,
     ranges: &ValidatedLiveRanges,

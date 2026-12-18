@@ -111,7 +111,6 @@ pub(crate) fn store_destination(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_store(
     operation: &Operation,
     machine: &TerminalMachine,

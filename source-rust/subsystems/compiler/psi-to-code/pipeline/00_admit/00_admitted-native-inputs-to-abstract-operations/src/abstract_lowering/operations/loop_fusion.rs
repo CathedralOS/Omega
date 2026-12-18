@@ -811,7 +811,6 @@ fn recognize_counted_loop(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_legality_and_plan(
     function: &AbstractFunction,
     l1: &CountedLoop,

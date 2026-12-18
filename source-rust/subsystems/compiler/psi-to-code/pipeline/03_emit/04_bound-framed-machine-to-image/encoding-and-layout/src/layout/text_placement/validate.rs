@@ -781,7 +781,6 @@ fn check_function_span(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_block_span(
     candidate: &PlacedBlockSpan,
     block: SelectedBlockId,
@@ -807,7 +806,6 @@ fn check_block_span(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_instruction_span(
     candidate: &PlacedInstructionSpan,
     instruction: SelectedInstructionId,

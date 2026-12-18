@@ -77,7 +77,6 @@ fn scalar_argument_transport_context(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn scalar_argument_span<F>(
     function: &selected_instructions::SelectedFunction,
     block: &selected_instructions::SelectedBlock,
@@ -228,7 +227,6 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn foreign_scalar_argument_custody<F>(
     function: &selected_instructions::SelectedFunction,
     block: &selected_instructions::SelectedBlock,

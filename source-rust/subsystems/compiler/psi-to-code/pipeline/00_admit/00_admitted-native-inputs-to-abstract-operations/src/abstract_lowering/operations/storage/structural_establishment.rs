@@ -7,7 +7,6 @@ use terminal_psi::{
 use super::{LoweredAffineLocal, StructuralLiteral};
 use crate::abstract_lowering::operations::LoweringError;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     operation: &Operation,
     block: &Block,

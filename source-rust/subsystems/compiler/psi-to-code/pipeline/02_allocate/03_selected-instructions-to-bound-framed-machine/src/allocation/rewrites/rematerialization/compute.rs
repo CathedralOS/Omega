@@ -21,7 +21,6 @@ use super::{
     StagedOptimizedActiveResidentRematerializationPressure,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_optimized_active_resident_rematerialization_pressure(
     source: StagedOptimizedAllocationLegality,
     choice_policy: SpillChoicePolicy,

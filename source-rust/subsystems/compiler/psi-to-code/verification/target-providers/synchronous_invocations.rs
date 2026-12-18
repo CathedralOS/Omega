@@ -635,7 +635,6 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_uncovered_reachable_entries<'a>(
     flat_rows: &'a [RowComposition<'_>],
     plan_row_offsets: &[usize],

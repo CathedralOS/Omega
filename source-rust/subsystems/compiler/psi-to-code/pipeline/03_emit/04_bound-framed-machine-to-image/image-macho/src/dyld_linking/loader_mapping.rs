@@ -105,7 +105,6 @@ pub fn validate_macho_loader_mapping(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_macho_container_mapping(
     bytes: &[u8],
     layout: FinalImageLayout,
@@ -418,7 +417,6 @@ pub(crate) fn validate_macho_container_mapping(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_section(
     section: &[u8],
     name: &[u8; 16],

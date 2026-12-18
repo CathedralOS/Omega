@@ -694,7 +694,6 @@ fn find_block_operation(
         .and_then(|block| block.operations.get(position.1 as usize))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn bind_profile(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
@@ -826,7 +825,6 @@ fn bind_profile(
 /// Each stepped place must be produced by a unique owned `MoveStructuralValue` and
 /// remain unchanged from that move to the observation site; the caller then verifies
 /// the underlying storage remained unchanged from the profile call to the move.
-#[allow(clippy::too_many_arguments)]
 fn resolve_unchanged_consumed_storage(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
