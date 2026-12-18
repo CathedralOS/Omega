@@ -18,6 +18,63 @@ public machine transport_loc_table_lookup(
     |fio|::loc_table_lookup(tbl, key)
 }
 
+public machine transport_loc_table_lookup_slices(
+    locs: @[|fio|::TransportLocKey],
+    hashes: @[u64],
+    len: u64,
+    buckets: @[u64],
+    table_active: bool,
+    key: |fio|::TransportLocKey
+) -> |fio|::LocLookupResult {
+    |fio|::loc_table_lookup_slices(locs, hashes, len, buckets, table_active, key)
+}
+
+public machine transport_loc_table_intern_slices(
+    locs: @mutable [|fio|::TransportLocKey],
+    hashes: @mutable [u64],
+    len: u64,
+    buckets: @mutable [u64],
+    table_active: bool,
+    key: |fio|::TransportLocKey
+) -> |fio|::LocInternSliceResult {
+    |fio|::loc_table_intern_slices(locs, hashes, len, buckets, table_active, key)
+}
+
+public machine transport_overflow_union_mask_slices(
+    entries: @mutable [|fio|::OverflowEntry],
+    len: u64,
+    block: u64,
+    ordinal: u64,
+    mask: u64
+) -> |fio|::OverflowUpdateSliceResult {
+    |fio|::overflow_union_mask_slices(entries, len, block, ordinal, mask)
+}
+
+public machine transport_overflow_get_mask_slices(
+    entries: @[|fio|::OverflowEntry],
+    len: u64,
+    block: u64,
+    ordinal: u64
+) -> u64 {
+    |fio|::overflow_get_mask_slices(entries, len, block, ordinal)
+}
+
+public machine transport_residence_capture_insert_slices(
+    entries: @mutable [|fio|::ResidenceCaptureKey],
+    len: u64,
+    key: |fio|::ResidenceCaptureKey
+) -> |fio|::ResidenceCaptureInsertSliceResult {
+    |fio|::residence_capture_insert_slices(entries, len, key)
+}
+
+public machine transport_residence_capture_contains_slices(
+    entries: @[|fio|::ResidenceCaptureKey],
+    len: u64,
+    key: |fio|::ResidenceCaptureKey
+) -> bool {
+    |fio|::residence_capture_contains_slices(entries, len, key)
+}
+
 public machine transport_loc_set_empty(
 ) -> |lsa|::LocSet128 {
     |lsa|::loc_set_empty()
