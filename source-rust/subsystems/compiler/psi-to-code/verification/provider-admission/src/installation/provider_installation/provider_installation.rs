@@ -105,6 +105,136 @@ pub(crate) fn admit_provider_installation_with_projection(
     })
 }
 
+trait CandidateRef {
+    fn as_candidate(&self) -> &terminal_psi::ProviderCandidateConformance;
+}
+
+impl CandidateRef for terminal_psi::ProviderCandidateConformance {
+    fn as_candidate(&self) -> &terminal_psi::ProviderCandidateConformance {
+        self
+    }
+}
+
+impl CandidateRef for &terminal_psi::ProviderCandidateConformance {
+    fn as_candidate(&self) -> &terminal_psi::ProviderCandidateConformance {
+        self
+    }
+}
+
+enum SelectedLookup<'a> {
+    Direct(&'a [SelectedProviderAdapter]),
+    Sorted(Vec<&'a SelectedProviderAdapter>),
+}
+
+enum SelectedRange<'a, 'b> {
+    Direct(&'a [SelectedProviderAdapter]),
+    Sorted(&'b [&'a SelectedProviderAdapter]),
+}
+
+impl<'a> SelectedLookup<'a> {
+    fn new(selected: &'a [SelectedProviderAdapter]) -> Self {
+        if selected.len() <= 1 || selected.is_sorted_by_key(|row| row.requirement_identity.as_str())
+        {
+            Self::Direct(selected)
+        } else {
+            let mut rows: Vec<&SelectedProviderAdapter> = selected.iter().collect();
+            rows.sort_unstable_by_key(|row| row.requirement_identity.as_str());
+            Self::Sorted(rows)
+        }
+    }
+
+    fn matching_range(&self, req_key: &str) -> Option<SelectedRange<'a, '_>> {
+        match self {
+            Self::Direct(rows) => {
+                let start = rows.partition_point(|row| row.requirement_identity.as_str() < req_key);
+                if start == rows.len() || rows[start].requirement_identity.as_str() != req_key {
+                    return None;
+                }
+                let end = start
+                    + rows[start..]
+                        .partition_point(|row| row.requirement_identity.as_str() == req_key);
+                Some(SelectedRange::Direct(&rows[start..end]))
+            }
+            Self::Sorted(rows) => {
+                let start = rows.partition_point(|row| row.requirement_identity.as_str() < req_key);
+                if start == rows.len() || rows[start].requirement_identity.as_str() != req_key {
+                    return None;
+                }
+                let end = start
+                    + rows[start..]
+                        .partition_point(|row| row.requirement_identity.as_str() == req_key);
+                Some(SelectedRange::Sorted(&rows[start..end]))
+            }
+        }
+    }
+}
+
+impl SelectedRange<'_, '_> {
+    fn matches(&self, declaration: &str, provider: &str, machine: &str) -> bool {
+        let eq = |row: &SelectedProviderAdapter| {
+            row.provider_declaration == declaration
+                && row.provider_identity == provider
+                && row.machine_identity == machine
+        };
+        match self {
+            Self::Direct(rows) => rows.iter().any(eq),
+            Self::Sorted(rows) => rows.iter().any(|row| eq(row)),
+        }
+    }
+}
+
+fn select_boundary_chunk<T: CandidateRef>(
+    chunk: &[T],
+    identities: &terminal_psi::TerminalIdentityTable,
+    selected_lookup: &SelectedLookup<'_>,
+    selections: &mut Vec<psi_provider_selections::ProviderInstallationSelection>,
+    installed_candidates: &mut Vec<terminal_psi::ProviderCandidateConformance>,
+) -> Result<(), ProviderInstallationError> {
+    let first = chunk[0].as_candidate();
+    let boundary = first.boundary;
+    let requirement_identity = identities.text(first.requirement_identity);
+    let Some(req_key) = requirement_identity.filter(|text| !text.is_empty()) else {
+        return Err(ProviderInstallationError::InvalidLoweredCatalog);
+    };
+    if chunk[1..]
+        .iter()
+        .any(|entry| identities.text(entry.as_candidate().requirement_identity) != Some(req_key))
+    {
+        return Err(ProviderInstallationError::InvalidLoweredCatalog);
+    }
+    let Some(matching_selected) = selected_lookup.matching_range(req_key) else {
+        return Err(ProviderInstallationError::MissingSelectedProvider { boundary });
+    };
+    let mut matched: Option<(&terminal_psi::ProviderCandidateConformance, &str, &str)> = None;
+    for entry in chunk {
+        let candidate = entry.as_candidate();
+        let (Some(declaration), Some(provider), Some(machine)) = (
+            identities.text(candidate.provider_declaration.identity()),
+            identities.text(candidate.provider_identity),
+            identities.text(candidate.candidate_identity),
+        ) else {
+            continue;
+        };
+        if matching_selected.matches(declaration, provider, machine) {
+            if matched.is_some() {
+                return Err(ProviderInstallationError::AmbiguousSelectedProvider { boundary });
+            }
+            matched = Some((candidate, provider, declaration));
+        }
+    }
+    let Some((candidate, provider_identity, provider_declaration)) = matched else {
+        return Err(ProviderInstallationError::SelectedProviderMismatch { boundary });
+    };
+    selections.push(psi_provider_selections::ProviderInstallationSelection {
+        boundary,
+        provider_identity: provider_identity.to_owned(),
+        candidate: candidate.candidate,
+        provider_declaration: provider_declaration.to_owned(),
+    });
+    installed_candidates.push(candidate.clone());
+    Ok(())
+}
+
 fn select_provider_candidates(
     candidates: &[terminal_psi::ProviderCandidateConformance],
     identities: &terminal_psi::TerminalIdentityTable,
@@ -121,77 +251,143 @@ fn select_provider_candidates(
     }
     let mut selections = Vec::with_capacity(selected.len().min(candidates.len()));
     let mut installed_candidates = Vec::with_capacity(selected.len().min(candidates.len()));
-    let mut sorted_candidates: Vec<&terminal_psi::ProviderCandidateConformance> =
-        candidates.iter().collect();
-    if sorted_candidates.len() > 1
-        && !sorted_candidates.is_sorted_by_key(|candidate| candidate.boundary)
-    {
+    let selected_lookup = SelectedLookup::new(selected);
+    if candidates.len() <= 1 || candidates.is_sorted_by_key(|candidate| candidate.boundary) {
+        for chunk in candidates.chunk_by(|a, b| a.boundary == b.boundary) {
+            select_boundary_chunk(
+                chunk,
+                identities,
+                &selected_lookup,
+                &mut selections,
+                &mut installed_candidates,
+            )?;
+        }
+    } else {
+        let mut sorted_candidates: Vec<&terminal_psi::ProviderCandidateConformance> =
+            candidates.iter().collect();
         sorted_candidates.sort_unstable_by_key(|candidate| candidate.boundary);
-    }
-    let mut selected_rows: Vec<(&str, (&str, &str, &str))> = selected
-        .iter()
-        .map(|row| {
-            (
-                row.requirement_identity.as_str(),
-                (
-                    row.provider_declaration.as_str(),
-                    row.provider_identity.as_str(),
-                    row.machine_identity.as_str(),
-                ),
-            )
-        })
-        .collect();
-    if selected_rows.len() > 1 && !selected_rows.is_sorted_by_key(|(req, _)| *req) {
-        selected_rows.sort_by_key(|(req, _)| *req);
-    }
-    for candidates in sorted_candidates.chunk_by(|a, b| a.boundary == b.boundary) {
-        let boundary = candidates[0].boundary;
-        let requirement_identity = identities.text(candidates[0].requirement_identity);
-        if requirement_identity.unwrap_or_default().is_empty()
-            || candidates.iter().any(|candidate| {
-                identities.text(candidate.requirement_identity) != requirement_identity
-            })
-        {
-            return Err(ProviderInstallationError::InvalidLoweredCatalog);
+        for chunk in sorted_candidates.chunk_by(|a, b| a.boundary == b.boundary) {
+            select_boundary_chunk(
+                chunk,
+                identities,
+                &selected_lookup,
+                &mut selections,
+                &mut installed_candidates,
+            )?;
         }
-        let req_key = requirement_identity.unwrap_or_default();
-        let start = selected_rows.partition_point(|(req, _)| *req < req_key);
-        if start == selected_rows.len() || selected_rows[start].0 != req_key {
-            return Err(ProviderInstallationError::MissingSelectedProvider { boundary });
-        }
-        let end = start + selected_rows[start..].partition_point(|(req, _)| *req == req_key);
-        let matching_selected = &selected_rows[start..end];
-        let mut exact = candidates.iter().filter(|candidate| {
-            matching_selected
-                .iter()
-                .any(|(_, (declaration, provider, machine))| {
-                    identities.text(candidate.provider_declaration.identity()) == Some(*declaration)
-                        && identities.text(candidate.provider_identity) == Some(*provider)
-                        && identities.text(candidate.candidate_identity) == Some(*machine)
-                })
-        });
-        let candidate = match (exact.next(), exact.next()) {
-            (Some(candidate), None) => candidate,
-            (None, _) => {
-                return Err(ProviderInstallationError::SelectedProviderMismatch { boundary });
-            }
-            (Some(_), Some(_)) => {
-                return Err(ProviderInstallationError::AmbiguousSelectedProvider { boundary });
-            }
-        };
-        selections.push(psi_provider_selections::ProviderInstallationSelection {
-            boundary,
-            provider_identity: identities
-                .text(candidate.provider_identity)
-                .unwrap_or_default()
-                .to_string(),
-            candidate: candidate.candidate,
-            provider_declaration: identities
-                .text(candidate.provider_declaration.identity())
-                .ok_or(ProviderInstallationError::InvalidLoweredCatalog)?
-                .to_owned(),
-        });
-        installed_candidates.push((**candidate).clone());
     }
     Ok((selections, installed_candidates))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::BoundaryMachineId;
+    use semantic_vocabulary::provider_identity::ProviderPlanDigest;
+    use terminal_psi::{
+        NominalDeclarationIdentity, ProviderRefinement, ProviderSignature, TerminalIdentityIndex,
+        TerminalIdentityTableBuilder,
+    };
+
+    fn make_candidate(
+        identities: &mut TerminalIdentityTableBuilder,
+        boundary: u64,
+        req: &str,
+        decl: &str,
+        provider: &str,
+        machine: &str,
+        candidate_machine: u64,
+    ) -> ProviderCandidateConformance {
+        let req_id = identities.intern(req);
+        let decl_id = identities.intern(decl);
+        let prov_id = identities.intern(provider);
+        let mach_id = identities.intern(machine);
+        ProviderCandidateConformance {
+            boundary: BoundaryMachineId::new(boundary).unwrap(),
+            requirement_identity: req_id,
+            source_requirement_identity: req_id,
+            declaration_application: TerminalIdentityIndex(0),
+            receiving_application: TerminalIdentityIndex(0),
+            receiving_region_arguments: Vec::new(),
+            provider_identity: prov_id,
+            provider_declaration: NominalDeclarationIdentity::new(decl_id),
+            candidate_identity: mach_id,
+            source_candidate_identity: mach_id,
+            source_candidate_package_identity: None,
+            candidate: MachineId::new(candidate_machine).unwrap(),
+            signature: ProviderSignature::empty(),
+            refinement: ProviderRefinement::empty(),
+        }
+    }
+
+    fn make_selected(
+        req: &str,
+        decl: &str,
+        provider: &str,
+        machine: &str,
+    ) -> SelectedProviderAdapter {
+        SelectedProviderAdapter {
+            provider_declaration: decl.to_owned(),
+            provider_plan_digest: ProviderPlanDigest::from_digest([0u8; 32]),
+            selected_requirement_identity: req.to_owned(),
+            requirement_identity: req.to_owned(),
+            provider_identity: provider.to_owned(),
+            machine_identity: machine.to_owned(),
+        }
+    }
+
+    #[test]
+    fn select_provider_candidates_handles_sorted_and_unsorted_paths() {
+        let mut builder = TerminalIdentityTableBuilder::default();
+        let c10_a = make_candidate(&mut builder, 10, "req::a", "decl::a", "prov::a", "m::1", 11);
+        let c10_b = make_candidate(&mut builder, 10, "req::a", "decl::a", "prov::a", "m::2", 12);
+        let c20 = make_candidate(&mut builder, 20, "req::b", "decl::b", "prov::b", "m::3", 21);
+        let identities = builder.build();
+
+        let sel_a = make_selected("req::a", "decl::a", "prov::a", "m::2");
+        let sel_b = make_selected("req::b", "decl::b", "prov::b", "m::3");
+
+        // Fast path: already sorted by boundary and requirement_identity.
+        let (s_sorted, inst_sorted) = select_provider_candidates(
+            &[c10_a.clone(), c10_b.clone(), c20.clone()],
+            &identities,
+            &[sel_a.clone(), sel_b.clone()],
+        )
+        .unwrap();
+        assert_eq!(s_sorted.len(), 2);
+        assert_eq!(s_sorted[0].boundary, BoundaryMachineId::new(10).unwrap());
+        assert_eq!(s_sorted[0].candidate, MachineId::new(12).unwrap());
+        assert_eq!(s_sorted[1].boundary, BoundaryMachineId::new(20).unwrap());
+        assert_eq!(s_sorted[1].candidate, MachineId::new(21).unwrap());
+        assert_eq!(inst_sorted.len(), 2);
+
+        // Unsorted fallback path produces identical results.
+        let (s_unsorted, inst_unsorted) = select_provider_candidates(
+            &[c20.clone(), c10_a.clone(), c10_b.clone()],
+            &identities,
+            &[sel_b.clone(), sel_a.clone()],
+        )
+        .unwrap();
+        assert_eq!(s_unsorted, s_sorted);
+        assert_eq!(inst_unsorted, inst_sorted);
+
+        // Fail-closed twins: missing, mismatch, ambiguous.
+        assert!(matches!(
+            select_provider_candidates(&[c10_a.clone(), c20], &identities, &[sel_b]),
+            Err(ProviderInstallationError::MissingSelectedProvider { boundary })
+                if boundary == BoundaryMachineId::new(10).unwrap()
+        ));
+        let wrong_sel = make_selected("req::a", "decl::a", "prov::a", "m::other");
+        assert!(matches!(
+            select_provider_candidates(std::slice::from_ref(&c10_a), &identities, &[wrong_sel]),
+            Err(ProviderInstallationError::SelectedProviderMismatch { boundary })
+                if boundary == BoundaryMachineId::new(10).unwrap()
+        ));
+        let sel_a_dup = make_selected("req::a", "decl::a", "prov::a", "m::1");
+        assert!(matches!(
+            select_provider_candidates(&[c10_a, c10_b], &identities, &[sel_a, sel_a_dup]),
+            Err(ProviderInstallationError::AmbiguousSelectedProvider { boundary })
+                if boundary == BoundaryMachineId::new(10).unwrap()
+        ));
+    }
 }
