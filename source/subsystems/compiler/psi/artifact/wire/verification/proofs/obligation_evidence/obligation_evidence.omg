@@ -189,44 +189,37 @@ public machine sort_u64_guarded(
     machine sift_down(
         items: @mutable [u64],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= items.length && root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0 && root_index < 1073741824 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2 + 1;
-                transition left_child < heap_count && left_child < items.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let largest_index: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1;
-                        let largest_with_left: u64 = match items[root_index] < items[left_child] {
-                            true -> left_child,
-                            _ -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_count && right_child < items.length {
-                            true ->
-                                match items[largest_with_left] < items[right_child] {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        transition largest_index == root_index {
-                            true -> {},
-                            _ -> {
-                                let saved_root: u64 = items[root_index];
-                                items[root_index] = items[largest_index];
-                                items[largest_index] = saved_root;
-                                sift_down(items, heap_count, largest_index, steps_remaining - 1)
-                            }
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match items[left_child] < items[right_child] {
+                            true -> right_child,
+                            false -> left_child
                         }
                     },
-                    _ -> {}
+                    false -> left_child
+                };
+                match largest_index > root_index && heap_count - largest_index < heap_count - root_index && items[root_index] < items[largest_index] {
+                    true -> {
+                        let saved_root: u64 = items[root_index];
+                        items[root_index] = items[largest_index];
+                        items[largest_index] = saved_root;
+                        sift_down(items, heap_count, largest_index)
+                    },
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -241,7 +234,7 @@ public machine sort_u64_guarded(
         transition next_root > 0 {
             true -> {
                 let root_index: u64 = next_root - 1;
-                sift_down(items, heap_count, root_index, 64);
+                sift_down(items, heap_count, root_index);
                 build_heap(items, heap_count, root_index)
             },
             _ -> {}
@@ -261,7 +254,7 @@ public machine sort_u64_guarded(
                 let top_item: u64 = items[0];
                 items[0] = items[last_index];
                 items[last_index] = top_item;
-                sift_down(items, last_index, 0, 64);
+                sift_down(items, last_index, 0);
                 extract_heap(items, last_index)
             },
             _ -> {}
@@ -556,44 +549,37 @@ public machine normalize_sites_slice(
     machine sift_down(
         items: @mutable [ExecutionSite],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= items.length && root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0 && root_index < 1073741824 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2 + 1;
-                transition left_child < heap_count && left_child < items.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let largest_index: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1;
-                        let largest_with_left: u64 = match site_lt(items[root_index], items[left_child]) {
-                            true -> left_child,
-                            _ -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_count && right_child < items.length {
-                            true ->
-                                match site_lt(items[largest_with_left], items[right_child]) {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        transition largest_index == root_index {
-                            true -> {},
-                            _ -> {
-                                let saved_root: ExecutionSite = items[root_index];
-                                items[root_index] = items[largest_index];
-                                items[largest_index] = saved_root;
-                                sift_down(items, heap_count, largest_index, steps_remaining - 1)
-                            }
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match site_lt(items[left_child], items[right_child]) {
+                            true -> right_child,
+                            false -> left_child
                         }
                     },
-                    _ -> {}
+                    false -> left_child
+                };
+                match largest_index > root_index && heap_count - largest_index < heap_count - root_index && site_lt(items[root_index], items[largest_index]) {
+                    true -> {
+                        let saved_root: ExecutionSite = items[root_index];
+                        items[root_index] = items[largest_index];
+                        items[largest_index] = saved_root;
+                        sift_down(items, heap_count, largest_index)
+                    },
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -608,7 +594,7 @@ public machine normalize_sites_slice(
         transition next_root > 0 {
             true -> {
                 let root_index: u64 = next_root - 1;
-                sift_down(items, heap_count, root_index, 64);
+                sift_down(items, heap_count, root_index);
                 build_heap(items, heap_count, root_index)
             },
             _ -> {}
@@ -628,7 +614,7 @@ public machine normalize_sites_slice(
                 let top_item: ExecutionSite = items[0];
                 items[0] = items[last_index];
                 items[last_index] = top_item;
-                sift_down(items, last_index, 0, 64);
+                sift_down(items, last_index, 0);
                 extract_heap(items, last_index)
             },
             _ -> {}
@@ -687,44 +673,37 @@ public machine normalize_goals_slice(
     machine sift_down(
         items: @mutable [ExecutionEvidenceGoal],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= items.length && root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0 && root_index < 1073741824 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2 + 1;
-                transition left_child < heap_count && left_child < items.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let largest_index: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1;
-                        let largest_with_left: u64 = match items[root_index].obligation_id < items[left_child].obligation_id {
-                            true -> left_child,
-                            _ -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_count && right_child < items.length {
-                            true ->
-                                match items[largest_with_left].obligation_id < items[right_child].obligation_id {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        transition largest_index == root_index {
-                            true -> {},
-                            _ -> {
-                                let saved_root: ExecutionEvidenceGoal = items[root_index];
-                                items[root_index] = items[largest_index];
-                                items[largest_index] = saved_root;
-                                sift_down(items, heap_count, largest_index, steps_remaining - 1)
-                            }
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match items[left_child].obligation_id < items[right_child].obligation_id {
+                            true -> right_child,
+                            false -> left_child
                         }
                     },
-                    _ -> {}
+                    false -> left_child
+                };
+                match largest_index > root_index && heap_count - largest_index < heap_count - root_index && items[root_index].obligation_id < items[largest_index].obligation_id {
+                    true -> {
+                        let saved_root: ExecutionEvidenceGoal = items[root_index];
+                        items[root_index] = items[largest_index];
+                        items[largest_index] = saved_root;
+                        sift_down(items, heap_count, largest_index)
+                    },
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -739,7 +718,7 @@ public machine normalize_goals_slice(
         transition next_root > 0 {
             true -> {
                 let root_index: u64 = next_root - 1;
-                sift_down(items, heap_count, root_index, 64);
+                sift_down(items, heap_count, root_index);
                 build_heap(items, heap_count, root_index)
             },
             _ -> {}
@@ -759,7 +738,7 @@ public machine normalize_goals_slice(
                 let top_item: ExecutionEvidenceGoal = items[0];
                 items[0] = items[last_index];
                 items[last_index] = top_item;
-                sift_down(items, last_index, 0, 64);
+                sift_down(items, last_index, 0);
                 extract_heap(items, last_index)
             },
             _ -> {}
@@ -1009,35 +988,32 @@ machine build_sorted_machine_order(
             table: @ModuleEvidenceTable,
             order: @mutable [u64],
             heap_count: u64,
-            root_index: u64,
-            steps: u64
+            root_index: u64
         )
-            requires heap_count <= order.length
-            terminates by steps
+            requires heap_count <= order.length && root_index < heap_count
+            terminates by heap_count - root_index
         {
-            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            let tail_count: u64 = heap_count - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let left: u64 = root_index * 2u64 + 1u64;
-                    match left < heap_count && left < order.length {
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left: u64 = heap_count - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_count && right < order.length {
-                                true ->
-                                    match order_lt(table, order[left], order[right]) {
-                                        true -> right,
-                                        _ -> left
-                                    },
+                            let right: u64 = heap_count - (rem_after_left - 1u64);
+                            match order_lt(table, order[left], order[right]) {
+                                true -> right,
                                 _ -> left
-                            };
-                            match best < order.length && order_lt(table, order[root_index], order[best]) {
-                                true -> {
-                                    let tmp: u64 = order[root_index];
-                                    order[root_index] = order[best];
-                                    order[best] = tmp;
-                                    sift_down(table, order, heap_count, best, steps - 1u64)
-                                },
-                                _ -> {}
                             }
+                        },
+                        _ -> left
+                    };
+                    match best > root_index && heap_count - best < heap_count - root_index && order_lt(table, order[root_index], order[best]) {
+                        true -> {
+                            let tmp: u64 = order[root_index];
+                            order[root_index] = order[best];
+                            order[best] = tmp;
+                            sift_down(table, order, heap_count, best)
                         },
                         _ -> {}
                     }
@@ -1052,13 +1028,13 @@ machine build_sorted_machine_order(
             heap_count: u64,
             cursor: u64
         )
-            requires heap_count <= order.length
+            requires heap_count <= order.length && cursor <= heap_count
             terminates by cursor
         {
             transition cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
-                    sift_down(table, order, heap_count, next_root, 64u64);
+                    sift_down(table, order, heap_count, next_root);
                     build_heap(table, order, heap_count, next_root)
                 },
                 _ -> {}
@@ -1079,7 +1055,7 @@ machine build_sorted_machine_order(
                     let top: u64 = order[0u64];
                     order[0u64] = order[last];
                     order[last] = top;
-                    sift_down(table, order, last, 0u64, 64u64);
+                    sift_down(table, order, last, 0u64);
                     drain_heap(table, order, last)
                 },
                 _ -> {}
@@ -1252,35 +1228,32 @@ machine build_sorted_seal_order(
             bundle: @EvidenceBundle,
             order: @mutable [u64],
             heap_count: u64,
-            root_index: u64,
-            steps: u64
+            root_index: u64
         )
-            requires heap_count <= order.length
-            terminates by steps
+            requires heap_count <= order.length && root_index < heap_count
+            terminates by heap_count - root_index
         {
-            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            let tail_count: u64 = heap_count - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let left: u64 = root_index * 2u64 + 1u64;
-                    match left < heap_count && left < order.length {
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left: u64 = heap_count - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_count && right < order.length {
-                                true ->
-                                    match seal_order_lt(bundle, order[left], order[right]) {
-                                        true -> right,
-                                        _ -> left
-                                    },
+                            let right: u64 = heap_count - (rem_after_left - 1u64);
+                            match seal_order_lt(bundle, order[left], order[right]) {
+                                true -> right,
                                 _ -> left
-                            };
-                            match best < order.length && seal_order_lt(bundle, order[root_index], order[best]) {
-                                true -> {
-                                    let tmp: u64 = order[root_index];
-                                    order[root_index] = order[best];
-                                    order[best] = tmp;
-                                    sift_down(bundle, order, heap_count, best, steps - 1u64)
-                                },
-                                _ -> {}
                             }
+                        },
+                        _ -> left
+                    };
+                    match best > root_index && heap_count - best < heap_count - root_index && seal_order_lt(bundle, order[root_index], order[best]) {
+                        true -> {
+                            let tmp: u64 = order[root_index];
+                            order[root_index] = order[best];
+                            order[best] = tmp;
+                            sift_down(bundle, order, heap_count, best)
                         },
                         _ -> {}
                     }
@@ -1295,13 +1268,13 @@ machine build_sorted_seal_order(
             heap_count: u64,
             cursor: u64
         )
-            requires heap_count <= order.length
+            requires heap_count <= order.length && cursor <= heap_count
             terminates by cursor
         {
             transition cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
-                    sift_down(bundle, order, heap_count, next_root, 64u64);
+                    sift_down(bundle, order, heap_count, next_root);
                     build_heap(bundle, order, heap_count, next_root)
                 },
                 _ -> {}
@@ -1322,7 +1295,7 @@ machine build_sorted_seal_order(
                     let top: u64 = order[0u64];
                     order[0u64] = order[last];
                     order[last] = top;
-                    sift_down(bundle, order, last, 0u64, 64u64);
+                    sift_down(bundle, order, last, 0u64);
                     drain_heap(bundle, order, last)
                 },
                 _ -> {}
@@ -1895,44 +1868,41 @@ machine build_sorted_machine_order_slice(
         machines: @[MachineEvidenceSpan],
         order: @mutable [u64],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= order.length && root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0 && root_index < 1073741824 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2 + 1;
-                transition left_child < heap_count && left_child < order.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let largest_index: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1;
-                        let largest_with_left: u64 = match less_at(machines, order[root_index], order[left_child]) {
-                            true -> left_child,
-                            _ -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_count && right_child < order.length {
-                            true ->
-                                match less_at(machines, order[largest_with_left], order[right_child]) {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        transition largest_index == root_index {
-                            true -> {},
-                            _ -> {
-                                let saved_root: u64 = order[root_index];
-                                order[root_index] = order[largest_index];
-                                order[largest_index] = saved_root;
-                                sift_down(machines, order, heap_count, largest_index, steps_remaining - 1)
-                            }
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match less_at(machines, order[left_child], order[right_child]) {
+                            true -> right_child,
+                            false -> left_child
                         }
                     },
-                    _ -> {}
+                    false -> left_child
+                };
+                match largest_index > root_index && heap_count - largest_index < heap_count - root_index && less_at(
+                        machines,
+                        order[root_index],
+                        order[largest_index]
+                    ) {
+                    true -> {
+                        let saved_root: u64 = order[root_index];
+                        order[root_index] = order[largest_index];
+                        order[largest_index] = saved_root;
+                        sift_down(machines, order, heap_count, largest_index)
+                    },
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1948,7 +1918,7 @@ machine build_sorted_machine_order_slice(
         transition next_root > 0 {
             true -> {
                 let root_index: u64 = next_root - 1;
-                sift_down(machines, order, heap_count, root_index, 64);
+                sift_down(machines, order, heap_count, root_index);
                 build_heap(machines, order, heap_count, root_index)
             },
             _ -> {}
@@ -1969,7 +1939,7 @@ machine build_sorted_machine_order_slice(
                 let top_item: u64 = order[0];
                 order[0] = order[last_index];
                 order[last_index] = top_item;
-                sift_down(machines, order, last_index, 0, 64);
+                sift_down(machines, order, last_index, 0);
                 extract_heap(machines, order, last_index)
             },
             _ -> {}
@@ -2120,44 +2090,41 @@ machine build_sorted_seal_order_slice(
         seals: @[ObligationEvidenceSeal],
         order: @mutable [u64],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= order.length && root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0 && root_index < 1073741824 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2 + 1;
-                transition left_child < heap_count && left_child < order.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let largest_index: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1;
-                        let largest_with_left: u64 = match less_at(seals, order[root_index], order[left_child]) {
-                            true -> left_child,
-                            _ -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_count && right_child < order.length {
-                            true ->
-                                match less_at(seals, order[largest_with_left], order[right_child]) {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        transition largest_index == root_index {
-                            true -> {},
-                            _ -> {
-                                let saved_root: u64 = order[root_index];
-                                order[root_index] = order[largest_index];
-                                order[largest_index] = saved_root;
-                                sift_down(seals, order, heap_count, largest_index, steps_remaining - 1)
-                            }
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match less_at(seals, order[left_child], order[right_child]) {
+                            true -> right_child,
+                            false -> left_child
                         }
                     },
-                    _ -> {}
+                    false -> left_child
+                };
+                match largest_index > root_index && heap_count - largest_index < heap_count - root_index && less_at(
+                        seals,
+                        order[root_index],
+                        order[largest_index]
+                    ) {
+                    true -> {
+                        let saved_root: u64 = order[root_index];
+                        order[root_index] = order[largest_index];
+                        order[largest_index] = saved_root;
+                        sift_down(seals, order, heap_count, largest_index)
+                    },
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2173,7 +2140,7 @@ machine build_sorted_seal_order_slice(
         transition next_root > 0 {
             true -> {
                 let root_index: u64 = next_root - 1;
-                sift_down(seals, order, heap_count, root_index, 64);
+                sift_down(seals, order, heap_count, root_index);
                 build_heap(seals, order, heap_count, root_index)
             },
             _ -> {}
@@ -2194,7 +2161,7 @@ machine build_sorted_seal_order_slice(
                 let top_item: u64 = order[0];
                 order[0] = order[last_index];
                 order[last_index] = top_item;
-                sift_down(seals, order, last_index, 0, 64);
+                sift_down(seals, order, last_index, 0);
                 extract_heap(seals, order, last_index)
             },
             _ -> {}
