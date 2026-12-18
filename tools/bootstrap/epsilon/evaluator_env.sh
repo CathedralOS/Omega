@@ -29,10 +29,8 @@ EPSILON_EXECUTION_DRIVER_SIZE=2150
 EPSILON_EXECUTION_DRIVER_SHA256=ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa
 EPSILON_EVALUATOR_RECEIPT_SIZE=734729
 EPSILON_EVALUATOR_RECEIPT_SHA256=4aef7a7c4bc39631dc9fbecc7646681ea848895a0482c2d3238741b4f29afd88
-# Same diagnostic driver compiled under DCREQ profile 2 (ConstructionBytesV1,
-# 8 MiB application input cap) for compiler-sized (>4 MiB) Omega D customers.
-EPSILON_CONSTRUCTION_RECEIPT_SIZE=735569
-EPSILON_CONSTRUCTION_RECEIPT_SHA256=98c436dcc2009f2985fa8e7abd4c0d8b6ca8263bdde8caa3eefc1e025b96e0fc
+# The executable gate checks its profile 2 construction receipt directly
+# in tests/bootstrap/interpreted/gate_lib.py (require_receipt_identity).
 
 # Append bootstrap/epsilon/interpreter.delta to the packed interpreter source
 # and compile through Delta with its bound support. The resulting evaluator
@@ -109,7 +107,7 @@ require_epsilon_execution_driver_identity() {
 require_epsilon_evaluator_receipt_identity() {
   require_bound_identity "Epsilon evaluator receipt" "$1" \
     "$EPSILON_EVALUATOR_RECEIPT_SIZE" "$EPSILON_EVALUATOR_RECEIPT_SHA256" \
-    "tests/bootstrap/interpreted/omega-executable/README.md"
+    "bootstrap/epsilon/interpreter/EVALUATOR_PROFILE.md"
 }
 
 # require_epsilon_evaluator_entry_identity : the canonical section-11 entry
@@ -122,7 +120,7 @@ require_epsilon_evaluator_entry_identity() {
   require_bound_identity "interpreter.delta" \
     "${OMEGA_PATH_EPSILON_EVALUATOR_ENTRY:-$OMEGA_REPO_ROOT/bootstrap/epsilon/interpreter.delta}" \
     "$EPSILON_EVALUATOR_ENTRY_SIZE" "$EPSILON_EVALUATOR_ENTRY_SHA256" \
-    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md"
+    "bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md"
 }
 
 # require_epsilon_evaluator_entry_receipt_identity RECEIPT : the canonical
@@ -134,7 +132,7 @@ require_epsilon_evaluator_entry_receipt_identity() {
   require_bound_identity "Epsilon evaluator canonical receipt" "$1" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256" \
-    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md"
+    "bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md"
 }
 
 # require_epsilon_checking_driver_identity : the checking gate's

@@ -269,14 +269,18 @@ require_omega_request_fixture_identity
 require_omega_executable_entries_identity
 require_omega_ocreq_entry_identity
 
-tracked_compiler_tapes=$(find \
-  "$OMEGA_PATH_BETA_COMPILER" "$OMEGA_PATH_DELTA_COMPILER" \
-  "$OMEGA_PATH_EPSILON_EVALUATOR" \
-  -type f -name '*compiler*.tape' -print | \
-  sed "s#^$OMEGA_REPO_ROOT/##" | sort || true)
-expected_compiler_tapes='bootstrap/beta/beta_compiler_bytecode.tape'
-[ "$tracked_compiler_tapes" = "$expected_compiler_tapes" ] ||
-  fail "compiler tapes differ from selected edges or declared experiments"
+# Inventory every tape, including evaluator tapes and future compiler outputs.
+# Only regular files checked by the edge identities above belong here.
+tapes=$(find "$OMEGA_PATH_BOOTSTRAP" -name '*.tape' ! -type d -print) ||
+  fail "cannot inventory bootstrap tapes"
+tapes=$(printf '%s\n' "$tapes" | LC_ALL=C sort)
+expected_tapes="$OMEGA_PATH_BETA_COMPILER_TAPE
+$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"
+[ "$tapes" = "$expected_tapes" ] ||
+  fail "bootstrap tapes differ from bound edges: $tapes"
+for tape in "$OMEGA_PATH_BETA_COMPILER_TAPE" "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"; do
+  [ ! -L "$tape" ] || fail "bound tape is a symbolic link: $tape"
+done
 
 stale_paths=$(grep -RInE \
   --exclude-dir=target --exclude-dir=build \

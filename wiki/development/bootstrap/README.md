@@ -346,6 +346,12 @@ The [interpreted route](interpreted.md), [compiled Alpha route](compiled-alpha.m
 
 ## What the comparisons exercise
 
+The [retained inputs and their consumers](../../../tools/bootstrap/README.md#retention-and-deletion)
+trace the interpreted route from the Alpha seed through the packed Epsilon
+source of compiler D. Only Beta and Gamma supply retained tapes. The measured
+outputs below do not establish the [product compiler rebuild](../../../tools/bootstrap/README.md#adding-a-compiler-tape)
+through `omega0` and `omega` yet.
+
 - The trusted starting artifacts are the Alpha VM and the admitted Beta tape.
   Beta rebuilds its own tape and compiles the Gamma interpreter. The reference
   route runs that interpreter to construct a Gamma compiler. The separately
