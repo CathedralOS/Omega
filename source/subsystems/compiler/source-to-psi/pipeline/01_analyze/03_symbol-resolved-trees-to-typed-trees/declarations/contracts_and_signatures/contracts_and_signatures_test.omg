@@ -901,3 +901,103 @@ public machine test_wired_all_contracts_and_signatures_entrypoints()
     );
     assert_equal_bool(!bind.changed && bind.written_count == 0u64, true);
 }
+
+machine init_even_scopes_4199(
+    extra: @mutable [u32],
+    idx: u64
+)
+    requires extra.length == 4200u64 && idx <= 4199u64
+    terminates by 4199u64 - idx
+{
+    transition idx < 4199u64 {
+        false -> {},
+        true -> {
+            extra[idx] = (idx * 2u64 + 10u64) as u32;
+            init_even_scopes_4199(extra, idx + 1u64)
+        }
+    }
+}
+
+machine init_namespace_chain_4200(
+    nodes: @mutable [|runtime_callable_inventory|::NamespaceSymbolNode],
+    members: @mutable [u32],
+    idx: u64
+)
+    requires nodes.length == 4200u64 && members.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            nodes[idx] = match idx == 0u64 {
+                true -> |runtime_callable_inventory|::NamespaceSymbolNode { valid: false, is_conformance: false, namespace_parent: 0u32 },
+                false ->
+                    |runtime_callable_inventory|::NamespaceSymbolNode {
+                        valid: true,
+                        is_conformance: idx == 4198u64,
+                        namespace_parent: (idx - 1u64) as u32
+                    }
+            };
+            members[idx] = idx as u32;
+            init_namespace_chain_4200(nodes, members, idx + 1u64)
+        }
+    }
+}
+
+public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedup()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    // 1. `insert_scope_sorted_inline` beyond old 4,096 cap with O(log N) binary-search duplicate check & mid-insert.
+    mutable extra: [u32; 4200];
+    init_even_scopes_4199(@mutable extra[..], 0u64);
+    extra[4199u64] = 0u32;
+
+    // Duplicate in middle (4210 == extra[2100]) rejected in O(log N) without shifting.
+    let dup_res: |runtime_callable_inventory|::ScopeInsertResult = |cs_ep|::cs_insert_scope_sorted_inline(5u32, @mutable extra[..], 4199u64, 4210u32);
+    assert_equal_bool(!dup_res.inserted && dup_res.new_extra_len == 4199u64 && dup_res.new_first == 5u32, true);
+
+    // Mid-insert (4211 between 4210 and 4212) inserts at index 2101 and shifts suffix right.
+    let ins_res: |runtime_callable_inventory|::ScopeInsertResult = |cs_ep|::cs_insert_scope_sorted_inline(5u32, @mutable extra[..], 4199u64, 4211u32);
+    assert_equal_bool(ins_res.inserted && ins_res.new_extra_len == 4200u64 && !ins_res.used_inline_slot, true);
+    assert_equal_u32(extra[2100u64], 4210u32);
+    assert_equal_u32(extra[2101u64], 4211u32);
+    assert_equal_u32(extra[2102u64], 4212u32);
+    assert_equal_u32(extra[4199u64], 8406u32);
+
+    // 2. `verify_named_implementation_namespace_path` beyond old 4,096 cap (depth-4,200 chain).
+    mutable nodes: [|runtime_callable_inventory|::NamespaceSymbolNode; 4200];
+    mutable members: [u32; 4200];
+    init_namespace_chain_4200(@mutable nodes[..], @mutable members[..], 0u64);
+
+    let ok_path: |runtime_callable_inventory|::ImplPathOutcome = |cs_ep|::cs_verify_named_implementation_namespace_path(@nodes[..], @members[..], 1u32, 4199u32);
+    assert_equal_u32(ok_path.status as u32, |runtime_callable_inventory|::IMPL_PATH_CONFORMANCE as u32);
+    assert_equal_u32(ok_path.conformance_symbol, 4198u32);
+
+    // Negative twin 1: stray valid symbol in prefix before head_symbol rejects with ERR_NAMESPACE_CHAIN.
+    members[0u64] = 1u32;
+    let bad_prefix: |runtime_callable_inventory|::ImplPathOutcome = |cs_ep|::cs_verify_named_implementation_namespace_path(
+        @nodes[..],
+        @members[..],
+        1u32,
+        4199u32
+    );
+    assert_equal_u32(bad_prefix.status as u32, |runtime_callable_inventory|::IMPL_PATH_ERR_NAMESPACE_CHAIN as u32);
+
+    // Negative twin 2: mismatched final path_symbol rejects with ERR_STALE_OR_MISMATCH.
+    members[0u64] = 0u32;
+    let bad_tail: |runtime_callable_inventory|::ImplPathOutcome = |cs_ep|::cs_verify_named_implementation_namespace_path(
+        @nodes[..],
+        @members[..],
+        1u32,
+        12345u32
+    );
+    assert_equal_u32(bad_tail.status as u32, |runtime_callable_inventory|::IMPL_PATH_ERR_STALE_OR_MISMATCH as u32);
+
+    // 3. Verify `cs_assign_call_use_contract` facade wiring.
+    let bound: |runtime_callable_inventory|::BindUseOutcome = |cs_ep|::cs_assign_call_use_contract(true, false, false, 0u32, 42u32);
+    assert_equal_u32(bound.status as u32, |runtime_callable_inventory|::BIND_USE_ASSIGNED as u32);
+    assert_equal_u32(bound.assigned_contract, 42u32);
+    let conflict: |runtime_callable_inventory|::BindUseOutcome = |cs_ep|::cs_assign_call_use_contract(true, true, true, 42u32, 99u32);
+    assert_equal_u32(conflict.status as u32, |runtime_callable_inventory|::BIND_USE_CONFLICT as u32);
+}

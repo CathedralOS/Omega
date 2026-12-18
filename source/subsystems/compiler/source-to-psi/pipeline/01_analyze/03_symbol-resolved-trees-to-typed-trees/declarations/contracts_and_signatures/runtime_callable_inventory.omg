@@ -36,43 +36,30 @@ public data BindUseOutcome [copy] {
     assigned_contract: u32;
 }
 
-machine insert_into_sorted_extra(
-    extra: @mutable [u32],
+machine lower_bound_extra_u32(
+    extra: @[u32],
     extra_len: u64,
-    scope: u32,
-    pos: u64
-) -> ScopeInsertResult
-    requires extra.length <= 4096u64
-    requires extra_len < extra.length
-    requires pos <= extra_len
-    terminates by extra_len - pos
+    lo: u64,
+    len: u64,
+    scope: u32
+) -> u64
+    requires extra_len <= extra.length
+    requires lo <= extra_len
+    requires len <= extra_len - lo
+    ensures result <= extra_len
+    terminates by len
 {
-    transition pos == extra_len {
-        true -> {
-            extra[extra_len] = scope;
-            ScopeInsertResult {
-                inserted: true,
-                new_first: 0u32,
-                new_extra_len: extra_len + 1u64,
-                used_inline_slot: false
-            }
-        },
+    transition len == 0u64 {
+        true -> lo,
         false -> {
-            let cur: u32 = extra[pos];
-            transition cur == scope {
-                true -> ScopeInsertResult {
-                        inserted: false,
-                        new_first: 0u32,
-                        new_extra_len: extra_len,
-                        used_inline_slot: false
-                    },
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            transition extra[mid] < scope {
+                true -> lower_bound_extra_u32(extra, extra_len, mid + 1u64, len - half - 1u64, scope),
                 false -> {
-                    transition scope < cur {
-                        true -> {
-                            extra[pos] = scope;
-                            insert_into_sorted_extra(extra, extra_len, cur, pos + 1u64)
-                        },
-                        false -> insert_into_sorted_extra(extra, extra_len, scope, pos + 1u64)
+                    match half <= extra_len - lo {
+                        true -> lower_bound_extra_u32(extra, extra_len, lo, half, scope),
+                        false -> lo
                     }
                 }
             }
@@ -80,16 +67,62 @@ machine insert_into_sorted_extra(
     }
 }
 
+machine shift_extra_right(
+    extra: @mutable [u32],
+    stop_pos: u64,
+    write_pos: u64
+)
+    requires write_pos < extra.length
+    requires stop_pos <= write_pos
+    terminates by write_pos - stop_pos
+{
+    transition write_pos > stop_pos {
+        false -> {},
+        true -> {
+            extra[write_pos] = extra[write_pos - 1u64];
+            shift_extra_right(extra, stop_pos, write_pos - 1u64)
+        }
+    }
+}
+
+machine insert_into_sorted_extra(
+    extra: @mutable [u32],
+    extra_len: u64,
+    scope: u32
+) -> ScopeInsertResult
+    requires extra_len < extra.length
+{
+    let ins_pos: u64 = lower_bound_extra_u32(extra, extra_len, 0u64, extra_len, scope);
+    transition ins_pos < extra_len && extra[ins_pos] == scope {
+        true -> ScopeInsertResult {
+                inserted: false,
+                new_first: 0u32,
+                new_extra_len: extra_len,
+                used_inline_slot: false
+            },
+        false -> {
+            shift_extra_right(extra, ins_pos, extra_len);
+            extra[ins_pos] = scope;
+            ScopeInsertResult {
+                inserted: true,
+                new_first: 0u32,
+                new_extra_len: extra_len + 1u64,
+                used_inline_slot: false
+            }
+        }
+    }
+}
+
 // Mirrors `ScopeList::insert_sorted`: fills the inline `first` slot first,
 // deduplicates against `first`, takes an O(1) append fast path when `scope`
-// exceeds the current maximum in `extra`, and otherwise inserts in sorted order.
+// exceeds the current maximum in `extra`, and otherwise uses O(log N) binary
+// search for duplicate rejection and sorted insertion.
 public machine insert_scope_sorted_inline(
     first: u32,
     extra: @mutable [u32],
     extra_len: u64,
     scope: u32
 ) -> ScopeInsertResult
-    requires extra.length <= 4096u64
     requires extra_len < extra.length
 {
     transition first == SCOPE_ABSENT {
@@ -130,7 +163,7 @@ public machine insert_scope_sorted_inline(
                                                 used_inline_slot: false
                                             },
                                         false -> {
-                                            let res: ScopeInsertResult = insert_into_sorted_extra(extra, extra_len, scope, 0u64);
+                                            let res: ScopeInsertResult = insert_into_sorted_extra(extra, extra_len, scope);
                                             ScopeInsertResult {
                                                 inserted: res.inserted,
                                                 new_first: first,
@@ -163,7 +196,6 @@ machine any_valid_in_prefix(
     cursor: u64,
     limit: u64
 ) -> bool
-    requires members.length <= 4096u64
     requires limit <= members.length
     requires cursor <= limit
     terminates by limit - cursor
@@ -187,8 +219,6 @@ machine walk_namespace_reverse(
     pos: u64,
     current: u32
 ) -> ImplPathOutcome
-    requires nodes.length <= 4096u64
-    requires members.length <= 4096u64
     requires pos < members.length
     terminates by pos
 {
@@ -233,10 +263,7 @@ public machine verify_named_implementation_namespace_path(
     members: @[u32],
     head_symbol: u32,
     path_symbol: u32
-) -> ImplPathOutcome
-    requires nodes.length <= 4096u64
-    requires members.length <= 4096u64
-{
+) -> ImplPathOutcome {
     transition members.length < 2u64 {
         true -> ImplPathOutcome { status: IMPL_PATH_NONE, conformance_symbol: 0u32 },
         false -> {

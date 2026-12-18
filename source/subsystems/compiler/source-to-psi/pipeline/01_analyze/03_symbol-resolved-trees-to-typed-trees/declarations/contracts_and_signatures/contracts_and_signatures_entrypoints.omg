@@ -27,10 +27,28 @@ public machine cs_insert_scope_sorted_inline(
     extra_len: u64,
     scope: u32
 ) -> |cs_rci|::ScopeInsertResult
-    requires extra.length <= 4096u64
     requires extra_len < extra.length
 {
     |cs_rci|::insert_scope_sorted_inline(first, extra, extra_len, scope)
+}
+
+public machine cs_verify_named_implementation_namespace_path(
+    nodes: @[|cs_rci|::NamespaceSymbolNode],
+    members: @[u32],
+    head_symbol: u32,
+    path_symbol: u32
+) -> |cs_rci|::ImplPathOutcome {
+    |cs_rci|::verify_named_implementation_namespace_path(nodes, members, head_symbol, path_symbol)
+}
+
+public machine cs_assign_call_use_contract(
+    is_new_use: bool,
+    existing_binding_valid: bool,
+    previous_assigned_valid: bool,
+    previous_assigned_contract: u32,
+    resolved_contract: u32
+) -> |cs_rci|::BindUseOutcome {
+    |cs_rci|::assign_call_use_contract(is_new_use, existing_binding_valid, previous_assigned_valid, previous_assigned_contract, resolved_contract)
 }
 
 public machine cs_classify_named_requirement_contract_eligibility(
