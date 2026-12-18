@@ -164,6 +164,127 @@ public machine remap_symbol_handle(
     }
 }
 
+// Returns true when `local_handles` is sorted in non-decreasing order so
+// `remap_symbol_handle_soa` can resolve cache-cold misses in O(log S).
+public machine symbol_bindings_sorted(
+    local_handles: @[u64]
+) -> bool {
+    match local_handles.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(local_handles, 1u64)
+    }
+
+    machine scan_sorted(
+        local_handles: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= local_handles.length
+        terminates by local_handles.length - idx
+    {
+        transition idx < local_handles.length {
+            false -> true,
+            true ->
+                match local_handles[idx - 1u64] <= local_handles[idx] {
+                    false -> false,
+                    true -> scan_sorted(local_handles, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA symbol remap mirroring `private_object_composition.rs::remap`:
+// probes O(1) direct index `local_handles[local_handle] == local_handle` first,
+// then falls back to O(log S) lower-bound binary search when `is_sorted`, or
+// linear scan otherwise.
+public machine remap_symbol_handle_soa(
+    local_handles: @[u64],
+    linked_handles: @[u64],
+    local_handle: u64,
+    is_sorted: bool
+) -> RemapResult
+    requires local_handles.length == linked_handles.length
+{
+    match local_handle < local_handles.length {
+        true ->
+            match local_handles[local_handle] == local_handle {
+                true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[local_handle] },
+                false -> fallback(local_handles, linked_handles, local_handle, is_sorted)
+            },
+        false -> fallback(local_handles, linked_handles, local_handle, is_sorted)
+    }
+
+    machine fallback(
+        local_handles: @[u64],
+        linked_handles: @[u64],
+        local_handle: u64,
+        is_sorted: bool
+    ) -> RemapResult
+        requires local_handles.length == linked_handles.length
+    {
+        match is_sorted {
+            true -> {
+                let idx: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
+                match idx < local_handles.length {
+                    false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
+                    true ->
+                        match local_handles[idx] == local_handle {
+                            true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[idx] },
+                            false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 }
+                        }
+                }
+            },
+            false -> scan_linear(local_handles, linked_handles, 0u64, local_handle)
+        }
+    }
+
+    machine lower_bound(
+        local_handles: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= local_handles.length && len <= local_handles.length - lo
+        ensures result <= local_handles.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < local_handles.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match local_handles[mid] < target {
+                            true -> lower_bound(local_handles, mid + 1u64, len - half - 1u64, target),
+                            false -> lower_bound(local_handles, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        local_handles: @[u64],
+        linked_handles: @[u64],
+        idx: u64,
+        local_handle: u64
+    ) -> RemapResult
+        requires local_handles.length == linked_handles.length && idx <= local_handles.length
+        terminates by local_handles.length - idx
+    {
+        transition idx < local_handles.length {
+            false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
+            true ->
+                match local_handles[idx] == local_handle {
+                    true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[idx] },
+                    false -> scan_linear(local_handles, linked_handles, idx + 1u64, local_handle)
+                }
+        }
+    }
+}
+
 // Mirrors `private_object_composition.rs::require_definitions`.
 public machine require_definitions(
     symbols: @[SymbolPlanRow],

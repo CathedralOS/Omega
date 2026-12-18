@@ -889,6 +889,80 @@ pub(crate) fn namespaces(artifact: &ObjectArtifact) -> impl Iterator<Item = Obje
     )
 }
 
+fn matches_composed_artifact(
+    actual: &ObjectArtifact,
+    expected: &ObjectArtifact,
+    expected_physical_entry: &Option<crate::PhysicalEntryBinding>,
+) -> bool {
+    let ObjectArtifact {
+        emission_input,
+        image_data,
+        foreign_call_plans,
+        imports,
+        windows_internet,
+        projected,
+        hosted_entry: _,
+        physical_entry: _,
+        retained_entry_storage,
+        requires_graph_storage_replay,
+        fragment_replay,
+        composition_source,
+        psi,
+        target,
+        profile,
+        entry,
+        cohort_primary_entry,
+        object,
+        relocations,
+        text_bytes,
+        data_bytes,
+        functions,
+        private_functions,
+        semantic_code_attribution,
+        machine_attribution_ranges,
+        text_relocation_spans,
+        port_effects,
+        boundary_settlements,
+        foreign_calls,
+        byte_literal_pool,
+        native_code_layout_pool,
+        code_descriptor_pool,
+    } = actual;
+
+    expected.hosted_entry.is_none()
+        && *expected_physical_entry == expected.physical_entry
+        && *psi == expected.psi
+        && *target == expected.target
+        && *profile == expected.profile
+        && *entry == expected.entry
+        && *cohort_primary_entry == expected.cohort_primary_entry
+        && *retained_entry_storage == expected.retained_entry_storage
+        && *requires_graph_storage_replay == expected.requires_graph_storage_replay
+        && *emission_input == expected.emission_input
+        && *image_data == expected.image_data
+        && *foreign_call_plans == expected.foreign_call_plans
+        && *imports == expected.imports
+        && *windows_internet == expected.windows_internet
+        && *projected == expected.projected
+        && *fragment_replay == expected.fragment_replay
+        && *composition_source == expected.composition_source
+        && *object == expected.object
+        && *relocations == expected.relocations
+        && *text_bytes == expected.text_bytes
+        && *data_bytes == expected.data_bytes
+        && *functions == expected.functions
+        && *private_functions == expected.private_functions
+        && *semantic_code_attribution == expected.semantic_code_attribution
+        && *machine_attribution_ranges == expected.machine_attribution_ranges
+        && *text_relocation_spans == expected.text_relocation_spans
+        && *port_effects == expected.port_effects
+        && *boundary_settlements == expected.boundary_settlements
+        && *foreign_calls == expected.foreign_calls
+        && *byte_literal_pool == expected.byte_literal_pool
+        && *native_code_layout_pool == expected.native_code_layout_pool
+        && *code_descriptor_pool == expected.code_descriptor_pool
+}
+
 pub(crate) fn validate_composition(artifact: &ObjectArtifact) -> Result<(), Error> {
     let Some(source) = &artifact.composition_source else {
         return Ok(());
@@ -910,10 +984,7 @@ pub(crate) fn validate_composition(artifact: &ObjectArtifact) -> Result<(), Erro
         });
     }
     let expected = compose_private_function_objects(source.as_ref().clone(), &inputs)?;
-    let mut actual = artifact.clone();
-    actual.hosted_entry = None;
-    actual.physical_entry = source.physical_entry.clone();
-    if actual != expected {
+    if !matches_composed_artifact(artifact, &expected, &source.physical_entry) {
         return Err(Error::Mismatch(
             "private object composition differs from its artifact-local sources",
         ));
