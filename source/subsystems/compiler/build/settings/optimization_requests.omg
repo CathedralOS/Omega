@@ -4,6 +4,9 @@
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 
+public const LAST_RULE: u8 = |cat|::OPT_COUNT as u8;
+public const PAST_RULES: u8 = LAST_RULE + 1u8;
+
 // OptimizationReportRequest tags (`report_request.rs`).
 public const OPT_REPORT_SUPPRESSED: u8 = 0u8;
 public const OPT_REPORT_EMIT_HUMAN_TEXT: u8 = 1u8;
@@ -125,10 +128,10 @@ public machine rollback_scope_validate(
         bits: u128,
         tag: u8
     ) -> u8
-        requires tag >= 1u8 && tag <= 70u8
-        terminates by 70u8 - tag
+        requires tag >= 1u8 && tag <= PAST_RULES
+        terminates by PAST_RULES - tag
     {
-        transition tag <= 69u8 {
+        transition tag <= LAST_RULE {
             true ->
                 match (bits & |cat|::opt_bit(tag)) != 0u128 {
                     true -> tag,
@@ -203,7 +206,7 @@ public machine rollback_from_exact_names(
                 transition name_start <= name_end && name_end <= name_pool.length {
                     true -> {
                         let tag: u8 = |cat|::opt_from_build_case_name(name_pool[name_start..name_end]);
-                        transition tag >= 1u8 && tag <= 69u8 {
+                        transition tag >= 1u8 && tag <= LAST_RULE {
                             true -> {
                                 let bit: u128 = |cat|::opt_bit(tag);
                                 let next_duplicate_mask: u128 = match (mask & bit) != 0u128 {
@@ -257,10 +260,10 @@ public machine rollback_from_exact_names(
         mask: u128,
         tag: u8
     ) -> u8
-        requires tag >= 1u8 && tag <= 70u8
-        terminates by 70u8 - tag
+        requires tag >= 1u8 && tag <= PAST_RULES
+        terminates by PAST_RULES - tag
     {
-        transition tag <= 69u8 {
+        transition tag <= LAST_RULE {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> tag,
@@ -360,11 +363,11 @@ public machine rollback_receipt_format_display(
         emitted: bool,
         acc: u64
     ) -> u64
-        requires tag >= 1u8 && tag <= 70u8 && acc <= 1000000u64
+        requires tag >= 1u8 && tag <= PAST_RULES && acc <= 1000000u64
         ensures result <= 1000000u64
-        terminates by 70u8 - tag
+        terminates by PAST_RULES - tag
     {
-        transition tag <= 69u8 {
+        transition tag <= LAST_RULE {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> {
@@ -462,10 +465,10 @@ public machine rollback_receipt_format_display(
         tag: u8,
         emitted: bool
     ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= 70u8
-        terminates by 70u8 - tag
+        requires tag >= 1u8 && tag <= PAST_RULES
+        terminates by PAST_RULES - tag
     {
-        transition tag <= 69u8 && current.ok {
+        transition tag <= LAST_RULE && current.ok {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> {
@@ -488,7 +491,7 @@ public machine rollback_receipt_format_display(
         current: DisplayFormatResult,
         tag: u8
     ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= 69u8
+        requires tag >= 1u8 && tag <= LAST_RULE
     {
         let write_offset: u64 = current.len;
         let name_length: u64 = |cat|::opt_name_len(tag);
@@ -504,7 +507,7 @@ public machine rollback_receipt_format_display(
         name_length: u64,
         tag: u8
     ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= 69u8 && write_offset <= 1000000000u64 && name_length <= 1024u64
+        requires tag >= 1u8 && tag <= LAST_RULE && write_offset <= 1000000000u64 && name_length <= 1024u64
     {
         transition write_offset + name_length <= output.length {
             true -> {

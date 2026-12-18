@@ -484,7 +484,7 @@ public machine manifest_enable_optimization(
     rule_name: @[u8]
 ) -> bool {
     let rule_tag: u8 = |opt_catalog|::opt_from_build_case_name(rule_name);
-    transition rule_tag >= 1u8 && rule_tag <= 69u8 {
+    transition rule_tag >= 1u8 && (rule_tag as u64) <= manifest.optimization_counters.selected.length {
         false -> {
             manifest.has_invalid_optimization = true;
             false
@@ -2137,9 +2137,11 @@ public machine plan_build_manifest(
                                                     manifest.optimization_counters.human_report,
                                                     @manifest.optimization_counters.selected[..]
                                                 );
-                                                transition opt_res.status != |build_opt|::OPT_EXTRACT_OK {
-                                                    true -> fail_plan(out_plan, PLAN_ERR_DUPLICATE_OPTIMIZATION),
-                                                    false -> {
+                                                transition {
+                                                    opt_res.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_RULE || opt_res.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT ->
+                                                        fail_plan(out_plan, PLAN_ERR_DUPLICATE_OPTIMIZATION),
+                                                    opt_res.status != |build_opt|::OPT_EXTRACT_OK -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
+                                                    _ -> {
                                                         let rollback: |settings_opt|::OptimizationRollback = match request.disable_all_optimizations {
                                                             true -> |settings_opt|::rollback_disable_all(),
                                                             false -> |settings_opt|::rollback_empty()

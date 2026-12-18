@@ -111,14 +111,15 @@ public machine test_optimization_counters_extract_and_reject()
     crashes? Trap
 {
     mutable init: |opt|::OptimizationCounters = |opt|::initial_optimization_counters();
+    require_true(init.selected.length == |cat|::OPT_COUNT);
     let empty_res: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(init.human_report, @init.selected[..]);
     require_true(empty_res.status == |opt|::OPT_EXTRACT_OK);
     require_true(|osel|::opt_selections_is_empty(empty_res.selections));
     require_true(empty_res.report_request == |oreq|::OPT_REPORT_SUPPRESSED);
 
     init.human_report = 1i64;
-    init.selected[0u64] = 1i64; // OPT_CONTROL_FLOW_CLEANUP (tag 1)
-    init.selected[59u64] = 1i64; // OPT_X86_ELIDE_FALLTHROUGH_JUMPS (tag 60)
+    init.selected[(|cat|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1u64] = 1i64;
+    init.selected[(|cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS as u64) - 1u64] = 1i64;
     let ok_res: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(init.human_report, @init.selected[..]);
     require_true(ok_res.status == |opt|::OPT_EXTRACT_OK);
     require_true(ok_res.report_request == |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT);
@@ -132,13 +133,14 @@ public machine test_optimization_counters_extract_and_reject()
     let neg_rep: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(-1i64, @init.selected[..]);
     require_true(neg_rep.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_REPORT);
 
-    init.selected[2u64] = 2i64;
+    let copy_index: u64 = (|cat|::OPT_COPY_PROPAGATION as u64) - 1u64;
+    init.selected[copy_index] = 2i64;
     let dup_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @init.selected[..]);
-    require_true(dup_rule.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_RULE && dup_rule.bad_opt_tag == 3u8);
+    require_true(dup_rule.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_RULE && dup_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
 
-    init.selected[2u64] = -1i64;
+    init.selected[copy_index] = -1i64;
     let neg_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @init.selected[..]);
-    require_true(neg_rule.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_RULE && neg_rule.bad_opt_tag == 3u8);
+    require_true(neg_rule.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_RULE && neg_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
 
     let short_arr: [i64; 3] = [0i64, 0i64, 0i64];
     let bad_len: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @short_arr[..]);
