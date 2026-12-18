@@ -1752,6 +1752,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
             .unwrap_or(false)
     };
     let mut hard_fixed_vregs = vec![false; max_vreg];
+    let mut def_counts = vec![0u8; max_vreg];
     for inst in function.blocks.iter().flat_map(block_instructions) {
         for op in &inst.operands {
             if (op.fixed_view.is_some() || op.tied_to.is_some())
@@ -1759,8 +1760,18 @@ pub(super) fn dce_and_copy_prop_with_policy(
             {
                 *slot = true;
             }
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) && let Some(count) = def_counts.get_mut(op.virtual_register.0 as usize)
+            {
+                *count = count.saturating_add(1);
+            }
         }
     }
+    let is_multi_def = |v: VirtualRegisterId| -> bool {
+        is_multi_def(v) || def_counts.get(v.0 as usize).copied().unwrap_or(0) > 1
+    };
     let mut fixed_entry_vregs = hard_fixed_vregs.clone();
     for r in &function.virtual_registers {
         if r.entry_fixed_view.is_some() {
@@ -1934,7 +1945,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
         let mut changed = false;
 
         let ptr_info = if !view_places.is_empty() {
-            Some(licm::build_pointer_origins(function, &is_multi_def))
+            Some(licm::build_pointer_origins(function, is_multi_def))
         } else {
             None
         };
@@ -3086,7 +3097,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 changed = true;
             }
         }
-        collect_const_u64_into(function, &is_multi_def, &mut const_u64);
+        collect_const_u64_into(function, is_multi_def, &mut const_u64);
         if eliminate_dead_local_stores_cfg(
             function,
             slot_sizes,
@@ -3102,7 +3113,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
             function,
             slot_sizes,
             &frame_slot_ptr,
-            &is_multi_def,
+            is_multi_def,
             &const_u64,
             &protected_origin_insts,
         ) {
