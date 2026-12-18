@@ -11253,3 +11253,452 @@ public machine test_bindings_and_arguments_unbounded_slices(
         }
     }
 }
+
+public machine test_byte_capture_and_dag_profile_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Part 1: 70 classes (> CAPTURE_MAX_CLASSES=32), 40 external leaves (> CAPTURE_MAX_LEAVES=32),
+    // 40 roots, and 52 alternatives in class 69 (> CAPTURE_MAX_NODES=48).
+    mutable roots: [u32; 40];
+    mutable schedule: [u32; 70];
+    mutable canon_map: [u32; 70];
+    mutable plan_best: [u32; 70];
+    mutable tree_best: [u32; 70];
+    mutable nodes: [|bcp|::CaptureNode; 121];
+    mutable ext_last_use: [u64; 40];
+    mutable ext_valid: [u8; 40];
+    mutable live_outs: [u64; 40];
+    fill_capture_70(
+        @mutable roots[..],
+        @mutable schedule[..],
+        @mutable canon_map[..],
+        @mutable plan_best[..],
+        @mutable tree_best[..],
+        @mutable nodes[..],
+        @mutable ext_last_use[..],
+        @mutable ext_valid[..],
+        @mutable live_outs[..],
+        0u64
+    );
+
+    mutable alpha_ids: [u32; 70];
+    mutable pending_classes: [u32; 70];
+    mutable selected_nodes: [u32; 70];
+    mutable output_alphas: [u32; 40];
+    mutable decisions: [u32; 70];
+    mutable leaf_cutoffs: [u64; 40];
+    mutable leaf_vregs: [u32; 40];
+    mutable sorted_alts: [u64; 52];
+
+    let cap: |bcp|::CaptureRecordSummary = |abe|::ab_record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[..],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    );
+    require_true(cap.status == |bcp|::CAPTURE_STATUS_OK && cap.output_count == 40u64 && cap.interned_class_count == 70u64 && cap.emitted_alt_count == 121u64
+        && cap.leaf_count == 40u64 && cap.all_eligible);
+    // Root 0 is class 69: chosen node 100 has largest sort key (1000) among 52 alts -> sorted pos 51.
+    require_true(output_alphas[0u64] == 0u32 && output_alphas[39u64] == 39u32 && decisions[0u64] == 51u32);
+    // First leaf visited is root 39 (class 39, ext vreg 39, last_use=79): all 40 live_outs [0,2..78] < 79.
+    require_true(leaf_vregs[0u64] == 39u32 && leaf_cutoffs[0u64] == 40u64);
+
+    // 7 fail-closed capacity twins for `record_capture_graph_slice`.
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[0u64..69u64],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[..],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[0u64..69u64],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[..],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[0u64..69u64],
+        @mutable output_alphas[..],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[0u64..39u64],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[..],
+        @mutable decisions[0u64..69u64],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[..],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[0u64..39u64],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[..]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+    require_true(|bcp|::record_capture_graph_slice(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_outs[..],
+        @mutable alpha_ids[..],
+        @mutable pending_classes[..],
+        @mutable selected_nodes[..],
+        @mutable output_alphas[..],
+        @mutable decisions[..],
+        @mutable leaf_cutoffs[..],
+        @mutable leaf_vregs[..],
+        @mutable sorted_alts[0u64..51u64]
+    ).status == |bcp|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+
+    // Part 2: `ab_profile_dag_schedule_slice` on the 70-class / 121-node graph.
+    // Classes 0..39 are external (lat 0); classes 40..68 are internal (lat 1; class 68 also uses class 40 -> depth 2);
+    // class 69 plan best is node 100 (lat 2, uses 29 and 40 -> depth 3), tree best is node 101 (lat 5).
+    // Class 40 is internal and used twice (by 68 and 69) -> reused_count = 1.
+    // Roots are 69..30: 30 internal roots (69..40) need 0 copies, 10 external roots (39..30) need 10 copies.
+    mutable class_depths: [u64; 70];
+    mutable class_mat: [u8; 70];
+    mutable class_uses: [u64; 70];
+    let prof: |bcp|::DagScheduleProfile = |abe|::ab_profile_dag_schedule_slice(
+        70u64,
+        @roots[..],
+        @schedule[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @tree_best[..],
+        @mutable class_depths[..],
+        @mutable class_mat[..],
+        @mutable class_uses[..]
+    );
+    require_true(prof.work == 31u64 && prof.chosen_count == 30u64 && prof.latency == 3u64 && prof.reused_count == 1u64 && prof.copy_count == 10u64
+        && prof.alternatives_count == 1u64 && prof.differs_from_tree && prof.tree_work == 34u64 && prof.tree_chosen_count == 30u64);
+
+    // Part 3: `ab_profile_block_regions_slice` with 70 instructions (> PROFILE_MAX_INSTS=32)
+    // and 70 vregs (> CAPTURE_MAX_VREGS=64).
+    mutable insts: [|bcp|::ProfileBlockInst; 70];
+    mutable defs: [u32; 70];
+    mutable edge_args: [u8; 70];
+    fill_block_profile_70(@mutable insts[..], @mutable defs[..], @mutable edge_args[..], 0u64);
+    let regions: [|bcp|::ProfileRegionSpan; 2] = [
+        |bcp|::ProfileRegionSpan { start_pos: 0u64, end_pos: 35u64 },
+        |bcp|::ProfileRegionSpan { start_pos: 35u64, end_pos: 69u64 }
+    ];
+    let protected_ids: [u32; 0] = [];
+    mutable region_ids: [u32; 70];
+    mutable prod_pos: [u32; 70];
+    mutable c_local: [u64; 70];
+    mutable c_sep: [u64; 70];
+    mutable c_excl: [u64; 70];
+
+    let bprof: |bcp|::BlockProfileSummary = |abe|::ab_profile_block_regions_slice(
+        @insts[..],
+        @regions[..],
+        2u64,
+        @protected_ids[..],
+        @edge_args[..],
+        @defs[..],
+        @mutable region_ids[..],
+        @mutable prod_pos[..],
+        @mutable c_local[..],
+        @mutable c_sep[..],
+        @mutable c_excl[..]
+    );
+    require_true(bprof.instruction_count == 70u64 && bprof.producer_count == 69u64 && bprof.region_count == 2u64 && bprof.local_edges == 67u64
+        && bprof.separated_flags_edges == 1u64 && bprof.separated_inst_edges == 0u64 && bprof.excluded_edges == 2u64 && bprof.fanout_producers == 1u64
+        && bprof.excluded_call_count == 1u64 && bprof.replayable);
+
+    // Fail-closed twin: undersized `region_ids` marks block non-replayable.
+    let bprof_short: |bcp|::BlockProfileSummary = |bcp|::profile_block_regions_slice(
+        @insts[..],
+        @regions[..],
+        2u64,
+        @protected_ids[..],
+        @edge_args[..],
+        @defs[..],
+        @mutable region_ids[0u64..69u64],
+        @mutable prod_pos[..],
+        @mutable c_local[..],
+        @mutable c_sep[..],
+        @mutable c_excl[..]
+    );
+    require_true(!bprof_short.replayable);
+
+    machine fill_capture_70(
+        out_roots: @mutable [u32],
+        out_sched: @mutable [u32],
+        out_canon: @mutable [u32],
+        out_plan: @mutable [u32],
+        out_tree: @mutable [u32],
+        out_nodes: @mutable [|bcp|::CaptureNode],
+        out_ext_use: @mutable [u64],
+        out_ext_val: @mutable [u8],
+        out_live: @mutable [u64],
+        idx: u64
+    )
+        requires out_roots.length == 40u64
+            && out_sched.length == 70u64
+            && out_canon.length == 70u64
+            && out_plan.length == 70u64
+            && out_tree.length == 70u64
+            && out_nodes.length == 121u64
+            && out_ext_use.length == 40u64
+            && out_ext_val.length == 40u64
+            && out_live.length == 40u64
+            && idx <= 121u64
+        terminates by 121u64 - idx
+    {
+        transition idx < 121u64 {
+            false -> {},
+            true -> {
+                match idx < 40u64 {
+                    true -> {
+                        out_roots[idx] = (69u64 - idx) as u32;
+                        out_ext_use[idx] = idx + idx + 1u64;
+                        out_ext_val[idx] = 1u8;
+                        out_live[idx] = idx + idx;
+                    },
+                    false -> {}
+                };
+                match idx < 70u64 {
+                    true -> {
+                        out_sched[idx] = idx as u32;
+                        out_canon[idx] = idx as u32;
+                        let best_id: u32 = match idx == 69u64 {
+                            true -> 100u32,
+                            false -> idx as u32
+                        };
+                        let tbest_id: u32 = match idx == 69u64 {
+                            true -> 101u32,
+                            false -> idx as u32
+                        };
+                        out_plan[idx] = best_id;
+                        out_tree[idx] = tbest_id;
+                    },
+                    false -> {}
+                };
+                match idx < 40u64 {
+                    true -> {
+                        out_nodes[idx] = |bcp|::CaptureNode {
+                            class_id: idx as u32,
+                            node_id: idx as u32,
+                            is_external: true,
+                            external_vreg: idx as u32,
+                            emittable: true,
+                            shape_sort_key: idx,
+                            latency: 0u32,
+                            has_byte_cost: true,
+                            byte_cost: 0u32,
+                            child_count: 0u8,
+                            child0: 0u32,
+                            child1: 0u32,
+                            child2: 0u32
+                        };
+                    },
+                    false ->
+                        match idx < 69u64 {
+                            true -> {
+                                let c_count: u8 = match idx == 68u64 {
+                                    true -> 2u8,
+                                    false -> 1u8
+                                };
+                                out_nodes[idx] = |bcp|::CaptureNode {
+                                    class_id: idx as u32,
+                                    node_id: idx as u32,
+                                    is_external: false,
+                                    external_vreg: 0u32,
+                                    emittable: true,
+                                    shape_sort_key: idx,
+                                    latency: 1u32,
+                                    has_byte_cost: true,
+                                    byte_cost: 4u32,
+                                    child_count: c_count,
+                                    child0: (idx - 40u64) as u32,
+                                    child1: 40u32,
+                                    child2: 0u32
+                                };
+                            },
+                            false -> {
+                                let alt_i: u64 = idx - 69u64;
+                                let lat: u32 = match alt_i == 0u64 {
+                                    true -> 2u32,
+                                    false -> 5u32
+                                };
+                                out_nodes[idx] = |bcp|::CaptureNode {
+                                    class_id: 69u32,
+                                    node_id: (100u64 + alt_i) as u32,
+                                    is_external: false,
+                                    external_vreg: 0u32,
+                                    emittable: true,
+                                    shape_sort_key: 1000u64 - alt_i,
+                                    latency: lat,
+                                    has_byte_cost: true,
+                                    byte_cost: 4u32,
+                                    child_count: 2u8,
+                                    child0: 29u32,
+                                    child1: 40u32,
+                                    child2: 0u32
+                                };
+                            }
+                        }
+                };
+                fill_capture_70(out_roots, out_sched, out_canon, out_plan, out_tree, out_nodes, out_ext_use, out_ext_val, out_live, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_block_profile_70(
+        out_insts: @mutable [|bcp|::ProfileBlockInst],
+        out_defs: @mutable [u32],
+        out_edge_args: @mutable [u8],
+        idx: u64
+    )
+        requires out_insts.length == 70u64 && out_defs.length == 70u64 && out_edge_args.length == 70u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                out_defs[idx] = 1u32;
+                out_edge_args[idx] = 0u8;
+                match idx == 69u64 {
+                    true -> {
+                        out_insts[idx] = |bcp|::ProfileBlockInst {
+                            inst_id: 69u32,
+                            is_select: false,
+                            is_call: true,
+                            has_implicit: false,
+                            has_constrained: false,
+                            has_def: false,
+                            def_vreg: 0u32,
+                            read_count: 2u8,
+                            read0: 34u32,
+                            read1: 68u32,
+                            read2: 0u32
+                        };
+                    },
+                    false -> {
+                        let rcnt: u8 = match idx == 0u64 {
+                            true -> 0u8,
+                            false -> 1u8
+                        };
+                        let r0: u32 = match idx == 0u64 {
+                            true -> 0u32,
+                            false -> (idx - 1u64) as u32
+                        };
+                        out_insts[idx] = |bcp|::ProfileBlockInst {
+                            inst_id: idx as u32,
+                            is_select: false,
+                            is_call: false,
+                            has_implicit: false,
+                            has_constrained: false,
+                            has_def: true,
+                            def_vreg: idx as u32,
+                            read_count: rcnt,
+                            read0: r0,
+                            read1: 0u32,
+                            read2: 0u32
+                        };
+                    }
+                };
+                fill_block_profile_70(out_insts, out_defs, out_edge_args, idx + 1u64)
+            }
+        }
+    }
+}

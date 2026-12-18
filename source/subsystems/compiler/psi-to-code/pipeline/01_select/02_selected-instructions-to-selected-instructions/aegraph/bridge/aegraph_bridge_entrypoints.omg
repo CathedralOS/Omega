@@ -537,6 +537,100 @@ public machine ab_classify_capture_row_mode(
     |bcp|::classify_capture_row_mode(joined, has_rewrite)
 }
 
+public machine ab_record_capture_graph_slice(
+    roots: @[u32],
+    schedule: @[u32],
+    nodes: @[|bcp|::CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    orig_last_ext_use: @[u64],
+    orig_last_ext_valid: @[u8],
+    live_out_positions: @[u64],
+    alpha_ids: @mutable [u32],
+    pending_classes: @mutable [u32],
+    selected_node_by_class: @mutable [u32],
+    output_alpha_ids: @mutable [u32],
+    decisions: @mutable [u32],
+    leaf_cutoffs: @mutable [u64],
+    leaf_vregs: @mutable [u32],
+    sorted_alt_indices: @mutable [u64]
+) -> |bcp|::CaptureRecordSummary {
+    |bcp|::record_capture_graph_slice(
+        roots,
+        schedule,
+        nodes,
+        canon_map,
+        plan_best_node,
+        orig_last_ext_use,
+        orig_last_ext_valid,
+        live_out_positions,
+        alpha_ids,
+        pending_classes,
+        selected_node_by_class,
+        output_alpha_ids,
+        decisions,
+        leaf_cutoffs,
+        leaf_vregs,
+        sorted_alt_indices
+    )
+}
+
+public machine ab_profile_dag_schedule_slice(
+    class_count: u64,
+    roots: @[u32],
+    schedule: @[u32],
+    tree_schedule: @[u32],
+    nodes: @[|bcp|::CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    tree_best_node: @[u32],
+    class_depths: @mutable [u64],
+    class_materialized: @mutable [u8],
+    class_uses: @mutable [u64]
+) -> |bcp|::DagScheduleProfile {
+    |bcp|::profile_dag_schedule_slice(
+        class_count,
+        roots,
+        schedule,
+        tree_schedule,
+        nodes,
+        canon_map,
+        plan_best_node,
+        tree_best_node,
+        class_depths,
+        class_materialized,
+        class_uses
+    )
+}
+
+public machine ab_profile_block_regions_slice(
+    insts: @[|bcp|::ProfileBlockInst],
+    regions: @[|bcp|::ProfileRegionSpan],
+    recorded_region_count: u64,
+    protected_ids: @[u32],
+    edge_arguments: @[u8],
+    definitions: @[u32],
+    region_ids: @mutable [u32],
+    producer_pos_by_vreg: @mutable [u32],
+    consumer_local: @mutable [u64],
+    consumer_separated: @mutable [u64],
+    consumer_excluded: @mutable [u64]
+) -> |bcp|::BlockProfileSummary {
+    |bcp|::profile_block_regions_slice(
+        insts,
+        regions,
+        recorded_region_count,
+        protected_ids,
+        edge_arguments,
+        definitions,
+        region_ids,
+        producer_pos_by_vreg,
+        consumer_local,
+        consumer_separated,
+        consumer_excluded
+    )
+}
+
 public machine ab_u128_from_u64(
     value: u64
 ) -> |bmr|::Unsigned128 {
