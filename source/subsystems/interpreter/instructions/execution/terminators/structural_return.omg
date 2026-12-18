@@ -53,6 +53,17 @@ machine first_candidate(
     }
 }
 
+public machine destination_frontier_is_vacant_slice(
+    rows: @[ReturnFrontierRow],
+    len: u64,
+    place_id: u64
+) -> bool
+    requires len <= rows.length
+{
+    let start: u64 = first_candidate(rows[..len], place_id);
+    start >= len || rows[start].place_id != place_id
+}
+
 public machine destination_frontier_is_vacant(
     rows: @[ReturnFrontierRow; 8],
     len: u64,
@@ -60,10 +71,24 @@ public machine destination_frontier_is_vacant(
 ) -> bool {
     transition (len > MAX_RET_FRONTIER) {
         true -> false,
-        false -> {
-            let start: u64 = first_candidate(@rows[..len], place_id);
-            start >= len || rows[start].place_id != place_id
-        }
+        false -> destination_frontier_is_vacant_slice(@rows[..], len, place_id)
+    }
+}
+
+public machine frontier_matches_expected_for_place_slices(
+    live: @[ReturnFrontierRow],
+    live_len: u64,
+    source_place: u64,
+    expected: @[ReturnFrontierRow],
+    expected_len: u64
+) -> FrontierMatchResult
+    requires live_len <= live.length
+    requires expected_len <= expected.length
+{
+    let start: u64 = first_candidate(live[..live_len], source_place);
+    match start >= live_len {
+        true -> FrontierMatchResult { matches: expected_len == 0u64, rows_inspected: 0u64 },
+        false -> compare_place_slice(live[start..live_len], source_place, expected[..expected_len], 0u64)
     }
 }
 
@@ -76,13 +101,7 @@ public machine frontier_matches_expected_for_place(
 ) -> FrontierMatchResult {
     transition (live_len > MAX_RET_FRONTIER || expected_len > MAX_RET_FRONTIER) {
         true -> FrontierMatchResult { matches: false, rows_inspected: 0u64 },
-        false -> {
-            let start: u64 = first_candidate(@live[..live_len], source_place);
-            match start >= live_len {
-                true -> FrontierMatchResult { matches: expected_len == 0u64, rows_inspected: 0u64 },
-                false -> compare_place_slice(@live[start..live_len], source_place, @expected[..expected_len], 0u64)
-            }
-        }
+        false -> frontier_matches_expected_for_place_slices(@live[..], live_len, source_place, @expected[..], expected_len)
     }
 }
 
@@ -107,6 +126,16 @@ machine compare_place_slice(
     }
 }
 
+public machine cleanup_touches_source_slice(
+    action_places: @[u64],
+    action_count: u64,
+    source_place: u64
+) -> bool
+    requires action_count <= action_places.length
+{
+    cleanup_scan(action_places[..action_count], 0u64, source_place)
+}
+
 public machine cleanup_touches_source(
     action_places: @[u64; 8],
     action_count: u64,
@@ -114,7 +143,7 @@ public machine cleanup_touches_source(
 ) -> bool {
     transition (action_count > MAX_RET_FRONTIER) {
         true -> true,
-        false -> cleanup_scan(@action_places[..action_count], 0u64, source_place)
+        false -> cleanup_touches_source_slice(@action_places[..], action_count, source_place)
     }
 }
 

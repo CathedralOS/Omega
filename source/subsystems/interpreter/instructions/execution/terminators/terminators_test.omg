@@ -572,3 +572,148 @@ public machine test_unified_terminators_entrypoints()
     assert_true(|entry|::compiler_evaluation_supplies_valid(false, true, true, true));
     assert_true(!|entry|::compiler_evaluation_supplies_valid(true, true, true, true));
 }
+
+machine fill_edge_args(
+    args: @mutable [|td|::EdgeStructArg],
+    argument_index: u64,
+    total_count: u64
+)
+    requires total_count <= args.length
+    requires argument_index <= total_count
+    requires total_count <= 64u64
+    terminates by total_count - argument_index
+{
+    transition argument_index == total_count {
+        true -> {},
+        false -> {
+            args[argument_index] = |td|::EdgeStructArg { place_id: 10u64 + argument_index, has_runtime_index: false };
+            fill_edge_args(args, argument_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_ascending_claims(
+    claims: @mutable [u64],
+    claim_index: u64,
+    total_count: u64,
+    step: u64
+)
+    requires total_count <= claims.length
+    requires claim_index <= total_count
+    requires total_count <= 64u64
+    requires step <= 64u64
+    terminates by total_count - claim_index
+{
+    transition claim_index == total_count {
+        true -> {},
+        false -> {
+            claims[claim_index] = 10u64 + claim_index * step;
+            fill_ascending_claims(claims, claim_index + 1u64, total_count, step)
+        }
+    }
+}
+
+machine fill_return_frontier_rows(
+    rows: @mutable [|sr|::ReturnFrontierRow],
+    row_index: u64,
+    total_count: u64
+)
+    requires total_count <= rows.length
+    requires row_index <= total_count
+    requires total_count <= 64u64
+    terminates by total_count - row_index
+{
+    transition row_index == total_count {
+        true -> {},
+        false -> {
+            let place_id: u64 = match row_index < 3u64 {
+                true -> 10u64 + row_index,
+                false ->
+                    match row_index < 13u64 {
+                        true -> 50u64,
+                        false -> 90u64 + row_index
+                    }
+            };
+            rows[row_index] = |sr|::ReturnFrontierRow { place_id: place_id, path_tag: 100u64 + row_index };
+            fill_return_frontier_rows(rows, row_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_expected_place_50(
+    expected: @mutable [|sr|::ReturnFrontierRow],
+    row_index: u64,
+    total_count: u64
+)
+    requires total_count <= expected.length
+    requires row_index <= total_count
+    requires total_count <= 64u64
+    terminates by total_count - row_index
+{
+    transition row_index == total_count {
+        true -> {},
+        false -> {
+            expected[row_index] = |sr|::ReturnFrontierRow { place_id: 50u64, path_tag: 103u64 + row_index };
+            fill_expected_place_50(expected, row_index + 1u64, total_count)
+        }
+    }
+}
+
+public machine test_terminators_unbounded_slices_over_8_entries()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+{
+    // 1. 16 successor arguments (> legacy MAX_EDGE_STRUCT_ARGS = 8): static-only vs 3 dynamic indices.
+    mutable args_16: [|td|::EdgeStructArg; 16];
+    fill_edge_args(@mutable args_16[..], 0u64, 16u64);
+    let static_16: |td|::SuccessorSelection = |entry|::prepare_successor_arguments_slice(@args_16[..], 16u64);
+    assert_true(!static_16.cloned_args && static_16.runtime_resolved_count == 0u64 && !static_16.capacity_exceeded);
+
+    args_16[2u64].has_runtime_index = true;
+    args_16[11u64].has_runtime_index = true;
+    args_16[15u64].has_runtime_index = true;
+    let dyn_16: |td|::SuccessorSelection = |entry|::prepare_successor_arguments_slice(@args_16[..], 16u64);
+    assert_true(dyn_16.cloned_args && dyn_16.runtime_resolved_count == 3u64 && !dyn_16.capacity_exceeded);
+
+    // 2. 12-entry frontier lower bound (> legacy MAX_CLAIM_BOUND = 8) against 24 live claims (> 8).
+    mutable live_24: [u64; 24];
+    mutable bound_12: [u64; 12];
+    fill_ascending_claims(@mutable live_24[..], 0u64, 24u64, 1u64);
+    fill_ascending_claims(@mutable bound_12[..], 0u64, 12u64, 2u64);
+    assert_true(|entry|::holds_frontier_lower_bound_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
+    assert_true(|entry|::holds_frontier_lower_bound_sorted_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
+
+    // Negative twin: duplicate/non-ascending entry at index 11 fails closed on both variants.
+    bound_12[11u64] = bound_12[10u64];
+    assert_true(!|entry|::holds_frontier_lower_bound_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
+    assert_true(!|entry|::holds_frontier_lower_bound_sorted_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
+
+    // Negative twin: missing live claim at index 11 fails closed on both variants.
+    bound_12[11u64] = 999u64;
+    assert_true(!|entry|::holds_frontier_lower_bound_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
+    assert_true(!|entry|::holds_frontier_lower_bound_sorted_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
+
+    // 3. structural_return: 16-row live frontier (> legacy MAX_RET_FRONTIER = 8) with 10 rows for place 50.
+    mutable live_rows_16: [|sr|::ReturnFrontierRow; 16];
+    mutable expected_10: [|sr|::ReturnFrontierRow; 10];
+    fill_return_frontier_rows(@mutable live_rows_16[..], 0u64, 16u64);
+    fill_expected_place_50(@mutable expected_10[..], 0u64, 10u64);
+
+    assert_true(!|entry|::destination_frontier_is_vacant_slice(@live_rows_16[..], 16u64, 50u64));
+    assert_true(!|entry|::destination_frontier_is_vacant_slice(@live_rows_16[..], 16u64, 105u64));
+    assert_true(|entry|::destination_frontier_is_vacant_slice(@live_rows_16[..], 16u64, 49u64));
+
+    let match_10: |sr|::FrontierMatchResult = |entry|::frontier_matches_expected_for_place_slices(@live_rows_16[..], 16u64, 50u64, @expected_10[..], 10u64);
+    assert_true(match_10.matches && match_10.rows_inspected == 11u64);
+
+    // Negative twin: mismatch at 10th row fails at rows_inspected == 10.
+    expected_10[9u64].path_tag = 999u64;
+    let miss_10: |sr|::FrontierMatchResult = |entry|::frontier_matches_expected_for_place_slices(@live_rows_16[..], 16u64, 50u64, @expected_10[..], 10u64);
+    assert_true(!miss_10.matches && miss_10.rows_inspected == 10u64);
+
+    // 4. cleanup_touches_source_slice over 16 action places (> 8).
+    mutable cleanup_16: [u64; 16];
+    fill_ascending_claims(@mutable cleanup_16[..], 0u64, 16u64, 3u64);
+    assert_true(|entry|::cleanup_touches_source_slice(@cleanup_16[..], 16u64, 55u64));
+    assert_true(!|entry|::cleanup_touches_source_slice(@cleanup_16[..], 16u64, 56u64));
+}
