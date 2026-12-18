@@ -614,3 +614,441 @@ public machine test_refusals_for_tampering_and_schema_violations()
         2
     ).status == |rp|::ERR_CALLING_APP_INVALID);
 }
+
+machine init_unbounded_methods_48(
+    methods: @mutable [|rp|::MethodSchema],
+    ec: @mutable [|rp|::EntryClaim],
+    rc: @mutable [|rp|::ResultClaim],
+    ms: @mutable [|rp|::DomainMembership],
+    iv: @mutable [|rp|::SyncInvocation],
+    pr: @mutable [|rp|::ProgressPremise],
+    ca: @mutable [|rp|::CallingApplication],
+    i: u64
+)
+    requires methods.length == 48 && ec.length == 48 && rc.length == 48 && ms.length == 48 && iv.length == 48 && pr.length == 48 && ca.length == 48 && i <= 48
+    terminates by 48 - i
+{
+    transition i < 48 {
+        true -> {
+            let name_id: u64 = 1000 + i * 10;
+            let req_id: u64 = 50000 + (47 - i) * 17;
+            methods[i] = |rp|::MethodSchema {
+                name_id: name_id,
+                requirement_id: req_id,
+                parameter_count: 2,
+                has_result: 1,
+                claim_start: i,
+                claim_count: 1,
+                result_claim_start: i,
+                result_claim_count: 1,
+                membership_start: i,
+                membership_count: 1,
+                invocation_start: i,
+                invocation_count: 1,
+                premise_start: i,
+                premise_count: 1,
+                calling_app_start: i,
+                calling_app_count: 1
+            };
+            ec[i] = |rp|::EntryClaim {
+                position: 0,
+                carrier_id: 10 + i,
+                domain_id: 20 + i,
+                carry_valid: 1
+            };
+            rc[i] = |rp|::ResultClaim { domain_id: 30 + i, carry_valid: 1 };
+            ms[i] = |rp|::DomainMembership {
+                subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
+                subject_index: 0,
+                path_hash: 100 + i,
+                domain_id: 40 + i
+            };
+            iv[i] = |rp|::SyncInvocation {
+                kind: |rp|::INVOCATION_PARAMETER,
+                parameter_index: 1,
+                service_id: 0,
+                path_hash: 0
+            };
+            pr[i] = |rp|::ProgressPremise {
+                profile_id: 1,
+                subject_tag: 1,
+                parameter: 0,
+                projections_hash: 200 + i,
+                routes_ordered: 1
+            };
+            ca[i] = |rp|::CallingApplication {
+                actual_requirement: req_id,
+                declaring_application: 300 + i,
+                operands_hash: 400 + i,
+                operands_valid: 1,
+                report_coordinate: 500 + i,
+                commitment_len: 32,
+                commitment_nonzero: 1
+            };
+            init_unbounded_methods_48(methods, ec, rc, ms, iv, pr, ca, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine init_unbounded_rows_64(
+    methods: @[|rp|::MethodSchema],
+    rows: @mutable [|rp|::RawProviderRow],
+    m_i: u64
+)
+    requires methods.length == 48 && rows.length == 64 && m_i <= 48
+    terminates by 48 - m_i
+{
+    transition m_i < 48 {
+        true -> {
+            let m: |rp|::MethodSchema = methods[m_i];
+            let base_tag: u64 = match m_i % 4 {
+                0 -> |rp|::BINDING_EVALUATED,
+                1 -> |rp|::BINDING_SCALAR,
+                2 -> |rp|::BINDING_NAMED,
+                _ -> |rp|::BINDING_CHECKED_ADAPTER
+            };
+            let is_adapter: bool = base_tag == |rp|::BINDING_CHECKED_ADAPTER;
+            let base_row: |rp|::RawProviderRow = |rp|::RawProviderRow {
+                name_id: m.name_id,
+                requirement_id: m.requirement_id,
+                declared_requirement_id: m.requirement_id,
+                has_calling_signature: 0,
+                calling_signature: 0,
+                partition_hash: 1,
+                binding_tag: base_tag,
+                evaluated_subtag: 2,
+                evaluated_commitment_len: 32,
+                adapter_machine_id: match is_adapter {
+                    true -> 8000 + m_i,
+                    _ -> 0
+                },
+                has_adapter_package: match is_adapter && m_i % 8 == 3 {
+                    true -> 1,
+                    _ -> 0
+                },
+                adapter_package_id: match is_adapter && m_i % 8 == 3 {
+                    true -> 9000 + m_i,
+                    _ -> 0
+                }
+            };
+            match m_i < 16 {
+                true -> {
+                    let r_i: u64 = m_i * 2;
+                    rows[r_i] = base_row;
+                    rows[r_i + 1] = |rp|::RawProviderRow {
+                        name_id: m.name_id,
+                        requirement_id: 90000 + m_i * 13,
+                        declared_requirement_id: m.requirement_id,
+                        has_calling_signature: 1,
+                        calling_signature: 700 + m_i,
+                        partition_hash: 2,
+                        binding_tag: match m_i % 2 == 0 {
+                            true -> |rp|::BINDING_SCALAR,
+                            _ -> |rp|::BINDING_EVALUATED
+                        },
+                        evaluated_subtag: 1,
+                        evaluated_commitment_len: 32,
+                        adapter_machine_id: 0,
+                        has_adapter_package: 0,
+                        adapter_package_id: 0
+                    };
+                    init_unbounded_rows_64(methods, rows, m_i + 1)
+                },
+                _ -> {
+                    rows[16 + m_i] = base_row;
+                    init_unbounded_rows_64(methods, rows, m_i + 1)
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
+    satisfies RetainedPlanTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable methods: [|rp|::MethodSchema; 48];
+    mutable ec: [|rp|::EntryClaim; 48];
+    mutable rc: [|rp|::ResultClaim; 48];
+    mutable ms: [|rp|::DomainMembership; 48];
+    mutable iv: [|rp|::SyncInvocation; 48];
+    mutable pr: [|rp|::ProgressPremise; 48];
+    mutable ca: [|rp|::CallingApplication; 48];
+    init_unbounded_methods_48(@mutable methods[..], @mutable ec[..], @mutable rc[..], @mutable ms[..], @mutable iv[..], @mutable pr[..], @mutable ca[..], 0);
+
+    mutable raw_rows: [|rp|::RawProviderRow; 64];
+    init_unbounded_rows_64(@methods[..], @mutable raw_rows[..], 0);
+
+    // 1. Unbounded binary search exceeds MAX_METHODS=16 (found at index 0, 23, 47; absent returns 48)
+    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, methods[0].name_id, methods[0].requirement_id) == 0);
+    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, methods[23].name_id, methods[23].requirement_id) == 23);
+    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, methods[47].name_id, methods[47].requirement_id) == 47);
+    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, 999999, 1) == 48);
+
+    // 2. Small linear mode (<= 8 methods & rows) uses zero req_slots_scratch
+    mutable small_out: [|rp|::RetainedPlanRow; 8];
+    mutable small_cov: [u8; 4];
+    mutable empty_slots: [u64; 0];
+    let small_res: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        4,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        8,
+        @mutable small_out[..],
+        @mutable small_cov[..],
+        @mutable empty_slots[..]
+    );
+    require_true(small_res.status == |rp|::STATUS_OK && small_res.row_count == 8);
+    require_true(small_out[6].has_checked_adapter == 1 && small_out[6].adapter_machine_id == 8003 && small_out[6].adapter_package_id == 9003);
+    require_true(small_out[7].has_calling_signature == 1 && small_out[7].calling_signature == 703);
+
+    // 3. Large open-addressed mode: 48 methods (3x MAX_METHODS) and 64 rows (4x MAX_PLAN_ROWS)
+    mutable out_rows: [|rp|::RetainedPlanRow; 64];
+    mutable covered: [u8; 48];
+    mutable req_slots: [u64; 129];
+    let large_res: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    );
+    require_true(large_res.status == |rp|::STATUS_OK && large_res.provider_id == 42 && large_res.target_id == 7 && large_res.row_count == 64);
+    // Method 47 -> row 63 (BINDING_CHECKED_ADAPTER, 47 % 8 == 7 != 3 -> no package)
+    require_true(out_rows[63].has_checked_adapter == 1 && out_rows[63].adapter_machine_id == 8047 && out_rows[63].has_adapter_package == 0);
+    // Method 43 -> row 59 (BINDING_CHECKED_ADAPTER, 43 % 8 == 3 -> package 9043)
+    require_true(out_rows[59].has_checked_adapter == 1 && out_rows[59].adapter_machine_id == 8043 && out_rows[59].has_adapter_package == 1 && out_rows[59].adapter_package_id == 9043);
+
+    // 4. Fail-closed twins
+    // 4a. Duplicate method requirement caught by open-addressed table
+    mutable dup_methods: [|rp|::MethodSchema; 48] = methods;
+    dup_methods[40].requirement_id = dup_methods[5].requirement_id;
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @dup_methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_METHOD_ORDER_OR_DUP);
+
+    // 4b. Duplicate row requirement caught by open-addressed table
+    mutable dup_rows: [|rp|::RawProviderRow; 64] = raw_rows;
+    dup_rows[55].requirement_id = dup_rows[10].requirement_id;
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @dup_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_ROW_ORDER_OR_SCHEMA);
+
+    // 4c. Incomplete schema coverage (63 rows omits method 47)
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        63,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
+
+    // 4d. Closed row with BINDING_NAMED refused
+    mutable bad_closed_rows: [|rp|::RawProviderRow; 64] = raw_rows;
+    bad_closed_rows[1].binding_tag = |rp|::BINDING_NAMED;
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @bad_closed_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_CLOSED_ROW_CALLING_APP);
+
+    // 4e. Undersized out_rows, covered_scratch, and req_slots_scratch -> ERR_CAPACITY
+    mutable small_out_63: [|rp|::RetainedPlanRow; 63];
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        64,
+        @mutable small_out_63[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_CAPACITY);
+
+    mutable small_cov_47: [u8; 47];
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable small_cov_47[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_CAPACITY);
+
+    mutable small_slots_128: [u64; 128];
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        valid_header(),
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable small_slots_128[..]
+    ).status == |rp|::ERR_CAPACITY);
+
+    // 4f. Trailing bytes refused
+    mutable trailing_hdr: |rp|::ProviderPlanHeader = valid_header();
+    trailing_hdr.cursor_end = 1020;
+    require_true(|rp|::read_provider_plan_input_unbounded(
+        trailing_hdr,
+        @methods[..],
+        48,
+        @ec[..],
+        48,
+        @rc[..],
+        48,
+        @ms[..],
+        48,
+        @iv[..],
+        48,
+        @pr[..],
+        48,
+        @ca[..],
+        48,
+        @raw_rows[..],
+        64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ).status == |rp|::ERR_TRAILING_BYTES);
+}

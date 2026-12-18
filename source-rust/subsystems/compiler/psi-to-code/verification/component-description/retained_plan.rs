@@ -69,6 +69,44 @@ impl RequirementNameIndex {
     }
 }
 
+enum MethodCoverageSet {
+    Inline(u64),
+    Overflow(Vec<bool>),
+}
+
+impl MethodCoverageSet {
+    fn new(method_count: usize) -> Self {
+        if method_count <= 64 {
+            Self::Inline(0)
+        } else {
+            Self::Overflow(vec![false; method_count])
+        }
+    }
+
+    #[inline]
+    fn mark(&mut self, method_index: usize) -> bool {
+        match self {
+            Self::Inline(mask) => {
+                let bit = 1u64 << method_index;
+                if (*mask & bit) != 0 {
+                    false
+                } else {
+                    *mask |= bit;
+                    true
+                }
+            }
+            Self::Overflow(flags) => {
+                if flags[method_index] {
+                    false
+                } else {
+                    flags[method_index] = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ProviderPlanInput<'a> {
     pub provider: &'a str,
@@ -222,7 +260,7 @@ impl<'a> ProviderPlanInput<'a> {
         let mut previous_row_key: Option<(&'a str, &'a str)> = None;
         let mut prev_partition: Vec<u64> = Vec::new();
         let mut cur_partition: Vec<u64> = Vec::new();
-        let mut covered = vec![false; methods.len()];
+        let mut covered = MethodCoverageSet::new(methods.len());
         let mut covered_count = 0usize;
         for _ in 0..row_count {
             let name = reader.nonempty_string()?;
@@ -302,8 +340,7 @@ impl<'a> ProviderPlanInput<'a> {
             {
                 return Err("closed provider row lost its exact native calling application");
             }
-            if !covered[method_index] {
-                covered[method_index] = true;
+            if covered.mark(method_index) {
                 covered_count += 1;
             }
             rows.push(ProviderPlanInputRow {
@@ -471,8 +508,9 @@ impl<'a> Reader<'a> {
         }
     }
     fn carry(&mut self) -> Result<(), &'static str> {
-        for _ in 0..4 {
-            self.tag(1)?;
+        let tags = self.take(4)?;
+        if tags.iter().any(|&tag| tag > 1) {
+            return Err("provider plan input has an unknown tag");
         }
         Ok(())
     }
@@ -818,5 +856,23 @@ mod borrowed_order_tests {
             assert!(!large_index.insert_unique(&large_entries, name.as_str(), |&s| s));
         }
         assert!(!large_index.insert_unique(&large_entries, "req_name_17", |&s| s));
+    }
+
+    #[test]
+    fn method_coverage_set_handles_inline_and_overflow() {
+        use super::MethodCoverageSet;
+        let mut inline = MethodCoverageSet::new(64);
+        assert!(matches!(inline, MethodCoverageSet::Inline(_)));
+        for index in [0usize, 1, 31, 32, 63] {
+            assert!(inline.mark(index));
+            assert!(!inline.mark(index));
+        }
+
+        let mut overflow = MethodCoverageSet::new(80);
+        assert!(matches!(overflow, MethodCoverageSet::Overflow(_)));
+        for index in [0usize, 63, 64, 79] {
+            assert!(overflow.mark(index));
+            assert!(!overflow.mark(index));
+        }
     }
 }
