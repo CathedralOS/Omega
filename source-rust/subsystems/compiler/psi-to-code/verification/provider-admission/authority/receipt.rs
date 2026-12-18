@@ -576,6 +576,7 @@ fn terminal_authority_closure_review_identity(
         target::Architecture::Wasm32 => 2,
         target::Architecture::Wasm64 => 3,
         target::Architecture::Alpha => 4,
+        target::Architecture::Riscv64 => 5,
     });
     digest.byte(match target.object_format {
         target::ObjectFormat::Elf => 0,

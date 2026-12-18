@@ -33,6 +33,10 @@ fn native_for_target_maps_each_declared_pair_to_its_policy() {
             CallingPolicy::SystemVAMD64,
         ),
         (target::NativeTarget::linux_arm64(), CallingPolicy::Aapcs64),
+        (
+            target::NativeTarget::linux_riscv64(),
+            CallingPolicy::RiscvLp64d,
+        ),
         // Windows ARM64 places fixed arguments as AAPCS64 does.
         (
             target::NativeTarget::windows_arm64(),
@@ -63,6 +67,10 @@ fn native_syscall_for_target_maps_each_supported_target_to_its_row() {
             target::NativeTarget::linux_arm64(),
             Some(CallingPolicy::LinuxSyscallAarch64),
         ),
+        (
+            target::NativeTarget::linux_riscv64(),
+            Some(CallingPolicy::LinuxSyscallRiscv64),
+        ),
         (target::NativeTarget::windows_x64(), None),
         (target::NativeTarget::windows_arm64(), None),
         (target::NativeTarget::uefi_x64(), None),
@@ -88,6 +96,7 @@ fn syscall_matrix_rows_evaluate_and_reject_architecture_drift() {
     for target in [
         target::NativeTarget::linux_x64(),
         target::NativeTarget::linux_arm64(),
+        target::NativeTarget::linux_riscv64(),
     ] {
         let policy = CallingPolicy::native_syscall_for_target(target)
             .expect("linux targets declare a syscall row");
@@ -96,7 +105,7 @@ fn syscall_matrix_rows_evaluate_and_reject_architecture_drift() {
 
         let foreign = match target.architecture {
             Architecture::X86_64 => MachineRegister::Aarch64X(0),
-            Architecture::Aarch64 => MachineRegister::X86Rax,
+            Architecture::Aarch64 | Architecture::Riscv64 => MachineRegister::X86Rax,
             Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
                 unreachable!("target declares no Linux syscall row")
             }
@@ -137,6 +146,10 @@ fn syscall_two_word_formals_use_physical_slot_capacity() {
         (
             CallingPolicy::LinuxSyscallAarch64,
             (0..6).map(MachineRegister::Aarch64X).collect(),
+        ),
+        (
+            CallingPolicy::LinuxSyscallRiscv64,
+            (10..16).map(MachineRegister::RiscvX).collect(),
         ),
     ] {
         let mut signature = call_signature(
@@ -416,6 +429,109 @@ fn private_aarch64_borrowed_descriptors_use_one_integer_input_each() {
             }
         }
     }
+}
+
+#[test]
+fn riscv_integer_calls_fill_a0_through_a7_and_spill_by_word() {
+    let policy = CallingPolicy::RiscvLp64d;
+    let mut signature = integer_signature(7);
+    signature.parameters.extend([
+        ValueShape::integer(16, 8),
+        ValueShape::integer(4, 4),
+        ValueShape::borrowed_reference(24, 8),
+    ]);
+    let mut plan = evaluate_call_plan(policy, &signature).unwrap();
+    assert_eq!(plan.stack_alignment, 16);
+    for (parameter, number) in plan.parameters[..7].iter().zip(10..17) {
+        assert_eq!(
+            parameter.locations,
+            [ValueLocation::register(
+                MachineRegister::RiscvX(number),
+                0,
+                8
+            )]
+        );
+    }
+    assert_eq!(
+        plan.parameters[7].locations,
+        [
+            ValueLocation::register(MachineRegister::RiscvX(17), 0, 8),
+            ValueLocation::stack(0, 8, 8, 8),
+        ]
+    );
+    assert_eq!(
+        plan.parameters[8].locations,
+        [ValueLocation::stack(8, 0, 4, 8)]
+    );
+    assert_eq!(
+        plan.parameters[9].locations,
+        [ValueLocation::indirect(
+            IndirectPointerLocation::Stack {
+                stack_byte_offset: 16,
+                alignment: 8
+            },
+            None,
+            24,
+            8
+        )]
+    );
+    assert_eq!(
+        plan.result.as_ref().unwrap().locations,
+        [ValueLocation::register(MachineRegister::RiscvX(10), 0, 8)]
+    );
+    plan.parameters[0].locations[0] = ValueLocation::register(MachineRegister::RiscvX(5), 0, 8);
+    assert!(validate_call_plan(&plan, &signature).is_err());
+    for unsupported in [ValueShape::float(8), ValueShape::integer(24, 8)] {
+        assert!(evaluate_call_plan(policy, &call_signature(vec![unsupported], None)).is_err());
+        assert!(evaluate_call_plan(policy, &call_signature(vec![], Some(unsupported))).is_err());
+    }
+}
+
+#[test]
+fn riscv_linux_loader_and_syscall_use_a7_and_return_in_a0() {
+    let arrival = crate::process_entry::exact_hosted_physical_boundary_entry_plan(
+        target::ProgramEntryPhysicalContractPackage::LinuxRiscv64,
+    )
+    .unwrap();
+    let call = &arrival.plan().call;
+    assert_eq!(
+        arrival.plan().state.initial_regime,
+        crate::MachineRegime::Riscv64
+    );
+    assert_eq!(
+        call.parameters[0].locations,
+        [ValueLocation::stack(0, 0, 8, 8)]
+    );
+    assert_eq!(
+        call.entry_control,
+        EntryControl::SupervisorCall {
+            number_register: MachineRegister::RiscvX(17),
+            immediate: 94
+        }
+    );
+    assert_eq!(
+        call.result.as_ref().unwrap().locations,
+        [ValueLocation::register(MachineRegister::RiscvX(10), 0, 4)]
+    );
+
+    let signature = integer_signature(3);
+    let mut write = evaluate_call_plan(CallingPolicy::LinuxSyscallRiscv64, &signature).unwrap();
+    assert_eq!(
+        write.entry_control,
+        EntryControl::SupervisorCall {
+            number_register: MachineRegister::RiscvX(17),
+            immediate: 0
+        }
+    );
+    assert_eq!(
+        write.result.as_ref().unwrap().locations,
+        [ValueLocation::register(MachineRegister::RiscvX(10), 0, 8)]
+    );
+    write.entry_control = EntryControl::SupervisorCall {
+        number_register: MachineRegister::RiscvX(16),
+        immediate: 0,
+    };
+    assert!(validate_call_plan(&write, &signature).is_err());
 }
 
 #[test]

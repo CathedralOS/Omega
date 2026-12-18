@@ -102,6 +102,15 @@ fn evaluate_policy_call_plan(
     match policy {
         CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(signature),
         CallingPolicy::Alpha => evaluate_alpha_call(signature),
+        CallingPolicy::RiscvLp64d => evaluate_riscv_scalar_call(signature),
+        CallingPolicy::LinuxSyscallRiscv64 => evaluate_syscall(
+            policy,
+            signature,
+            &std::array::from_fn::<_, 6, _>(|index| MachineRegister::RiscvX(10 + index as u8)),
+            MachineRegister::RiscvX(17),
+            MachineRegister::RiscvX(10),
+            policy.ordinary_clobbers(),
+        ),
         CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(signature, system_v_arguments),
         CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => {
             evaluate_aapcs64(policy, signature, &AARCH64_INTEGER_INPUTS[..8])
@@ -323,6 +332,9 @@ pub(crate) fn validate_call_plan_structure(
         return Err(PlanDiagnostic(
             "call-plan stack alignment must be a nonzero power of two".into(),
         ));
+    }
+    if plan.policy.architecture() == Architecture::Riscv64 {
+        validate_riscv_registers(plan)?;
     }
     if plan.policy == CallingPolicy::Alpha {
         // Source-authored tape entry plans may carry storage extents on the
@@ -1152,6 +1164,168 @@ fn reserve_indirect_copies(
         }
     }
     Ok(())
+}
+
+/// Both the process entry and the syscall contract use a7 to select the
+/// service. Only the Linux loader supplies a stack word instead of arguments.
+fn validate_riscv_registers(plan: &CallPlan) -> Result<(), PlanDiagnostic> {
+    let process_entry = matches!(
+        plan.entry_control,
+        EntryControl::SupervisorCall {
+            number_register: MachineRegister::RiscvX(17),
+            immediate: 94
+        }
+    );
+    let mut arguments = match (plan.policy, plan.entry_control) {
+        (CallingPolicy::RiscvLp64d, EntryControl::CallReturn) => crate::RISCV_ARGUMENT_REGISTERS,
+        (CallingPolicy::RiscvLp64d, _) if process_entry => 10..10,
+        (
+            CallingPolicy::LinuxSyscallRiscv64,
+            EntryControl::SupervisorCall {
+                number_register: MachineRegister::RiscvX(17),
+                immediate: 0,
+            },
+        ) => 10..16,
+        _ => return Err(PlanDiagnostic("invalid RISC-V entry control".into())),
+    };
+    if plan.stack_alignment != 16 || plan.shadow_bytes != 0 {
+        return Err(PlanDiagnostic(
+            "LP64D requires a 16-byte aligned stack without shadow space".into(),
+        ));
+    }
+    let mut stack_offset = 0;
+    for location in plan
+        .parameters
+        .iter()
+        .flat_map(|placement| &placement.locations)
+    {
+        let expected = arguments.next().map(MachineRegister::RiscvX);
+        let valid = match *location {
+            ValueLocation::Register {
+                register,
+                byte_size,
+                ..
+            } => byte_size <= 8 && Some(register) == expected,
+            ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(register),
+                ..
+            } => Some(register) == expected,
+            ValueLocation::Stack {
+                stack_byte_offset,
+                byte_size: 1..=8,
+                ..
+            }
+            | ValueLocation::Indirect {
+                pointer:
+                    IndirectPointerLocation::Stack {
+                        stack_byte_offset, ..
+                    },
+                ..
+            } => {
+                let slot = stack_offset;
+                stack_offset = stack_end(slot, 8)?;
+                expected.is_none()
+                    && stack_byte_offset == slot
+                    && plan.policy != CallingPolicy::LinuxSyscallRiscv64
+            }
+            ValueLocation::Stack { .. } => false,
+        };
+        if !valid {
+            return Err(PlanDiagnostic(
+                "RISC-V argument uses the wrong location".into(),
+            ));
+        }
+    }
+    if let Some(result) = &plan.result {
+        let mut results = if plan.entry_control == EntryControl::CallReturn {
+            10..12
+        } else {
+            10..11
+        };
+        for location in &result.locations {
+            if !matches!(
+                location,
+                ValueLocation::Register { register: MachineRegister::RiscvX(number), byte_size: 1..=8, .. }
+                    if Some(*number) == results.next()
+            ) {
+                return Err(PlanDiagnostic(
+                    "RISC-V result uses the wrong location".into(),
+                ));
+            }
+        }
+    }
+    for register in plan.ordinary_clobbers.as_slice() {
+        if !matches!(register, MachineRegister::RiscvX(number) if crate::riscv_caller_saved(*number))
+        {
+            return Err(PlanDiagnostic(
+                "RISC-V call clobbers a fixed or callee-saved register".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Integer scalars and two-word descriptors use a0–a7, then XLEN-sized
+/// stack slots. A descriptor starting at a7 places its second word at sp+0.
+fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
+    for shape in signature.parameters.iter().chain(&signature.result) {
+        if !borrowed_class(shape.class)
+            && (shape.class != ValueClass::Integer || shape.byte_size > 16 || shape.alignment > 8)
+        {
+            return Err(PlanDiagnostic(
+                "RISC-V scalar calls require integer or pointer carriers of at most two words"
+                    .into(),
+            ));
+        }
+    }
+    let mut registers = crate::RISCV_ARGUMENT_REGISTERS;
+    let mut stack_offset = 0;
+    let mut parameters = Vec::with_capacity(signature.parameters.len());
+    for shape in signature.parameters.iter().copied() {
+        let mut locations = Vec::new();
+        let borrowed = borrowed_class(shape.class);
+        let carrier_bytes = if borrowed { 8 } else { shape.byte_size };
+        for offset in (0..carrier_bytes).step_by(8) {
+            let size = (carrier_bytes - offset).min(8);
+            let slot = if let Some(number) = registers.next() {
+                IndirectPointerLocation::Register(MachineRegister::RiscvX(number))
+            } else {
+                let stack_byte_offset = stack_offset;
+                stack_offset = stack_end(stack_offset, 8)?;
+                IndirectPointerLocation::Stack {
+                    stack_byte_offset,
+                    alignment: 8,
+                }
+            };
+            locations.push(match slot {
+                _ if borrowed => {
+                    ValueLocation::indirect(slot, None, shape.byte_size, shape.alignment)
+                }
+                IndirectPointerLocation::Register(register) => {
+                    ValueLocation::register(register, offset, size)
+                }
+                IndirectPointerLocation::Stack {
+                    stack_byte_offset,
+                    alignment,
+                } => ValueLocation::stack(stack_byte_offset, offset, size, alignment),
+            });
+        }
+        parameters.push(ValuePlacement { shape, locations });
+    }
+    let policy = CallingPolicy::RiscvLp64d;
+    Ok(CallPlan {
+        policy,
+        parameters,
+        result: signature.result.map(|shape| ValuePlacement {
+            shape,
+            locations: register_fragments(shape, 8, 10, MachineRegister::RiscvX),
+        }),
+        callback_materializations: Vec::new(),
+        ordinary_clobbers: policy.ordinary_clobbers(),
+        stack_alignment: 16,
+        shadow_bytes: 0,
+        entry_control: EntryControl::CallReturn,
+    })
 }
 
 fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {

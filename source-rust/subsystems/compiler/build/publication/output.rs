@@ -8,7 +8,7 @@ use crate::{
 };
 use native_artifact::{
     AlphaTape, AlphaTapeIdentity, DynamicElfNativeArtifactIdentity, NativeArtifactIdentity,
-    WasmNativeArtifactIdentity,
+    Riscv64Executable, Riscv64ExecutableIdentity, WasmNativeArtifactIdentity,
 };
 use std::path::Path;
 use target::NativeApplicationMetadata;
@@ -20,6 +20,7 @@ pub enum RetainedNativeProgramIdentity {
     Direct(NativeArtifactIdentity),
     DynamicElf(DynamicElfNativeArtifactIdentity),
     Alpha(AlphaTapeIdentity),
+    Riscv64(Riscv64ExecutableIdentity),
     Wasm(WasmNativeArtifactIdentity),
 }
 
@@ -29,6 +30,7 @@ impl std::fmt::Display for RetainedNativeProgramIdentity {
             Self::Direct(identity) => std::fmt::Display::fmt(identity, formatter),
             Self::DynamicElf(identity) => std::fmt::Display::fmt(identity, formatter),
             Self::Alpha(identity) => std::fmt::Display::fmt(identity, formatter),
+            Self::Riscv64(identity) => std::fmt::Display::fmt(identity, formatter),
             Self::Wasm(identity) => std::fmt::Display::fmt(identity, formatter),
         }
     }
@@ -324,7 +326,8 @@ enum CompileProduct {
     RetainedDynamicElfArtifact(Box<NativeProduct<RetainedDynamicElfArtifact>>),
     DynamicElfExecutable(Box<PublishedNativeProduct<DynamicElfPublicationReceipt, ()>>),
     RetainedAlphaTape(Box<NativeProduct<AlphaTape>>),
-    PublishedAlphaTape(Box<PublishedNativeProduct<std::path::PathBuf, ()>>),
+    RetainedRiscv64(Box<NativeProduct<Riscv64Executable>>),
+    PublishedStandalone(Box<PublishedNativeProduct<std::path::PathBuf, ()>>),
     RetainedWasmArtifact(Box<NativeProduct<RetainedWasmArtifact>>),
     WasmExecutable(Box<PublishedNativeProduct<WasmPublicationReceipt, ()>>),
 }
@@ -338,10 +341,11 @@ impl CompileProduct {
             Self::RetainedNativeArtifact(_)
             | Self::RetainedDynamicElfArtifact(_)
             | Self::RetainedAlphaTape(_)
+            | Self::RetainedRiscv64(_)
             | Self::RetainedWasmArtifact(_) => CompileOutputKind::RetainedNativeArtifact,
             Self::NativeExecutable(_)
             | Self::DynamicElfExecutable(_)
-            | Self::PublishedAlphaTape(_)
+            | Self::PublishedStandalone(_)
             | Self::WasmExecutable(_) => CompileOutputKind::NativeExecutable,
         }
     }
@@ -353,7 +357,8 @@ impl CompileProduct {
             Self::RetainedDynamicElfArtifact(product) => Some(&product.application),
             Self::DynamicElfExecutable(product) => Some(&product.application),
             Self::RetainedAlphaTape(product) => Some(&product.application),
-            Self::PublishedAlphaTape(product) => Some(&product.application),
+            Self::RetainedRiscv64(product) => Some(&product.application),
+            Self::PublishedStandalone(product) => Some(&product.application),
             Self::RetainedWasmArtifact(product) => Some(&product.application),
             Self::WasmExecutable(product) => Some(&product.application),
             _ => None,
@@ -408,6 +413,13 @@ impl CompletedProduct {
             }
             native_artifact::RequestedNativeArtifact::Alpha(artifact) => {
                 CompileProduct::RetainedAlphaTape(Box::new(NativeProduct {
+                    artifact,
+                    runtime_provisions,
+                    application,
+                }))
+            }
+            native_artifact::RequestedNativeArtifact::Riscv64(artifact) => {
+                CompileProduct::RetainedRiscv64(Box::new(NativeProduct {
                     artifact,
                     runtime_provisions,
                     application,
@@ -473,6 +485,10 @@ impl CompletedProduct {
             CompileProduct::RetainedAlphaTape(product) => Some(RetainedNativeProgram {
                 artifact: product.artifact.psi_artifact(),
                 identity: RetainedNativeProgramIdentity::Alpha(product.artifact.identity()),
+            }),
+            CompileProduct::RetainedRiscv64(product) => Some(RetainedNativeProgram {
+                artifact: product.artifact.psi_artifact(),
+                identity: RetainedNativeProgramIdentity::Riscv64(product.artifact.identity()),
             }),
             CompileProduct::RetainedWasmArtifact(product) => Some(RetainedNativeProgram {
                 artifact: product.artifact.psi_artifact(),
@@ -582,7 +598,8 @@ impl CompletedProduct {
                 product.runtime_provisions.as_ref()
             }
             CompileProduct::RetainedAlphaTape(product) => product.runtime_provisions.as_ref(),
-            CompileProduct::PublishedAlphaTape(product) => product.runtime_provisions.as_ref(),
+            CompileProduct::RetainedRiscv64(product) => product.runtime_provisions.as_ref(),
+            CompileProduct::PublishedStandalone(product) => product.runtime_provisions.as_ref(),
             CompileProduct::RetainedWasmArtifact(product) => product.runtime_provisions.as_ref(),
             CompileProduct::NativeExecutable(product) => product.runtime_provisions.as_ref(),
             CompileProduct::DynamicElfExecutable(product) => product.runtime_provisions.as_ref(),
@@ -649,10 +666,11 @@ impl CompletedProduct {
                 std::sync::Arc::clone(product.artifact.shared_psi_artifact())
             }
             CompileProduct::RetainedAlphaTape(product) => product.artifact.psi_arc(),
+            CompileProduct::RetainedRiscv64(product) => product.artifact.psi_arc(),
             CompileProduct::RetainedWasmArtifact(product) => product.artifact.psi_arc(),
             CompileProduct::NativeExecutable(_)
             | CompileProduct::DynamicElfExecutable(_)
-            | CompileProduct::PublishedAlphaTape(_)
+            | CompileProduct::PublishedStandalone(_)
             | CompileProduct::WasmExecutable(_) => {
                 return None;
             }
@@ -696,6 +714,13 @@ impl CompletedProduct {
                     .as_ref()
                     .map(|runtime| runtime.execution().clone()),
             }),
+            CompileProduct::RetainedRiscv64(product) => Some(RetainedPsiProgram {
+                artifact: product.artifact.psi_arc(),
+                execution_provisions: product
+                    .runtime_provisions
+                    .as_ref()
+                    .map(|runtime| runtime.execution().clone()),
+            }),
             CompileProduct::RetainedWasmArtifact(product) => Some(RetainedPsiProgram {
                 artifact: product.artifact.psi_arc(),
                 execution_provisions: product
@@ -705,7 +730,7 @@ impl CompletedProduct {
             }),
             CompileProduct::NativeExecutable(_)
             | CompileProduct::DynamicElfExecutable(_)
-            | CompileProduct::PublishedAlphaTape(_)
+            | CompileProduct::PublishedStandalone(_)
             | CompileProduct::WasmExecutable(_) => None,
         }
     }
@@ -745,7 +770,7 @@ impl CompletedProduct {
                 Some(product.executable.output_path())
             }
             CompileProduct::DynamicElfExecutable(product) => Some(product.executable.output_path()),
-            CompileProduct::PublishedAlphaTape(product) => Some(&product.executable),
+            CompileProduct::PublishedStandalone(product) => Some(&product.executable),
             CompileProduct::WasmExecutable(product) => Some(product.executable.output_path()),
             _ => None,
         }
@@ -928,7 +953,24 @@ impl CompletedProduct {
         }
         if let CompileProduct::RetainedAlphaTape(product) = self.product {
             let path = crate::publish_alpha_tape(&product.artifact, build_dir)?;
-            self.product = CompileProduct::PublishedAlphaTape(product.published(path, ()));
+            self.product = CompileProduct::PublishedStandalone(product.published(path, ()));
+            self.wrote_output = true;
+            return Ok(self);
+        }
+        if let CompileProduct::RetainedRiscv64(product) = self.product {
+            let application = &product.application;
+            if application.intent == Some(target::HostedApplicationIntent::Gui)
+                || application.subsystem != 3
+                || application.identifier.is_some()
+                || application.elf_interpreter.is_some()
+                || application.foreign_shared_library.is_some()
+            {
+                return Err(
+                    "linux_riscv64 supports only unsigned static console executables".into(),
+                );
+            }
+            let path = crate::publish_riscv64(&product.artifact, build_dir)?;
+            self.product = CompileProduct::PublishedStandalone(product.published(path, ()));
             self.wrote_output = true;
             return Ok(self);
         }

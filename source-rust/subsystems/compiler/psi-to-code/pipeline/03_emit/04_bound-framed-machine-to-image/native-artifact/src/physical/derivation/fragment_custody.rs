@@ -209,7 +209,8 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                         )
                         .ok_or("table entry bytes disagree with its selected binding")?;
                     }
-                    target::Architecture::Alpha
+                    target::Architecture::Riscv64
+                    | target::Architecture::Alpha
                     | target::Architecture::Wasm32
                     | target::Architecture::Wasm64 => {
                         return Err("target does not support native table call inspection");
@@ -248,7 +249,8 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                         )
                         .ok_or("kernel entry bytes disagree with its selected binding")?;
                     }
-                    target::Architecture::Alpha
+                    target::Architecture::Riscv64
+                    | target::Architecture::Alpha
                     | target::Architecture::Wasm32
                     | target::Architecture::Wasm64 => {
                         return Err("target does not support native system call inspection");

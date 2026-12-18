@@ -539,7 +539,7 @@ pub fn validate_relocation_free_object(
             target::Architecture::Aarch64 => {
                 NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
             }
-            target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            target::Architecture::Riscv64 | target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
                 return Err(RelocationFreeObjectError::InvalidFixedActivationField);
             }
         };

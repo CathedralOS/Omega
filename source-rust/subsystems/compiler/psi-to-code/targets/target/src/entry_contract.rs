@@ -12,6 +12,8 @@ pub const LINUX_X86_64_ADDRESS_TYPE_IDENTITY: &str = "named(name(address))";
 pub const LINUX_X86_64_I32_TYPE_IDENTITY: &str = "named(name(i32))";
 pub const LINUX_ARM64_U64_TYPE_IDENTITY: &str = "named(name(u64))";
 pub const LINUX_ARM64_I32_TYPE_IDENTITY: &str = "named(name(i32))";
+pub const LINUX_RISCV64_U64_TYPE_IDENTITY: &str = "named(name(u64))";
+pub const LINUX_RISCV64_I32_TYPE_IDENTITY: &str = "named(name(i32))";
 pub const WASM32_WASI_P2_I32_TYPE_IDENTITY: &str = "named(name(i32))";
 pub const UNIT_RESULT_TYPE_IDENTITY: &str = "";
 
@@ -63,6 +65,7 @@ mod tests {
             Package::MacosX64,
             Package::LinuxX86_64,
             Package::LinuxArm64,
+            Package::LinuxRiscv64,
             Package::WindowsX64,
             Package::WindowsArm64,
             Package::Wasm32Wasi,

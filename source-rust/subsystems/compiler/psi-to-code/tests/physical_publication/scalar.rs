@@ -88,7 +88,10 @@ impl Literal {
                 let move_word = 0xd280_0000 | (u32::from(self.bits) << 5);
                 [move_word.to_le_bytes(), 0xd65f_03c0u32.to_le_bytes()].concat()
             }
-            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
+            Architecture::Riscv64
+            | Architecture::Wasm32
+            | Architecture::Wasm64
+            | Architecture::Alpha => unreachable!(),
         }
     }
 
@@ -150,7 +153,10 @@ impl Literal {
         let name = match program.machine.target.architecture {
             Architecture::X86_64 => "rax",
             Architecture::Aarch64 => "x0",
-            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+            Architecture::Riscv64
+            | Architecture::Wasm32
+            | Architecture::Wasm64
+            | Architecture::Alpha => {
                 return Err("unsupported architecture");
             }
         };

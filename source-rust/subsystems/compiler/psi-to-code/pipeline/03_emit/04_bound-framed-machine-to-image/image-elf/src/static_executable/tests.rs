@@ -4,6 +4,87 @@ use arena::Handle;
 use image::{FinalImage, FinalImageSection, FinalImageSymbol};
 
 #[test]
+fn riscv64_static_entry_keeps_pc_relative_bytes_and_lp64d_flags() {
+    use crate::image_elf::emit_riscv64_executable;
+    use image::{ImageVerificationError, verify_elf64_image};
+
+    // AUIPC and ADDI load the address of the three-byte literal after ecall.
+    let mut text = [
+        0x0000_0597u32,
+        0x0145_8593,
+        0x02a0_0513,
+        0x05d0_0893,
+        0x0000_0073,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect::<Vec<_>>();
+    text.extend_from_slice(b"odd");
+    let emitted = emit_riscv64_executable(text.clone()).unwrap();
+    let verified = verify_elf64_image(&emitted.bytes).unwrap();
+    assert_eq!(verified.architecture, target::Architecture::Riscv64);
+    assert_eq!(verified.entry_point, 0x401000);
+    assert_eq!(&emitted.bytes[18..20], &243u16.to_le_bytes());
+    assert_eq!(&emitted.bytes[48..52], &4u32.to_le_bytes());
+    assert_eq!(&emitted.bytes[0x1000..], text);
+    assert_eq!(emitted.imports, 0);
+    assert_eq!(emitted.relocations, 0);
+    assert!(emit_riscv64_executable(vec![0x13; 3]).is_err());
+    assert!(emit_riscv64_executable(vec![0; 4]).is_err());
+    assert!(emit_riscv64_executable(vec![0xff; 4]).is_err());
+
+    let mut invalid = emitted.bytes.to_vec();
+    invalid[48] = 0;
+    assert_eq!(
+        verify_elf64_image(&invalid),
+        Err(ImageVerificationError::InvalidHeaderLayout)
+    );
+    invalid[48] = 4;
+    invalid[24] |= 2;
+    assert_eq!(
+        verify_elf64_image(&invalid),
+        Err(ImageVerificationError::InvalidEntryPoint)
+    );
+}
+
+#[test]
+fn riscv64_static_relocations_bind_absolute_addresses_and_reject_foreign_instructions() {
+    use crate::image_elf::test_support::{relocation_image, text_entry};
+    use image::FinalImageRelocation;
+    use native_object::RelocationKind;
+
+    let mut image = relocation_image(target::NativeTarget::linux_riscv64(), 16);
+    text_entry(&mut image, 4);
+    image.memory.data.resize(8, 0);
+    image
+        .relocation_table
+        .relocations
+        .insert(FinalImageRelocation {
+            section: FinalImageSection::Data,
+            offset: 0,
+            byte_width: 8,
+            symbol_handle: image.symbol_table.entry_symbol,
+            addend: 4,
+            kind: RelocationKind::Absolute64,
+        });
+    let output = emit_elf_executable(image.clone()).unwrap();
+    assert_eq!(&output.final_data_bytes[..], &0x401008u64.to_le_bytes());
+    image
+        .relocation_table
+        .relocations
+        .insert(FinalImageRelocation {
+            section: FinalImageSection::Text,
+            offset: 0,
+            byte_width: 4,
+            symbol_handle: image.symbol_table.entry_symbol,
+            addend: 0,
+            kind: RelocationKind::Aarch64Branch26,
+        });
+    let rejection = emit_elf_executable(image).unwrap_err();
+    assert!(rejection.message.contains("received AArch64 relocation"));
+}
+
+#[test]
 fn emits_entry_address_from_final_image_entry_symbol() {
     let mut image = FinalImage::with_capacity(
         target::NativeTarget::linux_arm64(),
@@ -49,13 +130,14 @@ fn emits_entry_address_from_final_image_entry_symbol() {
 }
 
 /// Each `PT_LOAD` segment must declare and honour its target's kernel page
-/// alignment (`0x1000` on x86-64, `0x1_0000` on AArch64), and the data
+/// alignment (`0x1000` on x86-64 and RISC-V, `0x1_0000` on AArch64), and the data
 /// segment must not share a target page with the text.
 #[test]
 fn load_segments_start_on_their_own_target_page_for_every_elf_target() {
     for target in [
         target::NativeTarget::linux_arm64(),
         target::NativeTarget::linux_x64(),
+        target::NativeTarget::linux_riscv64(),
     ] {
         let page_size = elf_page_size(target.architecture);
         let mut image = FinalImage::with_capacity(

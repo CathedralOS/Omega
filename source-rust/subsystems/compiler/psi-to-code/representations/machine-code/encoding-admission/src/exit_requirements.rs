@@ -311,7 +311,10 @@ pub fn scalar_return_view(
             match target.architecture {
                 Architecture::X86_64 => "xmm0",
                 Architecture::Aarch64 => "d0",
-                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Architecture::Riscv64
+                | Architecture::Alpha
+                | Architecture::Wasm32
+                | Architecture::Wasm64 => {
                     return Err(invalid());
                 }
             },
@@ -415,7 +418,10 @@ pub fn prepare_trap(
     let counter_name = match physical.model().architecture {
         Architecture::X86_64 => "rip",
         Architecture::Aarch64 => "pc",
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => {
             return Err(Error::NonReturnControlEffect(instruction.id));
         }
     };

@@ -175,6 +175,7 @@ pub(crate) fn mask_low_bits_into(
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 31,
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => 0,
     };

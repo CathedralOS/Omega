@@ -18,6 +18,7 @@ pub enum Architecture {
     Wasm32,
     Wasm64,
     Alpha,
+    Riscv64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,22 +53,24 @@ pub enum MachineRegister {
     Aarch64X(u8),
     Aarch64V(u8),
     Alpha(u8),
+    RiscvX(u8),
 }
 
 impl MachineRegister {
     // @Volatile: flat byte encoding must stay in sync with Psi wire codecs.
-    // Non-Alpha banks occupy disjoint ranges indexed by wire class (1..=4):
+    // Non-Alpha banks occupy disjoint ranges indexed by wire class:
     //   class 1 (x86 GPR):   0..16   (base 0,   16 lanes)
     //   class 2 (x86 XMM):   32..48  (base 32,  16 lanes)
     //   class 3 (AArch64 X): 64..96  (base 64,  32 lanes)
     //   class 4 (AArch64 V): 128..160 (base 128, 32 lanes)
+    //   class 6 (RISC-V X): 160..192 (base 160, 32 lanes)
     // Alpha registers bypass the table and emit their raw tape register index.
     pub const fn codec_index(self) -> u8 {
         if let Self::Alpha(index) = self {
             return index;
         }
-        const BANK_BASE: [u8; 5] = [0, 0, 32, 64, 128];
-        const BANK_LANES: [u8; 5] = [1, 16, 16, 32, 32];
+        const BANK_BASE: [u8; 7] = [0, 0, 32, 64, 128, 0, 160];
+        const BANK_LANES: [u8; 7] = [1, 16, 16, 32, 32, 1, 32];
         let (class, index) = self.wire_class_index();
         let bank = class as usize;
         BANK_BASE[bank] + index % BANK_LANES[bank]
@@ -95,6 +98,7 @@ impl MachineRegister {
             Self::Aarch64X(index) => (3, index),
             Self::Aarch64V(index) => (4, index),
             Self::Alpha(index) => (5, index),
+            Self::RiscvX(index) => (6, index),
         }
     }
 
@@ -119,6 +123,7 @@ impl MachineRegister {
             | Self::X86Xmm(_) => Architecture::X86_64,
             Self::Aarch64X(_) | Self::Aarch64V(_) => Architecture::Aarch64,
             Self::Alpha(_) => Architecture::Alpha,
+            Self::RiscvX(_) => Architecture::Riscv64,
         }
     }
 }
@@ -132,6 +137,7 @@ pub enum NativeCallingConvention {
     WasmCore,
     WasmCanonicalAbi,
     Alpha,
+    RiscvLp64d,
 }
 
 impl NativeCallingConvention {
@@ -141,6 +147,8 @@ impl NativeCallingConvention {
             (Architecture::Alpha, _) | (_, ObjectFormat::AlphaTape) => {
                 panic!("invalid Alpha target")
             }
+            (Architecture::Riscv64, ObjectFormat::Elf) => Self::RiscvLp64d,
+            (Architecture::Riscv64, _) => panic!("invalid RISC-V target"),
             (Architecture::X86_64, ObjectFormat::Coff) => Self::MicrosoftX64,
             (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::MachO) => Self::SystemVAMD64,
             (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => Self::Aapcs64,
@@ -151,9 +159,9 @@ impl NativeCallingConvention {
             (Architecture::Wasm32 | Architecture::Wasm64, ObjectFormat::WasmComponent) => {
                 Self::WasmCanonicalAbi
             }
-            // Mismatched non-Alpha pairings (such as x86 with WasmModule) fall
+            // Remaining mismatched pairings (such as x86 with WasmModule) fall
             // back to `WasmCore` rather than panicking because `for_target` is
-            // `const fn` and only Alpha/non-Alpha pairings are structurally
+            // `const fn` and only Alpha and RISC-V pairings are structurally
             // rejected here.
             (
                 Architecture::Wasm32 | Architecture::Wasm64,
@@ -171,6 +179,7 @@ impl NativeCallingConvention {
         use MachineRegister::*;
         match self {
             Self::Alpha => &[Alpha(0)],
+            Self::RiscvLp64d => &[RiscvX(10), RiscvX(11)],
             Self::MicrosoftX64 => &[X86Rax],
             Self::SystemVAMD64 => &[X86Rax, X86Rdx],
             Self::Aapcs64 | Self::DarwinAapcs64 => &[Aarch64X(0), Aarch64X(1)],
@@ -187,6 +196,7 @@ pub fn target_platform(name: &str) -> Option<(Architecture, ObjectFormat)> {
         "alpha_bootstrap" => (Alpha, AlphaTape),
         "linux_x86_64" => (X86_64, Elf),
         "linux_arm64" => (Aarch64, Elf),
+        "linux_riscv64" => (Riscv64, Elf),
         "macos_x86_64" => (X86_64, MachO),
         "macos_arm64" => (Aarch64, MachO),
         "windows_x86_64" | "uefi_x86_64" => (X86_64, Coff),

@@ -2,7 +2,8 @@
 We emit 64-bit ELF static executables (`emit_elf_executable`), three-step
 dynamically linked executables (`emit_elf_dynamic_executable`), and `ET_DYN`
 position-independent shared components (`emit_elf_shared_component`) for Linux
-x86-64 (`EM_X86_64 = 62`) and AArch64 (`EM_AARCH64 = 183`). Static executables
+x86-64 (`EM_X86_64 = 62`) and AArch64 (`EM_AARCH64 = 183`). Linux RISC-V
+(`EM_RISCV = 243`) supports static LP64D executables only. Static executables
 emit a compact 64-byte ELF header and two program headers (`PT_LOAD` for
 `.text` and `.data`/`.bss` at `IMAGE_BASE = 0x400000`) with zero section
 headers, refusing any image with referenced imports before mutating it.
@@ -67,10 +68,10 @@ mod constants {
     pub(crate) const IMAGE_BASE: u64 = 0x400000;
     /// Linux arm64 kernels run with 4 KiB, 16 KiB or 64 KiB pages, so AArch64
     /// `PT_LOAD` segments align to 64 KiB (`0x1_0000`), while Linux x86-64
-    /// uses 4 KiB pages (`0x1000`).
+    /// and RISC-V use 4 KiB pages (`0x1000`).
     pub(crate) const fn elf_page_size(architecture: target::Architecture) -> u64 {
         match architecture {
-            target::Architecture::X86_64 => 0x1000,
+            target::Architecture::X86_64 | target::Architecture::Riscv64 => 0x1000,
             target::Architecture::Aarch64
             | target::Architecture::Alpha
             | target::Architecture::Wasm32
@@ -113,7 +114,7 @@ mod static_executable;
 pub use dynamic_executable::{
     ElfDynamicExecutableEmissionError, ValidatedElfDynamicExecutable, emit_elf_dynamic_executable,
 };
-pub use static_executable::emit_elf_executable;
+pub use static_executable::{emit_elf_executable, emit_riscv64_executable};
 
 #[cfg(test)]
 pub(crate) mod test_support;

@@ -151,9 +151,20 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
     let architecture = match read_u16_le(bytes, 18)? {
         62 => Architecture::X86_64,
         183 => Architecture::Aarch64,
+        243 => {
+            // Only the scalar LP64D executable ABI is admitted. The flags
+            // describe the calling convention even for integer-only images.
+            if e_type != 2 || read_u32_le(bytes, 48)? != 0x4 {
+                return Err(ImageVerificationError::InvalidHeaderLayout);
+            }
+            Architecture::Riscv64
+        }
         _ => return Err(ImageVerificationError::UnsupportedMachine),
     };
     let e_entry = read_u64_le(bytes, 24)?;
+    if architecture == Architecture::Riscv64 && !e_entry.is_multiple_of(4) {
+        return Err(ImageVerificationError::InvalidEntryPoint);
+    }
     let e_phoff = usize::try_from(read_u64_le(bytes, 32)?)
         .map_err(|_| ImageVerificationError::OutOfBoundsRegion)?;
     let e_shoff = usize::try_from(read_u64_le(bytes, 40)?)

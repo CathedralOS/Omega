@@ -51,6 +51,8 @@ impl HelperAbi {
             }),
             CallingPolicy::LinuxSyscallX86_64
             | CallingPolicy::LinuxSyscallAarch64
+            | CallingPolicy::RiscvLp64d
+            | CallingPolicy::LinuxSyscallRiscv64
             | CallingPolicy::Alpha
             | CallingPolicy::Wasm32Core
             | CallingPolicy::Wasm64Core
@@ -109,6 +111,7 @@ pub fn plan_call(
             R::Aarch64X(10),
         ),
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => {
             return Err("fixed activation wrapper is not supported on this target");

@@ -111,7 +111,10 @@ impl Plan {
             }
             Architecture::Aarch64 => 4 * copies,
             // No native byte prices. Minimize the number of saves.
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => copies,
+            Architecture::Alpha
+            | Architecture::Riscv64
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => copies,
         };
         (bytes, copies, literals)
     }

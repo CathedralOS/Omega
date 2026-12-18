@@ -273,10 +273,7 @@ fn validate_explicit_row(
             }
         }
         TerminalMechanismIdentity::Syscall(syscall)
-            if !matches!(
-                syscall.target(),
-                target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
-            ) =>
+            if syscall.target().platform_family() != target::TargetPlatformFamily::Linux =>
         {
             Err(TerminalAuthorityPolicyBuildError::UnsupportedSyscallTarget(
                 row.mechanism,

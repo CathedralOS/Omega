@@ -161,6 +161,28 @@ fn publish_executable(
     })
 }
 
+fn publish_riscv64(
+    artifact: &native_artifact::Riscv64Executable,
+    build_dir: &Path,
+) -> Result<std::path::PathBuf, String> {
+    artifact.validate().map_err(|error| error.message)?;
+    std::fs::create_dir_all(build_dir).map_err(|error| {
+        format!(
+            "failed to create output directory {}: {error}",
+            build_dir.display()
+        )
+    })?;
+    let path = build_dir.join(artifact.file_name());
+    publish_flat_native_files(
+        &path,
+        artifact.bytes(),
+        target::NativeTarget::linux_riscv64(),
+        [],
+        &[],
+    )?;
+    Ok(path)
+}
+
 fn publish_dynamic_elf(
     artifact: &RetainedDynamicElfArtifact,
     components: &[Arc<NativeComponentProduct>],

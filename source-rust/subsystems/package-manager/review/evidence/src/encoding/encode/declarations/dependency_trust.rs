@@ -113,6 +113,9 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationTargetProfile::AlphaBootstrap => {
                 encoder.tag("alpha_bootstrap", 14)
             }
+            PackageReviewRepresentationTargetProfile::LinuxRiscv64 => {
+                encoder.tag("linux_riscv64", 15)
+            }
         };
         Ok(())
     });
@@ -123,6 +126,7 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationArchitecture::Wasm32 => encoder.tag("wasm32", 2),
             PackageReviewRepresentationArchitecture::Wasm64 => encoder.tag("wasm64", 3),
             PackageReviewRepresentationArchitecture::Alpha => encoder.tag("alpha", 4),
+            PackageReviewRepresentationArchitecture::Riscv64 => encoder.tag("riscv64", 5),
         };
         Ok(())
     });
@@ -391,6 +395,10 @@ pub(crate) fn encode_machine_register(
             encoder.tag("alpha", 19);
             let _ = encoder.byte_field("index", index);
         }
+        PackageReviewMachineRegister::RiscvX(index) => {
+            encoder.tag("riscv_x", 20);
+            let _ = encoder.byte_field("index", index);
+        }
     }
 }
 
@@ -406,5 +414,7 @@ pub(crate) const fn calling_policy_tag(policy: PackageReviewBoundaryCallingPolic
         PackageReviewBoundaryCallingPolicy::Wasm64Core => 7,
         PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi => 8,
         PackageReviewBoundaryCallingPolicy::Alpha => 9,
+        PackageReviewBoundaryCallingPolicy::RiscvLp64d => 10,
+        PackageReviewBoundaryCallingPolicy::LinuxSyscallRiscv64 => 11,
     }
 }

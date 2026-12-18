@@ -490,6 +490,7 @@ impl BoundaryCallingApplication {
             target::Architecture::Wasm32 => 3,
             target::Architecture::Wasm64 => 4,
             target::Architecture::Alpha => 5,
+            target::Architecture::Riscv64 => 6,
         });
         strong.byte(match self.target.object_format {
             target::ObjectFormat::Elf => 1,

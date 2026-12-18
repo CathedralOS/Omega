@@ -516,6 +516,7 @@ fn hash_optional_calling_convention(
         Some(target::ProgramEntryCallingConvention::WasmCore) => 4,
         Some(target::ProgramEntryCallingConvention::WasmCanonicalAbi) => 5,
         Some(target::ProgramEntryCallingConvention::Alpha) => 6,
+        Some(target::ProgramEntryCallingConvention::RiscvLp64d) => 7,
     });
 }
 

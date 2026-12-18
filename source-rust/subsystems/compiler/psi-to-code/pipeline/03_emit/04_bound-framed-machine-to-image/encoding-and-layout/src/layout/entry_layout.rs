@@ -29,7 +29,10 @@ fn unresolved_call_field(
                     instruction_offset: field,
                 })
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => None,
     }
 }
 

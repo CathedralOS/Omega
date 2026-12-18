@@ -67,6 +67,7 @@ fn planned_call_effects(architecture: target::Architecture) -> StateEffectsEvide
             MachineStateSet::new([S::InstructionPointer]),
         ),
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => StateEffectsEvidence::new(
             RegisterSet::default(),

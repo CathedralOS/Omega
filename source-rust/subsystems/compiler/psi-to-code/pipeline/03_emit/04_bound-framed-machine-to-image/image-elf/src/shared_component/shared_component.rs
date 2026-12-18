@@ -179,7 +179,8 @@ mod tests {
                 8usize,
                 12usize,
             ),
-            target::Architecture::Alpha
+            target::Architecture::Riscv64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => {
                 unreachable!("ELF tests cover only x86-64 and AArch64")
@@ -301,7 +302,8 @@ mod tests {
                         byte_width: 4,
                     });
             }
-            target::Architecture::Alpha
+            target::Architecture::Riscv64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => {
                 unreachable!("ELF tests cover only x86-64 and AArch64")

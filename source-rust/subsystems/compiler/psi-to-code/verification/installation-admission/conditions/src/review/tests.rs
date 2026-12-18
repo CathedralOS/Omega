@@ -59,7 +59,7 @@ fn reject_foreign_incomplete_and_invalid_review_records() {
     bytes.truncate(bytes.len() - 2);
     assert!(decode_installation_assumptions(&bytes).is_err());
     assert!(decode_installation_assumptions(&review_bytes(2, 1)).is_err());
-    for tag in [0, 16, u16::MAX] {
+    for tag in [0, 17, u16::MAX] {
         assert!(decode_installation_assumptions(&review_bytes(0, tag)).is_err());
     }
     let mut legacy = review_bytes(0, 5);

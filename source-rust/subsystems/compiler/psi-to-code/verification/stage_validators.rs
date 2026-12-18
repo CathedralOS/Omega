@@ -58,6 +58,27 @@ impl StageValidator {
         let object = match artifact {
             RequestedNativeArtifact::Direct(native) => native.object(),
             RequestedNativeArtifact::DynamicElf(native) => native.object(),
+            RequestedNativeArtifact::Riscv64(executable) => {
+                if self != Self::TargetOperationCorrespondence {
+                    return Ok(false);
+                }
+                let original = retained_inputs.scalar_target().ok_or_else(|| {
+                    Diagnostic::error("missing retained RISC-V target operations")
+                })?;
+                let facts = executable
+                    .audit_publication()
+                    .ok_or_else(|| Diagnostic::error("missing RISC-V target publication"))?;
+                if !original.belongs_to_target(facts, target::NativeTarget::linux_riscv64())
+                    || facts.program.psi != executable.psi_artifact().view().identity()
+                    || facts.program.entry != executable.entry()
+                {
+                    return Err(Diagnostic::error(
+                        "RISC-V target plan belongs to a different executable",
+                    ));
+                }
+                verify::verify_prepared_target_operations(original)?;
+                return Ok(true);
+            }
             RequestedNativeArtifact::Wasm(_) | RequestedNativeArtifact::Alpha(_) => {
                 return Ok(false);
             }
@@ -189,6 +210,13 @@ impl StageValidatorRequest {
         image: &FinishedNativeImage,
         retained_inputs: &RetainedStageInputs,
     ) -> Result<Vec<StageValidationRow>, NativeValidationError> {
+        if !self.is_empty()
+            && let RequestedNativeArtifact::Riscv64(executable) = image.parts().0
+        {
+            executable
+                .validate()
+                .map_err(|error| NativeValidationError::Compilation(vec![error]))?;
+        }
         let mut rows = Vec::new();
         for &validator in StageValidator::ROSTER {
             if !self.every && !self.named.contains(&validator) {
@@ -196,9 +224,13 @@ impl StageValidatorRequest {
             }
             let result = match validator.check(image, retained_inputs) {
                 Ok(true) => StageValidationResult::Passed,
-                Ok(false) => StageValidationResult::Inapplicable(
-                    "WebAssembly does not produce native machine code",
-                ),
+                Ok(false) => StageValidationResult::Inapplicable(match image.parts().0 {
+                    RequestedNativeArtifact::Riscv64(_) => {
+                        "the RISC-V scalar pipeline does not issue published object correspondence records"
+                    }
+                    RequestedNativeArtifact::Alpha(_) => "Alpha emits a raw tape",
+                    _ => "WebAssembly does not produce native machine code",
+                }),
                 Err(diagnostic) => StageValidationResult::Failed(diagnostic.to_string()),
             };
             rows.push(StageValidationRow {

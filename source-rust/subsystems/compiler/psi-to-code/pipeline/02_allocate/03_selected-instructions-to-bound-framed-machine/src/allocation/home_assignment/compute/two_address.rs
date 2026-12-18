@@ -84,6 +84,7 @@ impl PreparedTwoAddressPreferences {
         if matches!(
             architecture,
             target::Architecture::Alpha
+                | target::Architecture::Riscv64
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64
         ) {
@@ -235,6 +236,7 @@ impl PreparedTwoAddressPreferences {
                         _ => {}
                     },
                     target::Architecture::Alpha
+                    | target::Architecture::Riscv64
                     | target::Architecture::Wasm32
                     | target::Architecture::Wasm64 => {}
                 }

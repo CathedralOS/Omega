@@ -657,6 +657,7 @@ machine seed_prelude_target_constants(
     seed_target_const(resolved, typed, "wasm32_wasi_p2", target_ty);
     seed_target_const(resolved, typed, "wasm64_wasi", target_ty);
     seed_target_const(resolved, typed, "wasm64_freestanding", target_ty);
+    seed_target_const(resolved, typed, "linux_riscv64", target_ty);
 }
 
 machine seed_prelude_helpers(

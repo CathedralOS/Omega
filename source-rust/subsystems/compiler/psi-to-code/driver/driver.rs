@@ -203,6 +203,7 @@ pub(crate) fn compile(
                 }
                 RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes(),
                 RequestedNativeArtifact::Alpha(artifact) => artifact.bytes(),
+                RequestedNativeArtifact::Riscv64(artifact) => artifact.bytes(),
             };
             eprintln!(
                 "probe end {mode} {} {}",

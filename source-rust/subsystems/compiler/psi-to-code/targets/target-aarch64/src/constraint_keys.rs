@@ -19,7 +19,13 @@ pub fn aarch64_selected_abi(target: NativeTarget) -> Option<Aarch64SelectedAbi> 
         }
         (Architecture::X86_64, _)
         | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape)
-        | (Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha, _) => None,
+        | (
+            Architecture::Wasm32
+            | Architecture::Wasm64
+            | Architecture::Alpha
+            | Architecture::Riscv64,
+            _,
+        ) => None,
     }
 }
 

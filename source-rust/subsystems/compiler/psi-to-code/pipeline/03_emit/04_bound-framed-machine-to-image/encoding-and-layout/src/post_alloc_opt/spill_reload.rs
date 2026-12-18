@@ -250,7 +250,10 @@ pub(super) fn forward_reloads(
     let reg_count = match architecture {
         Architecture::X86_64 => 16,
         Architecture::Aarch64 => 31,
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => return false,
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => return false,
     };
 
     let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
@@ -509,7 +512,10 @@ impl StackEscapeInfo {
                             break;
                         }
                     }
-                    Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {}
+                    Architecture::Riscv64
+                    | Architecture::Alpha
+                    | Architecture::Wasm32
+                    | Architecture::Wasm64 => {}
                 }
             }
             if unknown_escape {
@@ -627,7 +633,10 @@ fn step_row_analyze(
     match architecture {
         Architecture::X86_64 => step_x86_64_bytes(&row.bytes, state, escape),
         Architecture::Aarch64 => step_aarch64_bytes(&row.bytes, state, escape),
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => state.clear(),
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => state.clear(),
     }
 }
 
@@ -702,14 +711,20 @@ fn step_row_rewrite(
                     return false;
                 }
             }
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {}
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => {}
         }
     }
 
     match architecture {
         Architecture::X86_64 => step_x86_64_bytes(&row.bytes, state, escape),
         Architecture::Aarch64 => step_aarch64_bytes(&row.bytes, state, escape),
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => state.clear(),
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => state.clear(),
     }
     false
 }
@@ -723,7 +738,10 @@ fn apply_call_effect(state: &mut SlotState, architecture: Architecture, escape: 
         Architecture::Aarch64 => {
             state.keep_only_mask_and_non_escaping(AARCH64_CALLEE_SAVED_MASK, escape);
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => state.clear(),
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => state.clear(),
     }
 }
 

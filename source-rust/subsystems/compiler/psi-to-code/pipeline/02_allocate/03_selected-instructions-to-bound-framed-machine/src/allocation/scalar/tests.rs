@@ -43,6 +43,32 @@ fn assert_distinct(homes: &[ScalarHome]) {
 }
 
 #[test]
+fn riscv_preserves_live_words_across_calls_and_spills_beyond_s11() {
+    let mut entry = block(1);
+    entry.parameters.extend((1..=13).map(value));
+    entry.instructions.push(ScalarInstruction {
+        call: true,
+        ..instruction([], None)
+    });
+    entry.instructions.push(instruction(1..=13, None));
+    let homes = assign_scalar_homes(
+        MachineId::new(1).unwrap(),
+        &[entry],
+        register_environment::validated_riscv64_physical_register_model(),
+    )
+    .unwrap()
+    .into_iter()
+    .map(|(_, home)| home)
+    .collect::<Vec<_>>();
+    assert_distinct(&homes);
+    for number in [9].into_iter().chain(18..=27) {
+        assert!(homes.contains(&ScalarHome::Register(RegisterViewId(number))));
+    }
+    assert!(homes.contains(&ScalarHome::Spill(0)));
+    assert!(homes.contains(&ScalarHome::Spill(1)));
+}
+
+#[test]
 fn alpha_reuses_dying_inputs_for_a_long_chain_of_definitions() {
     let mut entry = block(1);
     entry.parameters.push(value(1));

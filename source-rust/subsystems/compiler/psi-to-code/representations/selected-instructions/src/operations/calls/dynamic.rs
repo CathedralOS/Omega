@@ -27,7 +27,8 @@ pub fn selector(
     let name = match physical.model().architecture {
         target::Architecture::Aarch64 => "x16",
         target::Architecture::X86_64 => "r11",
-        target::Architecture::Alpha
+        target::Architecture::Riscv64
+        | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => return None,
     };
@@ -62,7 +63,8 @@ pub fn instantiate_declaration(
                 MachineSizeKnowledge::ExactBytes(match physical.model().architecture {
                     target::Architecture::Aarch64 => 36,
                     target::Architecture::X86_64 => 24,
-                    target::Architecture::Alpha
+                    target::Architecture::Riscv64
+                    | target::Architecture::Alpha
                     | target::Architecture::Wasm32
                     | target::Architecture::Wasm64 => return Err(()),
                 });

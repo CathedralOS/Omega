@@ -60,6 +60,8 @@ impl Options {
                             .into_iter()
                             .filter(|profile| {
                                 matches!(profile.platform_family(), Linux | Macos | Windows)
+                                    && target::NativeTarget::hosted_targets()
+                                        .contains(&profile.native_target())
                             })
                             .collect::<Vec<_>>(),
                     );
@@ -432,16 +434,21 @@ mod tests {
         let scratch = Scratch(path);
         let root = scratch.0.canonicalize().unwrap();
         let base = root.join("source/subsystems");
+        // The captured source records the requested path as well as the
+        // canonical directory. Give both roots the identical request so
+        // both the parent and its leaf can be reused on each target.
+        let shared = base.join("interpreter/instructions/structural/byte-sequences");
+        let shared_path = shared.to_str().unwrap().replace('\\', "/");
         for (folder, name, paths) in [
-            ("interpreter/first", "first", vec!["../byte-sequences"]),
-            ("interpreter/second", "second", vec!["../byte-sequences"]),
+            ("interpreter/first", "first", vec![shared_path.as_str()]),
+            ("interpreter/second", "second", vec![shared_path.as_str()]),
             (
-                "interpreter/byte-sequences",
+                "interpreter/instructions/structural/byte-sequences",
                 "interpreter_byte_sequences",
-                vec!["../memory-extents"],
+                vec!["../../../memory/memory-extents"],
             ),
             (
-                "interpreter/memory-extents",
+                "interpreter/memory/memory-extents",
                 "interpreter_memory_extents",
                 vec![],
             ),
@@ -451,7 +458,7 @@ mod tests {
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join("build.omg"), build_fixture(name, &paths)).unwrap();
         }
-        let leaf = base.join("interpreter/memory-extents/build.omg");
+        let leaf = base.join("interpreter/memory/memory-extents/build.omg");
         let original = fs::read_to_string(&leaf).unwrap();
         let targets = [TargetProfile::LinuxX64, TargetProfile::LinuxArm64];
         let mut batch = OfflineCheckBatch::default();
@@ -463,7 +470,7 @@ mod tests {
                 "second",
                 build_fixture(
                     "interpreter_memory_extents",
-                    &["../../compiler/source-to-psi"],
+                    &["../../../compiler/source-to-psi"],
                 ),
                 0,
             ),

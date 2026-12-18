@@ -416,6 +416,7 @@ fn evaluate_ordinary_boundary_entry_plan_from_call(
         Architecture::Wasm32 => MachineRegime::Wasm32Linear,
         Architecture::Wasm64 => MachineRegime::Wasm64Linear,
         Architecture::Alpha => MachineRegime::Alpha,
+        Architecture::Riscv64 => MachineRegime::Riscv64,
     };
     validate_boundary_entry_plan(
         BoundaryEntryPlan {

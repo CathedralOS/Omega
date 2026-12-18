@@ -36,6 +36,8 @@ const fn row(
 #[inline]
 pub const fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
     match (target.architecture, target.object_format) {
+        (Architecture::Riscv64, ObjectFormat::Elf) => row("_start", ".text", ".data", ".bss", 4),
+        (Architecture::Riscv64, _) => panic!("invalid RISC-V target"),
         (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => {
             row("main", ".text", ".data", ".bss", 4)
         }
@@ -71,6 +73,10 @@ mod tests {
     #[test]
     fn object_target_policy_declares_one_row_per_supported_pair() {
         for (target, expected) in [
+            (
+                NativeTarget::linux_riscv64(),
+                row("_start", ".text", ".data", ".bss", 4),
+            ),
             (
                 NativeTarget::alpha_bootstrap(),
                 row("main", ".text", ".data", ".bss", 1),

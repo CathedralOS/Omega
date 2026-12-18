@@ -661,7 +661,10 @@ fn is_abi_argument_view_name(target: target::NativeTarget, name: &str) -> bool {
                 )
             }
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => false,
+        Architecture::Alpha
+        | Architecture::Riscv64
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => false,
     }
 }
 

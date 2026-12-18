@@ -1611,6 +1611,7 @@ fn rematerializable_kind(
                 target::Architecture::X86_64 => is_cheap_x86_64_immediate(bits),
                 target::Architecture::Aarch64 => is_single_halfword_immediate(bits),
                 target::Architecture::Alpha
+                | target::Architecture::Riscv64
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64 => false,
             };

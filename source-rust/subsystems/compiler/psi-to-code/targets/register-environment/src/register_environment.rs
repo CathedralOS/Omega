@@ -32,6 +32,9 @@ publication authority.
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+mod riscv64;
+pub use riscv64::{riscv64_register, validated_riscv64_physical_register_model};
+
 mod alpha;
 pub use alpha::{alpha_register, validated_alpha_physical_register_model};
 
@@ -101,7 +104,7 @@ pub fn baseline_target_register_environment(
     }
     if matches!(
         target.architecture,
-        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha | Architecture::Riscv64
     ) {
         return Err(TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi);
     }
@@ -229,13 +232,22 @@ pub fn admits_scalar_unsigned_immediate(architecture: Architecture, immediate: u
         Architecture::Aarch64 => {
             target_aarch64::form_effects::add_sub_immediate_field(immediate).is_some()
         }
+        Architecture::Riscv64 => immediate < 2048,
         Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => false,
     }
 }
 
 pub fn admits_scalar_add_offset(architecture: Architecture, offset: i32) -> bool {
-    architecture == Architecture::X86_64
-        || admits_scalar_unsigned_immediate(architecture, u64::from(offset.unsigned_abs()))
+    match architecture {
+        Architecture::X86_64 => true,
+        Architecture::Riscv64 => (-2048..=2047).contains(&offset),
+        Architecture::Aarch64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => {
+            admits_scalar_unsigned_immediate(architecture, u64::from(offset.unsigned_abs()))
+        }
+    }
 }
 
 impl ValidatedTargetRegisterEnvironment {
@@ -274,6 +286,7 @@ impl ValidatedTargetRegisterEnvironment {
             Architecture::Aarch64 => {
                 byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095
             }
+            Architecture::Riscv64 => byte_offset < 2048,
             Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => false,
         }
     }
@@ -288,7 +301,10 @@ impl ValidatedTargetRegisterEnvironment {
                     && ((byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095)
                         || byte_offset <= 255)
             }
-            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => false,
+            Architecture::Wasm32
+            | Architecture::Wasm64
+            | Architecture::Alpha
+            | Architecture::Riscv64 => false,
         }
     }
 
@@ -368,6 +384,13 @@ pub fn fixed_register_view(
     match physical.model().architecture {
         Architecture::X86_64 => x86_64_fixed_register_view(physical, register),
         Architecture::Aarch64 => aarch64_fixed_register_view(physical, register),
+        Architecture::Riscv64 => {
+            if let MachineRegister::RiscvX(index @ 0..=31) = register {
+                Some(RegisterViewId(index.into()))
+            } else {
+                None
+            }
+        }
         Architecture::Alpha => {
             if let MachineRegister::Alpha(index) = register {
                 Some(RegisterViewId(index.into()))
@@ -388,7 +411,10 @@ pub fn fixed_vector128_register_view(
             .then(|| x86_64_fixed_register_view(physical, register))
             .flatten(),
         Architecture::Aarch64 => aarch64_fixed_vector128_register_view(physical, register),
-        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => None,
+        Architecture::Wasm32
+        | Architecture::Wasm64
+        | Architecture::Alpha
+        | Architecture::Riscv64 => None,
     }
 }
 
@@ -425,7 +451,10 @@ pub const fn frame_abi_preservation_convention(
             ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape,
         )
         | (
-            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha,
+            Architecture::Wasm32
+            | Architecture::Wasm64
+            | Architecture::Alpha
+            | Architecture::Riscv64,
             ObjectFormat::Elf
             | ObjectFormat::MachO
             | ObjectFormat::Coff
@@ -552,7 +581,10 @@ pub fn selected_preservation_storage_catalog(
                 environment.target(),
             )
             .map_err(|_| AbiPreservationSelectionError::UnsupportedTargetConvention),
-            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+            Architecture::Wasm32
+            | Architecture::Wasm64
+            | Architecture::Alpha
+            | Architecture::Riscv64 => {
                 Err(AbiPreservationSelectionError::UnsupportedTargetConvention)
             }
         })

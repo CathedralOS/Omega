@@ -447,6 +447,7 @@ machine lookup_target_variant_for_const(
         |rside|::name_equals(@resolved.names, const_name, "wasm32_wasi_p2") -> "Wasm32WasiP2",
         |rside|::name_equals(@resolved.names, const_name, "wasm64_wasi") -> "Wasm64Wasi",
         |rside|::name_equals(@resolved.names, const_name, "wasm64_freestanding") -> "Wasm64Freestanding",
+        |rside|::name_equals(@resolved.names, const_name, "linux_riscv64") -> "LinuxRiscv64",
         _ -> ""
     };
     transition variant_name.length == 0u64 {

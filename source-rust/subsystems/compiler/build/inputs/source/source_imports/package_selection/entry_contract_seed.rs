@@ -15,7 +15,7 @@ static EMBEDDED_TARGET_CONTRACT_TREE: OnceLock<Result<Arc<CapturedSourceTree>, S
 
 // @Volatile: keep `ALL_CONTRACT_PACKAGES` and `contract_bit` in sync with
 // `target::ProgramEntryPhysicalContractPackage` (bitmask fits in `u16` up to 16 targets).
-const ALL_CONTRACT_PACKAGES: [ContractPackage; 13] = [
+const ALL_CONTRACT_PACKAGES: [ContractPackage; 14] = [
     ContractPackage::UefiX64,
     ContractPackage::MacosArm64,
     ContractPackage::MacosX64,
@@ -29,6 +29,7 @@ const ALL_CONTRACT_PACKAGES: [ContractPackage; 13] = [
     ContractPackage::Wasm64Wasi,
     ContractPackage::Wasm64Freestanding,
     ContractPackage::AlphaBootstrap,
+    ContractPackage::LinuxRiscv64,
 ];
 
 macro_rules! embedded_contract_file {
@@ -56,6 +57,11 @@ const LINUX_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
     embedded_contract_file!("targets/linux_arm64/entry.omg"),
+];
+const LINUX_RISCV64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/linux_riscv64/entry.omg"),
 ];
 const MACOS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
@@ -124,6 +130,7 @@ pub(super) const fn contract_closure_sources(
     match contract {
         ContractPackage::LinuxX86_64 => LINUX_X86_64_CLOSURE,
         ContractPackage::LinuxArm64 => LINUX_ARM64_CLOSURE,
+        ContractPackage::LinuxRiscv64 => LINUX_RISCV64_CLOSURE,
         ContractPackage::MacosArm64 => MACOS_ARM64_CLOSURE,
         ContractPackage::MacosX64 => MACOS_X86_64_CLOSURE,
         ContractPackage::WindowsX64 => WINDOWS_X86_64_CLOSURE,
@@ -198,6 +205,7 @@ const fn contract_bit(contract: ContractPackage) -> u16 {
         ContractPackage::Wasm64Wasi => 10,
         ContractPackage::Wasm64Freestanding => 11,
         ContractPackage::AlphaBootstrap => 12,
+        ContractPackage::LinuxRiscv64 => 13,
     }
 }
 

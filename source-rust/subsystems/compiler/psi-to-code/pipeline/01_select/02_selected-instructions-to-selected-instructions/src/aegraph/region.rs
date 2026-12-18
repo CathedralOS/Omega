@@ -978,7 +978,10 @@ pub(super) fn optimize_pure_region(
                     let bytes = match model.arch {
                         Architecture::X86_64 => 5,
                         Architecture::Aarch64 => 4,
-                        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                        Architecture::Alpha
+                        | Architecture::Riscv64
+                        | Architecture::Wasm32
+                        | Architecture::Wasm64 => {
                             return false;
                         }
                     };

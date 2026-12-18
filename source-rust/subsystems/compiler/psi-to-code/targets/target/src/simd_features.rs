@@ -24,6 +24,7 @@ pub const fn target_profile_baseline_features(
         ),
         TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked
+        | TargetProfile::LinuxRiscv64
         | TargetProfile::AlphaBootstrap
         | TargetProfile::Wasm32Wasi
         | TargetProfile::Wasm32Freestanding

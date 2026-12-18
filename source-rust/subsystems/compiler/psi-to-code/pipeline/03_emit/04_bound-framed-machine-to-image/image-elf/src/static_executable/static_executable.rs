@@ -23,6 +23,42 @@ use sections::plan_elf_sections;
 
 const EM_X86_64: u16 = 62;
 const EM_AARCH64: u16 = 183;
+const EM_RISCV: u16 = 243;
+// The scalar encoder emits only 32-bit instructions. No compressed relocations
+// or linker relaxation are needed, so EF_RISCV_RVC remains clear.
+const EF_RISCV_FLOAT_ABI_DOUBLE: u32 = 0x4;
+
+/// The register backend fixes up code and inline constants as a single
+/// PC-relative block. Moving it into PT_LOAD preserves every displacement.
+pub fn emit_riscv64_executable(text: Vec<u8>) -> Result<ExecutableImageOutput, Diagnostic> {
+    // Encodings ending in 11 are at least 32 bits. A low five-bit 11111
+    // prefix denotes a longer instruction, outside the scalar encoder.
+    if text.len() < 4 || text[0] & 3 != 3 || text[0] & 0x1f == 0x1f {
+        return Err(
+            Diagnostic::error("RISC-V entry requires a complete 32-bit instruction")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed),
+        );
+    }
+    let mut image = FinalImage::with_capacity(
+        target::NativeTarget::linux_riscv64(),
+        image::FinalImageMemory {
+            text,
+            ..Default::default()
+        },
+        image::FinalImageSymbolHandle::invalid(),
+        1,
+        0,
+        0,
+    );
+    image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(image::FinalImageSymbol {
+        name: "_start".into(),
+        section: image::FinalImageSection::Text,
+        offset: 0,
+        size: 4,
+        kind: native_object::SymbolKind::Function,
+    });
+    emit_elf_executable(image)
+}
 
 pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, Diagnostic> {
     let (machine, format) = match (image.target.object_format, image.target.architecture) {
@@ -31,6 +67,9 @@ pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, D
         }
         (target::ObjectFormat::Elf, target::Architecture::X86_64) => {
             (EM_X86_64, "elf64-x86-64-executable")
+        }
+        (target::ObjectFormat::Elf, target::Architecture::Riscv64) => {
+            (EM_RISCV, "elf64-riscv64-executable")
         }
         _ => {
             return Err(Diagnostic::error(format!(

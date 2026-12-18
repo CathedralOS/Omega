@@ -149,6 +149,7 @@ impl FixedActivationLayout {
                     .view_named("x19")
             }
             target::Architecture::Alpha
+            | target::Architecture::Riscv64
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => None,
         }
@@ -176,6 +177,7 @@ impl FixedActivationLayout {
             // cushion for the job adapter's saved link register if any.
             target::Architecture::Aarch64 => 2 * u64::from(WORD),
             target::Architecture::Alpha
+            | target::Architecture::Riscv64
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => 0,
         };
@@ -300,6 +302,7 @@ impl FixedActivationLayout {
                                 .checked_next_multiple_of(16)
                                 .ok_or("split switch stub frame overflows")?,
                             target::Architecture::Alpha
+                            | target::Architecture::Riscv64
                             | target::Architecture::Wasm32
                             | target::Architecture::Wasm64 => {
                                 return Err(

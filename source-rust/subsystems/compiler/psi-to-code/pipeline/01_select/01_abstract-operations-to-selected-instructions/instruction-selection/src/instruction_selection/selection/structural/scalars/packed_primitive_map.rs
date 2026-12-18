@@ -787,6 +787,7 @@ pub(super) fn packed_register_path_supported(
             })
         }
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => false,
     }

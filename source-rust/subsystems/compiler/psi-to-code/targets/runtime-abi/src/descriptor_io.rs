@@ -188,8 +188,12 @@ pub const fn descriptor_system_call(
     number: i64,
 ) -> Option<(DescriptorAbi, DescriptorOperation)> {
     let operation = match (target, number) {
-        (TargetProfile::LinuxX64, 0) | (TargetProfile::LinuxArm64, 63) => DescriptorOperation::Read,
-        (TargetProfile::LinuxX64, 1) | (TargetProfile::LinuxArm64, 64) => {
+        (TargetProfile::LinuxX64, 0)
+        | (TargetProfile::LinuxArm64 | TargetProfile::LinuxRiscv64, 63) => {
+            DescriptorOperation::Read
+        }
+        (TargetProfile::LinuxX64, 1)
+        | (TargetProfile::LinuxArm64 | TargetProfile::LinuxRiscv64, 64) => {
             DescriptorOperation::Write
         }
         _ => return None,

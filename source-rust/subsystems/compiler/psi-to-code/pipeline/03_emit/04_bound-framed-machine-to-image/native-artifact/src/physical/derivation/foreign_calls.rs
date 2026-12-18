@@ -706,7 +706,10 @@ pub(super) fn derive_normalized_foreign_child(
     let expected_kind = match target.architecture {
         Architecture::X86_64 => RelocationKind::X86_64Relative32,
         Architecture::Aarch64 => RelocationKind::Aarch64Branch26,
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => {
             return Err("target does not support native import relocations");
         }
     };
@@ -1344,7 +1347,8 @@ impl CoveredInvocationIntervals {
                     }
                     (foreign.text_offset, 4)
                 }
-                target::Architecture::Alpha
+                target::Architecture::Riscv64
+                | target::Architecture::Alpha
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64 => {
                     return Err("target does not support native import instructions");

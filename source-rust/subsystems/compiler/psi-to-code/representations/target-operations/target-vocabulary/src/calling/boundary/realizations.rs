@@ -52,6 +52,7 @@ impl NearestIeeeFloatArithmeticRealization {
             DirectedBinary, DirectedFusedMultiplyAdd, DirectedSquareRoot, FusedMultiplyAdd,
         };
         match (target.architecture, self.x86_scalar_fma) {
+            (target::Architecture::Riscv64, _) => false,
             (target::Architecture::Alpha | target::Architecture::Aarch64, None) => true,
             (target::Architecture::X86_64, None) => !matches!(
                 self.operation,
@@ -435,7 +436,7 @@ impl NormalizedForeignCallBinding {
                 dispatch_only: true,
                 ..
             } => match target.native_target().architecture {
-                target::Architecture::Alpha => None,
+                target::Architecture::Riscv64 | target::Architecture::Alpha => None,
                 target::Architecture::X86_64 => Some((
                     *table_operand as usize,
                     ValuePlacement {
@@ -532,9 +533,9 @@ impl NormalizedForeignCallBinding {
             }
             NormalizedForeignCallMechanism::Table { target, .. } => Some(target.native_target()),
             NormalizedForeignCallMechanism::SystemCall(binding) => match binding.target {
-                target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64 => {
-                    Some(binding.target.native_target())
-                }
+                target::TargetProfile::LinuxX64
+                | target::TargetProfile::LinuxArm64
+                | target::TargetProfile::LinuxRiscv64 => Some(binding.target.native_target()),
                 _ => None,
             },
         }

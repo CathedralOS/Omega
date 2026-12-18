@@ -1,6 +1,7 @@
 //! Register machines select instructions and assign homes before emission.
 mod alpha;
 pub(crate) mod compile_body;
+mod riscv64;
 
 use super::observations::{NativePipelineObservation, NativePipelineStage};
 use super::{AdmittedRealization, Cohort, Produced, image};
@@ -31,6 +32,25 @@ pub(super) fn produce(
             }
             eprintln!("DAGPSICHUNK1 {index} {hex}");
         }
+    }
+    if planning.admission.providers.target().architecture == target::Architecture::Riscv64 {
+        if cohort.is_some()
+            || !components.products.is_empty()
+            || !matches!(
+                image_request,
+                target::ExecutableImageEmissionRequest::Direct {
+                    subsystem: 3,
+                    code_signature_identifier: None
+                }
+            )
+        {
+            return Err(vec![Diagnostic::error(
+                "linux_riscv64 requires one static console executable without linked components",
+            )]);
+        }
+        let result = riscv64::produce(artifact, realization, planning, &observation)?;
+        observation.complete();
+        return Ok(result);
     }
     if planning.admission.providers.target().architecture == target::Architecture::Alpha {
         if cohort.is_some()

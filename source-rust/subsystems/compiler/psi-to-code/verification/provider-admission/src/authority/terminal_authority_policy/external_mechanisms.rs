@@ -7,7 +7,7 @@ canonical plan commitment only after validation reproduces the plan.
 
 `conservative_syscall_terminal_mechanism` derives the conservative checked
 syscall argument contract from one verified target-neutral boundary signature on
-Linux x86-64/ARM64, committing the complete parameter carrier and access
+Linux, committing the complete parameter carrier and access
 contract while rejecting boundary structural-domain requirements or
 qualifications.
 */
@@ -76,10 +76,7 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
     if plan.psi != closed.identity() {
         return Err("syscall plan differs from its retained closed module".to_owned());
     }
-    if !matches!(
-        target,
-        target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
-    ) {
+    if target.platform_family() != target::TargetPlatformFamily::Linux {
         return Err(format!(
             "direct syscall argument-contract checking does not support target `{}`",
             target.target_name(),

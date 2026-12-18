@@ -95,7 +95,9 @@ impl FixedControlLayout {
                     (fpcr + WORD, fpcr, d_regs)
                 }
                 CallingPolicy::LinuxSyscallX86_64 => (CONTEXT_BYTES, MXCSR, 0),
-                CallingPolicy::Alpha
+                CallingPolicy::RiscvLp64d
+                | CallingPolicy::LinuxSyscallRiscv64
+                | CallingPolicy::Alpha
                 | CallingPolicy::Wasm32Core
                 | CallingPolicy::Wasm64Core
                 | CallingPolicy::WasmCanonicalAbi => (0, 0, 0),

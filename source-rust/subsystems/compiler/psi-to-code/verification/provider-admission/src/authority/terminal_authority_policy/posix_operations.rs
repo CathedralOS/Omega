@@ -35,7 +35,11 @@ const FILESYSTEM_ALL: &[Class] = &[
 fn linux_operation(target: TargetProfile, number: u32) -> Option<&'static [Class]> {
     if matches!(
         (target, number),
-        (TargetProfile::LinuxX64, 60 | 231) | (TargetProfile::LinuxArm64, 93 | 94)
+        (TargetProfile::LinuxX64, 60 | 231)
+            | (
+                TargetProfile::LinuxArm64 | TargetProfile::LinuxRiscv64,
+                93 | 94
+            )
     ) {
         return Some(&[Class::ProcessTermination]);
     }
@@ -356,10 +360,14 @@ mod tests {
             assert!(mechanism_row(unchecked.into()).is_none());
         }
         let checked = CheckedSyscallArgumentContractIdentity::from_digest([7; 32]);
-        // The same number means fchown on x86-64 and exit on arm64.
+        // The same number means fchown on x86-64 and exit on arm64 and riscv64.
         for (target, classes) in [
             (TargetProfile::LinuxX64, SET_METADATA),
             (TargetProfile::LinuxArm64, &[Class::ProcessTermination][..]),
+            (
+                TargetProfile::LinuxRiscv64,
+                &[Class::ProcessTermination][..],
+            ),
         ] {
             let call = SyscallTerminalMechanismIdentity::new(target, 93, checked);
             assert_eq!(
@@ -369,6 +377,7 @@ mod tests {
         }
         for (target, number) in [
             (TargetProfile::LinuxArm64, 267),
+            (TargetProfile::LinuxRiscv64, 231),
             (TargetProfile::LinuxX64, 1),
             (TargetProfile::LinuxArm64, 57),
         ] {
