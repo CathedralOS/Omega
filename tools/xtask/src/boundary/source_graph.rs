@@ -1,19 +1,21 @@
-//! Read each subsystem file once. Imports come from the compiler's syntax
-//! trees. For repository Build files, accept direct local registrations and
-//! diagnose dependencies whose provider cannot be determined statically.
+/*
+Support submodule of `boundary` that parses every `.omg` file under
+`source/subsystems/` once via `omega_source::parse_text` to extract `use`
+imports and statically resolvable `build.omg` dependency registrations.
+*/
 use super::{collect_files_with_ext, normalize_lexical, read_audited_source};
 use std::path::Path;
 
 pub(super) struct Module {
-    pub file: String,
+    pub file: String, // Repo-relative slash-separated path.
     pub imports: Vec<Import>,
-    pub product: Option<String>,
+    pub product: Option<String>, // `Some` only on `build.omg` manifests with one literal `BuildProduct::Package { name }`.
     pub paths: Vec<Dependency>,
 }
 
 pub(super) struct Import {
-    pub line: usize,
-    pub package: Option<String>,
+    pub line: usize,             // 1-based line number of the `use` statement.
+    pub package: Option<String>, // `None` for local relative imports; `Some(name)` for `{name}/...`.
     pub alias: String,
     pub path: String,
 }
@@ -119,8 +121,8 @@ pub(super) fn read(root: &Path, violations: &mut Vec<String>) -> Vec<Module> {
 
 struct Token<'source> {
     spelling: &'source str,
-    literal: Option<&'source str>,
-    offset: usize,
+    literal: Option<&'source str>, // Decoded UTF-8 string literal payload, if this token is a string literal.
+    offset: usize,                 // Byte offset in the source file.
 }
 
 fn starts_with(tokens: &[Token<'_>], pattern: &[&str]) -> bool {
@@ -141,8 +143,10 @@ fn record_value<'source>(tokens: &[Token<'source>], prefix: &[&str]) -> Option<&
         .then_some(value)
 }
 
-// Resolve immutable bindings at their point of use. A description on its own
-// is not a registration. Only a call on the Build plan grants the edge.
+// Resolve a unique `let <name> = ...;` binding before its point of use.
+// Shadowed or repeated bindings return `None` so static resolution stays
+// unambiguous without control-flow analysis; a description alone is not a
+// registration until passed to `Build::dependency` or `|dependency|::add`.
 fn binding<'tokens, 'source>(
     before: &'tokens [Token<'source>],
     name: &str,
@@ -201,6 +205,8 @@ fn resolve_source<'alias>(
             literal.literal?
         }
     };
+    // Reject Windows separators, drive prefixes, absolute paths, and `..`
+    // escapes above the repository root so static resolution stays lexical.
     if path.is_empty() || path.contains(['\\', ':']) || Path::new(path).is_absolute() {
         return None;
     }

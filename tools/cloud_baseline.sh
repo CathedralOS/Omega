@@ -1,5 +1,20 @@
 #!/usr/bin/env bash
-# Run a baseline on fetched main, even when the cloud image has old source and mbx.
+
+# Runs a baseline command against freshly fetched `main` in an isolated
+# checkout, even when a cloud image carries stale source and an older `mbx`.
+#
+# We fetch `refs/heads/main` (falling back to the public GitHub URL when no
+# `origin` remote exists) into a private ref (`refs/omega/cloud-baseline/main`)
+# so narrow clones work and concurrent fetches cannot overwrite `FETCH_HEAD`.
+# We then create or verify a clean, detached sibling worktree at
+# `<repo>-baseline-<commit>` (refusing if anything is dirty or mismatched so
+# measurements never inherit stale Cargo config or uncommitted edits), install
+# that commit's pinned `mbx` into `<git-dir>/omega-bin` outside shared `PATH`,
+# verify `mbx --version`, and either `exec "$@"` or print shell commands to
+# enter the baseline environment.
+
+# Provenance: exercised without building any Rust tool by
+# `tools/ci/test_cloud_baseline.sh`.
 set -euo pipefail
 
 repo=$(git rev-parse --show-toplevel)

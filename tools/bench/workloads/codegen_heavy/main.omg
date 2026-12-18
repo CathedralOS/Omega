@@ -1,33 +1,27 @@
-use {omega}/language/core/numeric/numeric_conversion.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {omega}/language/core/numeric/numeric_policy.omg;
-// Fixed-limb unsigned bignum arithmetic (8 x u32 little-endian limbs in a record).
+// Frozen `suite/v1` `codegen_heavy` workload: 8-limb unsigned bignum arithmetic
+// (`fixed_limb_bignum`, little-endian `[u32 in Wrapping; 8]`).
+// We implement compare, ripple-carry add, ripple-borrow sub, 4x4-into-8
+// schoolbook multiply, small-limb divmod, and 40-digit ASCII decimal rendering
+// using explicit `Wrapping` limb policies, `u32 -> u64` widening, and
+// `Nat::IncreasingTo` / `remaining` termination proofs across nested loops.
+// `main` runs a scripted carry-heavy sequence on `A = 2^65 - 1` and
+// `B = 3*2^64 + 3*2^32 - 1`, checks every result against hand-computed limbs
+// and the 40-digit decimal string of `A * B`, prints `PASS: ...`, and exits 0.
 //
-// Exercises per-node arithmetic-policy semantics (Wrapping limb arithmetic,
-// explicit widening conversions via widen_u32_to_u64, and quotient/remainder by
-// a provably nonzero small limb) across nested carry loops:
-//   - bignum_compare: most-significant-limb scan returning -1, 0, or 1
-//   - bignum_add: 8-limb ripple-carry addition returning final carry
-//   - bignum_sub: 8-limb ripple-borrow subtraction returning final borrow
-//   - bignum_mul_schoolbook: 4x4-into-8-limb schoolbook multiply with nested carry loop
-//   - bignum_divmod_small: 8-limb division and modulo by a nonzero u32 limb
-//   - bignum_render_decimal: repeated divmod by 10 into a 40-digit ASCII buffer
-//
-// Scripted sequence on carry-heavy inputs:
-//   A = [0xFFFFFFFF, 0xFFFFFFFF, 1, 0, 0, 0, 0, 0] = 2^65 - 1
-//     = 36893488147419103231
-//   B = [0xFFFFFFFF, 2, 3, 0, 0, 0, 0, 0] = 3 * 2^64 + 3 * 2^32 - 1
-//     = 55340232234013556735
+// Verification vectors:
+//   A = [0xFFFFFFFF, 0xFFFFFFFF, 1, 0, 0, 0, 0, 0] = 36893488147419103231
+//   B = [0xFFFFFFFF, 2, 3, 0, 0, 0, 0, 0]          = 55340232234013556735
 //   A + B = [4294967294, 2, 5, 0, 0, 0, 0, 0]
 //   B - A = [0, 3, 1, 0, 0, 0, 0, 0]
 //   A * B = [1, 4294967293, 4294967290, 5, 6, 0, 0, 0]
 //         = 2041694202000999755773599949770440310785
 //   (A * B) divmod 10^9 = ([198321098, 116451454, 3306282068, 25, 0, 0, 0, 0], 440310785)
-//
-// Expected exit: 0.
-// Expected output contains: PASS
+
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 
 data Bignum [copy] {

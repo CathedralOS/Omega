@@ -1,25 +1,26 @@
-//! Repository developer, testing, and verification tooling in Rust (`cargo xtask`).
-//!
-//! Subcommands:
-//! - `cargo xtask fmt [--check [--base <rev>]] [--verbose] [--repository <dir>] [-- <rustfmt-args>...]`
-//! - `cargo xtask check-boundary`
-//! - `cargo xtask branch-cleanup [--delete] [--min-age-hours <n>] [--max-delete <n>] [--include-unmerged-no-pr]`
-//! - `cargo xtask rust-producer-omission --manifest <path> [--steps <path>] [--root <dir>]`
-//! - `cargo xtask check-rules [--base <rev>] [--title <title>] [--body-file <path>]`
-//! - `cargo xtask check-portable-services [--observe] [--list]`
-//! - `cargo xtask sample-gate [--canary] [--filter <fragments>] [--facts]`
-//! - `cargo xtask qualify --samples <paths> --output <new-directory> [--target <host>]`
-//! - `cargo xtask doctor [--json <path>]`
-//! - `mbx xtask claims <command> [options]` (work leases, PR overlap and handoffs)
-//! - `cargo xtask codex-run --lane <lane> (--prompt-file <path> | --prompt <text>) [--model <model>] [--effort <effort>] [--out-file <path>]`
-//! - `cargo xtask provenance [--agent <name>] [--model <model>] [--effort <effort>]`
-//! - `cargo xtask worktree <status|acquire|begin|release|clean|prune> [options]`
-//! - `cargo xtask alpha-forge LISTING OUTPUT` or `alpha-forge LISTING --check COMMITTED`
-//! - `cargo xtask gamma-invoke --evaluator PATH --source PATH --output PATH [--input PATH] [--timeout SECONDS]`
-//! - `cargo xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]`
-//! - `cargo xtask bench <suite|runtime|diff|runtime-diff|gate|collect|all|validate> [options]`
-//! - `cargo xtask audit-diff [--base <rev>] [--target <rev>] [--out <path>] [--max-diff-lines <N>] [--no-diff] [--skip-gates]`
-//! - `cargo xtask vm <start|status|follow|fetch|complexity|status-refresh|bench-refresh|qualify> ...`
+/*
+This is the single entry point for Omega's Rust-side repository tooling
+(`mbx xtask <command>`). We dispatch every verification gate, formatter,
+workspace/coordination helper, and bootstrap tool from one binary so all
+subcommands share the same workspace-root resolution (`repo_root`) and
+process-container / Git-locking primitives without per-script drift.
+
+Most subcommands return `Result<(), u8>` and map through `ExitCode`. The one
+exception is `gamma-invoke`, which calls `std::process::exit` directly because
+a Windows Gamma evaluator can return a full 32-bit process status that would
+be truncated by `u8`.
+
+Status-printing commands route through `write_status`, which treats
+`BrokenPipe` as a clean exit so callers piping into `head` or a prefix reader
+do not turn an early close into a nonzero exit code.
+*/
+
+/*
+The user-facing `usage()` text intentionally names the portable IR `Psi`
+rather than the internal stage name `Terminal Psi`; the unit test at the
+bottom enforces both that naming rule and that every dispatched subcommand
+stays listed in `usage()`.
+*/
 
 mod alpha_forge;
 mod audit_diff;

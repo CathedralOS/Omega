@@ -1,13 +1,23 @@
-//! Acquire an isolated worktree and run `codex exec` with piped prompt input.
-//!
-//! Why this exists: piping a prompt into `codex exec -` from shell wrappers can
-//! leave stdin open (causing `codex exec` to hang waiting for EOF) or rely on
-//! platform-specific PowerShell/bash quoting. This subcommand acquires a pool
-//! worktree via [`crate::worktree`], fast-forwards it to clean detached
-//! `origin/main`, spawns `codex exec` directly with `Stdio::piped()` stdin,
-//! writes the prompt bytes, drops stdin immediately to deliver EOF, streams
-//! stdout/stderr, prints the `--output-last-message` receipt, and propagates
-//! the child exit code.
+/*
+Acquires an isolated worktree and runs `codex exec` with piped prompt input
+(`mbx xtask codex-run`).
+
+We parse and validate `--lane` (reusing `worktree::is_valid_topic_name`), load
+the prompt from `--prompt` or `--prompt-file`, acquire a `worker-N` slot via
+`worktree::acquire_for_topic`, fast-forward it to clean detached `origin/main`
+under `repository::with_git_fetch`, spawn `codex exec ... -` with
+`Stdio::piped()` stdin and inherited stdout/stderr, write the prompt bytes,
+drop stdin immediately so `codex` sees EOF, print the `--output-last-message`
+receipt, and clamp/propagate the child exit code.
+*/
+
+/*
+Why a dedicated Rust subcommand instead of a shell pipeline: piping a prompt
+into `codex exec -` from PowerShell or bash wrappers can leave stdin open
+(hanging `codex exec` waiting for EOF) or break on platform-specific quoting.
+Direct `Command` spawning writes raw bytes and closes the pipe handle
+deterministically on both Windows and POSIX.
+*/
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -27,11 +37,11 @@ pub(crate) enum PromptSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CodexRunOptions {
-    pub(crate) lane: String,
+    pub(crate) lane: String, // Validated worktree topic label (`worktree::is_valid_topic_name`).
     pub(crate) prompt: PromptSource,
     pub(crate) model: String,
-    pub(crate) effort: String,
-    pub(crate) out_file: Option<PathBuf>,
+    pub(crate) effort: String, // ASCII `[A-Za-z0-9_-]+`; interpolated into `-c model_reasoning_effort="..."`.
+    pub(crate) out_file: Option<PathBuf>, // Defaults to a temp file outside the worktree so `git status` stays clean.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

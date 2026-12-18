@@ -1,3 +1,18 @@
+// Standalone Omega benchmark suite for six Squalr memory-scanning kernels:
+// unmasked and masked 8-byte Boyer-Moore scans over 64 KiB, scalar and
+// 32-byte-aligned vector u32 scans over 256 KiB, and 64-bit pointer scans
+// using binary search (128 target ranges) and linear search (4 target ranges
+// across alternating hit and miss 64 KiB regions). Each workload synthesizes
+// deterministic stack buffers, plants known hits, times a fixed pass count,
+// folds every emitted match into a rolling FNV-1a-style checksum so hits
+// cannot be optimized away, and emits one TSV line:
+// `<name>\t<total_bytes>\t<elapsed_ns>\t<matches>\t<checksum>`.
+
+// @Volatile: buffer fill formulas, planted hit offsets/values, pass counts,
+// `BASE_ADDR`, and `mix_hit` must stay in lockstep with
+// `tools/bench/pillars/squalr/rust/squalr_bench_rust.rs` so Omega and Rust
+// report identical match counts and checksums on every workload.
+
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -33,10 +48,10 @@ const FNV_OFFSET: u64 = 14695981039346656037;
 const FNV_PRIME: u64 = 1099511628211;
 
 data BenchResult [copy] {
-    matches: u64;
-    checksum: u64;
-    elapsed_ns: u64;
-    total_bytes: u64;
+    matches: u64; // Total emitted regions/candidates across all passes.
+    checksum: u64; // Rolling mix_hit(ck, addr, size_or_val) seeded with FNV_OFFSET.
+    elapsed_ns: u64; // Monotonic wall-clock duration of the timed pass loop only.
+    total_bytes: u64; // Cumulative bytes scanned (passes * buffer_bytes).
 }
 
 machine wrap_add(a: u64, b: u64) -> u64 terminates? {

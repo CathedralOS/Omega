@@ -1,7 +1,6 @@
-// Frozen runtime-input codegen benchmark kernel: `simd`.
-//
-// Packed SIMD vector kernel (`i32x4` / `u32x4` via `{system}/simd/u32x4.omg`)
-// with runtime-supplied iterations and seed, checked on both native and Psi.
+// Build manifest for the `bench_runtime_simd` benchmark application.
+// Enables guaranteed AVX2 on x86_64 targets and binds `main.omg::main` across
+// all six hosted targets with process/clock authority and `bench_runtime_harness`.
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

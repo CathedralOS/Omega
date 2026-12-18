@@ -1,11 +1,11 @@
-// Repeated timings of the same ordered compiler stages and work counts.
+// Multi-run stage-timing median accumulator and work-count consistency checker for `tools/bench/`.
 use timings_tsv.omg as tsv;
 use text.omg as text;
 
 public data StageSamples {
-    elapsed: [[u64; 16]; |tsv|::MAX_STAGE_ROWS];
-    stage_totals: [u64; 16];
-    compiler_totals: [u64; 16];
+    elapsed: [[u64; 16]; |tsv|::MAX_STAGE_ROWS]; // `elapsed[row_idx][sample_idx]` in microseconds; sorted in place by `finish`.
+    stage_totals: [u64; 16]; // Sum of stage rows per sample, in microseconds.
+    compiler_totals: [u64; 16]; // Reported `total_elapsed_us` counter per sample.
 }
 
 machine same_label(left: @[u8], left_len: u64, right: @[u8], right_len: u64) -> bool terminates? {
@@ -32,6 +32,9 @@ machine same_counters(a: @|tsv|::WorkCounters, b: @|tsv|::WorkCounters) -> bool 
         && a.compile_time_judgments == b.compile_time_judgments && a.lowered_machines == b.lowered_machines
 }
 
+// Record sample `k` into `times`, rejecting it if stage count, labels,
+// ordering, or work counters drifted from sample 0 so we never take a median
+// across mismatched stages.
 public machine record(reference: @|tsv|::TimingsProfile, sample: @|tsv|::TimingsProfile, k: u64, times: @mutable StageSamples) -> bool
 requires k < 16 terminates? {
     transition reference.row_count == sample.row_count && sample.row_count <= |tsv|::MAX_STAGE_ROWS && same_counters(@reference.counters, @sample.counters) {

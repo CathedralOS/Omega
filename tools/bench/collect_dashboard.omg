@@ -1,5 +1,4 @@
-// Collect Omega `suite/v1`, `runtime/v1`, and app benchmark results into
-// `wiki/benchmarks/data/*.json` (pure Omega port of `collect_dashboard.py`).
+// Dashboard JSON collector that merges `suite/v1` compile TSV, `runtime/v1` TSV, and app carveout JSON into `wiki/benchmarks/data/*.json` for `tools/bench/`.
 
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -22,18 +21,22 @@ const RUNTIME_BUF_CAP: u64 = 65536;
 const APPS_BUF_CAP: u64 = 65536;
 
 public data CollectConfig {
+    // Target dashboard JSON file and profile identity.
     data_file: [u8; 128];
     data_file_len: u64;
-    profile: [u8; 64];
+    profile: [u8; 64]; // Defaults to `"omega-in-rust"`.
     profile_len: u64;
-    profile_name: [u8; 64];
+    profile_name: [u8; 64]; // Defaults to `"Ω in Rust"`.
     profile_name_len: u64;
     revision: [u8; 64];
     revision_len: u64;
     date: [u8; 32];
     date_len: u64;
-    build_wall_tenths: u64;
+    build_wall_tenths: u64; // Host build wall time in tenths of a second.
     has_build_wall: bool;
+
+    // Optional binary paths or pre-computed 64-char lowercase hex SHA-256 digests.
+    // Explicit `--*-sha256` takes precedence over hashing `--*-bin`.
     omega_bin: [u8; 128];
     omega_bin_len: u64;
     omega_sha256: [u8; 64];
@@ -42,6 +45,8 @@ public data CollectConfig {
     rust_lexer_bin_len: u64;
     rust_lexer_sha256: [u8; 64];
     has_rust_lexer_sha256: bool;
+
+    // Input TSVs and optional app carveout JSON files (`<= MAX_APP_FILES`).
     compile_tsv: [u8; 128];
     compile_tsv_len: u64;
     runtime_tsv: [u8; 128];
@@ -49,19 +54,19 @@ public data CollectConfig {
     app_paths: [[u8; 128]; 8];
     app_path_lens: [u64; 8];
     app_path_count: u64;
-    replace_apps: bool;
+    replace_apps: bool; // False => preserve existing profile apps and upsert by `id`; true => replace list.
 }
 
 data AppRef [copy] {
-    from_doc: bool;
-    start: u64;
+    from_doc: bool; // True => offsets index into the existing dashboard `doc`; false => into `apps_buf`.
+    start: u64; // Raw JSON object span `[start..end)`.
     end: u64;
-    id_start: u64;
+    id_start: u64; // Quoted `"id"` token span `[id_start..id_end)` (unquoted slice is `id_start+1..id_end-1`).
     id_end: u64;
 }
 
 data AppTable {
-    items: [AppRef; 16];
+    items: [AppRef; 16]; // Merged app carveouts upserted by `id` (`<= MAX_MERGED_APPS`).
     count: u64;
 }
 
@@ -70,7 +75,7 @@ data WriteState {
     sha_hex: [u8; 64];
     has_rust_sha: bool;
     rust_sha_hex: [u8; 64];
-    history_count: u64;
+    history_count: u64; // Number of history points emitted, printed in the final summary line.
 }
 
 public machine init_collect_config(cfg: @mutable CollectConfig) terminates? {
@@ -1263,6 +1268,7 @@ terminates? {
             transition i < apps.count && i < MAX_MERGED_APPS {
                 true -> {
                     let r: AppRef = apps.items[i];
+                    // `omega_lexer` is already emitted under `rt:omega_lexer`, so skip it in app binary sizes.
                     match !app_id_eq(doc, apps_buf, r, "omega_lexer") {
                         true -> blocks? emit_one_app_bin(w, doc, apps_buf, r, started),
                         false -> {}
@@ -1594,6 +1600,7 @@ terminates? {
             transition i < apps.count && i < MAX_MERGED_APPS {
                 true -> {
                     let r: AppRef = apps.items[i];
+                    // `omega_lexer` is tracked under top-level `lexer_mibs`/`runtime_rates`, not history `apps`.
                     match !app_id_eq(doc, apps_buf, r, "omega_lexer") {
                         true -> blocks? emit_one_app(w, doc, apps_buf, r, started),
                         false -> {}

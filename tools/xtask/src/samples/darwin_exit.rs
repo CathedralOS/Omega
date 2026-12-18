@@ -1,6 +1,9 @@
-//! Darwin sends the signed exit code to the parent in SIGCHLD and truncates
-//! the status returned by waitpid. A separate, single-child observer keeps
-//! concurrent sample runs from coalescing their notifications.
+/*
+Support module for `samples`: spawns a single-child macOS observer process
+(`--observe-darwin-exit`) to capture the full signed `si_status` from `SIGCHLD`
+before `waitpid` truncates it to 8 bits, keeping concurrent sample runs from
+coalescing their signals.
+*/
 
 use super::application::process_exit::ExitEvidence;
 use crate::execution;

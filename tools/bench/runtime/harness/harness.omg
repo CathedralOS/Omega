@@ -1,28 +1,42 @@
-// Pure CLI argument parsing and deterministic result-line formatting shared by
-// the frozen `runtime/v1` codegen benchmark kernels.
+// Shared CLI argument parser and output formatter for `tools/bench/runtime/`
+// and `tools/bench/pillars/` benchmarks.
+// We keep every operation pure and heap-free using fixed-capacity stack
+// buffers: `tokenize_cmdline` splits raw OS command lines on ASCII whitespace
+// and `"..."` quotes into an `ArgList` (up to 16 tokens of 192 bytes each),
+// `parse_u64` / `parse_arg_u64` parse unsigned decimal integers with an
+// explicit overflow check against `u64::MAX`, `duration_to_ns` converts
+// `(seconds, subsecond_ns)` into nanoseconds (clamped at 18e9 s to stay inside
+// `u64`), and `TextBuf` + `format_*_line` assemble `RESULT` / `TIMING` lines
+// under the `len <= 4096` data invariant.
+
+// Scope boundary: this harness silently truncates tokens beyond `ARG_CAP`
+// (192 bytes), drops arguments beyond `MAX_ARGS` (16), drops text pushed past
+// `TEXT_CAP` (4096 bytes), and does not interpret backslash escapes inside
+// quoted arguments. Benchmarks needing arbitrary paths or full shell quoting
+// must parse arguments themselves.
 
 public const MAX_ARGS: u64 = 16;
 public const ARG_CAP: u64 = 192;
 public const TEXT_CAP: u64 = 4096;
 
 public data ArgToken [copy] {
-    bytes: [u8; 192];
-    len: u64;
+    bytes: [u8; 192]; // Valid prefix is `bytes[0..len]`; bytes past `ARG_CAP` are dropped.
+    len: u64; // Always <= `ARG_CAP` (192).
 }
 
 public data ArgList {
-    items: [ArgToken; 16];
-    count: u64;
+    items: [ArgToken; 16]; // Valid entries occupy `items[0..count]`.
+    count: u64; // Always <= `MAX_ARGS` (16).
 }
 
 public data ParsedU64 [copy] {
-    ok: bool;
-    value: u64;
+    ok: bool; // False on non-digit input, empty string, or u64 overflow.
+    value: u64; // Parsed value (or caller's `default_val` when argument index is absent).
 }
 
 public data TextBuf requires len <= 4096 {
-    bytes: [u8; 4096];
-    len: u64;
+    bytes: [u8; 4096]; // Valid formatted output occupies `bytes[0..len]`.
+    len: u64; // Enforced `<= TEXT_CAP` by the data invariant.
 }
 
 public machine buf_clear(buf: @mutable TextBuf) terminates? {

@@ -1,4 +1,8 @@
-//! An active thread's audit must not change when another session writes a transcript.
+/*
+Integration tests for `xtask provenance`: verifies Codex thread isolation,
+`--allow-unavailable` opt-in, worktree `omega-work-interval.json` boundaries,
+and Claude Code steer counting and subagent transcript selection.
+*/
 
 use std::fs::{self, File, FileTimes};
 use std::io::Write;

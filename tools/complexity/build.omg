@@ -1,9 +1,5 @@
-// Pure-Omega LAN-VM advisory complexity comparison runner (`tools/complexity/`).
-//
-// Run locally via `omega run` or on a LAN VM via `mbx xtask vm` with explicit
-// read-only baseline/candidate mounts, an optional writable output directory,
-// and a bounded `ProgramLaunch` grant for the baseline `omega` executable.
-// See `tools/complexity/README.md` for copy-paste invocations.
+// Build manifest for the `omega_complexity_report` application across all six
+// hosted targets; see `tools/complexity/README.md` for mount and launch flags.
 
 use main.omg as application;
 use {omega}/build/dependency.omg;

@@ -1,4 +1,8 @@
-//! Diff hygiene checks (retired corpus, frozen facts set, Python/swarm limits, measurements).
+/*
+Support module for `rules`: checks added diff paths for retired trees and
+oversized measurement dumps, and scans added Rust `+` lines for test- and
+lint-weakening attributes.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -258,6 +262,8 @@ pub(super) fn diff_anticheat_violations(root: Option<&Path>, unified_diff: &str)
                         "{file}:{line_no}: newly added `allow(clippy::all)` silences all lint checks; fix the lint or narrow it"
                     )),
                     "dead_code" if is_product_rel_path(file) => {
+                        // A `-U0` unified diff carries no enclosing module context, so read
+                        // the working file once to see if this line sits inside `#[cfg(test)]`.
                         let in_test_mod = if let Some(repo) = root {
                             let ranges = test_ranges_cache
                                 .entry(file.to_owned())

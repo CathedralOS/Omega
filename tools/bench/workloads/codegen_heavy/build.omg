@@ -1,3 +1,6 @@
+// Build manifest for the `suite/v1` `codegen_heavy` workload (`fixed_limb_bignum`),
+// binding `main.omg::entry_start` across all six hosted targets with stdout and exit authority.
+
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;

@@ -1,14 +1,19 @@
-//! Resolve named dependencies in the nearest Build root, including nested
-//! packages. Only direct registrations put a helper in scope.
+/*
+Support submodule of `boundary` that indexes `build.omg` package roots under
+`source/subsystems/`, validates direct registrations, cycles, and nested-root
+overlaps, and checks cross-subsystem dependency grants.
+*/
 mod contracts;
 
 use super::{SOURCE_PACKAGE_DIRS, source_graph::Module, source_pipeline, under};
 use std::collections::VecDeque;
 use std::path::Path;
 
+// An import whose target sits under a different `build.omg` root than its
+// declared provider; only an error if some Build root activates both packages.
 struct NestedImport<'source> {
-    consumer: usize,
-    child: usize,
+    consumer: usize, // Index in `Packages.0` of the importing package.
+    child: usize,    // Index in `Packages.0` of the nested package owning `target`.
     file: &'source str,
     line: usize,
     target: String,
@@ -19,6 +24,7 @@ struct Package<'source> {
     manifest: &'source Module,
 }
 
+// Sorted by `Package.directory` so `index()` can binary-search.
 pub(super) struct Packages<'source>(Vec<Package<'source>>);
 
 impl<'source> Packages<'source> {
@@ -168,6 +174,8 @@ impl<'source> Packages<'source> {
         mut nested: Vec<NestedImport<'_>>,
         violations: &mut Vec<String>,
     ) {
+        // `usize::MAX` marks unvisited nodes in the current BFS; `parents[start] = start`
+        // anchors path reconstruction back to the root package.
         let mut parents = vec![usize::MAX; edges.len()];
         let mut queue = VecDeque::new();
         for (start, package) in self.0.iter().enumerate() {

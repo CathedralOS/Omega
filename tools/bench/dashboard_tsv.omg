@@ -1,5 +1,4 @@
-// Parsers for `# omega-bench-results/1` and `# omega-runtime-bench-results/1`
-// TSV files into structured summaries for dashboard JSON collection.
+// Parsers and stage-bucketing helpers for `# omega-bench-results/1` and `# omega-runtime-bench-results/1` TSV files in `tools/bench/`.
 
 use text.omg as text;
 
@@ -15,16 +14,16 @@ public const KERNEL_ORDER_COUNT: u64 = 4;
 
 public data StageAccum [copy] {
     present: bool;
-    elapsed_us: u64;
-    scope_count: u64;
+    elapsed_us: u64; // Saturating sum of microseconds across all rows mapped to this stage key.
+    scope_count: u64; // Number of distinct scopes seen (`<= MAX_SCOPES`); governs whether units add or overwrite.
     scopes: [[u8; 32]; 8];
     scope_lens: [u64; 8];
     has_in: bool;
-    in_units: u64;
+    in_units: u64; // Summed across distinct scopes with matching `in_kind`; first value kept within one scope.
     in_kind: [u8; 32];
     in_kind_len: u64;
     has_out: bool;
-    out_units: u64;
+    out_units: u64; // Summed across distinct scopes with matching `out_kind`; last value kept within one scope.
     out_kind: [u8; 32];
     out_kind_len: u64;
 }
@@ -34,29 +33,29 @@ public data WorkloadEntry [copy] {
     name_len: u64;
     status: [u8; 16];
     status_len: u64;
-    is_pass: bool;
+    is_pass: bool; // Stage rows for non-passing workloads are ignored.
     runs: u64;
-    stage_runs: u64;
+    stage_runs: u64; // Defaults to 1 for older TSVs lacking column 15.
     wall_ns: u64;
-    wall_min_ns: u64;
+    wall_min_ns: u64; // 0 for older TSVs lacking columns 16..17.
     wall_max_ns: u64;
     cpu_ns: u64;
     rss_bytes: u64;
-    has_bin_kib: bool;
-    bin_kib_tenths: u64;
-    has_native: bool;
-    stages: [StageAccum; 22];
+    has_bin_kib: bool; // Set when an `ExecutableImage` stage row reports output bytes.
+    bin_kib_tenths: u64; // Output binary size in tenths of KiB.
+    has_native: bool; // True if any `Native 00..15` stage row was recorded.
+    stages: [StageAccum; 22]; // Indexed by `map_stage_key` (`0..7` Psi, `8..21` Native); excludes Build/Dependency Psi.
     has_overhead: bool;
-    overhead_us: [u64; 5];
+    overhead_us: [u64; 5]; // Indexed by `map_overhead_key` (`0..4`).
     overhead_present: [bool; 5];
     has_sub_stages: bool;
-    sub_us: [u64; 12];
+    sub_us: [u64; 12]; // `0..9` via `map_sub_stage_key`; `10` = `build_psi`, `11` = `dep_psi`.
     sub_present: [bool; 12];
 }
 
 public data CompileSummary {
     passed: u64;
-    total: u64;
+    total: u64; // Active entries in `workloads` (`<= MAX_WORKLOADS`).
     workloads: [WorkloadEntry; 24];
 }
 
@@ -70,8 +69,8 @@ public data RuntimeRow [copy] {
     runs: u64;
     work_units: u64;
     tokens: u64;
-    kernel_ns: u64;
-    kernel_min_ns: u64;
+    kernel_ns: u64; // Median in-process kernel duration in nanoseconds.
+    kernel_min_ns: u64; // 0 for older TSVs lacking columns 15..16.
     kernel_max_ns: u64;
     rss_bytes: u64;
     bin_bytes: u64;
@@ -79,8 +78,8 @@ public data RuntimeRow [copy] {
 
 public data RuntimeSummary {
     passed: u64;
-    total: u64;
-    row_count: u64;
+    total: u64; // Total `R\t` rows parsed (may exceed `row_count` if duplicate kernel names overwrite).
+    row_count: u64; // Distinct kernel rows stored in `rows` (`<= MAX_RUNTIME_ROWS`).
     rows: [RuntimeRow; 16];
 }
 
@@ -216,7 +215,9 @@ ensures result <= OVERHEAD_STAGE_COUNT terminates? {
 }
 
 // Map drill-down sub-stages (`Build`/`Dependency Builds` judgment, source acquisition,
-// and `Psi 04` preparation sub-stages) into `0..6`, or `7` if unmapped.
+// `Psi 04` preparation, `Build/interpret`, `Build/admit`, and `dependency handoff`
+// capture) into `0..9`, or `SUB_STAGE_COUNT` (12) if unmapped. Slots `10` (`build_psi`)
+// and `11` (`dep_psi`) are populated directly in `parse_compile_tsv`.
 public machine map_sub_stage_key(scope: @[u8], stage_name: @[u8]) -> u64
 ensures result <= SUB_STAGE_COUNT terminates? {
     transition |text|::bytes_starts_with(stage_name, "build-source-judgment:") {

@@ -1,10 +1,15 @@
 // Runtime-input codegen benchmark: `numerical`.
+// Usage: `bench_runtime_numerical <iters> [seed]` (defaults: 25000, 1337).
 //
-// Usage: bench_runtime_numerical <iters> [seed]
-//
-// Runs `iters` outer iterations of `256` coupled IEEE-754 `f64` oscillator +
-// wrapping `u64` integer-mix steps (no FMA/libm ambiguity so native and Psi
-// agree bit-for-bit). Every value stays strictly bounded inside `[-2.0, 2.0]`.
+// We run `iters` outer iterations of 256 coupled steps combining a nonlinear
+// `f64` oscillator (`clamp_unit` wraps coordinates past +/-1.5 by +/-2.0 so
+// values stay bounded in `[-2.0, 2.0]`) with a wrapping `u64` LCG/xorshift
+// recurrence. Every floating-point constant is an exact dyadic fraction
+// (`2^-10`, `0.25`, `0.125`, `0.0625`, `0.015625`) and no FMA or libm calls
+// are used, so native binaries and the Psi interpreter produce bit-identical
+// results. At the end we quantize `(x, y, vx, vy)` to fixed-point `i32`
+// (`* 1e6` saturating, biased by `2^31`) and mix them with `acc_u` into the
+// reported 64-bit checksum.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/float/float_operations.omg as fops;
@@ -19,11 +24,11 @@ use {system}/time_host.omg;
 const INNER_STEPS: u64 = 256;
 
 data NumState [copy] {
-    x: f64;
+    x: f64; // Bounded oscillator coordinates kept inside [-2.0, 2.0] by `clamp_unit`.
     y: f64;
-    vx: f64;
+    vx: f64; // Bounded oscillator velocities kept inside [-2.0, 2.0] by `clamp_unit`.
     vy: f64;
-    acc_u: u64;
+    acc_u: u64; // Coupled integer LCG/xorshift accumulator folded into the final checksum.
 }
 
 machine wrap_add(

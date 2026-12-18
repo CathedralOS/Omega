@@ -1,4 +1,9 @@
-//! `wasmtime` discovery, flag selection, and trap observation for WebAssembly sample runs.
+/*
+Support module for `samples`: discovers `wasmtime`, inspects Wasm core module
+and component sections to enable required runtime flags (`simd`, `memory64`,
+`threads`/`shared-memory`, `component-model`), runs Wasm artifacts, and
+distinguishes Wasm traps from runtime failures.
+*/
 
 use crate::execution;
 use std::path::{Path, PathBuf};
@@ -104,6 +109,9 @@ pub(super) fn run(
     Ok((output, trapped))
 }
 
+// Wasmtime prints a multi-line `Error: failed to run ... Caused by: ...`
+// trailer on stderr for both guest traps and host/runtime errors. Strip that
+// trailer only when it reports `wasm trap:` so guest stderr still matches Psi.
 fn strip_trap_stderr(stderr: &mut Vec<u8>, exited_ok: bool) -> Result<bool, String> {
     if exited_ok {
         return Ok(false);
@@ -138,6 +146,9 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
         && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+// Scan core module (version `0x01`) or component (layer `0x0d 0x00 0x01 0x00`)
+// sections for any memory or imported memory whose limits flags have bit 1
+// (0x02, shared) set, so we pass `-W threads=y -W shared-memory=y` only when needed.
 fn wasm_uses_shared_memory(bytes: &[u8]) -> bool {
     if bytes.starts_with(b"\0asm\x01\0\0\0") {
         return core_module_uses_shared_memory(&bytes[8..]);

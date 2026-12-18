@@ -1,3 +1,9 @@
+/*
+Support module for `claims`: encodes cross-stage handoffs inside a legacy-safe
+pathless claim envelope (`WireRecord`) and manages add, query, and resolve
+operations on `ClaimsRecord`.
+*/
+
 use super::{ClaimsRecord, paths_overlap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -6,7 +12,7 @@ use serde_json::{Value, json};
 pub(super) struct Handoff {
     pub id: String,
     pub created_utc: String,
-    pub to: String,
+    pub to: String, // Repo-relative target path matched via `paths_overlap`.
     pub repro: String,
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

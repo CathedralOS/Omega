@@ -1,3 +1,20 @@
+/*
+ * Rust 1:1 comparator binary for the Squalr pillar benchmark suite.
+ * We synthesize the same deterministic 64 KiB / 256 KiB buffers and planted
+ * hits as the Omega benchmark, time the six `squalr_engine_scanning` kernels
+ * (unmasked/masked Boyer-Moore, scalar/32-byte-vector u32 element scan, and
+ * binary/linear 64-bit pointer scan via `bench_pointer::scan_with_kernel`),
+ * and print one TSV row per workload:
+ * `<name>\t<total_bytes>\t<elapsed_ns>\t<matches>\t<checksum>`.
+ */
+
+/*
+ * @Volatile: `BASE_ADDR`, background fill formulas, planted hit layouts, pass
+ * counts, and `mix_hit` must stay in lockstep with
+ * `tools/bench/pillars/squalr/omega/main.omg` so match counts and checksums
+ * validate parity between the Rust and Omega implementations.
+ */
+
 use squalr_engine_api::registries::symbols::symbol_registry::SymbolRegistry;
 use squalr_engine_api::structures::data_types::data_type_ref::DataTypeRef;
 use squalr_engine_api::structures::data_values::data_value::DataValue;

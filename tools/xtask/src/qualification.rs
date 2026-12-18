@@ -1,4 +1,34 @@
-//! One bounded, exact-source qualification of sample programs through the CLI.
+/*
+Bounded, exact-source compiler qualification (`mbx xtask qualify`).
+
+We verify a clean, committed checkout end to end and retain every piece of
+evidence in a fresh `--output` directory:
+
+1. Record `source-before.json`, refuse any uncommitted tracked changes, audit
+   `optimization_inventory`, and archive `HEAD` to `source.zip` with its SHA-256.
+2. Run the Rust optimizer, proof, wire, selector, and published-object suites
+   (`optimizer::verify`).
+3. Build and digest-pin the current-source producer (`producer::prepare`).
+4. Run the seeded differential arithmetic check and the Omega verifier suites
+   (`bridge::verify`) on the producer host (even when `--target` is Wasm).
+5. Verify each requested sample (1..=200 exact `samples/...` paths) via
+   `samples::verify_sample`, requiring `pass (`, `rejected`, or `incomplete`.
+6. Re-verify the producer binary and compare `source-after.json` against
+   `source-before.json` so any mid-run source or binary mutation fails the run.
+
+Also exposes `qualify arithmetic <omega-path> <new-dir> [seed]` to run the
+focused differential arithmetic check against a caller-selected compiler.
+*/
+
+/*
+Scope boundary:
+
+Full qualification refuses dirty working trees, existing output directories,
+duplicate or path-escaping sample selections, more than `SELECTION_BUDGET`
+(200) samples per request, and positive samples that lack a host `ProgramEntry`
+or authored `// Expected exit:`. The focused `arithmetic` subcommand keeps its
+evidence separate because it trusts a caller-supplied compiler binary.
+*/
 
 use std::collections::BTreeSet;
 use std::fs;

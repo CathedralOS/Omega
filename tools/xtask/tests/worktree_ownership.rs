@@ -1,4 +1,8 @@
-//! Exercise automatic reuse against scratch repositories, never live workers.
+/*
+Integration tests for `xtask worktree` pool ownership: exercises `acquire`,
+`clean`, `release`, `--keep`, and warm `target/debug` preservation against
+isolated scratch Git repositories rather than live workers.
+*/
 
 use std::fs;
 use std::path::{Path, PathBuf};

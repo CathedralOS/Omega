@@ -1,11 +1,14 @@
 // Runtime-input codegen benchmark: `aggregate_memory`.
+// Usage: `bench_runtime_aggregate_memory <iters> [seed]` (defaults: 10000, 4242).
 //
-// Usage: bench_runtime_aggregate_memory <iters> [seed]
-//
-// Traverses and mutates an array of 256 multi-field `Particle` records through
-// slice/record projections, updating velocities, positions, and running summary
-// structs each pass. Designed to expose SROA, aggregate-copy, store-to-load
-// forwarding, and bounds-check overhead.
+// We seed a 256-element array of nested `[copy]` `Particle` records via a
+// wrapping LCG, then time `iters` full sweeps (`sweep_once`) where each
+// particle updates its position, velocity, energy, and flags against its ring
+// neighbor `(i + 1) & 255` and folds into a running `Summary`. After the timed
+// loop we fold the entire `World` into a 64-bit checksum and emit `RESULT` and
+// `TIMING` lines through `bench_runtime_harness`. The nested record/slice
+// projections and full-struct writebacks are designed to expose SROA,
+// aggregate-copy elimination, store-to-load forwarding, and bounds-check cost.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -38,8 +41,8 @@ data Summary [copy] {
 }
 
 data World {
-    items: [Particle; 256];
-    summary: Summary;
+    items: [Particle; 256]; // Fixed 256-entry ring indexed with `(i + 1) & 255` in `sweep_once`.
+    summary: Summary; // Accumulated across all sweeps and folded into the final checksum.
 }
 
 machine wrap_add(

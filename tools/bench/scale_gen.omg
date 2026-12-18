@@ -1,9 +1,4 @@
-// Deterministic source generator for `suite/v1` scaling workloads:
-// - `scale_files` (`1x / 4x / 16x`): 16 identical checked machines split across
-//   1, 4, or 16 source files under `/out/generated/scale_files_{1x,4x,16x}/`.
-// - `scale_joins` (`1x / 4x / 16x`): fixed machines with 4, 16, or 64 live
-//   independent locals crossing sequential control-flow joins under
-//   `/out/generated/scale_joins_{1x,4x,16x}/`.
+// Deterministic source generator for the `scale_files` and `scale_joins` `suite/v1` scaling workloads in `tools/bench/`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -62,7 +57,9 @@ terminates? {
     blocks? ensure_dir("/out/generated")
 }
 
-// Generate one `scale_files` tier (`file_count` in {1, 4, 16}, always 16 total machines).
+// Generate one `scale_files` tier: always 16 identical checked machines split
+// evenly across `file_count` in `{1, 4, 16}` so total machine work stays constant
+// and per-file compiler overhead is isolated.
 public machine generate_scale_files(dir_path: @[u8], pkg_name: @[u8], file_count: u64, buf: @mutable |text|::TextBuf) -> bool
 requires file_count == 1 || file_count == 4 || file_count == 16
 blocks?

@@ -1,5 +1,5 @@
-// Pure byte-buffer formatting, ASCII parsing, checked arithmetic, and slice
-// matching helpers for `tools/fact_dashboard/`.
+// Fixed-capacity report buffer, overflow-checked `u64` arithmetic, per-mille
+// ratio scaling, and ASCII byte-slice helpers for `tools/fact_dashboard/`.
 
 public const REPORT_BUFFER_CAPACITY: u64 = 65536;
 const MAX_U64_VALUE: u64 = 18446744073709551615;
@@ -10,7 +10,7 @@ public data ReportBuffer
 {
     bytes: [u8; 65536];
     length: u64;
-    overflowed: bool;
+    overflowed: bool; // Latches true on any push that would exceed 65,536 bytes so callers fail closed.
 }
 
 public data ParsedUnsigned [copy] {
@@ -235,6 +235,11 @@ machine format_u64_digits(
     }
 }
 
+// Compute `floor(numerator * 1000 / denominator)` without overflowing `u64`.
+// Below `18_000_000_000_000_000`, `numerator * 1000` fits directly; above that,
+// we split into quotient and remainder and clamp `scale_large_remainder` to 999
+// so `remainder < denominator` can never round up to a full 1000 (e.g.
+// `(u64::MAX - 1) / u64::MAX` renders as `99.9%`, not `100.0%`).
 public machine scaled_per_mille(
     numerator: u64,
     denominator: u64
@@ -693,6 +698,8 @@ public machine parse_u64(
         terminates?
     {
         let character: u8 = source[byte_index];
+        // Reject `accumulator * 10 + digit > u64::MAX` before multiplying
+        // (`53` is ASCII `'5'`, the final digit of `18446744073709551615`).
         transition character >= 48 && character <= 57 && (accumulator < MAX_U64_DIV_TEN || (accumulator == MAX_U64_DIV_TEN && character <= 53)) {
             true -> parse_advance(source, byte_index, accumulator, character),
             false -> ParsedUnsigned { valid: false, value: 0 }

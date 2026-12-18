@@ -1,4 +1,6 @@
-//! Check the lines introduced since a Git base, including local edits to those lines.
+// Support module for `fmt`: restricts `--check --base <rev>` to Rust hunks
+// introduced since the merge base (plus untracked `.rs` files) and checks edited
+// or untracked `source/**/*.omg` files.
 use super::{Invocation, Metadata};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;

@@ -1,6 +1,6 @@
-// Registered TestGroup covering positive and negative cases for
-// `tools/fact_dashboard/` (executed on both Psi and native via
-// `omega build --compare-tests tools/fact_dashboard/build.omg`).
+// Registered `FactDashboardTests` suite verifying positive and negative
+// accounting, strict-gate, overflow, and large-ratio rendering cases on both
+// Psi and native (`omega build --compare-tests tools/fact_dashboard/build.omg`).
 
 use accounting.omg;
 use text_buffer.omg;

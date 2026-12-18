@@ -1,4 +1,9 @@
-//! A shared executable must audit the invocation checkout, not its build tree.
+/*
+Integration tests for `xtask` workspace-root resolution and CLI hygiene:
+verifies a shared binary operates on the caller's checkout rather than its
+build tree, `claims` help/usage errors never spawn Git, status commands
+tolerate closed stdout pipes, and `worktree status` tracks `acquire`/`release`.
+*/
 
 use std::fs;
 use std::path::PathBuf;

@@ -1,4 +1,10 @@
-//! Prepare compiler executables and bind Cargo's effective options to their bytes.
+/*
+Support module for qualification and sample gates: builds release compiler
+executables (`omega`, `sample_fixture_host`) via `mbx`, binds each artifact's
+exact SHA-256 to its Cargo/mbx `.fingerprint` `rustflags` (refusing
+unoptimized overrides or `@response` files), retains isolated copies inside
+the run directory, and hashes working-tree state before and after the build.
+*/
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -10,9 +16,9 @@ use serde_json::{Value, json};
 use crate::execution;
 
 pub struct Producer {
-    pub cli: PathBuf,
-    pub executables: Vec<Value>,
-    pub source: Value,
+    pub cli: PathBuf, // Retained copy of the `omega` binary inside the run directory.
+    pub executables: Vec<Value>, // Receipt records (`omega` CLI + `compiler` rlib) verified by `Producer::verify`.
+    pub source: Value,           // `source_identity` snapshot verified unchanged across the build.
 }
 
 pub fn host_target() -> &'static str {

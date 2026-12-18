@@ -1,10 +1,9 @@
-//! Enforce the uniform two-level `pipeline/<NN_phase>/<NN_stage>/` layout and
-//! stage DAG for the Omega-written compiler under `source/subsystems/compiler/`
-//! (`wiki/drafts/designs/compiler_pipeline_architecture.md`).
-//!
-//! All 20 pre-migration root files have moved into `pipeline/`, so non-test
-//! root `.omg` files (aside from Build and the named package envelope), undeclared pipeline directories,
-//! cross-stage imports, and source leaks into `03_check/` are all forbidden.
+/*
+Support submodule of `boundary` that enforces the two-level
+`pipeline/<NN_phase>/<NN_stage>/` directory layout, Rust-aligned bucket
+allowlists, stage DAG isolation, and retired monolith/cloned-AST bans for the
+Omega-written compiler (`wiki/drafts/designs/compiler_pipeline_architecture.md`).
+*/
 
 use super::{
     normalize_lexical,
@@ -53,9 +52,9 @@ const LEGACY_MONOLITHS: &[&str] = &[
 struct CompilerHalfSpec {
     root: &'static str,
     package_name: &'static str,
-    envelope: &'static str,
-    stages: &'static [&'static str],
-    source_free_phase: Option<&'static str>,
+    envelope: &'static str, // Only non-test root `.omg` file allowed beside `build.omg`.
+    stages: &'static [&'static str], // Borrowed from `linear_pipeline` so Rust and Omega share one stage list.
+    source_free_phase: Option<&'static str>, // Phase forbidden from importing `{omega_source}` or `source/subsystems/source`.
     allowed_subdirs: &'static [&'static str],
 }
 

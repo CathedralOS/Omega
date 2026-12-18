@@ -1,9 +1,4 @@
-// Frozen `suite/v1` workload roster for the Omega Psi benchmark runner.
-//
-// Each entry identifies one self-contained benchmark workload:
-// - static workloads live under `workloads/<name>/build.omg` (mounted read-only)
-// - scaling workloads are generated deterministically under `out/generated/<name>/build.omg`
-//   so every run measures identical source bytes without committing generated bloat.
+// Frozen `suite/v1` workload roster and filter helpers for `tools/bench/`.
 
 use text.omg as text;
 
@@ -15,12 +10,16 @@ public const SCALE_FILES: u64 = 1;
 public const SCALE_JOINS: u64 = 2;
 
 public data WorkloadSpec [copy] {
-    id: u64;
-    ms_only: bool;
-    scale_family: u64;
-    scale_tier: u64;
+    id: u64; // Matches the index passed to `workload_*` lookups (`0..WORKLOAD_COUNT`).
+    ms_only: bool; // True for `floor`, where throughput units are suppressed in screen reports.
+    scale_family: u64; // `SCALE_NONE`, `SCALE_FILES`, or `SCALE_JOINS`.
+    scale_tier: u64; // 0 = 1x, 1 = 4x, 2 = 16x within a scaling family.
 }
 
+// :WorkloadIndices
+// Indices 0..2 are static workloads under `workloads/<name>/build.omg`; indices
+// 3..8 are generated into `out/generated/<name>/build.omg` by `scale_gen.omg`.
+// Reordering these indices requires updating `prepare_workload_if_generated` in `main.omg`.
 public machine workload_spec(idx: u64) -> WorkloadSpec
 requires idx < WORKLOAD_COUNT terminates? {
     transition idx {

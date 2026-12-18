@@ -1,14 +1,18 @@
-//! Native publication evidence from the requested build report.
+/*
+Support module for `samples::application`: parses the requested native build
+report (both JSON and line-oriented formats) to extract the published
+executable path, process-exit admission, trap presentation, and exit-site
+records.
+*/
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Publication {
-    pub executable: String,
-    pub process_exit: String,
-    pub trap: String,
-    // Only the line-oriented producer currently reports exit sites.
+    pub executable: String,   // Path relative to the build scratch directory.
+    pub process_exit: String, // One of `"excluded"`, `"possible"`, or `"unknown"`.
+    pub trap: String,         // Expected host trap presentation (e.g. `"signal 4"`) or `"unknown"`.
     #[serde(skip)]
-    pub records: String,
+    pub records: String, // Raw report text; only the line-oriented producer currently emits exit-site records.
 }
 
 #[derive(Deserialize)]

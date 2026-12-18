@@ -1,4 +1,6 @@
-//! Check concrete Build invocations through the same package planner used by omega --check.
+// Support submodule of `boundary` (feature `evaluated-boundary`) that runs the
+// real package planner on concrete `source/subsystems/**/build.omg` roots and
+// audits their evaluated dependency closures against the same rules as the static check.
 use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::build_execution::BuildSnapshotRequest;
 use package_manager::project::{
@@ -20,10 +22,10 @@ pub(super) fn run(args: &[String]) -> Result<(), u8> {
 }
 
 struct Options {
-    entries: Vec<PathBuf>,
-    targets: Vec<TargetProfile>,
+    entries: Vec<PathBuf>, // Positional `build.omg` paths before the first `-` flag.
+    targets: Vec<TargetProfile>, // Defaults to the host target when neither `--target` nor `--all-hosted` is passed.
     profile: Option<String>,
-    arguments: Vec<String>,
+    arguments: Vec<String>, // Trailing Build arguments passed after `--`.
 }
 
 impl Options {
@@ -84,6 +86,7 @@ impl Options {
     }
 }
 
+// Removes the per-invocation scratch directory even on early error returns.
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -133,6 +136,8 @@ fn evaluate(root: &Path, options: Options) -> Result<(), String> {
         }
         if let Some(current) = &mut batch {
             reused += current.reused_handoffs().saturating_sub(prior);
+            // Reset the shared cache after a failing root so partial or invalid
+            // state cannot affect handoff reuse for subsequent roots.
             if violations.len() != before {
                 *current = OfflineCheckBatch::default();
             }

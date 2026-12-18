@@ -1,5 +1,8 @@
-//! Low-level source and native invocation belong to their drivers. A project host
-//! supplies captured inputs, and a package never reconstructs either producer.
+/*
+Support submodule of `boundary` that audits non-test Rust files under
+`source-rust/` with `syn` so low-level source/native driver entry points and
+retired derivation codecs cannot be constructed outside their owning drivers.
+*/
 use super::{collect_rs_files, is_test_source, under};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -69,6 +72,9 @@ fn operation_owner(relative: &str, name: &str) -> Option<&'static str> {
 #[derive(Default)]
 struct Operations(BTreeSet<String>);
 
+// Return true only when the `cfg(...)` predicate guarantees `test` is active:
+// `all(...)` requires every clause (so `test` anywhere gates the module), while
+// `any(...)` is compiled in production if even one branch omits `test`.
 fn cfg_requires_test(meta: &syn::Meta) -> bool {
     match meta {
         syn::Meta::Path(path) => path.is_ident("test"),
@@ -137,6 +143,7 @@ pub(super) fn violations(root: &Path) -> Result<Vec<String>, String> {
             continue;
         }
         let source = std::fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?;
+        // Skip `syn::parse_file` for files that do not mention any watched symbol.
         if !SOURCE_OPERATIONS
             .iter()
             .chain(RETIRED_NATIVE_OPERATIONS)

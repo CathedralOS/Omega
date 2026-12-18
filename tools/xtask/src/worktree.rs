@@ -1,46 +1,40 @@
-//! Manage the `.agents/worktree/worker-N` checkout pool (`cargo xtask worktree`).
-//!
-//! Why a fixed-path `worker-1`, `worker-2`, ... pool instead of task-named directories:
-//! Cargo embeds absolute source paths inside `target/debug/.fingerprint/*` and `*.d`
-//! dependency files. Moving or renaming a worktree directory invalidates those path
-//! fingerprints and forces a full workspace rebuild, whereas keeping a fixed slot path
-//! (`.agents/worktree/worker-1`) and resetting `HEAD` in place (`git checkout --detach
-//! origin/main && git clean -fd`) preserves 100% of Cargo's incremental cache.
-//!
-//! Each slot's current `<lane>-<topic>` label is stored in its Git administration
-//! directory, so moving a checkout preserves ownership and keeps its files clean.
-//!
-//! Subcommands:
-//! - `mbx xtask worktree status` — list pool slots, their active topic, state, and cache.
-//! - `mbx xtask worktree acquire [<lane>-<topic>]` — reuse or create a `worker-N`
-//!   slot, reset it to `origin/main` in place, and print its path.
-//!   In a cloud session the slot starts at the commit its restored build was published
-//!   for instead; see [`acquire_base`].
-//! - `cargo xtask worktree release [worker-N]` — reset a finished slot to `origin/main`
-//!   and clear its topic while keeping its warm `target/` cache.
-//! - `cargo xtask worktree begin` — begin the next outcome's audit interval in the
-//!   current warm slot, without changing its source, cache or pool lease.
-//! - `mbx xtask worktree clean` — reset idle `worker-N` slots and prune
-//!   registrations whose checkout directory is gone. The other
-//!   subcommands skip prunable registrations with a notice. Locked archives keep
-//!   their registration and ownership even when their checkout is offline.
-//! - `cargo xtask worktree prune [--keep-warm <N>] [--dry-run] [--keep <name>]...`
-//!   — remove excess unassigned, clean `worker-N` pool slots beyond the warm pool
-//!   cap (default 8), refusing to touch any assigned, current, locked, dirty,
-//!   unsaved, or open-PR worktree.
-//!
-//! Several sessions share this pool, and a reset (`checkout --detach origin/main` plus
-//! `clean -fd`) or a removal destroys whatever a worktree holds. So nothing is reset,
-//! moved or removed unless [`reset_refusal`] finds it safe: not locked, no tracked or
-//! untracked changes, and no commit that exists only in that worktree. A slot with a
-//! topic belongs to the session that acquired it until `release` clears the topic, so
-//! `acquire`, `clean`, and `prune` never take an assigned checkout. A pool slot's own
-//! topic can resume it explicitly.
-//! Those commands hold [`PoolLock`] only while scanning slot metadata and
-//! reserving a `worker-N` slot (writing its topic and taking its per-slot
-//! [`SlotLock`]). All slow Git I/O runs outside [`PoolLock`] under [`SlotLock`],
-//! so concurrent sessions never serialize on checkout/clean/prune I/O and can
-//! never double-assign a slot.
+/*
+Manages the `.agents/worktree/worker-N` checkout pool (`mbx xtask worktree`),
+providing `status`, `acquire`, `begin`, `release`, `clean`, and `prune`.
+
+Each slot's active `<lane>-<topic>` lease lives in `<git-dir>/topic` inside
+its Git administration directory rather than in the working tree, so moving a
+checkout preserves ownership and never dirties `git status`.
+
+Because several sessions share one pool and a reset (`git checkout --detach`
+plus `git clean -fd`) or removal destroys local state, we never reset, move,
+or remove a slot unless `reset_refusal` confirms it is unlocked, has no
+tracked or untracked changes, and has no commits absent from `origin/main`,
+remote branches, or recent squash merges into `origin/main`. Assigned slots
+belong to their topic until `release` clears `<git-dir>/topic`, though passing
+the same topic to `acquire` resumes that slot explicitly.
+
+Coordination uses a two-tier OS file lock: `PoolLock` (in `<common-git-dir>`)
+is held only while `scan_pool_slots` reads `.git/worktrees/` metadata directly
+without spawning Git, picks or allocates a slot, takes its per-slot `SlotLock`,
+and writes `<git-dir>/topic`. All slow Git I/O (`fetch`, `worktree add`,
+`checkout`, `clean`, `status`, and `prune` deletions) runs outside `PoolLock`
+under `SlotLock`, so concurrent sessions never serialize on checkout I/O and
+cannot double-assign a slot.
+*/
+
+// Why a fixed-path `worker-1`, `worker-2`, ... pool instead of task-named
+// directories: Cargo embeds absolute source paths inside
+// `target/debug/.fingerprint/*` and `*.d` dependency files. Moving or renaming
+// a worktree directory invalidates those path fingerprints and forces a full
+// workspace rebuild, whereas keeping a fixed slot path and resetting `HEAD` in
+// place preserves Cargo's incremental cache.
+//
+// In managed cloud sessions (`CLAUDE_CODE_REMOTE=true` or non-empty
+// `CODEX_ENVIRONMENT_ID`), `acquire_base` starts a slot at the commit recorded
+// in `target/.warm-build.txt` when `HEAD` still matches that stamp and the
+// commit is an ancestor of `origin/main`, avoiding an ~11-minute cold rebuild on
+// 4 CPUs when `origin/main` has moved a few commits ahead of the restored build.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -55,16 +49,16 @@ use crate::repo_root;
 
 #[derive(Debug, Clone)]
 struct WorktreeInfo {
-    path: PathBuf,
-    git_dir: PathBuf,
-    name: String,
-    slot_index: usize,
-    topic: Option<String>,
-    head: String,
-    locked: bool,
-    at_main: bool,
-    open_pr: bool,
-    has_warm_target: bool,
+    path: PathBuf,         // `.agents/worktree/worker-N` checkout path.
+    git_dir: PathBuf,      // `.git/worktrees/<name>` admin directory owning `topic` and `locked`.
+    name: String,          // Directory name (`worker-N`).
+    slot_index: usize,     // 1-based numeric suffix parsed from `name`.
+    topic: Option<String>, // Active `<lane>-<topic>` lease, or `None` when idle.
+    head: String,          // Full OID read from `HEAD` (empty if unreadable).
+    locked: bool,          // True when `<git_dir>/locked` exists; offline archives stay retained.
+    at_main: bool,         // True when `head` equals current `origin/main`.
+    open_pr: bool,         // True when `head` matches an open GitHub PR's `headRefOid`.
+    has_warm_target: bool, // True when `target/debug` exists; warm slots are preferred for reuse.
 }
 
 impl WorktreeInfo {
@@ -670,8 +664,8 @@ fn remove_dangling_target(target: &Path) -> io::Result<()> {
     fs::remove_file(target)
 }
 
-/// The commit a restored build was published for, read from the manifest
-/// `tools/warm_build.sh restore` leaves at `target/.warm-build.txt`.
+// @Volatile: manifest format (`commit=<40-hex>`) must stay in sync with
+// `tools/warm_build.sh restore`, which writes `target/.warm-build.txt`.
 fn published_build_commit(manifest: &str) -> Option<&str> {
     let commit = manifest.lines().find_map(|l| l.strip_prefix("commit="))?;
     let commit = commit.trim();

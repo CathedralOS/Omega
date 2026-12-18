@@ -1,4 +1,8 @@
-//! Code and specification count ratchets plus interior-state source checks.
+/*
+Support module for `rules`: computes the seven repository count ratchets and
+checking interior-state scans, formats baseline files, and enforces monotonic
+ceilings.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -679,6 +683,7 @@ fn is_cache_name(ident: &str) -> bool {
     let mut pos = 0;
     while let Some(rel) = tail[pos..].find("memo") {
         let after = pos + rel + 4;
+        // Exclude `memory` / `memories` while still catching `memo` / `memoize`.
         if tail_bytes.get(after) != Some(&b'r') {
             return true;
         }
@@ -698,6 +703,7 @@ fn is_cache_type(ident: &str) -> bool {
     let mut pos = 0;
     while let Some(rel) = ident[pos..].find("Memo") {
         let after = pos + rel + 4;
+        // Exclude `Memory*` types while still catching `Memo*`.
         if bytes.get(after) != Some(&b'r') {
             return true;
         }
@@ -962,13 +968,13 @@ fn count_clause_term_readers_clean(clean: &str) -> usize {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RatchetMode {
-    Exact,
-    Ceiling { default_limit: usize },
+    Exact, // Fails on both growth and un-lowered shrinkage so baselines stay tight.
+    Ceiling { default_limit: usize }, // Descending cap: passes when equal or smaller.
 }
 
 pub(super) struct RatchetSpec {
-    pub(super) baseline: &'static str,
-    pub(super) flag: &'static str,
+    pub(super) baseline: &'static str, // Repo-relative baseline file under `tools/ratchets/`.
+    pub(super) flag: &'static str,     // CLI `--<flag>` that rewrites this baseline.
     pub(super) noun: &'static str,
     pub(super) header: &'static [&'static str],
     pub(super) advice: &'static str,
@@ -1253,6 +1259,8 @@ pub(super) fn compute_all_ratchet_counts(
     Ok((all_counts, interior_violations))
 }
 
+/// Single-ratchet scan used by `--update-*` rewrites and verified against
+/// `compute_all_ratchet_counts` in `rules/tests.rs`.
 pub(super) fn compute_ratchet_counts(
     root: &Path,
     index: usize,

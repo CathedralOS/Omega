@@ -1,4 +1,8 @@
-//! Match a negative sample's diagnostic fragments at its declared source position.
+/*
+Support module for `samples`: parses `rejection_at` manifest entries and checks
+that a negative sample's pinned diagnostic fragments appear on the error block
+located at the exact declared `file:line:column`.
+*/
 use super::{SampleProject, match_rejection_fragments, rejection_message};
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
@@ -6,9 +10,9 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Site {
-    file: PathBuf,
-    line: NonZeroUsize,
-    column: NonZeroUsize,
+    file: PathBuf, // Sample-relative path (normal components only, validated in `from_manifest`).
+    line: NonZeroUsize, // 1-based line number expected in the diagnostic location.
+    column: NonZeroUsize, // 1-based column number expected in the diagnostic location.
 }
 
 impl Site {

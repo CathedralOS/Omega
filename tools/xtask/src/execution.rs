@@ -1,4 +1,8 @@
-//! File-backed command evidence shared by producer preparation and program gates.
+/*
+Support module for `xtask`: runs external commands inside an owned OS process
+container with file-backed stdout/stderr/JSON receipts, bounded reads, and
+in-process SHA-256 file hashing for producer preparation and program gates.
+*/
 
 use std::fs;
 use std::io::Read;
@@ -44,13 +48,14 @@ pub fn run_unlimited(
     run_bounded(command, directory, name, Duration::MAX)
 }
 
-/// Every invocation owns a fresh OS container, never the caller's process
-/// group. Killing only the mbx wrapper leaves Cargo and rustc using its sources
-/// and outputs. Close the container on every return, including a leader that
-/// has already exited, and retain a drop fallback for errors after spawning.
+// Every invocation owns a fresh OS container (Windows Job Object or Unix
+// process group), never the caller's process group. Killing only the mbx
+// wrapper leaves Cargo and rustc using its sources and outputs. We close the
+// container on every return, including when the leader has already exited, and
+// keep a `Drop` fallback for errors raised after spawn.
 struct OwnedCommand {
-    child: Option<ToolCommandChild>,
-    closed: bool,
+    child: Option<ToolCommandChild>, // `None` once `cleanup` has called `finish()`.
+    closed: bool,                    // True only when terminate, wait, and finish all succeeded.
 }
 
 impl OwnedCommand {

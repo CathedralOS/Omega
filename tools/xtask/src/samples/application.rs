@@ -1,4 +1,9 @@
-//! Compare the published host executable with Psi interpretation of the same entry.
+/*
+Support module for `samples`: runs a sample's published native or Wasm
+executable alongside source and saved Psi interpretations in isolated working
+directories, then checks stdout, stderr, declared output files, and termination
+against both the sample's oracle and each other.
+*/
 
 mod native_report;
 pub(super) mod process_exit;
@@ -22,10 +27,10 @@ enum ExpectedTermination {
 }
 
 pub(super) struct Oracle {
-    termination: Option<ExpectedTermination>,
-    stdout: Option<Vec<u8>>,
-    stdout_contains: Option<String>,
-    stderr: Option<Vec<u8>>,
+    termination: Option<ExpectedTermination>, // From `expected_native_exit.<target>.txt`, `expected_native_exit.txt`, or `// Expected exit:`.
+    stdout: Option<Vec<u8>>, // Exact byte expectation from `expected_stdout.txt`; takes precedence over `stdout_contains`.
+    stdout_contains: Option<String>, // Substring expectation from `// Expected output contains:`.
+    stderr: Option<Vec<u8>>, // Exact byte expectation from `expected_stderr.txt`.
     files: file_outputs::ObservedFiles,
 }
 
@@ -135,14 +140,13 @@ pub(super) fn equal_bytes(channel: &str, left: &[u8], right: &[u8]) -> Result<()
 }
 
 pub(super) struct Observation {
-    termination: String,
-    returned_unit: bool,
-    explicit_native_exit: bool,
-    signed_native_zero: bool,
-    // Why this host could not observe the full native exit status, if known.
-    exit_limitation: Option<String>,
+    termination: String, // Human-readable `termination.tsv` payload (tabs replaced with spaces).
+    returned_unit: bool, // True for Psi `return`, native `return`, or native exit 0 when process exit is excluded.
+    explicit_native_exit: bool, // True when OS-level tracing or Darwin SIGCHLD proved an explicit exit call.
+    signed_native_zero: bool, // Darwin SIGCHLD reported full signed status 0 (still ambiguous with unit return unless excluded).
+    exit_limitation: Option<String>, // Why this host could not observe the full native exit status, if known.
     exit: Option<i32>,
-    trap: Option<bool>,
+    trap: Option<bool>, // `Some(true)` = expected trap presentation, `Some(false)` = other termination, `None` = unknown.
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     files: file_outputs::ObservedFiles,

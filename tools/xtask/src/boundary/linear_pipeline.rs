@@ -1,6 +1,8 @@
-//! Check the actual workspace, including nested operation crates and dependencies
-//! hidden behind shared libraries. Cargo metadata includes optional and target
-//! dependencies even on a machine that cannot execute the target.
+/*
+Support submodule of `boundary` that enforces the Rust compiler's numbered
+pipeline directory layout, stage ordering, product-issuer exclusivity,
+`_recycling` isolation, and retired cloned-AST bans from Cargo metadata.
+*/
 use super::{Metadata, native_stages, normalize_relative, production_edges, under};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -65,6 +67,9 @@ fn numbered_stage(dependency: &str) -> bool {
     under(dependency, &PSI_STAGES) || under(dependency, &NATIVE_STAGES)
 }
 
+// Variant declaration order is load-bearing for `PartialOrd`: `Source` precedes
+// `Native`, which precedes `ProductPublication`, and `SOURCE_DRIVER` uses
+// `Source(usize::MAX)` so it orders above every numbered source stage.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {
     Source(usize),

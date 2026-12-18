@@ -1,5 +1,12 @@
-// Generics, trait conformances, and multi-specialization monomorphization
-// workload stressing Stages 02-05 (resolve, typing, preparation, lowering).
+// Frozen `suite/v1` `generics_heavy` workload stressing resolution, typing,
+// monomorphization, and lowering across Stages 02-05.
+// We define two contract-bounded traits (`MixPolicy`, `StepPolicy`) with three
+// conformances each, four generic `[copy]` containers (`Pair`, `Triple`, and
+// `Ring8`/`Ring16` with `count <= N` invariants), and policy-parameterized
+// fold machines (`fold_ring8`, `fold_ring16`). `main` exercises nested generic
+// containers (`Ring8<Pair<u64, u32>>`, `Ring16<Triple<bool, u64, u32>>`),
+// polymorphic tuple swaps/rotations, and all 18 `(container x MixPolicy x
+// StepPolicy)` monomorphizations (2 x 3 x 3).
 
 public trait MixPolicy {
     machine mix(acc: u64, elem: u64) -> u64
@@ -85,14 +92,14 @@ public data Triple<A [copy], B [copy], C [copy]> [copy] {
 
 public data Ring8<T [copy]> [copy]
 requires count <= 8 {
-    slots: [T; 8];
-    count: u64;
+    slots: [T; 8]; // Valid entries occupy `slots[0..count]`.
+    count: u64; // Enforced `<= 8` by the data invariant.
 }
 
 public data Ring16<T [copy]> [copy]
 requires count <= 16 {
-    slots: [T; 16];
-    count: u64;
+    slots: [T; 16]; // Valid entries occupy `slots[0..count]`.
+    count: u64; // Enforced `<= 16` by the data invariant.
 }
 
 public machine ring8_push<T [copy]>(r: @mutable Ring8<T>, item: T) terminates? {

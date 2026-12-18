@@ -1,14 +1,43 @@
-//! Repository admission rules (`cargo xtask check-rules`):
-//! - Per-file count ratchets (`source_text_reads.txt`, `contract_status_phrases.txt`,
-//!   `dense_id_maps.txt`, `cache_state.txt`, `place_transport.txt`,
-//!   `clause_term_readers.txt`, `workspace_crate_count.txt`)
-//! - Self-host Omega compiler subset ceiling (`bootstrap/omega/SUBSET.md`)
-//! - Dangling task ID citations (`dangling_task_ids.txt`)
-//! - Discrete `TASKS.md` board shape
-//! - Diff hygiene (the `samples/cli/facts/` freeze on growth, no new
-//!   files under the retired `tests/omega/`, raw measurements limit)
-//! - Commit title lane (`AGENTS.md` table) and PR `Agent:` provenance
-//! - Compiler-lane PR `Gate:`, `Proof:` and `Spec:` lines
+/*
+Repository admission rules (`cargo xtask check-rules`).
+
+This module is the entry point for static repository checks. When `run` executes
+without an update flag, we:
+  1. Harvest the `semantic_id!` catalog once (`semantic_id_names`) so dense-ID
+     map checks know every dense identifier type in the workspace.
+  2. Scan every `.rs` and contract `.md` file once in parallel
+     (`compute_all_ratchet_counts`) to produce all seven count ratchets
+     (`source_text_reads.txt`, `contract_status_phrases.txt`,
+     `dense_id_maps.txt`, `cache_state.txt`, `place_transport.txt`,
+     `clause_term_readers.txt`, `workspace_crate_count.txt`) alongside the
+     checking interior-state scan.
+  3. Check the self-host Omega compiler subset (`bootstrap/omega/SUBSET.md`)
+     and dangling task-ID citations (`tools/ratchets/dangling_task_ids.txt`).
+  4. Resolve a single PR merge base (`pr_diff_base`) before inspecting git
+     diffs, verify that edited ratchet and dangling-task baselines only stayed
+     flat or moved down (preserving ceilings across `git diff -M` renames), and
+     run diff hygiene, measurement-file limits, and the Rust anti-cheat scan on
+     newly added `+` lines.
+  5. Validate `TASKS.md` discrete line shape, and when `--title` / `--body-file`
+     are supplied, validate the commit lane (`AGENTS.md`), `Agent:` provenance,
+     and compiler-lane `Gate:` / `Proof:` / `Spec:` trailers.
+
+Passing any ratchet `--update-*` flag or `--update-dangling-task-ids` rewrites
+the corresponding baseline file(s) and exits before running the diff checks.
+*/
+
+/*
+Scope boundary: `check-rules` only enforces static text/diff invariants, count
+ratchets, and PR metadata. It never invokes `rustc`, `omega`, or `rustfmt` —
+crate-graph dependency rules belong to `check-boundary`, formatting belongs to
+`fmt`, and behavioral proof belongs to the compiler and test suites.
+*/
+
+/*
+Unit and scratch-git integration tests live in `rules/tests.rs`, including a
+live workspace check that verifies all checked-in baselines match current counts
+and that the single-pass parallel scan matches each per-ratchet scan.
+*/
 
 mod board_and_tasks;
 mod bootstrap_subset;

@@ -1,20 +1,19 @@
 'use strict';
 
-// Finds where Omega names are declared by reading source text, so the editor
-// can answer Go to Definition without the compiler. It matches spellings and
-// scopes, not resolved symbols: two packages that both declare `Main` both
-// match, and the caller decides which files to search first.
-//
-// Nothing here depends on VS Code, so tests can run it on plain strings.
+/*
+ * Support scanner for `extension.js`: extracts Omega declarations, fields,
+ * `use` imports, reference contexts, and local bindings from plain source text
+ * with no VS Code dependency so tests can exercise it directly on strings.
+ */
 
 const IDENTIFIER = '[A-Za-z_][A-Za-z_0-9]*';
 const IDENTIFIER_START = /[A-Za-z_]/;
 const IDENTIFIER_PART = /[A-Za-z_0-9]/;
 
-// Words that introduce a named declaration. The lexer reserves only some of
-// them; the rest are contextual, so `state: Plan` or `data(x)` stay ordinary
-// names because a name must follow the word after whitespace. A qualifier may
-// be a type, as in `public domain [u8]::Path`.
+// Words that introduce a named declaration. Only some are reserved by the
+// lexer; the rest are contextual, so `state: Plan` or `data(x)` stay ordinary
+// names because an identifier must follow after whitespace. A qualifier may be
+// a bracketed carrier type, as in `public domain [u8]::Path`.
 const DECLARATION = new RegExp(
   `\\b(machine|state|data|trait|domain|proposition|measure|case|const|struct|capability)` +
     `\\s+((?:(?:${IDENTIFIER}|\\[[^\\]\\n]*\\])\\s*::\\s*)*)(${IDENTIFIER})`,
@@ -22,6 +21,7 @@ const DECLARATION = new RegExp(
 );
 const IMPLEMENTATION = new RegExp(`^[ \\t]*(?:public\\s+)?(${IDENTIFIER})\\s+satisfies\\b`, 'gmd');
 const USE = new RegExp(`\\buse\\s+([^;\\s]+)(?:\\s+as\\s+(${IDENTIFIER}))?\\s*;`, 'g');
+// @Volatile: keep aligned with Omega's reserved keywords in the compiler lexer.
 const RESERVED = new Set([
   'as', 'calling_convention', 'capability', 'contains', 'data', 'else', 'false',
   'foreign', 'host', 'if', 'let', 'library', 'loop', 'machine', 'match', 'owns',

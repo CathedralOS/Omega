@@ -1,31 +1,61 @@
 'use strict';
 
-// Answers Go to Definition (Ctrl+click, F12) for Omega names. Omega has no
-// language server yet, so this searches source text for a declaration with
-// the clicked spelling. The repository holds thousands of standalone samples
-// that reuse names such as `Main`, so it searches the nearest scope first and
-// stops at the first scope that declares the name:
-//   1. a local `let`, parameter or generic parameter in an enclosing machine;
-//   2. the current file;
-//   3. the files its `use` lines name;
-//   4. its package (the nearest folder with a `build.omg`);
-//   5. the bundled library (`source/library`);
-//   6. the whole workspace, only when nothing nearer declares the name.
+/*
+ * VS Code extension entry point for Omega: provides Go to Definition
+ * (Ctrl+click, F12) plus whole-document and range formatting.
+ *
+ * Because the repository holds thousands of standalone samples that reuse
+ * names such as `Main`, we resolve Go to Definition by searching the nearest
+ * scope first and stopping at the first scope that declares the name:
+ *   1. a local `let`, parameter, or generic parameter in an enclosing machine
+ *      or state;
+ *   2. the current file (or the imported file(s) named by `use` when the
+ *      clicked reference carries an explicit `|alias|::` prefix);
+ *   3. the current package (the nearest folder containing `build.omg`,
+ *      excluding nested subfolders that have their own `build.omg`);
+ *   4. the bundled library (`source/library` in the enclosing checkout, so
+ *      worktrees resolve against their own copy);
+ *   5. the whole workspace, only when nothing nearer declared the name.
+ *
+ * We cache parsed declarations per URI in `parsedFiles` (keyed by open
+ * document version or `mtime:size` on disk) and path existence in
+ * `knownPaths` (cleared when workspace folders change or `.omg` files are
+ * created/deleted). Formatting delegates to `./formatter` and normalizes
+ * CRLF documents to canonical LF.
+ */
+
+/*
+ * Scope boundary: we do not invoke the Omega compiler or run semantic name
+ * resolution. Declarations and scopes are matched textually, and
+ * `dependencyRoots` only reads literal `Source::Path` and `Source::Bundled`
+ * entries from `build.omg` (computed Build registrations require the Build
+ * interpreter). Once an Omega language server exists, definition lookup and
+ * formatting should move there.
+ */
+
+/*
+ * Provenance: lexical scanning and declaration matching live in
+ * `./declarations.js`, formatting in `./formatter.js`, and the editor-free
+ * test suite in `../test/{declarations,extension,formatter}.test.js` (driven
+ * by `../test/fake-vscode.js`).
+ */
 
 const vscode = require('vscode');
 const scan = require('./declarations');
 const formatter = require('./formatter');
 
-// Folders never searched below a search root: version control, build output,
-// the archive of retired code and the agent worktree pool (full copies of the
-// repository).
+// Folders skipped below any search root: VCS metadata, dependencies, build
+// outputs, retired code, and `.agents` (whose worktree pool holds full copies
+// of the repository and would duplicate every declaration in workspace search).
+// @Volatile: keep aligned with repository archive/worktree directory names.
 const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'target', '_recycling', '.agents']);
 const decoder = new TextDecoder('utf-8');
 
-// Parsed files, keyed by URI. An entry is reused while the file's
-// modification time and size, or an open document's version, are unchanged.
+// Parsed files keyed by URI; reused while the open document's version or the
+// on-disk `mtime:size` stamp is unchanged.
 const parsedFiles = new Map();
-// Whether a path exists, keyed by URI; cleared when `.omg` files come or go.
+// Path existence cache keyed by URI; cleared on workspace folder changes and
+// `.omg` create/delete events.
 const knownPaths = new Map();
 
 function activate(context) {

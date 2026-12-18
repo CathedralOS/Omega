@@ -1,28 +1,50 @@
+// Streaming offline replay harness for the register home-assignment solver.
+//
+// We read captured allocation problem rows one line at a time from stdin,
+// parse six comma-separated fields (`views`, `domains`, `conflicts`, `early`,
+// `copies`, `homes`) into fixed stack buffers inside `Capture`, run
+// `|production|::place_homes` in place, and print one CSV result line per row:
+// `<saved_units>,<broken_copies>,<dot-separated physical view IDs>`.
+//
+// Physical view IDs in the input can be sparse integers, so we assign each
+// declared view a dense index `0..views` in `ids` and convert domain bitmasks
+// and home assignments through that table so every mask fits in a single `u64`.
+// An empty function with no register assignments is encoded as `",,,,,\n"` and
+// short-circuits directly to `"0,0,"`. Exit codes: `0` on clean EOF, `1` on
+// any row parse or solve failure, `2` on trailing incomplete input or I/O error.
+
+// All scratch storage is fixed-size on the stack: at most 64 views, 1024
+// domains and copy edges, 4096 conflict and early-clobber edges, 131,072 bytes
+// per line, 10-digit decimal numbers, and 1,000,000 rows per run. No optimum
+// or winning assignment is part of the input; any row exceeding these bounds
+// or failing `place_homes` aborts the stream immediately with exit status 1.
+
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {home_assignment}/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 
-// Consume the six numeric fields from views through homes. No optimum or
-// winning assignment is part of the input. Print saved units, broken copies and original physical view IDs.
 data Capture {
-    line: [u8; 131072];
-    ids: [u64; 64];
+    line: [u8; 131072]; // Raw stdin line buffer (includes trailing `\n`).
+    ids: [u64; 64]; // Dense view index `0..views` -> original physical view ID.
     views: [|exact|::ViewSpec; 64];
-    masks: [u64; 1024];
+    masks: [u64; 1024]; // Per-domain allowed-view bitmasks in dense view indices.
     conflicts: [|exact|::SolverEdge; 4096];
     early: [|exact|::SolverEdge; 4096];
     copies: [|exact|::SolverEdge; 1024];
-    homes: [u64; 1024];
+    homes: [u64; 1024]; // Input hints overwritten in place by `place_homes`.
 }
 
 data Cursor {
-    position: u64;
-    separator: u8;
-    failed: bool;
+    position: u64; // Next unread byte index in `line`.
+    separator: u8; // Delimiter byte consumed at the end of the last `number`/`mask`.
+    failed: bool; // Latched true on syntax, bounds, or lookup failure.
 }
 
+// Parse an unsigned decimal up to 10 digits and consume its trailing delimiter
+// into `cursor.separator`. The 10-digit cap bounds recursion and avoids `u64`
+// overflow for 32-bit-range IDs.
 machine number(
     line: @[u8],
     cursor: @mutable Cursor
@@ -62,6 +84,8 @@ machine number(
     }
 }
 
+// Linear scan over `ids`; returns `64u64` as a not-found sentinel since valid
+// dense view indices are `0..63`.
 machine lookup(
     ids: @[u64],
     value: u64,
@@ -80,6 +104,9 @@ machine lookup(
     }
 }
 
+// Parse a `.`-separated bitmask into `u64`. When `ids` is empty (while parsing
+// `ViewSpec` masks), numbers are already bit indices; otherwise they are
+// physical view IDs remapped through `ids`.
 machine mask(
     line: @[u8],
     cursor: @mutable Cursor,
@@ -274,6 +301,8 @@ machine decimal(
     }
 }
 
+// Print dot-separated original physical view IDs for `homes`, emitting `?`
+// (`63`) if any slot holds an out-of-range view index.
 machine report(
     ids: @[u64],
     homes: @[u64],
@@ -306,6 +335,8 @@ machine report(
     }
 }
 
+// Count callee-saved register units used across `homes`; returns `u64::MAX`
+// if any home index is out of range of `views`.
 machine saved_units(
     views: @[|exact|::ViewSpec],
     homes: @[u64],
@@ -327,6 +358,8 @@ machine saved_units(
     }
 }
 
+// Count copy edges whose endpoints received different homes; returns `u64::MAX`
+// if an edge references an out-of-range domain.
 machine broken_copies(
     copies: @[|exact|::SolverEdge],
     homes: @[u64],
@@ -398,6 +431,8 @@ machine replay(
                 true -> {
                     let saved: u64 = saved_units(@data_row.views[0u64..views], @data_row.homes[0u64..count], 0u64, 0u64);
                     let broken: u64 = broken_copies(@data_row.copies[0u64..copies], @data_row.homes[0u64..count], 0u64, 0u64);
+                    // @Robustness: `saved_units` and `broken_copies` return `u64::MAX` on an
+                    // out-of-range index, which these 3- and 4-digit formatters would truncate.
                     decimal(saved, 100u64, false, 3u64);
                     |console|::Console::write_byte(44);
                     decimal(broken, 1000u64, false, 4u64);

@@ -1,3 +1,9 @@
+/*
+Support module for `rules`: unit and scratch-repository integration tests for
+ratchets, PR merge-base scoping, diff hygiene, subset checks, and commit
+metadata.
+*/
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -248,6 +254,8 @@ fn ratchets_and_dangling_ids_match_checked_in_baselines() {
     );
 }
 
+// Isolated temp git repo with signing and hooks disabled so host git config
+// cannot interfere with fixture commits; removed on Drop.
 struct ScratchRepository {
     root: PathBuf,
 }

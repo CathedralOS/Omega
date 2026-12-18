@@ -1,3 +1,9 @@
+/*
+ * Support bridge compiled inside `squalr_engine_scanning` so the external
+ * `squalr_bench_rust` binary can time the crate-internal binary and linear
+ * pointer-scan kernels without widening their public API.
+ */
+
 use crate::pointer_scans::search_kernels::pointer_scan_scalar_binary_search_kernel::ScalarBinaryPointerScanKernel;
 use crate::pointer_scans::search_kernels::pointer_scan_scalar_linear_search_kernel::ScalarLinearPointerScanKernel;
 use crate::pointer_scans::search_kernels::pointer_scan_search_kernel::{
@@ -7,6 +13,8 @@ use crate::pointer_scans::search_kernels::pointer_scan_search_kernel_context::Po
 use crate::pointer_scans::structures::pointer_scan_target_ranges::PointerScanTargetRangeSet;
 use squalr_engine_api::structures::pointer_scans::pointer_scan_pointer_size::PointerScanPointerSize;
 
+// @Volatile: FNV mixing constants and formula must match `mix_hit` in
+// `tools/bench/pillars/squalr/omega/main.omg` for 1:1 checksum verification.
 pub fn scan_with_kernel(
     targets: &[u64],
     offset_radius: u64,

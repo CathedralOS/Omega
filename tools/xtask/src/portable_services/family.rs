@@ -1,4 +1,8 @@
-//! Index the adapter files and selected provider members for one hosted target.
+/*
+Support submodule of `portable_services` that collects the `.omg` adapter files
+for one hosted target, indexes column-0 machines and provider blocks, and walks
+the transitive call closure of each selected service member.
+*/
 use super::{
     facts, file_aliases, ident, is_lower_ident, is_word, opens_call, read, strip_comments, words,
 };
@@ -102,23 +106,23 @@ fn collect_omg(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 /// One target's top-level machines and provider blocks, comments stripped.
 #[derive(Default)]
 pub(super) struct Family {
-    bodies: Vec<MachineBody>,
+    bodies: Vec<MachineBody>, // Arena of top-level and inline provider machine bodies.
     /// Machine name, or `Trait::member` for a machine that satisfies one,
     /// -> indices into `bodies`. A name defined twice is followed to both.
     machines: HashMap<String, Vec<usize>>,
-    files: HashMap<PathBuf, AdapterFile>,
-    pub(super) selected: BTreeMap<String, BTreeMap<String, usize>>,
+    files: HashMap<PathBuf, AdapterFile>, // Keyed by path relative to `system_root`.
+    pub(super) selected: BTreeMap<String, BTreeMap<String, usize>>, // `service -> member -> body index`.
 }
 
 struct MachineBody {
     text: String,
-    file: PathBuf,
+    file: PathBuf, // Path relative to `system_root` for resolving local aliases and helpers.
 }
 
 struct AdapterFile {
-    providers: HashMap<String, BTreeMap<String, Member>>,
-    aliases: HashMap<String, PathBuf>,
-    machines: HashMap<String, usize>,
+    providers: HashMap<String, BTreeMap<String, Member>>, // `provider -> member -> body`.
+    aliases: HashMap<String, PathBuf>,                    // `use` file alias -> relative path.
+    machines: HashMap<String, usize>,                     // Top-level machine name -> body index.
 }
 
 enum Member {
@@ -253,6 +257,8 @@ impl Family {
                         .and_then(|source| source.machines.get(machine))
                         .map(std::slice::from_ref)
                 } else if let Some((service, member)) = name.split_once("::")
+                    // Skip generic `const` parameters (e.g., `Clock::clock_gettime` inside
+                    // `machine f<const Clock: ...>`) so they do not collide with selected services.
                     && !generic_params.contains(&service)
                     && let Some(selected) = self.selected.get(service)
                 {
@@ -465,6 +471,8 @@ fn is_translation(name: &str) -> bool {
     {
         return true;
     }
+    // Require a word boundary after `_kind` so `errno_kind` matches without
+    // catching unrelated identifiers where `_kind` is only a prefix.
     lower.match_indices("_kind").any(|(at, word)| {
         lower
             .as_bytes()

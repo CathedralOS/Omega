@@ -1,7 +1,6 @@
-// Frozen runtime-input codegen benchmark kernel: `call_heavy`.
-//
-// Non-trivial acyclic helper call chains and 4-state dispatcher measuring
-// inlining, ABI calling plans, and call-frame setup/teardown overhead.
+// Build manifest for the `bench_runtime_call_heavy` benchmark application,
+// binding `main.omg::main` across all six hosted targets with process and clock
+// authority plus the shared `bench_runtime_harness` package.
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

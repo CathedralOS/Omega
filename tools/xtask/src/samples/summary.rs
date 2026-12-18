@@ -1,4 +1,7 @@
-//! Rank the first diagnostic from each failed sample in an existing gate report.
+/*
+Support module for `samples`: groups and ranks failed samples from a `--out`
+JSON gate report by their normalized first diagnostic line (`--summarize`).
+*/
 
 use std::collections::BTreeMap;
 use std::{fs, path::Path};

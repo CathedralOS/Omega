@@ -1,5 +1,11 @@
 'use strict';
 
+/*
+ * Support tests for `src/formatter.js` and `src/extension.js`'s formatting
+ * providers: covers indentation, operator/cast spacing, contract clauses,
+ * comments, range formatting, and idempotency across `source/library`.
+ */
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

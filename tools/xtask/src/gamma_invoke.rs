@@ -1,9 +1,25 @@
-//! Frame one Gamma source and run it through a selected evaluator.
-//!
-//! The request is a little-endian u32 source length, the source bytes, then
-//! the optional sealed input. A timeout or a source longer than 2^32-1 bytes
-//! exits 3. A nonzero evaluator status with empty stdout leaves the output
-//! path untouched; any produced stdout is published with an fsync and rename.
+/*
+Frames one Gamma source (and optional sealed input) and runs it through a
+selected evaluator binary (`mbx xtask gamma-invoke`).
+
+Wire request format on evaluator stdin: a 4-byte little-endian `u32` source
+byte length, followed immediately by the raw source bytes, followed by the
+optional sealed input bytes. We feed stdin and drain stdout on separate
+threads so large requests cannot deadlock the pipes, while the main thread
+polls `try_wait` against `--timeout` (default 120 s). On Unix we put the
+child in its own process group (`process_group(0)`) so timeout cleanup kills
+both a shell wrapper and any child it spawned.
+
+Exit status and publication contract:
+- A timeout or a source longer than `u32::MAX` bytes exits `3` and leaves the
+  output path untouched.
+- A nonzero evaluator exit with empty stdout leaves any existing output in
+  place; any produced stdout (even on nonzero exit, for diagnostics) is
+  published atomically via a same-directory temp file, `sync_all`, and rename.
+- A `BrokenPipe` on stdin is tolerated only when the evaluator exited nonzero
+  (rejecting early after emitting its diagnostic); a zero-exit evaluator that
+  never consumed its request is treated as an invocation error.
+*/
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -30,11 +46,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
 }
 
 struct Invocation {
-    evaluator: PathBuf,
-    source: PathBuf,
-    input: Option<PathBuf>,
-    output: PathBuf,
-    timeout: Duration,
+    evaluator: PathBuf,     // Executable invoked with the framed request on stdin.
+    source: PathBuf,        // Gamma source file whose length prefixes the request.
+    input: Option<PathBuf>, // Optional sealed input appended after the source bytes.
+    output: PathBuf,        // Destination path published atomically when stdout is retained.
+    timeout: Duration,      // End-to-end wall-clock budget for run, stdout drain, and stdin write.
 }
 
 fn parse_args(args: &[String]) -> Result<Invocation, String> {

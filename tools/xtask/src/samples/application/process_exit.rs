@@ -1,4 +1,9 @@
-//! Obtain the full native exit status before wait(2) truncates it.
+/*
+Support module for `samples::application`: recovers the full signed native exit
+status before `wait(2)` truncates it to 8 bits, using `strace` (and `strace -k`
+mapped through ELF64 `PT_LOAD` headers for libc exits) on Linux and delegating
+to `darwin_exit` on macOS.
+*/
 
 use crate::execution;
 use std::ops::Range;
@@ -12,25 +17,26 @@ pub(in crate::samples) enum ExitEvidence {
     SignedZero,
 }
 
+// @Volatile: Must stay in sync with the exit-site record prefixes emitted by the native build report.
 const SITE_PREFIXES: &[&str] = &["linux-exit-site ", "linux-x64-exit-site "];
 const RETURN_PREFIXES: &[&str] = &["linux-exit-return ", "linux-x64-exit-return "];
 
-/// Where the published image can end the process: its inline exit system
-/// calls, and the return addresses of foreign exit calls (a dynamically
-/// linked program exits inside libc, below one of those calls).
+// Where the published image can end the process: its inline exit system calls,
+// and the return addresses of foreign exit calls (a dynamically linked program
+// exits inside libc, below one of those calls).
 struct ExitSites {
-    inline: Vec<Range<u64>>,
-    foreign_returns: Vec<u64>,
-    loads: Vec<LoadSegment>,
+    inline: Vec<Range<u64>>, // Virtual address ranges covering inline `syscall`/`svc #0` exit instructions.
+    foreign_returns: Vec<u64>, // Virtual return addresses immediately after foreign exit calls in the image.
+    loads: Vec<LoadSegment>, // ELF64 `PT_LOAD` segments used to map strace file offsets back to virtual addresses.
 }
 
-/// One `PT_LOAD` program header: file bytes `offset..offset + size` appear at
-/// `address`. strace reports stack frames as file offsets of the mapped file.
+// One `PT_LOAD` program header: file bytes `offset..offset + size` appear at
+// `address`. `strace -k` reports stack frames as file offsets of the mapped file.
 #[derive(Clone, Copy)]
 struct LoadSegment {
-    offset: u64,
-    address: u64,
-    size: u64,
+    offset: u64,  // `p_offset` in the ELF file.
+    address: u64, // `p_vaddr` where this segment is mapped.
+    size: u64,    // `p_filesz` (file-backed byte length).
 }
 
 /// Why this host could not attribute a possible process exit. The comparison

@@ -1,16 +1,34 @@
-//! Ergonomic single-command driver and schema validator for Omega's
-//! pure-Omega benchmark harness (`tools/bench/`) and GitHub Pages dashboard
-//! (`wiki/benchmarks/`).
-//!
-//! Subcommands:
-//! - `cargo xtask bench suite [options]`    — run `suite/v1` via `tools/bench/build.omg`
-//! - `cargo xtask bench runtime [options]`  — build kernels, stage `rust_lexer`, run `runtime/v1`
-//! - `cargo xtask bench diff [options]`     — stage-by-stage diff of two `suite/v1` TSVs
-//! - `cargo xtask bench runtime-diff ...`   — kernel-by-kernel diff of two `runtime/v1` TSVs
-//! - `cargo xtask bench gate [options]`     — fail non-zero on compile wall, peak RSS, or scaling regressions
-//! - `cargo xtask bench collect [options]`  — compute SHA-256 in Rust, run `collect-dashboard`, validate JSON
-//! - `cargo xtask bench all [options]`      — run `suite`, `runtime`, optional `collect`, and `validate`
-//! - `cargo xtask bench validate [options]` — validate `wiki/benchmarks/data/*.json` and dashboard JS
+/*
+Benchmark driver and dashboard schema validator (`cargo xtask bench`).
+
+We wrap Omega's pure-Omega benchmark harness (`tools/bench/build.omg`) and
+GitHub Pages dashboard (`wiki/benchmarks/`) behind one CLI:
+
+- `suite`, `runtime`, `diff`, `runtime-diff`, and `collect` invoke `omega run`
+  with explicit read-only/read-write directory mounts (`--run-directories-*`)
+  and `ProgramLaunch` grants so the Omega harness executes inside the normal
+  sandbox. For `runtime`, we build the 5 frozen kernels (`RUNTIME_KERNELS`),
+  optionally discover or build the Rust `lexing_lexer_timing` comparator, and
+  verify `omega_lexer` native/Psi agreement directly on the host so the nested
+  `ProgramLaunch` sandbox never has to stage the full self-host compiler tree.
+- `collect` hashes the `omega` and `rust_lexer` binaries natively in Rust
+  (~0.1s vs ~31s in interpreted Psi), runs `collect-dashboard`, stamps pillar
+  revisions into the latest history entry, and immediately validates the host
+  JSON.
+- `apps`/`roll` delegate to `bench_apps`, `pillars` delegates to
+  `bench_pillars`, `gate` delegates to `bench_gate`, `all` chains
+  `suite -> runtime -> pillars -> collect -> validate`, and `validate` checks
+  `wiki/benchmarks/data/index.json`, every referenced host JSON, and
+  `wiki/benchmarks/benchmarks.js` (`node --check` or `deno check`).
+*/
+
+/*
+Scope boundary:
+
+We expect a built release `omega` binary (`target/release/omega[.exe]` or
+`--omega <path>`) and do not compile `omega` ourselves. Remote LAN-VM benchmark
+scheduling and artifact fetching live in `vm::orchestrate::run_bench_refresh`.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

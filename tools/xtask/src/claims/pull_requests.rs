@@ -1,3 +1,9 @@
+/*
+Support module for `claims`: enriches live claims with open GitHub pull
+requests via `gh`, hides claims linked to closed or merged PRs, and formats
+path-overlap reports.
+*/
+
 use super::{ClaimsRecord, claim_expiry, epoch_nanoseconds, paths_overlap};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -115,7 +121,7 @@ fn open_pull_requests(repo: &Path) -> Result<Vec<PullRequest>, String> {
 pub(super) struct LiveWork {
     claims: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pull_requests: Option<Vec<PullRequest>>,
+    pull_requests: Option<Vec<PullRequest>>, // `None` if PR lookup was skipped or `gh` failed.
 }
 
 impl LiveWork {

@@ -1,41 +1,39 @@
-//! `cargo xtask vm`: run heavy jobs on LAN VMs under `vm-heavy`, watch them,
-//! fetch their artifacts, and orchestrate optional measurement workflows.
-//!
-//! Heavy builds, test suites, complexity comparisons, status-page sweeps,
-//! benchmarks, and compiler/Wasm qualification go to the LAN VMs
-//! (`omega-linux`, `omega-win`, `omega-mac`, `omega-mac-intel`, and optional
-//! guest VMs such as `omega-linux-arm64` and `omega-win-arm`) under
-//! `~/omega-agent/bin/vm-heavy`, which allows one heavy job per machine.
-//!
-//! Core job commands:
-//! - `start <host> <label> <script>` (or `-- <command> [<arg>...]`) copies the
-//!   script to `~/omega-agent/jobs/<label>/job.sh` on the VM and starts it
-//!   detached under `vm-heavy <label>` at the lowest operating-system priority,
-//!   with output in `~/omega-agent/jobs/<label>/log`. It waits until `vm-heavy`
-//!   takes the lock or refuses (exit 75).
-//! - `status <host> [<label>]` reports one job (state, elapsed time, `test ...
-//!   ok` and `test ... FAILED` counts, `DIVERGENCE` and `error` lines grouped
-//!   by text, and the last lines of output), or, without a label, the lock
-//!   holder and every job on the VM.
-//! - `follow <host> <label>` streams the log until the job ends, then prints
-//!   the status and exits with the job's exit code. Stopping `follow` leaves
-//!   the job running.
-//! - `fetch <host> <label> <remote-path> <local-path>` streams a single file or
-//!   directory tree out of `~/omega-agent/jobs/<label>/` over `ssh <host> sh -s`
-//!   using a binary-safe framed stream so Linux, macOS, and Windows MSYS VMs
-//!   transfer artifacts uniformly without `scp` shell-quoting hazards.
-//!
-//! Local orchestration commands (see [`orchestrate`]):
-//! - `complexity`: advisory Psi work comparison on the local Linux VM.
-//! - `status-refresh`: parallel `sample-gate` across LAN VMs + local `status-pack`.
-//! - `bench-refresh`: `bench all` on a dedicated target VM + local JSON update & validation.
-//! - `qualify`: remote `mbx xtask qualify` (+ `wasm_compare_tests` for Wasm targets).
-//!
-//! Every remote step is a POSIX shell script sent on the stdin of
-//! `ssh <host> sh -s`, so nothing is quoted through the remote login shell
-//! (`cmd.exe` on `omega-win`). On Windows the job is started through
-//! `Win32_Process.Create`, because Windows OpenSSH ends the processes of a
-//! session when it closes.
+/*
+LAN VM job runner and artifact fetcher (`cargo xtask vm`).
+
+Heavy builds, test suites, complexity comparisons, status-page sweeps,
+benchmarks, and compiler/Wasm qualification run on dedicated LAN VMs
+(`omega-linux`, `omega-win`, `omega-mac`, `omega-mac-intel`, and optional guest
+VMs) under `~/omega-agent/bin/vm-heavy`, which enforces one heavy job per host.
+
+Every remote step pipes a POSIX shell script into `ssh <host> sh -s` stdin so
+nothing is quoted through the remote login shell (`cmd.exe` on `omega-win`):
+- `start <host> <label> <script>` (or `-- <command>...`) writes `job.sh`,
+  `run.sh`, and `env` into `~/omega-agent/jobs/<label>/`, detaches the runner
+  at lowest OS priority (`setsid`/`nohup nice -n 19` on Unix; `Win32_Process.Create`
+  with `PriorityClass = 64` on Windows because Windows OpenSSH terminates child
+  processes when the session closes), and waits up to `START_WAIT_SECONDS` for
+  `vm-heavy` to take the lock or refuse (exit 75).
+- `status <host> [<label>]` reads the runner's `started`, `running`, `exit`,
+  `runner` PID, and `log` files to summarize test counts, grouped `DIVERGENCE`
+  and `error` lines, and tail lines (or the lock holder and all jobs).
+- `follow <host> <label>` streams `log` until the runner exits, then exits with
+  the job's status; stopping `follow` leaves the remote job running.
+- `fetch <host> <label> <remote-path> <local-path>` streams a file or directory
+  tree as binary-safe `TYPE`/`FILE`/`SIZE` frames over stdout and validates
+  every relative path before writing locally.
+
+Higher-level workflows (`complexity`, `status-refresh`, `bench-refresh`,
+`qualify`) are implemented in `orchestrate`.
+*/
+
+/*
+Scope boundary:
+
+We do not provision VMs, manage SSH keys, or install `vm-heavy` (see
+`tools/vm_heavy.sh`), and we never bypass the `vm-heavy` single-job lock or use
+`scp` (whose remote-shell quoting diverges across POSIX and Windows MSYS).
+*/
 
 mod orchestrate;
 #[cfg(test)]
@@ -451,19 +449,17 @@ pub(super) fn unpack_fetch_stream(bytes: &[u8], local_path: &Path) -> Result<Fet
     }
 }
 
-/// One job as its folder on the VM describes it. Times are the VM's clock.
+// One job as its folder on the VM describes it; timestamps use the VM's Unix clock.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Report {
     label: String,
-    path: String,
-    now: u64,
-    started: Option<u64>,
-    /// When `vm-heavy` took the lock and started the job.
-    running: Option<u64>,
-    /// The runner's exit code and when it ended.
-    exit: Option<(i32, u64)>,
-    alive: bool,
-    log: Option<String>,
+    path: String,             // Remote job directory (`~/omega-agent/jobs/<label>`).
+    now: u64,                 // VM epoch seconds when the report was generated.
+    started: Option<u64>,     // Epoch seconds when `run.sh` began before acquiring `vm-heavy`.
+    running: Option<u64>, // Epoch seconds when `vm-heavy` acquired the lock and exec'd `job.sh`.
+    exit: Option<(i32, u64)>, // `(exit_code, ended_epoch_seconds)`; legacy jobs may default `ended` to `now`.
+    alive: bool,              // True if `kill -0` succeeded on the recorded `runner` PID.
+    log: Option<String>,      // Full `log` contents when requested with `report <dir> full`.
 }
 
 #[derive(Debug, PartialEq, Eq)]

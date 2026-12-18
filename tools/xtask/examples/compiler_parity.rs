@@ -1,10 +1,23 @@
-//! Linux x86-64. Run with mbx run -p xtask --example compiler_parity -- [--interchange] <rust-cli> <hosted-cli>.
-//! Use --interchange to test saved Psi in both directions instead of source calls and proofs.
-//! Use --supplied for bundled packages handed across successive Build activations.
-//! Add --explicit-alias after --supplied to require renaming the first dependency.
-//! From the repository root, use --self-host <stage-1-cli> <new-directory> to
-//! build and launch the next two generations, keeping the binaries for replay.
-//! A generic rejection does not establish that a proof obligation failed.
+/*
+Linux x86-64 differential parity harness comparing the Rust reference `omega`
+CLI against the Omega-hosted compiler (`mbx run -p xtask --example compiler_parity -- ...`).
+
+Four modes are supported:
+- Default (`<rust-cli> <hosted-cli>`): compares source diagnostics,
+  precondition/postcondition proof rejections (matching exact obligation site,
+  not merely a generic nonzero exit), declaration checks, Build activation and
+  successor refusals, closed package graphs, bound `Application` runs, and
+  Psi vs. native execution on trap/return call chains.
+- `--interchange <rust-cli> <hosted-cli>`: verifies `psi inspect` fingerprint
+  and artifact-byte parity, then publishes saved `.psi` artifacts from each
+  compiler and runs/compiles them through both compilers using only the
+  artifact and its `--trusted-artifact` manifest ID.
+- `--supplied [--explicit-alias] <rust-cli> <hosted-cli>`: tests bundled
+  package handoff across one- and two-hop `InterpretedBuild` successors.
+- `--self-host <stage-1-cli> <new-directory>`: builds Stage 2 from Stage 1 and
+  Stage 3 from Stage 2, runs trap/return probes on each, and asserts Stage 2
+  and Stage 3 executables are byte-identical.
+*/
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
     use std::env;

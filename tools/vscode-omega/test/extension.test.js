@@ -1,9 +1,11 @@
 'use strict';
 
-// Runs the definition provider on a small workspace written to a temporary
-// folder: two packages that both declare `Main` and `double`, a bundled
-// library, and a loose file only the whole-workspace search reaches. Each
-// check clicks one name and expects the nearest declaration.
+/*
+ * Support integration tests for `src/extension.js`: writes a temporary
+ * multi-package workspace with a bundled library, colliding `Main`/`double`
+ * names, and an archived `_recycling` file, then verifies Go to Definition
+ * scope priority through `fake-vscode.js`.
+ */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

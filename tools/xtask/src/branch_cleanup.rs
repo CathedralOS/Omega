@@ -1,27 +1,36 @@
-//! Stale remote branch cleanup (`cargo xtask branch-cleanup`).
-//!
-//! The repository holds about 1,800 branches, most of them `work/*` heads of
-//! pull requests that GitHub squash-merged before "Automatically delete head
-//! branches" was turned on. Cloud agent sessions cannot delete refs (their Git
-//! proxy refuses deletions), so `.github/workflows/branch-cleanup.yml` runs
-//! this command with the workflow's own token. Without `--delete` it only
-//! reports, so it is also safe to run locally.
-//!
-//! A branch is deleted only when every one of these holds:
-//! 1. It is not protected ([`PROTECTED`], [`PROTECTED_PREFIXES`], the default
-//!    branch), and no tracked file of the default-branch checkout links to it.
-//! 2. No open pull request, draft or ready, uses it as its head.
-//! 3. Its newest commit is older than `--min-age-hours`, unless it is one of
-//!    the [`EXPLICIT`] leftovers.
-//! 4. A merged or closed pull request's last head is still its tip, its tip is
-//!    already in the default branch's history, it is an [`EXPLICIT`] leftover,
-//!    or it has no pull request and `--include-unmerged-no-pr` was given.
-//!
-//! Squash merges leave a branch's commits outside main's history, so the
-//! pull-request check, not ancestry, recognizes those branches. A branch that
-//! gained commits after its pull request closed is kept. Each deletion carries
-//! a lease on the examined commit, so a branch that moved after the scan
-//! survives and is reported as a failure.
+/*
+Stale remote branch cleanup (`mbx xtask branch-cleanup`).
+
+We fetch remote branch heads (unless `--no-fetch`), scan tracked files in the
+default-branch checkout for GitHub URLs pointing at branches, query all pull
+requests via `gh api`, classify every remote head into one of `Category`, and
+write `summary.md` and `branches.json` under `--out`. Without `--delete` we
+only report; with `--delete` we delete up to `--max-delete` oldest eligible
+branches in batches of 50 using `--force-with-lease=refs/heads/<name>:<sha>`
+so any branch that moved after the scan survives and is reported as a failure.
+
+A branch is eligible for deletion only when all four conditions hold:
+1. It is not in `PROTECTED`, does not match `PROTECTED_PREFIXES`, is not the
+   default branch, and is not linked from any tracked file.
+2. No open pull request (draft or ready) uses it as its head.
+3. Its newest commit is older than `--min-age-hours`, unless it is listed in
+   `EXPLICIT`.
+4. A closed/merged PR's last head still equals its tip, its tip is already an
+   ancestor of the default branch, it is in `EXPLICIT`, or it has no PR and
+   `--include-unmerged-no-pr` was passed.
+*/
+
+/*
+Why PR head matching rather than Git ancestry alone: pull requests in this
+repository land by squash merge, which leaves the branch's commits outside
+`main`'s ancestry. Checking whether a finished PR's last head SHA still matches
+the branch tip catches squash-merged branches while preserving any branch that
+received new commits after its PR closed (`Category::MovedAfterPr`).
+
+Cloud agent sessions cannot delete remote refs because their Git proxy refuses
+deletions, so `.github/workflows/branch-cleanup.yml` runs this command with
+the workflow's own token.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -32,8 +41,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-/// Branches that tools, workflows or GitHub depend on. The workflow's header
-/// comment repeats this list; keep them in step.
+// @Volatile: `.github/workflows/branch-cleanup.yml` repeats this protected
+// branch list in its header comment; keep both in sync.
 const PROTECTED: &[&str] = &[
     // The default branch; every workflow and tool targets it.
     "main",
@@ -101,20 +110,19 @@ impl Category {
 struct Branch {
     name: String,
     sha: String,
-    commit_time: i64,
+    commit_time: i64, // Committer timestamp in Unix seconds.
     category: Category,
     note: String,
-    delete: bool,
-    over_cap: bool,
-    result: String,
+    delete: bool,   // Final deletion decision after applying `--max-delete`.
+    over_cap: bool, // Eligible for deletion, but deferred by `--max-delete`.
+    result: String, // Empty on dry run; `"deleted"` or `"failed: ..."` after push.
 }
 
-/// Pull requests whose head is one branch name of this repository.
+// Pull requests whose head branch belongs to this repository (forks excluded).
 #[derive(Debug, Default)]
 struct Pulls {
     open: bool,
-    /// (number, merged, last head commit) of every closed pull request.
-    finished: Vec<(u64, bool, String)>,
+    finished: Vec<(u64, bool, String)>, // `(pr_number, merged, last_head_sha)`.
 }
 
 struct Options {

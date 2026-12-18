@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
-# Exercise a real cache hit, then a source change hidden from mtime freshness.
+# End-to-end verification probe for `mbx` content-checksum caching.
 # Usage: bash tools/xtask/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIR
+#
+# In a fresh scratch crate (`checksum_probe`) that `include!`s `src/value.rs`,
+# we run four builds against an isolated `MBX_CACHE_DIR`:
+# 1. Prime the cache and check the binary prints `1`.
+# 2. Delete `CARGO_TARGET_DIR` and rebuild, asserting an `mbx[cache]` hit.
+# 3. Rebuild warm, asserting unchanged sources do not recompile.
+# 4. Overwrite `src/value.rs` with a same-size byte change (`1` -> `2`) while
+#    restoring its original mtime via `touch -r`, asserting `mbx` detects the
+#    content change, recompiles, and prints `2`.
 set -euo pipefail
 if [ "$#" != 2 ]; then
   echo "usage: $0 /absolute/path/to/mbx NEW_OUTPUT_DIR" >&2

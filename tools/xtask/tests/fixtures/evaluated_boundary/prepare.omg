@@ -1,3 +1,6 @@
+// Test fixture for `check-boundary --evaluate`: registers the forbidden
+// `../compiler/source-to-psi` dependency under alias `innocent_name` before
+// chaining to `finish.omg`.
 use {omega}/build/dependency.omg;
 
 machine build(
