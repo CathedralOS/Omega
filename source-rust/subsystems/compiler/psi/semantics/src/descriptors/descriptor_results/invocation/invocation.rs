@@ -177,7 +177,6 @@ impl DescriptorMachine {
     }
     /// Record the backing of scalar actuals when the callee can publish a
     /// reference through its result or a writable structural parameter.
-    #[allow(clippy::too_many_arguments)]
     pub fn bind_native_address_arguments<S: std::borrow::Borrow<StructuralArgument>>(
         &self,
         call: &mut DescriptorInvocation,
@@ -202,7 +201,6 @@ impl DescriptorMachine {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn bind_native_address_arguments_indexed<S: std::borrow::Borrow<StructuralArgument>>(
         &self,
         call: &mut DescriptorInvocation,
@@ -254,7 +252,6 @@ impl DescriptorMachine {
         Some(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bind_terminal_native_addresses(
         &self,
         tracks_native_addresses: bool,
@@ -286,7 +283,6 @@ impl DescriptorMachine {
     // A call that never returns can still read or write its arguments.
     // Both call forms use the shared signature checks and retain the
     // complete parameter list and supplied arguments at the pre-call cut.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn direct_invocation(
         &self,
         tracks_native_addresses: bool,
@@ -394,7 +390,6 @@ pub fn public_invocation(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn public_invocation_indexed(
     operation: semantic_vocabulary::OperationId,
     types: &StructuralTypeIndex<'_>,
@@ -417,7 +412,6 @@ pub(crate) fn public_invocation_indexed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn public_invocation_at_indexed(
     owner: DescriptorInvocationOwner,
     types: &StructuralTypeIndex<'_>,

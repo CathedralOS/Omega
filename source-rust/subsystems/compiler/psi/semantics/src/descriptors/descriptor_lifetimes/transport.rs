@@ -624,7 +624,6 @@ thread_local! {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn transport_authority_mask(
     index: &FlowPredecessors<'_>,
     pos_idx: usize,
@@ -753,7 +752,6 @@ fn take_compact_loc_sets(
 /// Compact transport returning `(authorized, distinct_surviving)` without
 /// allocating per-position `BTreeSet`s. When `include_surviving` is true and
 /// `distinct_surviving` is `None`, surviving equals `authorized`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn transported_locations_compact_with_predecessors(
     index: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
@@ -831,7 +829,6 @@ fn materialize_loc_sets(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn transported_locations_with_predecessors(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: Option<&FlowPredecessors<'_>>,
@@ -896,7 +893,6 @@ pub(super) fn transported_locations_with_predecessors(
 
 /// Runs the forward `may` transport pass, populating `scratch` and returning
 /// `(desc_id, birth_idx, needs_must_pass, overflow)`.
-#[allow(clippy::too_many_arguments)]
 fn run_forward_may_pass(
     scratch: &mut TransportScratch,
     index: &FlowPredecessors<'_>,
@@ -1072,7 +1068,6 @@ fn run_forward_may_pass(
     (desc_id, birth_idx, needs_must_pass, overflow)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_must_refinement_pass(
     scratch: &mut TransportScratch,
     index: &FlowPredecessors<'_>,
@@ -1203,7 +1198,6 @@ fn run_must_refinement_pass(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn transported_locations_compact_with_scratch(
     scratch: &mut TransportScratch,
     index: &FlowPredecessors<'_>,
@@ -1241,7 +1235,6 @@ fn transported_locations_compact_with_scratch(
     (take_compact_loc_sets(scratch, overflow), surviving)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn transported_locations_with_scratch(
     scratch: &mut TransportScratch,
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
