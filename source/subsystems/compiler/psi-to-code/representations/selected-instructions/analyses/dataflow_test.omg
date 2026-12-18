@@ -1096,3 +1096,129 @@ public machine test_wired_all_direct_analyses_entrypoints(
     };
     require_true(|ae|::an_work_within(zero_u, budget));
 }
+
+public machine test_liveness_multiword_worklist_past_64_vregs(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    // Touch bufs to keep signature uniform.
+    bufs.tr_early[0u64] = 0u32;
+
+    // 4-block CFG with 3 words (192 virtual registers, well past the legacy 64-vreg cap):
+    //   0 -> [1, 2]
+    //   1 -> [3]  (edge sub: param 140 <- arg 180)
+    //   2 -> [3]
+    //   3 -> [1]  (loop back-edge, plain)
+    // vreg 5  = word 0, bit 5  (mask 32)
+    // vreg 70 = word 1, bit 6  (mask 64)
+    // vreg 140 = word 2, bit 12 (mask 4096)
+    // vreg 180 = word 2, bit 52 (mask 1 << 52)
+    let m5: u64 = 1u64 << 5u64;
+    let m70: u64 = 1u64 << 6u64;
+    let m140: u64 = 1u64 << 12u64;
+    let m180: u64 = 1u64 << 52u64;
+
+    // Transfer uses & kills (block_count=4, word_count=3 => 12 words):
+    //   block 0: uses={v5}, kills={}
+    //   block 1: uses={}, kills={v70}
+    //   block 2: uses={v70}, kills={}
+    //   block 3: uses={v70, v140}, kills={}
+    let use_words: [u64; 12] = [
+        m5,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        m70,
+        0u64,
+        0u64,
+        m70,
+        m140
+    ];
+    let kill_words: [u64; 12] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        m70,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let edge_offsets: [u32; 5] = [0u32, 2u32, 3u32, 4u32, 5u32];
+    let edge_targets: [u32; 5] = [1u32, 2u32, 3u32, 3u32, 1u32];
+    let edge_sub_offsets: [u32; 6] = [0u32, 0u32, 0u32, 1u32, 1u32, 1u32];
+    let edge_subs: [|lf|::EdgeSubPair; 1] = [|lf|::EdgeSubPair { parameter: 140u32, argument: 180u32 }];
+    let valid_words: [u64; 3] = [m5, m70, m140 | m180];
+
+    mutable pred_offsets: [u32; 5];
+    mutable pred_cursors: [u32; 4];
+    mutable pred_entries: [u32; 5];
+    mutable pending: [bool; 4];
+    mutable work_stack: [u32; 4];
+    mutable scratch_exit: [u64; 3];
+    mutable scratch_param: [u64; 3];
+    mutable entry_out: [u64; 12];
+
+    let ok: u32 = |ae|::an_compute_liveness_flow_words(
+        4u64,
+        3u64,
+        5u64,
+        @use_words[..],
+        @kill_words[..],
+        @edge_offsets[..],
+        @edge_targets[..],
+        @edge_sub_offsets[..],
+        @edge_subs[..],
+        @valid_words[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable pending[..],
+        @mutable work_stack[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable entry_out[..]
+    );
+    require_true(ok == |lf|::LIVE_OK);
+    // Block 3: entry={v70, v140, v180} (v180 flows back around loop 3 -> 1 -> 3 via sub 140<-180).
+    require_true(entry_out[9u64] == 0u64 && entry_out[10u64] == m70 && entry_out[11u64] == (m140 | m180));
+    // Block 1: kills v70, edge 1->3 substitutes param v140 with arg v180 -> entry[1] = {v180}.
+    require_true(entry_out[3u64] == 0u64 && entry_out[4u64] == 0u64 && entry_out[5u64] == m180);
+    // Block 2: plain edge 2->3 + uses v70 -> entry[2] = {v70, v140, v180}.
+    require_true(entry_out[6u64] == 0u64 && entry_out[7u64] == m70 && entry_out[8u64] == (m140 | m180));
+    // Block 0: entry = {v5} U entry[1] U entry[2] = {v5, v70, v140, v180}.
+    require_true(entry_out[0u64] == m5 && entry_out[1u64] == m70 && entry_out[2u64] == (m140 | m180));
+
+    // Omitting v180 from valid_words fails closed because block 1 (which has predecessors) has v180 live-in.
+    let bad_valid: [u64; 3] = [m5, m70, m140];
+    let bad_rc: u32 = |ae|::an_compute_liveness_flow_words(
+        4u64,
+        3u64,
+        5u64,
+        @use_words[..],
+        @kill_words[..],
+        @edge_offsets[..],
+        @edge_targets[..],
+        @edge_sub_offsets[..],
+        @edge_subs[..],
+        @bad_valid[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable pending[..],
+        @mutable work_stack[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable entry_out[..]
+    );
+    require_true(bad_rc == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+}

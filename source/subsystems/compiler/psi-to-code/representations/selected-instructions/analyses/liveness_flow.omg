@@ -728,3 +728,826 @@ public machine unit_in_filter_bitmask_or_sorted(
         false -> find_sorted_high_unit_span(high_sorted_units, high_count, unit_id, 0u64, high_count)
     }
 }
+
+/// Unbounded 1:1 Omega port of Rust `FunctionFlow::compute_domains`'s multi-word
+/// bitset + flat-CSR predecessor worklist backward liveness solver.
+/// Supports arbitrary `word_count` (removing the 64-vreg cap) and O(V+E)
+/// worklist convergence over CSR edges (`edge_offsets`, `edge_targets`,
+/// `edge_sub_offsets`, `edge_subs`).
+public machine compute_liveness_flow_words(
+    block_count: u64,
+    word_count: u64,
+    edge_count: u64,
+    use_words: @[u64],
+    kill_words: @[u64],
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    edge_sub_offsets: @[u32],
+    edge_subs: @[EdgeSubPair],
+    valid_register_words: @[u64],
+    pred_offsets: @mutable [u32],
+    pred_cursors: @mutable [u32],
+    pred_entries: @mutable [u32],
+    pending: @mutable [bool],
+    work_stack: @mutable [u32],
+    scratch_exit_words: @mutable [u64],
+    scratch_param_words: @mutable [u64],
+    entry_words_out: @mutable [u64]
+) -> u32
+    requires block_count <= 4096u64
+    requires word_count >= 1u64 && word_count <= 256u64
+    requires edge_count <= 16384u64
+    requires block_count * word_count <= use_words.length
+    requires block_count * word_count <= kill_words.length
+    requires block_count * word_count <= entry_words_out.length
+    requires block_count + 1u64 <= edge_offsets.length
+    requires edge_count <= edge_targets.length
+    requires edge_count + 1u64 <= edge_sub_offsets.length
+    requires word_count <= valid_register_words.length
+    requires block_count + 1u64 <= pred_offsets.length
+    requires block_count <= pred_cursors.length
+    requires edge_count <= pred_entries.length
+    requires block_count <= pending.length
+    requires block_count <= work_stack.length
+    requires word_count <= scratch_exit_words.length
+    requires word_count <= scratch_param_words.length
+{
+    let total_bits: u64 = word_count * 64u64;
+    let total_words: u64 = block_count * word_count;
+    let offsets_ok: bool = edge_offsets[0u64] == 0u32 && (edge_offsets[block_count] as u64) == edge_count && check_csr_u32_monotone(
+        edge_offsets,
+        block_count,
+        0u64
+    ) && edge_sub_offsets[0u64] == 0u32 && (edge_sub_offsets[edge_count] as u64) <= edge_subs.length && check_csr_u32_monotone(
+        edge_sub_offsets,
+        edge_count,
+        0u64
+    );
+    let edges_ok: bool = offsets_ok && validate_csr_edges(block_count, total_bits, edge_count, edge_targets, edge_sub_offsets, edge_subs, 0u64);
+    transition !edges_ok {
+        true -> LIVE_ERR_FUNCTION_MISMATCH,
+        false -> {
+            zero_u64_slice(entry_words_out, total_words, 0u64);
+            zero_u64_slice(scratch_exit_words, word_count, 0u64);
+            zero_u64_slice(scratch_param_words, word_count, 0u64);
+            // Build flat CSR predecessor table via 2-pass counting sort.
+            zero_u32_slice(pred_offsets, block_count + 1u64, 0u64);
+            count_preds_loop(edge_targets, edge_count, block_count, pred_offsets, 0u64);
+            prefix_preds_loop(pred_offsets, pred_cursors, block_count, edge_count, 0u64);
+            scatter_preds_blocks(edge_offsets, edge_targets, block_count, edge_count, pred_cursors, pred_entries, 0u64);
+            // Seed worklist in reverse block order (exact match with Rust `work`).
+            seed_worklist_loop(block_count, pending, work_stack, 0u64);
+            let max_steps: u64 = block_count * total_bits + block_count + 1u64;
+            let converged: bool = worklist_drain_loop(
+                block_count,
+                word_count,
+                edge_count,
+                use_words,
+                kill_words,
+                edge_offsets,
+                edge_targets,
+                edge_sub_offsets,
+                edge_subs,
+                pred_offsets,
+                pred_entries,
+                pending,
+                work_stack,
+                block_count,
+                scratch_exit_words,
+                scratch_param_words,
+                entry_words_out,
+                max_steps
+            );
+            transition !converged {
+                true -> LIVE_ERR_FUNCTION_MISMATCH,
+                false -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words_out, valid_register_words, 0u64)
+            }
+        }
+    }
+
+    machine check_csr_u32_monotone(
+        offsets: @[u32],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= 16384u64 && limit + 1u64 <= offsets.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true ->
+                match offsets[idx] <= offsets[idx + 1u64] {
+                    false -> false,
+                    true -> check_csr_u32_monotone(offsets, limit, idx + 1u64)
+                }
+        }
+    }
+
+    machine validate_subs_range(
+        subs: @[EdgeSubPair],
+        total_bits: u64,
+        cursor: u64,
+        end_cursor: u64
+    ) -> bool
+        requires cursor <= end_cursor && end_cursor <= subs.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> true,
+            true -> {
+                let pair: EdgeSubPair = subs[cursor];
+                match (pair.parameter as u64) < total_bits && (pair.argument as u64) < total_bits {
+                    false -> false,
+                    true -> validate_subs_range(subs, total_bits, cursor + 1u64, end_cursor)
+                }
+            }
+        }
+    }
+
+    machine validate_csr_edges(
+        block_count: u64,
+        total_bits: u64,
+        edge_count: u64,
+        edge_targets: @[u32],
+        edge_sub_offsets: @[u32],
+        edge_subs: @[EdgeSubPair],
+        idx: u64
+    ) -> bool
+        requires edge_count <= 16384u64
+        requires edge_count <= edge_targets.length
+        requires edge_count + 1u64 <= edge_sub_offsets.length
+        requires idx <= edge_count
+        terminates by edge_count - idx
+    {
+        transition idx < edge_count {
+            false -> true,
+            true -> {
+                let target: u64 = edge_targets[idx] as u64;
+                let s_start: u64 = edge_sub_offsets[idx] as u64;
+                let s_end: u64 = edge_sub_offsets[idx + 1u64] as u64;
+                transition target < block_count && s_start <= s_end && s_end <= edge_subs.length {
+                    false -> false,
+                    true ->
+                        match validate_subs_range(edge_subs, total_bits, s_start, s_end) {
+                            false -> false,
+                            true -> validate_csr_edges(block_count, total_bits, edge_count, edge_targets, edge_sub_offsets, edge_subs, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine zero_u64_slice(
+        buf: @mutable [u64],
+        limit: u64,
+        idx: u64
+    )
+        requires limit <= buf.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                buf[idx] = 0u64;
+                zero_u64_slice(buf, limit, idx + 1u64)
+            }
+        }
+    }
+
+    machine zero_u32_slice(
+        buf: @mutable [u32],
+        limit: u64,
+        idx: u64
+    )
+        requires limit <= buf.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                buf[idx] = 0u32;
+                zero_u32_slice(buf, limit, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_preds_loop(
+        edge_targets: @[u32],
+        edge_count: u64,
+        block_count: u64,
+        pred_offsets: @mutable [u32],
+        idx: u64
+    )
+        requires block_count <= 4096u64 && edge_count <= 16384u64
+        requires edge_count <= edge_targets.length
+        requires block_count + 1u64 <= pred_offsets.length
+        requires idx <= edge_count
+        terminates by edge_count - idx
+    {
+        transition idx < edge_count {
+            false -> {},
+            true -> {
+                let target: u64 = edge_targets[idx] as u64;
+                match target < block_count && target + 1u64 < pred_offsets.length {
+                    true -> {
+                        let cur: u32 = pred_offsets[target + 1u64];
+                        match cur < 16384u32 {
+                            true -> {
+                                pred_offsets[target + 1u64] = cur + 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_preds_loop(edge_targets, edge_count, block_count, pred_offsets, idx + 1u64)
+            }
+        }
+    }
+
+    machine prefix_preds_loop(
+        pred_offsets: @mutable [u32],
+        pred_cursors: @mutable [u32],
+        block_count: u64,
+        edge_count: u64,
+        idx: u64
+    )
+        requires block_count <= 4096u64 && edge_count <= 16384u64
+        requires block_count + 1u64 <= pred_offsets.length
+        requires block_count <= pred_cursors.length
+        requires idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> {},
+            true -> {
+                let base: u64 = pred_offsets[idx] as u64;
+                let deg: u64 = pred_offsets[idx + 1u64] as u64;
+                pred_cursors[idx] = pred_offsets[idx];
+                match base <= edge_count && deg <= edge_count - base {
+                    true -> {
+                        let sum: u64 = base + deg;
+                        match sum <= 16384u64 {
+                            true -> {
+                                pred_offsets[idx + 1u64] = sum as u32;
+                            },
+                            false -> {
+                                pred_offsets[idx + 1u64] = edge_count as u32;
+                            }
+                        };
+                    },
+                    false -> {
+                        pred_offsets[idx + 1u64] = edge_count as u32;
+                    }
+                };
+                prefix_preds_loop(pred_offsets, pred_cursors, block_count, edge_count, idx + 1u64)
+            }
+        }
+    }
+
+    machine scatter_preds_edges(
+        edge_targets: @[u32],
+        source_block: u64,
+        block_count: u64,
+        edge_count: u64,
+        cursor: u64,
+        end_cursor: u64,
+        pred_cursors: @mutable [u32],
+        pred_entries: @mutable [u32]
+    )
+        requires source_block < block_count && block_count <= 4096u64 && edge_count <= 16384u64
+        requires cursor <= end_cursor && end_cursor <= edge_targets.length
+        requires block_count <= pred_cursors.length && edge_count <= pred_entries.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> {},
+            true -> {
+                let target: u64 = edge_targets[cursor] as u64;
+                match target < block_count {
+                    true -> {
+                        let pos: u64 = pred_cursors[target] as u64;
+                        match pos < edge_count && pos < pred_entries.length {
+                            true -> {
+                                pred_entries[pos] = source_block as u32;
+                                pred_cursors[target] = (pos + 1u64) as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_preds_edges(edge_targets, source_block, block_count, edge_count, cursor + 1u64, end_cursor, pred_cursors, pred_entries)
+            }
+        }
+    }
+
+    machine scatter_preds_blocks(
+        edge_offsets: @[u32],
+        edge_targets: @[u32],
+        block_count: u64,
+        edge_count: u64,
+        pred_cursors: @mutable [u32],
+        pred_entries: @mutable [u32],
+        block: u64
+    )
+        requires block_count <= 4096u64 && edge_count <= 16384u64
+        requires block_count + 1u64 <= edge_offsets.length
+        requires edge_count <= edge_targets.length
+        requires block_count <= pred_cursors.length
+        requires edge_count <= pred_entries.length
+        requires block <= block_count
+        terminates by block_count - block
+    {
+        transition block < block_count {
+            false -> {},
+            true -> {
+                let e_start: u64 = edge_offsets[block] as u64;
+                let e_end: u64 = edge_offsets[block + 1u64] as u64;
+                match e_start <= e_end && e_end <= edge_count {
+                    true -> {
+                        scatter_preds_edges(edge_targets, block, block_count, edge_count, e_start, e_end, pred_cursors, pred_entries);
+                    },
+                    false -> {}
+                };
+                scatter_preds_blocks(edge_offsets, edge_targets, block_count, edge_count, pred_cursors, pred_entries, block + 1u64)
+            }
+        }
+    }
+
+    machine seed_worklist_loop(
+        block_count: u64,
+        pending: @mutable [bool],
+        work_stack: @mutable [u32],
+        idx: u64
+    )
+        requires block_count <= 4096u64
+        requires block_count <= pending.length
+        requires block_count <= work_stack.length
+        requires idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> {},
+            true -> {
+                pending[idx] = true;
+                work_stack[idx] = idx as u32;
+                seed_worklist_loop(block_count, pending, work_stack, idx + 1u64)
+            }
+        }
+    }
+
+    machine set_param_bits_loop(
+        subs: @[EdgeSubPair],
+        word_count: u64,
+        cursor: u64,
+        end_cursor: u64,
+        param_words: @mutable [u64]
+    )
+        requires word_count <= 256u64 && word_count <= param_words.length
+        requires cursor <= end_cursor && end_cursor <= subs.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> {},
+            true -> {
+                let p: u64 = subs[cursor].parameter as u64;
+                let w: u64 = p >> 6u64;
+                let b: u64 = p & 63u64;
+                match w < word_count {
+                    true -> {
+                        param_words[w] = param_words[w] | (1u64 << b);
+                    },
+                    false -> {}
+                };
+                set_param_bits_loop(subs, word_count, cursor + 1u64, end_cursor, param_words)
+            }
+        }
+    }
+
+    machine clear_param_bits_loop(
+        subs: @[EdgeSubPair],
+        word_count: u64,
+        cursor: u64,
+        end_cursor: u64,
+        param_words: @mutable [u64]
+    )
+        requires word_count <= 256u64 && word_count <= param_words.length
+        requires cursor <= end_cursor && end_cursor <= subs.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> {},
+            true -> {
+                let w: u64 = (subs[cursor].parameter as u64) >> 6u64;
+                match w < word_count {
+                    true -> {
+                        param_words[w] = 0u64;
+                    },
+                    false -> {}
+                };
+                clear_param_bits_loop(subs, word_count, cursor + 1u64, end_cursor, param_words)
+            }
+        }
+    }
+
+    machine or_target_plain_loop(
+        entry_words: @[u64],
+        target_base: u64,
+        word_count: u64,
+        exit_words: @mutable [u64],
+        w: u64
+    )
+        requires word_count <= 256u64 && word_count <= exit_words.length
+        requires target_base <= 1048576u64 && target_base + word_count <= entry_words.length
+        requires w <= word_count
+        terminates by word_count - w
+    {
+        transition w < word_count {
+            false -> {},
+            true -> {
+                exit_words[w] = exit_words[w] | entry_words[target_base + w];
+                or_target_plain_loop(entry_words, target_base, word_count, exit_words, w + 1u64)
+            }
+        }
+    }
+
+    machine or_target_masked_loop(
+        entry_words: @[u64],
+        target_base: u64,
+        word_count: u64,
+        param_words: @[u64],
+        exit_words: @mutable [u64],
+        w: u64
+    )
+        requires word_count <= 256u64 && word_count <= param_words.length && word_count <= exit_words.length
+        requires target_base <= 1048576u64 && target_base + word_count <= entry_words.length
+        requires w <= word_count
+        terminates by word_count - w
+    {
+        transition w < word_count {
+            false -> {},
+            true -> {
+                exit_words[w] = exit_words[w] | (entry_words[target_base + w] & (~param_words[w]));
+                or_target_masked_loop(entry_words, target_base, word_count, param_words, exit_words, w + 1u64)
+            }
+        }
+    }
+
+    machine apply_sub_args_loop(
+        subs: @[EdgeSubPair],
+        entry_words: @[u64],
+        target_base: u64,
+        word_count: u64,
+        cursor: u64,
+        end_cursor: u64,
+        exit_words: @mutable [u64]
+    )
+        requires word_count <= 256u64 && word_count <= exit_words.length
+        requires target_base <= 1048576u64 && target_base + word_count <= entry_words.length
+        requires cursor <= end_cursor && end_cursor <= subs.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> {},
+            true -> {
+                let pair: EdgeSubPair = subs[cursor];
+                let pw: u64 = (pair.parameter as u64) >> 6u64;
+                let pb: u64 = (pair.parameter as u64) & 63u64;
+                let aw: u64 = (pair.argument as u64) >> 6u64;
+                let ab: u64 = (pair.argument as u64) & 63u64;
+                match pw < word_count && aw < word_count && target_base + pw < entry_words.length {
+                    true -> {
+                        let p_live: bool = (entry_words[target_base + pw] & (1u64 << pb)) != 0u64;
+                        match p_live {
+                            true -> {
+                                exit_words[aw] = exit_words[aw] | (1u64 << ab);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                apply_sub_args_loop(subs, entry_words, target_base, word_count, cursor + 1u64, end_cursor, exit_words)
+            }
+        }
+    }
+
+    machine accumulate_edges_words(
+        block_count: u64,
+        word_count: u64,
+        edge_targets: @[u32],
+        edge_sub_offsets: @[u32],
+        edge_subs: @[EdgeSubPair],
+        entry_words: @[u64],
+        cursor: u64,
+        end_cursor: u64,
+        exit_words: @mutable [u64],
+        param_words: @mutable [u64]
+    )
+        requires block_count <= 4096u64 && word_count <= 256u64
+        requires block_count * word_count <= entry_words.length
+        requires cursor <= end_cursor && end_cursor <= 16384u64 && end_cursor <= edge_targets.length && end_cursor + 1u64 <= edge_sub_offsets.length
+        requires word_count <= exit_words.length && word_count <= param_words.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> {},
+            true -> {
+                let target: u64 = edge_targets[cursor] as u64;
+                let s_start: u64 = edge_sub_offsets[cursor] as u64;
+                let s_end: u64 = edge_sub_offsets[cursor + 1u64] as u64;
+                match target < block_count {
+                    true -> {
+                        let t_base: u64 = target * word_count;
+                        match t_base <= 1048576u64 && t_base + word_count <= entry_words.length {
+                            true -> {
+                                match s_start == s_end {
+                                    true -> {
+                                        or_target_plain_loop(entry_words, t_base, word_count, exit_words, 0u64);
+                                    },
+                                    false -> {
+                                        match s_start < s_end && s_end <= edge_subs.length {
+                                            true -> {
+                                                set_param_bits_loop(edge_subs, word_count, s_start, s_end, param_words);
+                                                or_target_masked_loop(entry_words, t_base, word_count, param_words, exit_words, 0u64);
+                                                clear_param_bits_loop(edge_subs, word_count, s_start, s_end, param_words);
+                                                apply_sub_args_loop(edge_subs, entry_words, t_base, word_count, s_start, s_end, exit_words);
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                accumulate_edges_words(
+                    block_count,
+                    word_count,
+                    edge_targets,
+                    edge_sub_offsets,
+                    edge_subs,
+                    entry_words,
+                    cursor + 1u64,
+                    end_cursor,
+                    exit_words,
+                    param_words
+                )
+            }
+        }
+    }
+
+    machine apply_block_transfer_words(
+        b_base: u64,
+        word_count: u64,
+        use_words: @[u64],
+        kill_words: @[u64],
+        exit_words: @mutable [u64],
+        entry_words_out: @mutable [u64],
+        w: u64,
+        diff: u64
+    ) -> u64
+        requires word_count <= 256u64 && word_count <= exit_words.length
+        requires b_base <= 1048576u64
+        requires b_base + word_count <= use_words.length
+        requires b_base + word_count <= kill_words.length
+        requires b_base + word_count <= entry_words_out.length
+        requires w <= word_count
+        terminates by word_count - w
+    {
+        transition w < word_count {
+            false -> diff,
+            true -> {
+                let idx: u64 = b_base + w;
+                let ex: u64 = exit_words[w];
+                exit_words[w] = 0u64;
+                let next_w: u64 = (ex & (~kill_words[idx])) | use_words[idx];
+                let old_w: u64 = entry_words_out[idx];
+                entry_words_out[idx] = next_w;
+                apply_block_transfer_words(b_base, word_count, use_words, kill_words, exit_words, entry_words_out, w + 1u64, diff | (old_w ^ next_w))
+            }
+        }
+    }
+
+    machine schedule_preds_loop(
+        pred_entries: @[u32],
+        block_count: u64,
+        cursor: u64,
+        end_cursor: u64,
+        pending: @mutable [bool],
+        work_stack: @mutable [u32],
+        stack_len: u64
+    ) -> u64
+        requires block_count <= 4096u64
+        requires cursor <= end_cursor && end_cursor <= pred_entries.length
+        requires block_count <= pending.length && block_count <= work_stack.length
+        requires stack_len <= block_count
+        ensures result <= block_count
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> stack_len,
+            true -> {
+                let pred: u64 = pred_entries[cursor] as u64;
+                transition pred < block_count && !pending[pred] && stack_len < block_count {
+                    true -> {
+                        pending[pred] = true;
+                        work_stack[stack_len] = pred as u32;
+                        schedule_preds_loop(pred_entries, block_count, cursor + 1u64, end_cursor, pending, work_stack, stack_len + 1u64)
+                    },
+                    false -> schedule_preds_loop(pred_entries, block_count, cursor + 1u64, end_cursor, pending, work_stack, stack_len)
+                }
+            }
+        }
+    }
+
+    machine worklist_drain_loop(
+        block_count: u64,
+        word_count: u64,
+        edge_count: u64,
+        use_words: @[u64],
+        kill_words: @[u64],
+        edge_offsets: @[u32],
+        edge_targets: @[u32],
+        edge_sub_offsets: @[u32],
+        edge_subs: @[EdgeSubPair],
+        pred_offsets: @[u32],
+        pred_entries: @[u32],
+        pending: @mutable [bool],
+        work_stack: @mutable [u32],
+        stack_len: u64,
+        scratch_exit_words: @mutable [u64],
+        scratch_param_words: @mutable [u64],
+        entry_words_out: @mutable [u64],
+        steps: u64
+    ) -> bool
+        requires block_count <= 4096u64
+        requires word_count >= 1u64 && word_count <= 256u64
+        requires edge_count <= 16384u64
+        requires block_count * word_count <= use_words.length
+        requires block_count * word_count <= kill_words.length
+        requires block_count * word_count <= entry_words_out.length
+        requires block_count + 1u64 <= edge_offsets.length
+        requires edge_count <= edge_targets.length
+        requires edge_count + 1u64 <= edge_sub_offsets.length
+        requires block_count + 1u64 <= pred_offsets.length
+        requires edge_count <= pred_entries.length
+        requires block_count <= pending.length
+        requires block_count <= work_stack.length
+        requires stack_len <= block_count
+        requires word_count <= scratch_exit_words.length
+        requires word_count <= scratch_param_words.length
+        terminates by steps
+    {
+        transition stack_len == 0u64 || steps == 0u64 {
+            true -> stack_len == 0u64,
+            false -> {
+                let popped_len: u64 = stack_len - 1u64;
+                let blk: u64 = work_stack[popped_len] as u64;
+                transition blk < block_count {
+                    false ->
+                        worklist_drain_loop(
+                            block_count,
+                            word_count,
+                            edge_count,
+                            use_words,
+                            kill_words,
+                            edge_offsets,
+                            edge_targets,
+                            edge_sub_offsets,
+                            edge_subs,
+                            pred_offsets,
+                            pred_entries,
+                            pending,
+                            work_stack,
+                            popped_len,
+                            scratch_exit_words,
+                            scratch_param_words,
+                            entry_words_out,
+                            steps - 1u64
+                        ),
+                    true -> {
+                        pending[blk] = false;
+                        let e_start: u64 = edge_offsets[blk] as u64;
+                        let e_end: u64 = edge_offsets[blk + 1u64] as u64;
+                        match e_start <= e_end && e_end <= 16384u64 && e_end <= edge_count && e_end <= edge_targets.length && e_end + 1u64 <= edge_sub_offsets.length {
+                            true -> {
+                                accumulate_edges_words(
+                                    block_count,
+                                    word_count,
+                                    edge_targets,
+                                    edge_sub_offsets,
+                                    edge_subs,
+                                    entry_words_out,
+                                    e_start,
+                                    e_end,
+                                    scratch_exit_words,
+                                    scratch_param_words
+                                );
+                            },
+                            false -> {}
+                        };
+                        let b_base: u64 = blk * word_count;
+                        let diff: u64 = match b_base <= 1048576u64 && b_base + word_count <= use_words.length && b_base + word_count <= kill_words.length
+                                && b_base + word_count <= entry_words_out.length {
+                            true -> apply_block_transfer_words(b_base, word_count, use_words, kill_words, scratch_exit_words, entry_words_out, 0u64, 0u64),
+                            false -> 0u64
+                        };
+                        let next_len: u64 = match diff != 0u64 {
+                            false -> popped_len,
+                            true -> {
+                                let p_start: u64 = pred_offsets[blk] as u64;
+                                let p_end: u64 = pred_offsets[blk + 1u64] as u64;
+                                match p_start <= p_end && p_end <= edge_count {
+                                    true -> schedule_preds_loop(pred_entries, block_count, p_start, p_end, pending, work_stack, popped_len),
+                                    false -> popped_len
+                                }
+                            }
+                        };
+                        worklist_drain_loop(
+                            block_count,
+                            word_count,
+                            edge_count,
+                            use_words,
+                            kill_words,
+                            edge_offsets,
+                            edge_targets,
+                            edge_sub_offsets,
+                            edge_subs,
+                            pred_offsets,
+                            pred_entries,
+                            pending,
+                            work_stack,
+                            next_len,
+                            scratch_exit_words,
+                            scratch_param_words,
+                            entry_words_out,
+                            steps - 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_block_valid_words(
+        entry_words: @[u64],
+        valid_words: @[u64],
+        b_base: u64,
+        word_count: u64,
+        w: u64
+    ) -> bool
+        requires word_count <= 256u64 && word_count <= valid_words.length
+        requires b_base <= 1048576u64 && b_base + word_count <= entry_words.length
+        requires w <= word_count
+        terminates by word_count - w
+    {
+        transition w < word_count {
+            false -> true,
+            true ->
+                match (entry_words[b_base + w] & (~valid_words[w])) != 0u64 {
+                    true -> false,
+                    false -> check_block_valid_words(entry_words, valid_words, b_base, word_count, w + 1u64)
+                }
+        }
+    }
+
+    machine validate_live_in_words(
+        block_count: u64,
+        word_count: u64,
+        pred_offsets: @[u32],
+        entry_words: @[u64],
+        valid_words: @[u64],
+        blk: u64
+    ) -> u32
+        requires block_count <= 4096u64 && word_count <= 256u64
+        requires block_count + 1u64 <= pred_offsets.length
+        requires block_count * word_count <= entry_words.length
+        requires word_count <= valid_words.length
+        requires blk <= block_count
+        terminates by block_count - blk
+    {
+        transition blk < block_count {
+            false -> LIVE_OK,
+            true -> {
+                transition pred_offsets[blk] == pred_offsets[blk + 1u64] {
+                    true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64),
+                    false -> {
+                        let b_base: u64 = blk * word_count;
+                        transition b_base <= 1048576u64 && b_base + word_count <= entry_words.length {
+                            false -> LIVE_ERR_FUNCTION_MISMATCH,
+                            true ->
+                                match check_block_valid_words(entry_words, valid_words, b_base, word_count, 0u64) {
+                                    false -> LIVE_ERR_FUNCTION_MISMATCH,
+                                    true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
