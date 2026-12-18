@@ -34,6 +34,20 @@ public machine sort_and_dedup_opaque_carriers(
     |op|::sort_and_dedup_opaque_carriers(carriers, count)
 }
 
+public machine sort_and_dedup_opaque_carriers_with_scratch(
+    carriers: @mutable [|op|::OpaqueCarrierEntry],
+    count: u64,
+    order_scratch: @mutable [u64],
+    carriers_scratch: @mutable [|op|::OpaqueCarrierEntry]
+) -> u64
+    requires count <= carriers.length
+    requires count <= order_scratch.length
+    requires count <= carriers_scratch.length
+    ensures result <= count
+{
+    |op|::sort_and_dedup_opaque_carriers_with_scratch(carriers, count, order_scratch, carriers_scratch)
+}
+
 public machine publish_opaque_carriers(
     carriers: @[|op|::OpaqueCarrierEntry],
     sorted_demand: @[u64],
