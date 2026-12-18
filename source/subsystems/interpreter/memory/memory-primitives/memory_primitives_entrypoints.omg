@@ -31,6 +31,162 @@ public machine mp_contains_sorted_place(
     |act|::contains_sorted_place(places, place_count, target_place)
 }
 
+public machine mp_activation_ledger_reserve_claim_slice(
+    header: @mutable |act|::ActivationLedgerHeader,
+    claims: @mutable [|act|::ActivationClaimRecord],
+    requested_units: u64
+) -> |act|::ReserveClaimOutcome {
+    |act|::activation_ledger_reserve_claim_slice(header, claims, requested_units)
+}
+
+public machine mp_establish_activation_storage_slices(
+    header: @mutable |act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @mutable [|act|::ActivationLedgerClaimEntry],
+    grants: @mutable [|act|::ActivationGrantRecord],
+    descriptors: @mutable [|act|::ClaimDescriptorRecord],
+    frame_depth: u64,
+    machine_id: u64,
+    site_id: u64,
+    bound_units: u64,
+    requested_units: u64,
+    owner_place: u64,
+    established_case_id: u64,
+    rejected_case_id: u64
+) -> |act|::EstablishActivationOutcome {
+    |act|::establish_activation_storage_slices(
+        header,
+        ledgers,
+        claims,
+        grants,
+        descriptors,
+        frame_depth,
+        machine_id,
+        site_id,
+        bound_units,
+        requested_units,
+        owner_place,
+        established_case_id,
+        rejected_case_id
+    )
+}
+
+public machine mp_execute_split_activation_claim_slices(
+    header: @mutable |act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @mutable [|act|::ActivationLedgerClaimEntry],
+    grants: @mutable [|act|::ActivationGrantRecord],
+    descriptors: @mutable [|act|::ClaimDescriptorRecord],
+    split_children: @mutable [|act|::SplitChildLink],
+    byte_loans: @[|act|::RetainedByteLoan],
+    reference_loans: @[|act|::LiveReferenceLoan],
+    frame_depth: u64,
+    source_home_id: u64,
+    lower_units: u64,
+    covered_case_id: u64,
+    rejected_case_id: u64,
+    lower_owner_place: u64,
+    upper_owner_place: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> |act|::SplitActivationOutcome {
+    |act|::execute_split_activation_claim_slices(
+        header,
+        ledgers,
+        claims,
+        grants,
+        descriptors,
+        split_children,
+        byte_loans,
+        reference_loans,
+        frame_depth,
+        source_home_id,
+        lower_units,
+        covered_case_id,
+        rejected_case_id,
+        lower_owner_place,
+        upper_owner_place,
+        retired_places,
+        retired_place_count
+    )
+}
+
+public machine mp_execute_merge_activation_claim_slices(
+    header: @mutable |act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @mutable [|act|::ActivationLedgerClaimEntry],
+    grants: @mutable [|act|::ActivationGrantRecord],
+    descriptors: @mutable [|act|::ClaimDescriptorRecord],
+    split_children: @mutable [|act|::SplitChildLink],
+    byte_loans: @[|act|::RetainedByteLoan],
+    reference_loans: @[|act|::LiveReferenceLoan],
+    frame_depth: u64,
+    lower_home_id: u64,
+    upper_home_id: u64,
+    covered_case_id: u64,
+    rejected_case_id: u64,
+    merged_owner_place: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> |act|::MergeActivationOutcome {
+    |act|::execute_merge_activation_claim_slices(
+        header,
+        ledgers,
+        claims,
+        grants,
+        descriptors,
+        split_children,
+        byte_loans,
+        reference_loans,
+        frame_depth,
+        lower_home_id,
+        upper_home_id,
+        covered_case_id,
+        rejected_case_id,
+        merged_owner_place,
+        retired_places,
+        retired_place_count
+    )
+}
+
+public machine mp_execute_release_activation_claim_slices(
+    header: @|act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @mutable [|act|::ActivationLedgerClaimEntry],
+    grants: @mutable [|act|::ActivationGrantRecord],
+    descriptors: @mutable [|act|::ClaimDescriptorRecord],
+    byte_loans: @[|act|::RetainedByteLoan],
+    reference_loans: @[|act|::LiveReferenceLoan],
+    frame_depth: u64,
+    home_id: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> u8 {
+    |act|::execute_release_activation_claim_slices(
+        header,
+        ledgers,
+        claims,
+        grants,
+        descriptors,
+        byte_loans,
+        reference_loans,
+        frame_depth,
+        home_id,
+        retired_places,
+        retired_place_count
+    )
+}
+
+public machine mp_complete_activation_storage_slices(
+    header: @|act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @[|act|::ActivationLedgerClaimEntry],
+    frame_depth: u64,
+    machine_id: u64
+) -> u8 {
+    |act|::complete_activation_storage_slices(header, ledgers, claims, frame_depth, machine_id)
+}
+
 public machine mp_bit_mask_u64(
     bit_count: u8
 ) -> |aproj|::BitMaskOutcome {

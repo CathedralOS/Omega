@@ -1767,3 +1767,396 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
     expect_true(subtree_ok.status == |ovl|::OVERLAY_OK && subtree_ok.backing_count == 20u64 && subtree_ok.next_backing_id == 21u64);
     expect_true(|ovl|::overlay_find_backing_slice(@subtree_backings_20[..], 20u64, 20u64) == 19u64);
 }
+
+machine reserve_many_ledger_claims(
+    header: @mutable |act|::ActivationLedgerHeader,
+    claims: @mutable [|act|::ActivationClaimRecord],
+    claim_index: u64,
+    total_claims: u64
+) -> bool
+    requires claim_index <= total_claims
+    terminates by total_claims - claim_index
+{
+    match claim_index < total_claims {
+        false -> true,
+        true -> {
+            let outcome: |act|::ReserveClaimOutcome = |mpe|::mp_activation_ledger_reserve_claim_slice(header, claims, 4u64);
+            match outcome.status == |act|::ACTIVATION_OK && outcome.established && outcome.claim_id == claim_index + 1u64 {
+                false -> false,
+                true -> reserve_many_ledger_claims(header, claims, claim_index + 1u64, total_claims)
+            }
+        }
+    }
+}
+
+machine retire_many_ledger_claims(
+    header: @mutable |act|::ActivationLedgerHeader,
+    claims: @mutable [|act|::ActivationClaimRecord],
+    claim_index: u64,
+    total_claims: u64
+) -> bool
+    requires claim_index <= total_claims
+    terminates by total_claims - claim_index
+{
+    match claim_index < total_claims {
+        false -> true,
+        true ->
+            match |act|::activation_ledger_retire_claim_slice(header, claims, claim_index + 1u64) {
+                false -> false,
+                true -> retire_many_ledger_claims(header, claims, claim_index + 1u64, total_claims)
+            }
+    }
+}
+
+machine establish_and_split_many_ledgers(
+    header: @mutable |act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @mutable [|act|::ActivationLedgerClaimEntry],
+    grants: @mutable [|act|::ActivationGrantRecord],
+    descriptors: @mutable [|act|::ClaimDescriptorRecord],
+    split_children: @mutable [|act|::SplitChildLink],
+    byte_loans: @[|act|::RetainedByteLoan],
+    reference_loans: @[|act|::LiveReferenceLoan],
+    out_lower_homes: @mutable [u64],
+    out_upper_homes: @mutable [u64],
+    out_parent_homes: @mutable [u64],
+    ledger_index: u64,
+    total_ledgers: u64
+) -> bool
+    requires ledger_index <= total_ledgers
+    requires total_ledgers <= 64u64
+    requires total_ledgers <= out_lower_homes.length
+    requires total_ledgers <= out_upper_homes.length
+    requires total_ledgers <= out_parent_homes.length
+    terminates by total_ledgers - ledger_index
+{
+    match ledger_index < total_ledgers {
+        false -> true,
+        true -> {
+            let frame_depth: u64 = 1u64 + ledger_index;
+            let machine_id: u64 = 100u64 + ledger_index;
+            let site_id: u64 = 1000u64 + ledger_index;
+            let established: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+                header,
+                ledgers,
+                claims,
+                grants,
+                descriptors,
+                frame_depth,
+                machine_id,
+                site_id,
+                64u64,
+                32u64,
+                50u64 + ledger_index,
+                11u64,
+                12u64
+            );
+            match established.status == |act|::ACTIVATION_OK && established.established {
+                false -> false,
+                true -> {
+                    let no_retired: [u64; 1] = [0u64];
+                    let split_out: |act|::SplitActivationOutcome = |mpe|::mp_execute_split_activation_claim_slices(
+                        header,
+                        ledgers,
+                        claims,
+                        grants,
+                        descriptors,
+                        split_children,
+                        byte_loans,
+                        reference_loans,
+                        frame_depth,
+                        established.home_id,
+                        12u64,
+                        21u64,
+                        22u64,
+                        200u64 + ledger_index,
+                        300u64 + ledger_index,
+                        @no_retired[..],
+                        0u64
+                    );
+                    match split_out.status == |act|::ACTIVATION_OK && split_out.covered {
+                        false -> false,
+                        true -> {
+                            out_parent_homes[ledger_index] = established.home_id;
+                            out_lower_homes[ledger_index] = split_out.lower_home_id;
+                            out_upper_homes[ledger_index] = split_out.upper_home_id;
+                            establish_and_split_many_ledgers(
+                                header,
+                                ledgers,
+                                claims,
+                                grants,
+                                descriptors,
+                                split_children,
+                                byte_loans,
+                                reference_loans,
+                                out_lower_homes,
+                                out_upper_homes,
+                                out_parent_homes,
+                                ledger_index + 1u64,
+                                total_ledgers
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_release_complete_many_ledgers(
+    header: @mutable |act|::RuntimeActivationStorageHeader,
+    ledgers: @mutable [|act|::ActivationLedgerHeader],
+    claims: @mutable [|act|::ActivationLedgerClaimEntry],
+    grants: @mutable [|act|::ActivationGrantRecord],
+    descriptors: @mutable [|act|::ClaimDescriptorRecord],
+    split_children: @mutable [|act|::SplitChildLink],
+    byte_loans: @[|act|::RetainedByteLoan],
+    reference_loans: @[|act|::LiveReferenceLoan],
+    lower_homes: @[u64],
+    upper_homes: @[u64],
+    parent_homes: @[u64],
+    ledger_index: u64,
+    total_ledgers: u64
+) -> bool
+    requires ledger_index <= total_ledgers
+    requires total_ledgers <= 64u64
+    requires total_ledgers <= lower_homes.length
+    requires total_ledgers <= upper_homes.length
+    requires total_ledgers <= parent_homes.length
+    terminates by total_ledgers - ledger_index
+{
+    match ledger_index < total_ledgers {
+        false -> true,
+        true -> {
+            let frame_depth: u64 = 1u64 + ledger_index;
+            let machine_id: u64 = 100u64 + ledger_index;
+            let no_retired: [u64; 1] = [0u64];
+            let merged: |act|::MergeActivationOutcome = |mpe|::mp_execute_merge_activation_claim_slices(
+                header,
+                ledgers,
+                claims,
+                grants,
+                descriptors,
+                split_children,
+                byte_loans,
+                reference_loans,
+                frame_depth,
+                lower_homes[ledger_index],
+                upper_homes[ledger_index],
+                31u64,
+                32u64,
+                400u64 + ledger_index,
+                @no_retired[..],
+                0u64
+            );
+            match merged.status == |act|::ACTIVATION_OK && merged.covered && merged.merged_home_id == parent_homes[ledger_index] {
+                false -> false,
+                true -> {
+                    let rel_status: u8 = |mpe|::mp_execute_release_activation_claim_slices(
+                        header,
+                        ledgers,
+                        claims,
+                        grants,
+                        descriptors,
+                        byte_loans,
+                        reference_loans,
+                        frame_depth,
+                        merged.merged_home_id,
+                        @no_retired[..],
+                        0u64
+                    );
+                    let comp_status: u8 = |mpe|::mp_complete_activation_storage_slices(header, ledgers, claims, frame_depth, machine_id);
+                    match rel_status == |act|::ACTIVATION_OK && comp_status == |act|::ACTIVATION_OK {
+                        false -> false,
+                        true ->
+                            merge_release_complete_many_ledgers(
+                                header,
+                                ledgers,
+                                claims,
+                                grants,
+                                descriptors,
+                                split_children,
+                                byte_loans,
+                                reference_loans,
+                                lower_homes,
+                                upper_homes,
+                                parent_homes,
+                                ledger_index + 1u64,
+                                total_ledgers
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_many_loans(
+    header: @mutable |act|::RuntimeActivationStorageHeader,
+    byte_loans: @mutable [|act|::RetainedByteLoan],
+    reference_loans: @mutable [|act|::LiveReferenceLoan],
+    loan_index: u64,
+    total_loans: u64
+) -> bool
+    requires loan_index <= total_loans
+    requires total_loans <= 64u64
+    terminates by total_loans - loan_index
+{
+    match loan_index < total_loans {
+        false -> true,
+        true -> {
+            let byte_out: |act|::LoanRecordOutcome = |act|::record_byte_loan_slice(
+                byte_loans,
+                header.byte_loan_count,
+                99u64,
+                500u64 + loan_index,
+                9000u64 + loan_index,
+                false
+            );
+            header.byte_loan_count = byte_out.loan_count;
+            let ref_out: |act|::LoanRecordOutcome = |act|::record_reference_loan_slice(
+                reference_loans,
+                header.reference_loan_count,
+                8000u64 + loan_index,
+                99u64
+            );
+            header.reference_loan_count = ref_out.loan_count;
+            match byte_out.status == |act|::ACTIVATION_OK && ref_out.status == |act|::ACTIVATION_OK {
+                false -> false,
+                true -> record_many_loans(header, byte_loans, reference_loans, loan_index + 1u64, total_loans)
+            }
+        }
+    }
+}
+
+public machine test_activation_storage_unbounded_slices()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. Standalone ledger slice with 24 concurrent claims (> legacy MAX_ACTIVATION_CLAIMS = 16).
+    mutable single_header: |act|::ActivationLedgerHeader = |act|::activation_ledger_header_init(1u64, 7u64, 256u64, 11u64, 12u64);
+    mutable single_claims: [|act|::ActivationClaimRecord; 24];
+    expect_true(reserve_many_ledger_claims(@mutable single_header, @mutable single_claims[..], 0u64, 24u64));
+    expect_true(single_header.claim_count == 24u64 && single_header.committed_units == 96u64);
+    expect_true(!|act|::activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
+
+    // Negative twin: 25th claim fails closed with ACTIVATION_CAPACITY_EXCEEDED on 24-slot slice.
+    let overflow_claim: |act|::ReserveClaimOutcome = |mpe|::mp_activation_ledger_reserve_claim_slice(@mutable single_header, @mutable single_claims[..], 4u64);
+    expect_true(!overflow_claim.established && overflow_claim.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
+
+    // Retire all 24 claims and verify ledger returns cleanly to empty.
+    expect_true(retire_many_ledger_claims(@mutable single_header, @mutable single_claims[..], 0u64, 24u64));
+    expect_true(|act|::activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
+
+    // 2. Full runtime activation storage exceeding ALL 7 legacy caps simultaneously:
+    //    20 ledgers (>8), 40+ active claims (>16), 40+ grants (>16), 80 descriptors (>24),
+    //    20 split children (>16), 20 byte loans (>16), 20 reference loans (>16).
+    mutable storage_header: |act|::RuntimeActivationStorageHeader = |act|::runtime_activation_storage_header_new();
+    mutable ledgers_20: [|act|::ActivationLedgerHeader; 20];
+    mutable claims_64: [|act|::ActivationLedgerClaimEntry; 64];
+    mutable grants_48: [|act|::ActivationGrantRecord; 48];
+    mutable descriptors_80: [|act|::ClaimDescriptorRecord; 80];
+    mutable split_children_24: [|act|::SplitChildLink; 24];
+    mutable byte_loans_20: [|act|::RetainedByteLoan; 20];
+    mutable reference_loans_20: [|act|::LiveReferenceLoan; 20];
+
+    expect_true(record_many_loans(@mutable storage_header, @mutable byte_loans_20[..], @mutable reference_loans_20[..], 0u64, 20u64));
+    expect_true(storage_header.byte_loan_count == 20u64 && storage_header.reference_loan_count == 20u64);
+    expect_true(|act|::has_live_reference_loan_for_home_slice(@reference_loans_20[..], 20u64, 8019u64));
+    let no_retired_places: [u64; 1] = [0u64];
+    expect_true(|act|::has_retained_byte_loan_for_home_slice(@byte_loans_20[..], 20u64, 9019u64, 99u64, @no_retired_places[..], 0u64));
+    // Retiring holder place 519 in frame 99 clears byte loan on home 9019.
+    let retired_519: [u64; 1] = [519u64];
+    expect_true(!|act|::has_retained_byte_loan_for_home_slice(@byte_loans_20[..], 20u64, 9019u64, 99u64, @retired_519[..], 1u64));
+
+    mutable lower_homes_20: [u64; 20];
+    mutable upper_homes_20: [u64; 20];
+    mutable parent_homes_20: [u64; 20];
+    expect_true(establish_and_split_many_ledgers(
+        @mutable storage_header,
+        @mutable ledgers_20[..],
+        @mutable claims_64[..],
+        @mutable grants_48[..],
+        @mutable descriptors_80[..],
+        @mutable split_children_24[..],
+        @byte_loans_20[..],
+        @reference_loans_20[..],
+        @mutable lower_homes_20[..],
+        @mutable upper_homes_20[..],
+        @mutable parent_homes_20[..],
+        0u64,
+        20u64
+    ));
+    expect_true(storage_header.ledger_count == 20u64 && storage_header.split_child_count == 20u64);
+    expect_true(storage_header.grant_count == 40u64 && storage_header.descriptor_count == 40u64);
+
+    // Unreleased claims block completion on ledger 19 (frame 20, machine 119).
+    expect_true(|mpe|::mp_complete_activation_storage_slices(@storage_header, @mutable ledgers_20[..], @claims_64[..], 20u64, 119u64) == |act|::ACTIVATION_UNRELEASED_ON_EXIT);
+
+    // Merge, release, and complete all 20 ledgers cleanly.
+    expect_true(merge_release_complete_many_ledgers(
+        @mutable storage_header,
+        @mutable ledgers_20[..],
+        @mutable claims_64[..],
+        @mutable grants_48[..],
+        @mutable descriptors_80[..],
+        @mutable split_children_24[..],
+        @byte_loans_20[..],
+        @reference_loans_20[..],
+        @lower_homes_20[..],
+        @upper_homes_20[..],
+        @parent_homes_20[..],
+        0u64,
+        20u64
+    ));
+
+    // Negative twin: tiny caller ledger slice (2 slots) fails closed on 3rd distinct ledger.
+    mutable tiny_header: |act|::RuntimeActivationStorageHeader = |act|::runtime_activation_storage_header_new();
+    mutable tiny_ledgers: [|act|::ActivationLedgerHeader; 2];
+    expect_true(|mpe|::mp_establish_activation_storage_slices(
+        @mutable tiny_header,
+        @mutable tiny_ledgers[..],
+        @mutable claims_64[..],
+        @mutable grants_48[..],
+        @mutable descriptors_80[..],
+        1u64,
+        1u64,
+        1u64,
+        32u64,
+        8u64,
+        1u64,
+        11u64,
+        12u64
+    ).established);
+    expect_true(|mpe|::mp_establish_activation_storage_slices(
+        @mutable tiny_header,
+        @mutable tiny_ledgers[..],
+        @mutable claims_64[..],
+        @mutable grants_48[..],
+        @mutable descriptors_80[..],
+        2u64,
+        2u64,
+        2u64,
+        32u64,
+        8u64,
+        2u64,
+        11u64,
+        12u64
+    ).established);
+    let tiny_overflow: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+        @mutable tiny_header,
+        @mutable tiny_ledgers[..],
+        @mutable claims_64[..],
+        @mutable grants_48[..],
+        @mutable descriptors_80[..],
+        3u64,
+        3u64,
+        3u64,
+        32u64,
+        8u64,
+        3u64,
+        11u64,
+        12u64
+    );
+    expect_true(!tiny_overflow.established && tiny_overflow.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
+}
