@@ -1,4 +1,5 @@
 use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
 use {native_image}/imports_and_thunks.omg as thk;
 use headers.omg as hdr;
 use sections.omg as sec;
@@ -1660,4 +1661,344 @@ public machine test_component_export_heapsort_large_table()
     mutable dup_name: [|sc|::ComponentExportSpec; 48] = exports;
     dup_name[47u64].name_offset = exports[0u64].name_offset;
     require_true(|sc|::emit_component_export_directory(@pool[..], @dup_name[..], 1024u64, 8192u32, @mutable order[..], @mutable out_buf[..]).status == |sc|::EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES);
+}
+
+public machine test_pe_executable_with_imports_and_iat_call_patching()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // Pool: "kernel32.dll" (0..12), "WriteFile" (12..21), "ExitProcess" (21..32), "ws2_32.dll" (32..42).
+    let pool: [u8; 42] = "kernel32.dllWriteFileExitProcessws2_32.dll";
+    let imports: [|imp|::PeImportSpec; 3] = [
+        |imp|::PeImportSpec {
+            library: |imp|::PeImportNameSpan { offset: 0u64, length: 12u64 },
+            is_ordinal: false,
+            ordinal: 0u16,
+            export_name: |imp|::PeImportNameSpan { offset: 12u64, length: 9u64 }
+        },
+        |imp|::PeImportSpec {
+            library: |imp|::PeImportNameSpan { offset: 0u64, length: 12u64 },
+            is_ordinal: false,
+            ordinal: 0u16,
+            export_name: |imp|::PeImportNameSpan { offset: 21u64, length: 11u64 }
+        },
+        |imp|::PeImportSpec {
+            library: |imp|::PeImportNameSpan { offset: 32u64, length: 10u64 },
+            is_ordinal: true,
+            ordinal: 115u16,
+            export_name: |imp|::PeImportNameSpan { offset: 0u64, length: 0u64 }
+        }
+    ];
+
+    // 1. Positive x86-64: two `CALL QWORD PTR [rip + disp32]` (`ff 15 00 00 00 00`) + `ret` (`c3`).
+    mutable x64_text: [u8; 64];
+    x64_text[0u64] = 0xffu8;
+    x64_text[1u64] = 0x15u8;
+    x64_text[6u64] = 0xffu8;
+    x64_text[7u64] = 0x15u8;
+    x64_text[12u64] = 0xc3u8;
+    let call_sites: [|imp|::PeIatCallSite; 2] = [
+        |imp|::PeIatCallSite { text_offset: 0u64, import_index: 0u64 },
+        |imp|::PeIatCallSite { text_offset: 6u64, import_index: 1u64 }
+    ];
+    let empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+    mutable groups: [|imp|::PeLibraryGroup; 4];
+    mutable next_in_lib: [u64; 3];
+    mutable hint_offs: [u64; 3];
+    mutable iat_offs: [u64; 3];
+    mutable rdata_buf: [u8; 1024];
+    mutable pe_out: [u8; 4096];
+
+    let x64_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        13u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @pool[..],
+        @imports[..],
+        @empty_thunks[..],
+        @call_sites[..],
+        @mutable groups[..],
+        @mutable next_in_lib[..],
+        @mutable hint_offs[..],
+        @mutable iat_offs[..],
+        @mutable rdata_buf[..],
+        @mutable pe_out[..]
+    );
+    require_true(x64_res.ok && x64_res.status == |epe|::PE_IMPORT_EMIT_OK);
+    require_true(x64_res.library_count == 2u64);
+    require_true(x64_res.import_directory_rva == 0x2000u32);
+    require_true(x64_res.import_directory_size == 60u32);
+    require_true(x64_res.iat_rva > x64_res.import_directory_rva && x64_res.iat_rva % 8u32 == 0u32);
+    require_true(x64_res.iat_size == 40u32);
+    require_true(x64_res.plan.has_rdata && x64_res.plan.rdata_rva == 0x2000u32);
+
+    // Verify PE32+ Optional Header Data Directory[1] (Import Table at file offset 0x110)
+    // and Data Directory[12] (IAT at file offset 0x168).
+    let dir_imp_rva: u32 = |cb|::u32_from_le_bytes(pe_out[0x110u64], pe_out[0x111u64], pe_out[0x112u64], pe_out[0x113u64]);
+    let dir_imp_sz: u32 = |cb|::u32_from_le_bytes(pe_out[0x114u64], pe_out[0x115u64], pe_out[0x116u64], pe_out[0x117u64]);
+    let dir_iat_rva: u32 = |cb|::u32_from_le_bytes(pe_out[0x168u64], pe_out[0x169u64], pe_out[0x16au64], pe_out[0x16bu64]);
+    let dir_iat_sz: u32 = |cb|::u32_from_le_bytes(pe_out[0x16cu64], pe_out[0x16du64], pe_out[0x16eu64], pe_out[0x16fu64]);
+    require_true(dir_imp_rva == x64_res.import_directory_rva && dir_imp_sz == x64_res.import_directory_size);
+    require_true(dir_iat_rva == x64_res.iat_rva && dir_iat_sz == x64_res.iat_size);
+
+    // Verify first IMAGE_IMPORT_DESCRIPTOR in `.rdata` points to `"kernel32.dll\0"` and non-zero ILT/IAT.
+    let rdata_raw: u64 = x64_res.plan.rdata_raw;
+    match rdata_raw <= 4032u64 {
+        false -> require_true(false),
+        true -> {
+            let desc0_ilt: u32 = |cb|::u32_from_le_bytes(pe_out[rdata_raw], pe_out[rdata_raw + 1u64], pe_out[rdata_raw + 2u64], pe_out[rdata_raw + 3u64]);
+            let desc0_name: u32 = |cb|::u32_from_le_bytes(
+                pe_out[rdata_raw + 12u64],
+                pe_out[rdata_raw + 13u64],
+                pe_out[rdata_raw + 14u64],
+                pe_out[rdata_raw + 15u64]
+            );
+            let desc0_iat: u32 = |cb|::u32_from_le_bytes(
+                pe_out[rdata_raw + 16u64],
+                pe_out[rdata_raw + 17u64],
+                pe_out[rdata_raw + 18u64],
+                pe_out[rdata_raw + 19u64]
+            );
+            require_true(desc0_ilt == 0x2040u32 && desc0_iat == x64_res.iat_rva && desc0_name > desc0_iat);
+            match desc0_name >= x64_res.import_directory_rva {
+                false -> require_true(false),
+                true -> {
+                    let dll_rel: u64 = (desc0_name - x64_res.import_directory_rva) as u64;
+                    match dll_rel <= 4096u64 {
+                        false -> require_true(false),
+                        true -> {
+                            let dll0_file_off: u64 = rdata_raw + dll_rel;
+                            match dll0_file_off <= 4083u64 {
+                                false -> require_true(false),
+                                true ->
+                                    require_true(pe_out[dll0_file_off] == 107u8 && pe_out[dll0_file_off + 11u64] == 108u8 && pe_out[dll0_file_off + 12u64] == 0u8)
+                            };
+                        }
+                    };
+                }
+            };
+            // Verify null-terminating 20-byte IMAGE_IMPORT_DESCRIPTOR at offset 40..60.
+            require_true(pe_out[rdata_raw + 40u64] == 0u8 && pe_out[rdata_raw + 52u64] == 0u8 && pe_out[rdata_raw + 56u64] == 0u8);
+        }
+    };
+
+    // Verify both `CALL [rip + disp32]` displacements in `.text` match IAT slot addresses.
+    let text_raw: u64 = x64_res.plan.text_raw;
+    let slot0_off: u64 = iat_offs[0u64];
+    let slot1_off: u64 = iat_offs[1u64];
+    match text_raw <= 4080u64 && slot0_off <= 65535u64 && slot1_off <= 65535u64 && x64_res.import_directory_rva == 0x2000u32 {
+        false -> require_true(false),
+        true -> {
+            let disp0: u32 = |cb|::u32_from_le_bytes(pe_out[text_raw + 2u64], pe_out[text_raw + 3u64], pe_out[text_raw + 4u64], pe_out[text_raw + 5u64]);
+            let disp1: u32 = |cb|::u32_from_le_bytes(pe_out[text_raw + 8u64], pe_out[text_raw + 9u64], pe_out[text_raw + 10u64], pe_out[text_raw + 11u64]);
+            let expected_disp0: u32 = (0x2000u32 + (slot0_off as u32)) - (|hdr|::TEXT_RVA + 6u32);
+            let expected_disp1: u32 = (0x2000u32 + (slot1_off as u32)) - (|hdr|::TEXT_RVA + 12u32);
+            require_true(disp0 == expected_disp0 && disp1 == expected_disp1);
+        }
+    };
+
+    // 2. Positive AArch64: install 12-byte thunk + patch BL + emit PE32+ executable with imports.
+    mutable a64_text: [u8; 64];
+    let bl_zero: [u8; 4] = |cb|::u32_to_le_bytes(0x94000000u32);
+    let ret_word: [u8; 4] = |cb|::u32_to_le_bytes(0xd65f03c0u32);
+    a64_text[0u64] = bl_zero[0];
+    a64_text[1u64] = bl_zero[1];
+    a64_text[2u64] = bl_zero[2];
+    a64_text[3u64] = bl_zero[3];
+    a64_text[4u64] = ret_word[0];
+    a64_text[5u64] = ret_word[1];
+    a64_text[6u64] = ret_word[2];
+    a64_text[7u64] = ret_word[3];
+    mutable a64_thunks: [|imp|::PeImportThunkRecord; 1];
+    let inst_res: |imp|::PeInstallThunksResult = |pe_ep|::pe_install_import_thunks(
+        |hdr|::PE_ISA_AARCH64,
+        8u64,
+        1u64,
+        @mutable a64_thunks[..],
+        @mutable a64_text[..]
+    );
+    require_true(inst_res.status == |thk|::THUNK_OK && inst_res.new_text_length == 20u64 && a64_thunks[0u64].text_offset == 8u64);
+    let a64_calls: [|imp|::PeIatCallSite; 1] = [|imp|::PeIatCallSite { text_offset: 0u64, import_index: 0u64 }];
+    require_true(|pe_ep|::pe_patch_thunk_calls(|hdr|::PE_ISA_AARCH64, @a64_calls[..], @a64_thunks[..], @mutable a64_text[0u64..20u64]) == |thk|::THUNK_OK);
+    let a64_imports: [|imp|::PeImportSpec; 1] = [imports[1u64]];
+    mutable a64_next: [u64; 1];
+    mutable a64_hints: [u64; 1];
+    mutable a64_iat: [u64; 1];
+    let empty_calls: [|imp|::PeIatCallSite; 0] = [];
+    let a64_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_AARCH64,
+        3u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable a64_text[..],
+        20u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @pool[..],
+        @a64_imports[..],
+        @a64_thunks[..],
+        @empty_calls[..],
+        @mutable groups[..],
+        @mutable a64_next[..],
+        @mutable a64_hints[..],
+        @mutable a64_iat[..],
+        @mutable rdata_buf[..],
+        @mutable pe_out[..]
+    );
+    require_true(a64_res.ok && a64_res.import_directory_rva == 0x2000u32 && a64_res.iat_rva > 0x2000u32 && a64_res.iat_rva % 8u32 == 0u32);
+    require_true(|thk|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @a64_text[0u64..20u64], 8u64));
+
+    // 3. Fail-closed negative twins:
+    // 3a. EFI subsystem (10) refuses PE DLL imports.
+    let efi_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        10u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        13u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @pool[..],
+        @imports[..],
+        @empty_thunks[..],
+        @call_sites[..],
+        @mutable groups[..],
+        @mutable next_in_lib[..],
+        @mutable hint_offs[..],
+        @mutable iat_offs[..],
+        @mutable rdata_buf[..],
+        @mutable pe_out[..]
+    );
+    require_true(!efi_res.ok && efi_res.status == |epe|::PE_IMPORT_EMIT_ERR_SUBSYSTEM);
+
+    // 3b. Malformed import name (embedded NUL byte) refuses fail-closed.
+    let bad_pool: [u8; 16] = [
+        107u8,
+        0u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8,
+        87u8,
+        114u8,
+        105u8,
+        116u8,
+        101u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let bad_imports: [|imp|::PeImportSpec; 1] = [|imp|::PeImportSpec { library: |imp|::PeImportNameSpan { offset: 0u64, length: 8u64 }, is_ordinal: false, ordinal: 0u16, export_name: |imp|::PeImportNameSpan { offset: 8u64, length: 5u64 } }];
+    let bad_name_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        13u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @bad_pool[..],
+        @bad_imports[..],
+        @empty_thunks[..],
+        @empty_calls[..],
+        @mutable groups[..],
+        @mutable a64_next[..],
+        @mutable a64_hints[..],
+        @mutable a64_iat[..],
+        @mutable rdata_buf[..],
+        @mutable pe_out[..]
+    );
+    require_true(!bad_name_res.ok && bad_name_res.status == |epe|::PE_IMPORT_EMIT_ERR_IMPORT_TABLE && bad_name_res.detail_code == |imp|::IMPORT_TABLE_ERR_INVALID_NAME);
+
+    // 3c. Too-small `.rdata` scratch buffer refuses fail-closed.
+    mutable tiny_rdata: [u8; 16];
+    let tiny_rdata_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        13u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @pool[..],
+        @imports[..],
+        @empty_thunks[..],
+        @call_sites[..],
+        @mutable groups[..],
+        @mutable next_in_lib[..],
+        @mutable hint_offs[..],
+        @mutable iat_offs[..],
+        @mutable tiny_rdata[..],
+        @mutable pe_out[..]
+    );
+    require_true(!tiny_rdata_res.ok && tiny_rdata_res.status == |epe|::PE_IMPORT_EMIT_ERR_IMPORT_TABLE && tiny_rdata_res.detail_code == |imp|::IMPORT_TABLE_ERR_BUFFER_TOO_SMALL);
+
+    // 3d. Non-canonical `CALL [rip + disp32]` bytes refuse fail-closed.
+    mutable bad_call_text: [u8; 16];
+    bad_call_text[0u64] = 0x90u8;
+    bad_call_text[1u64] = 0x90u8;
+    bad_call_text[12u64] = 0xc3u8;
+    let bad_call_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable bad_call_text[..],
+        13u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @pool[..],
+        @imports[..],
+        @empty_thunks[..],
+        @call_sites[..],
+        @mutable groups[..],
+        @mutable next_in_lib[..],
+        @mutable hint_offs[..],
+        @mutable iat_offs[..],
+        @mutable rdata_buf[..],
+        @mutable pe_out[..]
+    );
+    require_true(!bad_call_res.ok && bad_call_res.status == |epe|::PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH && bad_call_res.detail_code == |thk|::THUNK_ERR_NOT_CANONICAL);
+
+    // 3e. Too-small output image buffer reports buffer-too-small fail-closed.
+    mutable tiny_out: [u8; 128];
+    let small_out_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        |epe|::WINDOWS_LOADER_STACK_RESERVE,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        13u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @pool[..],
+        @imports[..],
+        @empty_thunks[..],
+        @call_sites[..],
+        @mutable groups[..],
+        @mutable next_in_lib[..],
+        @mutable hint_offs[..],
+        @mutable iat_offs[..],
+        @mutable rdata_buf[..],
+        @mutable tiny_out[..]
+    );
+    require_true(!small_out_res.ok && small_out_res.status == |epe|::PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL && small_out_res.output_too_small);
 }

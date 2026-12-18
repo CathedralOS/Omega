@@ -23,6 +23,7 @@ use {native_image}/region_extent.omg as img_extent;
 use {native_image}/relocations.omg as img_reloc;
 use {native_image}/symbol_digest_and_builder.omg as img_sym;
 use {native_image}/unwind_and_line_tables.omg as img_unwind;
+use {image_pe}/imports.omg as pe_imp;
 use {image_pe}/shared_component.omg as pe_sc;
 use {image_pe}/unwind.omg as pe_uw;
 use {image_pe}/unwind_records.omg as pe_uwr;
@@ -1264,6 +1265,32 @@ public machine stage04_emit_bound_framed_image_into(
         assembled_text,
         macho_sha_state,
         macho_signature_scratch,
+        output_image
+    )
+}
+
+public machine stage04_emit_bound_framed_image_with_pe_imports(
+    request: |emit_img|::Stage04EmitRequest,
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    saved_slots: @[|emit_img|::BoundFrameSlotSpec],
+    body_instructions: @[|emit_img|::BoundBodyInstruction],
+    incoming_homes: @[|struct_val|::IncomingHomeRow],
+    data_section_bytes: @[u8],
+    pe_import_name_pool: @[u8],
+    pe_imports_list: @[|pe_imp|::PeImportSpec],
+    workspace: @mutable |emit_img|::Stage04EmitWorkspace,
+    output_image: @mutable [u8]
+) -> |emit_img|::Stage04EmittedImageResult {
+    |emit_img|::emit_bound_framed_image_with_pe_imports(
+        request,
+        fixed_activations,
+        saved_slots,
+        body_instructions,
+        incoming_homes,
+        data_section_bytes,
+        pe_import_name_pool,
+        pe_imports_list,
+        workspace,
         output_image
     )
 }

@@ -25,8 +25,10 @@ use {frame_application}/frame_application.omg as frame_app;
 use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
 use {text_placement_validation}/text_placement_validation.omg as text_placement;
 use {native_image_elf}/static_executable.omg as image_elf;
+use {native_image}/imports_and_thunks.omg as image_thunks;
 use {image_pe}/emit_pe.omg as image_pe;
 use {image_pe}/headers.omg as pe_headers;
+use {image_pe}/imports.omg as pe_imports;
 use {image_macho}/emit_macho.omg as image_macho;
 use {image_macho}/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
@@ -45,10 +47,12 @@ public const EMIT_ERR_ARTIFACT_VALIDATION: u32 = 8u32;
 public const EMIT_ERR_IMAGE_BUFFER_TOO_SMALL: u32 = 9u32;
 public const EMIT_ERR_IMAGE_EMISSION: u32 = 10u32;
 public const EMIT_ERR_CAPACITY: u32 = 11u32;
+public const EMIT_ERR_PE_IMPORT: u32 = 12u32;
 
 // Bound body instruction opcodes lowered to real x86-64 / AArch64 machine code.
 public const BODY_OP_LOAD_CONST_U64: u8 = 1u8;
 public const BODY_OP_RETURN: u8 = 2u8;
+public const BODY_OP_CALL_IMPORT: u8 = 3u8;
 
 public const PE_SUBSYSTEM_CONSOLE: u16 = 3u16;
 
@@ -101,6 +105,13 @@ public data Stage04EmitWorkspace {
     assembled_text: [u8; 1024];
     macho_sha_state: |sha256|::Sha256;
     macho_signature_scratch: [u8; 4096];
+    pe_import_groups: [|pe_imports|::PeLibraryGroup; 16];
+    pe_next_in_library: [u64; 32];
+    pe_hint_name_offsets: [u64; 32];
+    pe_iat_table_offsets: [u64; 32];
+    pe_thunks: [|pe_imports|::PeImportThunkRecord; 32];
+    pe_call_sites: [|pe_imports|::PeIatCallSite; 16];
+    pe_rdata_scratch: [u8; 4096];
 }
 
 public data Stage04EmittedImageResult [copy] {
@@ -119,6 +130,10 @@ public data Stage04EmittedImageResult [copy] {
     image_byte_count: u64;
     entry_virtual_address: u64;
     text_file_offset: u64;
+    import_directory_rva: u32;
+    import_directory_size: u32;
+    iat_rva: u32;
+    iat_size: u32;
 }
 
 data BodyEncodeOutcome [copy] {
@@ -127,6 +142,7 @@ data BodyEncodeOutcome [copy] {
     prefix_byte_count: u64;
     return_byte_count: u64;
     row_count: u64;
+    call_site_count: u64;
     has_return: bool;
 }
 
@@ -150,7 +166,11 @@ machine fail_emission(
         applied_epilogue_offset: 0u64,
         image_byte_count: 0u64,
         entry_virtual_address: 0u64,
-        text_file_offset: 0u64
+        text_file_offset: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32
     }
 }
 
@@ -234,13 +254,17 @@ machine encode_body_instructions_into(
     instructions: @[BoundBodyInstruction],
     instruction_index: u64,
     prefix_offset: u64,
+    pe_import_count: u64,
+    call_site_count: u64,
     body_prefix_bytes: @mutable [u8],
     return_instruction_bytes: @mutable [u8],
-    frame_rows: @mutable [|frame_app|::InstructionRow]
+    frame_rows: @mutable [|frame_app|::InstructionRow],
+    call_sites: @mutable [|pe_imports|::PeIatCallSite]
 ) -> BodyEncodeOutcome
     requires instructions.length <= frame_rows.length
     requires instruction_index <= instructions.length
     requires prefix_offset <= body_prefix_bytes.length
+    requires call_site_count <= call_sites.length
     requires return_instruction_bytes.length >= 4u64
     terminates by instructions.length - instruction_index
 {
@@ -252,6 +276,7 @@ machine encode_body_instructions_into(
                 prefix_byte_count: prefix_offset,
                 return_byte_count: 0u64,
                 row_count: instruction_index,
+                call_site_count: call_site_count,
                 has_return: false
             },
         true -> {
@@ -267,6 +292,7 @@ machine encode_body_instructions_into(
                                 prefix_byte_count: prefix_offset,
                                 return_byte_count: 0u64,
                                 row_count: instruction_index,
+                                call_site_count: call_site_count,
                                 has_return: false
                             },
                         false -> {
@@ -298,6 +324,7 @@ machine encode_body_instructions_into(
                                         prefix_byte_count: prefix_offset,
                                         return_byte_count: 0u64,
                                         row_count: instruction_index,
+                                        call_site_count: call_site_count,
                                         has_return: false
                                     },
                                 false -> {
@@ -317,77 +344,201 @@ machine encode_body_instructions_into(
                                         instructions,
                                         instruction_index + 1u64,
                                         prefix_offset + encoded.byte_count,
+                                        pe_import_count,
+                                        call_site_count,
                                         body_prefix_bytes,
                                         return_instruction_bytes,
-                                        frame_rows
+                                        frame_rows,
+                                        call_sites
                                     )
                                 }
                             }
                         }
                     },
                 false ->
-                    match instruction.opcode == BODY_OP_RETURN && is_last {
-                        false ->
-                            BodyEncodeOutcome {
-                                status: EMIT_ERR_BODY_ENCODING,
-                                detail_code: 5u32,
-                                prefix_byte_count: prefix_offset,
-                                return_byte_count: 0u64,
-                                row_count: instruction_index,
-                                has_return: false
-                            },
+                    match instruction.opcode == BODY_OP_CALL_IMPORT {
                         true ->
-                            match request.target_architecture == |target_profile|::ARCH_X86_64 {
-                                true -> {
-                                    // Canonical x86-64 near return (`ret` = 0xC3).
-                                    return_instruction_bytes[0u64] = 0xc3u8;
-                                    frame_rows[instruction_index] = |frame_app|::InstructionRow {
-                                        source_offset: prefix_offset,
-                                        short_width: 1u64,
-                                        wide_width: 1u64,
-                                        short_max_abs_disp: 0u64,
-                                        fixup_patch_offset: 0u64,
-                                        target_block: 0u32,
-                                        control_kind: |frame_app|::CONTROL_RETURN,
-                                        is_cond_branch: false,
-                                        has_fixup: false
-                                    };
+                            match is_last || request.object_format != |target_profile|::FMT_COFF || instruction.immediate_value >= pe_import_count
+                                    || call_site_count >= call_sites.length {
+                                true ->
                                     BodyEncodeOutcome {
-                                        status: EMIT_OK,
-                                        detail_code: 0u32,
+                                        status: EMIT_ERR_BODY_ENCODING,
+                                        detail_code: 3u32,
                                         prefix_byte_count: prefix_offset,
-                                        return_byte_count: 1u64,
-                                        row_count: instruction_index + 1u64,
-                                        has_return: true
+                                        return_byte_count: 0u64,
+                                        row_count: instruction_index,
+                                        call_site_count: call_site_count,
+                                        has_return: false
+                                    },
+                                false ->
+                                    match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                                        true ->
+                                            match body_prefix_bytes.length < 6u64 || prefix_offset > body_prefix_bytes.length - 6u64 {
+                                                true ->
+                                                    BodyEncodeOutcome {
+                                                        status: EMIT_ERR_BODY_ENCODING,
+                                                        detail_code: 4u32,
+                                                        prefix_byte_count: prefix_offset,
+                                                        return_byte_count: 0u64,
+                                                        row_count: instruction_index,
+                                                        call_site_count: call_site_count,
+                                                        has_return: false
+                                                    },
+                                                false -> {
+                                                    // x86-64 `CALL QWORD PTR [rip + disp32]` (`ff 15 00 00 00 00`),
+                                                    // patched to the target `.rdata` IAT slot once section layout is fixed.
+                                                    body_prefix_bytes[prefix_offset] = 0xffu8;
+                                                    body_prefix_bytes[prefix_offset + 1u64] = 0x15u8;
+                                                    body_prefix_bytes[prefix_offset + 2u64] = 0u8;
+                                                    body_prefix_bytes[prefix_offset + 3u64] = 0u8;
+                                                    body_prefix_bytes[prefix_offset + 4u64] = 0u8;
+                                                    body_prefix_bytes[prefix_offset + 5u64] = 0u8;
+                                                    call_sites[call_site_count] = |pe_imports|::PeIatCallSite {
+                                                        text_offset: prefix_offset,
+                                                        import_index: instruction.immediate_value
+                                                    };
+                                                    frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                                        source_offset: prefix_offset,
+                                                        short_width: 6u64,
+                                                        wide_width: 6u64,
+                                                        short_max_abs_disp: 0u64,
+                                                        fixup_patch_offset: 0u64,
+                                                        target_block: 0u32,
+                                                        control_kind: |frame_app|::CONTROL_NORMAL,
+                                                        is_cond_branch: false,
+                                                        has_fixup: false
+                                                    };
+                                                    encode_body_instructions_into(
+                                                        request,
+                                                        instructions,
+                                                        instruction_index + 1u64,
+                                                        prefix_offset + 6u64,
+                                                        pe_import_count,
+                                                        call_site_count + 1u64,
+                                                        body_prefix_bytes,
+                                                        return_instruction_bytes,
+                                                        frame_rows,
+                                                        call_sites
+                                                    )
+                                                }
+                                            },
+                                        false ->
+                                            match body_prefix_bytes.length < 4u64 || prefix_offset > body_prefix_bytes.length - 4u64 {
+                                                true ->
+                                                    BodyEncodeOutcome {
+                                                        status: EMIT_ERR_BODY_ENCODING,
+                                                        detail_code: 4u32,
+                                                        prefix_byte_count: prefix_offset,
+                                                        return_byte_count: 0u64,
+                                                        row_count: instruction_index,
+                                                        call_site_count: call_site_count,
+                                                        has_return: false
+                                                    },
+                                                false -> {
+                                                    // AArch64 `BL #0` (`0x94000000`), patched to the installed import thunk.
+                                                    let bl_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(0x94000000u32);
+                                                    body_prefix_bytes[prefix_offset] = bl_bytes[0u64];
+                                                    body_prefix_bytes[prefix_offset + 1u64] = bl_bytes[1u64];
+                                                    body_prefix_bytes[prefix_offset + 2u64] = bl_bytes[2u64];
+                                                    body_prefix_bytes[prefix_offset + 3u64] = bl_bytes[3u64];
+                                                    call_sites[call_site_count] = |pe_imports|::PeIatCallSite {
+                                                        text_offset: prefix_offset,
+                                                        import_index: instruction.immediate_value
+                                                    };
+                                                    frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                                        source_offset: prefix_offset,
+                                                        short_width: 4u64,
+                                                        wide_width: 4u64,
+                                                        short_max_abs_disp: 0u64,
+                                                        fixup_patch_offset: 0u64,
+                                                        target_block: 0u32,
+                                                        control_kind: |frame_app|::CONTROL_NORMAL,
+                                                        is_cond_branch: false,
+                                                        has_fixup: false
+                                                    };
+                                                    encode_body_instructions_into(
+                                                        request,
+                                                        instructions,
+                                                        instruction_index + 1u64,
+                                                        prefix_offset + 4u64,
+                                                        pe_import_count,
+                                                        call_site_count + 1u64,
+                                                        body_prefix_bytes,
+                                                        return_instruction_bytes,
+                                                        frame_rows,
+                                                        call_sites
+                                                    )
+                                                }
+                                            }
                                     }
-                                },
-                                false -> {
-                                    // Canonical AArch64 `RET x30` (`0xD65F03C0` little-endian).
-                                    let ret_word_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(0xd65f03c0u32);
-                                    return_instruction_bytes[0u64] = ret_word_bytes[0u64];
-                                    return_instruction_bytes[1u64] = ret_word_bytes[1u64];
-                                    return_instruction_bytes[2u64] = ret_word_bytes[2u64];
-                                    return_instruction_bytes[3u64] = ret_word_bytes[3u64];
-                                    frame_rows[instruction_index] = |frame_app|::InstructionRow {
-                                        source_offset: prefix_offset,
-                                        short_width: 4u64,
-                                        wide_width: 4u64,
-                                        short_max_abs_disp: 0u64,
-                                        fixup_patch_offset: 0u64,
-                                        target_block: 0u32,
-                                        control_kind: |frame_app|::CONTROL_RETURN,
-                                        is_cond_branch: false,
-                                        has_fixup: false
-                                    };
+                            },
+                        false ->
+                            match instruction.opcode == BODY_OP_RETURN && is_last {
+                                false ->
                                     BodyEncodeOutcome {
-                                        status: EMIT_OK,
-                                        detail_code: 0u32,
+                                        status: EMIT_ERR_BODY_ENCODING,
+                                        detail_code: 5u32,
                                         prefix_byte_count: prefix_offset,
-                                        return_byte_count: 4u64,
-                                        row_count: instruction_index + 1u64,
-                                        has_return: true
+                                        return_byte_count: 0u64,
+                                        row_count: instruction_index,
+                                        call_site_count: call_site_count,
+                                        has_return: false
+                                    },
+                                true ->
+                                    match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                                        true -> {
+                                            // Canonical x86-64 near return (`ret` = 0xC3).
+                                            return_instruction_bytes[0u64] = 0xc3u8;
+                                            frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                                source_offset: prefix_offset,
+                                                short_width: 1u64,
+                                                wide_width: 1u64,
+                                                short_max_abs_disp: 0u64,
+                                                fixup_patch_offset: 0u64,
+                                                target_block: 0u32,
+                                                control_kind: |frame_app|::CONTROL_RETURN,
+                                                is_cond_branch: false,
+                                                has_fixup: false
+                                            };
+                                            BodyEncodeOutcome {
+                                                status: EMIT_OK,
+                                                detail_code: 0u32,
+                                                prefix_byte_count: prefix_offset,
+                                                return_byte_count: 1u64,
+                                                row_count: instruction_index + 1u64,
+                                                call_site_count: call_site_count,
+                                                has_return: true
+                                            }
+                                        },
+                                        false -> {
+                                            // Canonical AArch64 `RET x30` (`0xD65F03C0` little-endian).
+                                            let ret_word_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(0xd65f03c0u32);
+                                            return_instruction_bytes[0u64] = ret_word_bytes[0u64];
+                                            return_instruction_bytes[1u64] = ret_word_bytes[1u64];
+                                            return_instruction_bytes[2u64] = ret_word_bytes[2u64];
+                                            return_instruction_bytes[3u64] = ret_word_bytes[3u64];
+                                            frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                                source_offset: prefix_offset,
+                                                short_width: 4u64,
+                                                wide_width: 4u64,
+                                                short_max_abs_disp: 0u64,
+                                                fixup_patch_offset: 0u64,
+                                                target_block: 0u32,
+                                                control_kind: |frame_app|::CONTROL_RETURN,
+                                                is_cond_branch: false,
+                                                has_fixup: false
+                                            };
+                                            BodyEncodeOutcome {
+                                                status: EMIT_OK,
+                                                detail_code: 0u32,
+                                                prefix_byte_count: prefix_offset,
+                                                return_byte_count: 4u64,
+                                                row_count: instruction_index + 1u64,
+                                                call_site_count: call_site_count,
+                                                has_return: true
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -395,15 +546,44 @@ machine encode_body_instructions_into(
     }
 }
 
+machine adjust_call_sites_by_prologue(
+    call_sites: @mutable [|pe_imports|::PeIatCallSite],
+    call_site_count: u64,
+    prologue_byte_count: u64,
+    index: u64
+) -> bool
+    requires call_site_count <= call_sites.length && index <= call_site_count
+    terminates by call_site_count - index
+{
+    transition index < call_site_count {
+        false -> true,
+        true -> {
+            let site: |pe_imports|::PeIatCallSite = call_sites[index];
+            match site.text_offset > 18446744073709551615u64 - prologue_byte_count {
+                true -> false,
+                false -> {
+                    call_sites[index] = |pe_imports|::PeIatCallSite {
+                        text_offset: site.text_offset + prologue_byte_count,
+                        import_index: site.import_index
+                    };
+                    adjust_call_sites_by_prologue(call_sites, call_site_count, prologue_byte_count, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 // Executes the full canonical Stage 04 pipeline over caller-owned scratch
 // slices with no fixed saved-slot, instruction, or `.text` byte caps.
-public machine emit_bound_framed_image_into(
+public machine emit_bound_framed_image_with_pe_imports_into(
     request: Stage04EmitRequest,
     fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
     saved_slots: @[BoundFrameSlotSpec],
     body_instructions: @[BoundBodyInstruction],
     incoming_homes: @[|structural_validation|::IncomingHomeRow],
     data_section_bytes: @[u8],
+    pe_import_name_pool: @[u8],
+    pe_imports_list: @[|pe_imports|::PeImportSpec],
     frame_slots: @mutable [|frame_code|::FrameSlotSpec],
     prologue_bytes: @mutable [u8],
     epilogue_bytes: @mutable [u8],
@@ -414,6 +594,13 @@ public machine emit_bound_framed_image_into(
     assembled_text: @mutable [u8],
     macho_sha_state: @mutable |sha256|::Sha256,
     macho_signature_scratch: @mutable [u8],
+    pe_import_groups: @mutable [|pe_imports|::PeLibraryGroup],
+    pe_next_in_library: @mutable [u64],
+    pe_hint_name_offsets: @mutable [u64],
+    pe_iat_table_offsets: @mutable [u64],
+    pe_thunks: @mutable [|pe_imports|::PeImportThunkRecord],
+    pe_call_sites: @mutable [|pe_imports|::PeIatCallSite],
+    pe_rdata_scratch: @mutable [u8],
     output_image: @mutable [u8]
 ) -> Stage04EmittedImageResult {
     let valid_arch: bool = request.target_architecture == |target_profile|::ARCH_X86_64 || request.target_architecture == |target_profile|::ARCH_AARCH64;
@@ -424,43 +611,62 @@ public machine emit_bound_framed_image_into(
                 || request.object_format == |target_profile|::FMT_MACHO;
             match !valid_format {
                 true -> fail_emission(EMIT_ERR_UNSUPPORTED_FORMAT, request.object_format as u32, request),
-                false -> {
-                    let body_valid: bool = |bound_machine|::bound_function_body_is_valid(request.bound_body, fixed_activations);
-                    let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(|resolve_views|::FORM_FUNCTION_BODY, body_valid);
-                    let encoded_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_encoded_form(bound_route.output_kind, bound_route.accepted);
-                    match !body_valid || !bound_route.accepted || !encoded_route.accepted {
-                        true -> fail_emission(EMIT_ERR_UNSEALED_BOUND_FORM, 1u32, request),
-                        false ->
-                            match request.committed_frame_bytes >(request.bound_body.program.max_frame_bytes as u64) {
-                                true -> fail_emission(EMIT_ERR_FRAME_ENCODING, |frame_code|::FRAME_CODE_ERR_INVALID_FRAME_SIZE as u32, request),
-                                false -> {
-                                    transition saved_slots.length > frame_slots.length || body_instructions.length == 0u64 || body_instructions.length > frame_rows.length
-                                            || body_instructions.length > frame_widths.length || body_instructions.length > frame_row_offsets.length {
-                                        true -> fail_emission(EMIT_ERR_CAPACITY, 1u32, request),
-                                        false ->
-                                            encode_frame_and_body(
-                                                request,
-                                                saved_slots,
-                                                body_instructions,
-                                                incoming_homes,
-                                                data_section_bytes,
-                                                frame_slots,
-                                                prologue_bytes,
-                                                epilogue_bytes,
-                                                body_prefix_bytes,
-                                                frame_rows,
-                                                frame_widths,
-                                                frame_row_offsets,
-                                                assembled_text,
-                                                macho_sha_state,
-                                                macho_signature_scratch,
-                                                output_image
-                                            )
+                false ->
+                    match pe_imports_list.length > 0u64 && request.object_format != |target_profile|::FMT_COFF {
+                        true -> fail_emission(EMIT_ERR_PE_IMPORT, 1u32, request),
+                        false -> {
+                            let body_valid: bool = |bound_machine|::bound_function_body_is_valid(request.bound_body, fixed_activations);
+                            let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(
+                                |resolve_views|::FORM_FUNCTION_BODY,
+                                body_valid
+                            );
+                            let encoded_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_encoded_form(
+                                bound_route.output_kind,
+                                bound_route.accepted
+                            );
+                            match !body_valid || !bound_route.accepted || !encoded_route.accepted {
+                                true -> fail_emission(EMIT_ERR_UNSEALED_BOUND_FORM, 1u32, request),
+                                false ->
+                                    match request.committed_frame_bytes >(request.bound_body.program.max_frame_bytes as u64) {
+                                        true -> fail_emission(EMIT_ERR_FRAME_ENCODING, |frame_code|::FRAME_CODE_ERR_INVALID_FRAME_SIZE as u32, request),
+                                        false -> {
+                                            transition saved_slots.length > frame_slots.length || body_instructions.length == 0u64 || body_instructions.length > frame_rows.length
+                                                    || body_instructions.length > frame_widths.length || body_instructions.length > frame_row_offsets.length {
+                                                true -> fail_emission(EMIT_ERR_CAPACITY, 1u32, request),
+                                                false ->
+                                                    encode_frame_and_body(
+                                                        request,
+                                                        saved_slots,
+                                                        body_instructions,
+                                                        incoming_homes,
+                                                        data_section_bytes,
+                                                        pe_import_name_pool,
+                                                        pe_imports_list,
+                                                        frame_slots,
+                                                        prologue_bytes,
+                                                        epilogue_bytes,
+                                                        body_prefix_bytes,
+                                                        frame_rows,
+                                                        frame_widths,
+                                                        frame_row_offsets,
+                                                        assembled_text,
+                                                        macho_sha_state,
+                                                        macho_signature_scratch,
+                                                        pe_import_groups,
+                                                        pe_next_in_library,
+                                                        pe_hint_name_offsets,
+                                                        pe_iat_table_offsets,
+                                                        pe_thunks,
+                                                        pe_call_sites,
+                                                        pe_rdata_scratch,
+                                                        output_image
+                                                    )
+                                            }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -471,6 +677,8 @@ public machine emit_bound_framed_image_into(
         body_instructions: @[BoundBodyInstruction],
         incoming_homes: @[|structural_validation|::IncomingHomeRow],
         data_section_bytes: @[u8],
+        pe_import_name_pool: @[u8],
+        pe_imports_list: @[|pe_imports|::PeImportSpec],
         frame_slots: @mutable [|frame_code|::FrameSlotSpec],
         prologue_bytes: @mutable [u8],
         epilogue_bytes: @mutable [u8],
@@ -481,6 +689,13 @@ public machine emit_bound_framed_image_into(
         assembled_text: @mutable [u8],
         macho_sha_state: @mutable |sha256|::Sha256,
         macho_signature_scratch: @mutable [u8],
+        pe_import_groups: @mutable [|pe_imports|::PeLibraryGroup],
+        pe_next_in_library: @mutable [u64],
+        pe_hint_name_offsets: @mutable [u64],
+        pe_iat_table_offsets: @mutable [u64],
+        pe_thunks: @mutable [|pe_imports|::PeImportThunkRecord],
+        pe_call_sites: @mutable [|pe_imports|::PeIatCallSite],
+        pe_rdata_scratch: @mutable [u8],
         output_image: @mutable [u8]
     ) -> Stage04EmittedImageResult
         requires saved_slots.length <= frame_slots.length
@@ -525,6 +740,8 @@ public machine emit_bound_framed_image_into(
                     body_instructions,
                     incoming_homes,
                     data_section_bytes,
+                    pe_import_name_pool,
+                    pe_imports_list,
                     prologue_bytes,
                     epilogue_bytes,
                     body_prefix_bytes,
@@ -534,6 +751,13 @@ public machine emit_bound_framed_image_into(
                     assembled_text,
                     macho_sha_state,
                     macho_signature_scratch,
+                    pe_import_groups,
+                    pe_next_in_library,
+                    pe_hint_name_offsets,
+                    pe_iat_table_offsets,
+                    pe_thunks,
+                    pe_call_sites,
+                    pe_rdata_scratch,
                     output_image
                 )
         }
@@ -548,6 +772,8 @@ public machine emit_bound_framed_image_into(
         body_instructions: @[BoundBodyInstruction],
         incoming_homes: @[|structural_validation|::IncomingHomeRow],
         data_section_bytes: @[u8],
+        pe_import_name_pool: @[u8],
+        pe_imports_list: @[|pe_imports|::PeImportSpec],
         prologue_bytes: @[u8],
         epilogue_bytes: @[u8],
         body_prefix_bytes: @mutable [u8],
@@ -557,6 +783,13 @@ public machine emit_bound_framed_image_into(
         assembled_text: @mutable [u8],
         macho_sha_state: @mutable |sha256|::Sha256,
         macho_signature_scratch: @mutable [u8],
+        pe_import_groups: @mutable [|pe_imports|::PeLibraryGroup],
+        pe_next_in_library: @mutable [u64],
+        pe_hint_name_offsets: @mutable [u64],
+        pe_iat_table_offsets: @mutable [u64],
+        pe_thunks: @mutable [|pe_imports|::PeImportThunkRecord],
+        pe_call_sites: @mutable [|pe_imports|::PeIatCallSite],
+        pe_rdata_scratch: @mutable [u8],
         output_image: @mutable [u8]
     ) -> Stage04EmittedImageResult
         requires body_instructions.length > 0u64 && body_instructions.length <= frame_rows.length
@@ -570,11 +803,14 @@ public machine emit_bound_framed_image_into(
             body_instructions,
             0u64,
             0u64,
+            pe_imports_list.length,
+            0u64,
             body_prefix_bytes,
             @mutable return_instruction_bytes[..],
-            frame_rows
+            frame_rows,
+            pe_call_sites
         );
-        transition body_outcome.status != EMIT_OK || !body_outcome.has_return || body_outcome.row_count > frame_rows.length {
+        transition body_outcome.status != EMIT_OK || !body_outcome.has_return || body_outcome.row_count > frame_rows.length || body_outcome.call_site_count > pe_call_sites.length {
             true -> fail_emission(body_outcome.status, body_outcome.detail_code, request),
             false -> {
                 let blocks: [|frame_app|::BlockRange; 1] = [|frame_app|::BlockRange { block_id: 0u32, start_row: 0u64, row_count: body_outcome.row_count }];
@@ -667,9 +903,19 @@ public machine emit_bound_framed_image_into(
                                                                     applied_epilogue_offset,
                                                                     incoming_homes,
                                                                     data_section_bytes,
+                                                                    pe_import_name_pool,
+                                                                    pe_imports_list,
+                                                                    body_outcome.call_site_count,
                                                                     assembled_text,
                                                                     macho_sha_state,
                                                                     macho_signature_scratch,
+                                                                    pe_import_groups,
+                                                                    pe_next_in_library,
+                                                                    pe_hint_name_offsets,
+                                                                    pe_iat_table_offsets,
+                                                                    pe_thunks,
+                                                                    pe_call_sites,
+                                                                    pe_rdata_scratch,
                                                                     output_image
                                                                 )
                                                         }
@@ -699,12 +945,23 @@ public machine emit_bound_framed_image_into(
         applied_epilogue_offset: u64,
         incoming_homes: @[|structural_validation|::IncomingHomeRow],
         data_section_bytes: @[u8],
-        assembled_text: @[u8],
+        pe_import_name_pool: @[u8],
+        pe_imports_list: @[|pe_imports|::PeImportSpec],
+        pe_call_site_count: u64,
+        assembled_text: @mutable [u8],
         macho_sha_state: @mutable |sha256|::Sha256,
         macho_signature_scratch: @mutable [u8],
+        pe_import_groups: @mutable [|pe_imports|::PeLibraryGroup],
+        pe_next_in_library: @mutable [u64],
+        pe_hint_name_offsets: @mutable [u64],
+        pe_iat_table_offsets: @mutable [u64],
+        pe_thunks: @mutable [|pe_imports|::PeImportThunkRecord],
+        pe_call_sites: @mutable [|pe_imports|::PeIatCallSite],
+        pe_rdata_scratch: @mutable [u8],
         output_image: @mutable [u8]
     ) -> Stage04EmittedImageResult
         requires padded_text_bytes > 0u64 && padded_text_bytes <= assembled_text.length
+        requires pe_call_site_count <= pe_call_sites.length
     {
         let scope_valid: bool = |artifact_emission|::is_valid_evidence_scope_tag(request.evidence_scope_tag);
         let empty_targets: [u64; 0] = [];
@@ -762,7 +1019,11 @@ public machine emit_bound_framed_image_into(
                                     applied_epilogue_offset: applied_epilogue_offset,
                                     image_byte_count: elf_result.total_bytes,
                                     entry_virtual_address: elf_result.entry_address,
-                                    text_file_offset: elf_result.sections.text_offset
+                                    text_file_offset: elf_result.sections.text_offset,
+                                    import_directory_rva: 0u32,
+                                    import_directory_size: 0u32,
+                                    iat_rva: 0u32,
+                                    iat_size: 0u32
                                 }
                         }
                     },
@@ -773,57 +1034,138 @@ public machine emit_bound_framed_image_into(
                                     true -> |pe_headers|::PE_ISA_X86_64,
                                     false -> |pe_headers|::PE_ISA_AARCH64
                                 };
-                                let pe_spec: |image_pe|::PeContainerSpec = |image_pe|::PeContainerSpec {
-                                    isa: pe_isa,
-                                    kind: |image_pe|::PE_KIND_EXECUTABLE,
-                                    subsystem: request.pe_subsystem,
-                                    stack_reserve: request.pe_stack_reserve,
-                                    entry_text_offset: 0u64,
-                                    bss_size: request.bss_size,
-                                    import_directory_rva: 0u32,
-                                    import_directory_size: 0u32,
-                                    iat_rva: 0u32,
-                                    iat_size: 0u32,
-                                    export_directory_rva: 0u32,
-                                    export_directory_size: 0u32,
-                                    exception_directory_rva: 0u32,
-                                    exception_directory_size: 0u32
-                                };
                                 let empty_section: [u8; 0] = [];
-                                let pe_result: |image_pe|::PeEmitResult = |image_pe|::emit_pe_container(
-                                    pe_spec,
-                                    @assembled_text[0u64..padded_text_bytes],
-                                    @empty_section[..],
-                                    data_section_bytes,
-                                    @empty_section[..],
-                                    output_image
-                                );
-                                match !pe_result.ok {
-                                    true -> {
-                                        let buffer_short: bool = pe_result.plan.ok && (pe_result.plan.reloc_raw_size > output_image.length || pe_result.plan.reloc_raw > output_image.length - pe_result.plan.reloc_raw_size);
-                                        let mapped_error: u32 = match buffer_short {
-                                            true -> EMIT_ERR_IMAGE_BUFFER_TOO_SMALL,
-                                            false -> EMIT_ERR_IMAGE_EMISSION
-                                        };
-                                        fail_emission(mapped_error, 1u32, request)
-                                    },
+                                let empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
+                                let empty_calls: [|pe_imports|::PeIatCallSite; 0] = [];
+                                let adjusted_ok: bool = adjust_call_sites_by_prologue(pe_call_sites, pe_call_site_count, prologue_byte_count, 0u64);
+                                match !adjusted_ok {
+                                    true -> fail_emission(EMIT_ERR_PE_IMPORT, 2u32, request),
                                     false ->
-                                        Stage04EmittedImageResult {
-                                            status: EMIT_OK,
-                                            detail_code: 0u32,
-                                            target_architecture: request.target_architecture,
-                                            object_format: request.object_format,
-                                            prologue_byte_count: prologue_byte_count,
-                                            body_byte_count: body_byte_count,
-                                            epilogue_byte_count: epilogue_byte_count,
-                                            unpadded_text_bytes: unpadded_text_bytes,
-                                            padded_text_bytes: padded_text_bytes,
-                                            prologue_step_count: prologue_step_count,
-                                            epilogue_step_count: epilogue_step_count,
-                                            applied_epilogue_offset: applied_epilogue_offset,
-                                            image_byte_count: pe_result.bytes_written,
-                                            entry_virtual_address: |pe_headers|::IMAGE_BASE + (pe_result.entry_rva as u64),
-                                            text_file_offset: pe_result.plan.text_raw
+                                        match pe_imports_list.length > pe_next_in_library.length || pe_imports_list.length > pe_hint_name_offsets.length
+                                                || pe_imports_list.length > pe_iat_table_offsets.length || (pe_isa == |pe_headers|::PE_ISA_AARCH64
+                                                && pe_imports_list.length > pe_thunks.length) {
+                                            true -> fail_emission(EMIT_ERR_CAPACITY, 5u32, request),
+                                            false -> {
+                                                let use_a64_thunks: bool = pe_isa == |pe_headers|::PE_ISA_AARCH64 && pe_imports_list.length > 0u64;
+                                                let install_res: |pe_imports|::PeInstallThunksResult = match use_a64_thunks {
+                                                    true ->
+                                                        |pe_imports|::install_pe_import_thunks(
+                                                            pe_isa,
+                                                            padded_text_bytes,
+                                                            pe_imports_list.length,
+                                                            pe_thunks,
+                                                            assembled_text
+                                                        ),
+                                                    false ->
+                                                        |pe_imports|::PeInstallThunksResult {
+                                                            status: |image_thunks|::THUNK_OK,
+                                                            new_text_length: padded_text_bytes
+                                                        }
+                                                };
+                                                match install_res.status != |image_thunks|::THUNK_OK || install_res.new_text_length > assembled_text.length {
+                                                    true -> fail_emission(EMIT_ERR_PE_IMPORT, install_res.status as u32, request),
+                                                    false -> {
+                                                        let final_text_bytes: u64 = install_res.new_text_length;
+                                                        let a64_bl_status: u8 = match use_a64_thunks && pe_call_site_count > 0u64 {
+                                                            true ->
+                                                                |pe_imports|::patch_pe_thunk_calls(
+                                                                    pe_isa,
+                                                                    @pe_call_sites[0u64..pe_call_site_count],
+                                                                    @pe_thunks[0u64..pe_imports_list.length],
+                                                                    @mutable assembled_text[0u64..final_text_bytes]
+                                                                ),
+                                                            false -> |image_thunks|::THUNK_OK
+                                                        };
+                                                        match a64_bl_status != |image_thunks|::THUNK_OK {
+                                                            true -> fail_emission(EMIT_ERR_PE_IMPORT, a64_bl_status as u32, request),
+                                                            false -> {
+                                                                let pe_result: |image_pe|::PeEmitWithImportsResult = match use_a64_thunks {
+                                                                    true ->
+                                                                        |image_pe|::emit_pe_executable_with_imports(
+                                                                            pe_isa,
+                                                                            request.pe_subsystem,
+                                                                            request.pe_stack_reserve,
+                                                                            0u64,
+                                                                            request.bss_size,
+                                                                            assembled_text,
+                                                                            final_text_bytes,
+                                                                            data_section_bytes,
+                                                                            @empty_section[..],
+                                                                            pe_import_name_pool,
+                                                                            pe_imports_list,
+                                                                            @pe_thunks[0u64..pe_imports_list.length],
+                                                                            @empty_calls[..],
+                                                                            pe_import_groups,
+                                                                            @mutable pe_next_in_library[0u64..pe_imports_list.length],
+                                                                            @mutable pe_hint_name_offsets[0u64..pe_imports_list.length],
+                                                                            @mutable pe_iat_table_offsets[0u64..pe_imports_list.length],
+                                                                            pe_rdata_scratch,
+                                                                            output_image
+                                                                        ),
+                                                                    false ->
+                                                                        |image_pe|::emit_pe_executable_with_imports(
+                                                                            pe_isa,
+                                                                            request.pe_subsystem,
+                                                                            request.pe_stack_reserve,
+                                                                            0u64,
+                                                                            request.bss_size,
+                                                                            assembled_text,
+                                                                            final_text_bytes,
+                                                                            data_section_bytes,
+                                                                            @empty_section[..],
+                                                                            pe_import_name_pool,
+                                                                            pe_imports_list,
+                                                                            @empty_thunks[..],
+                                                                            @pe_call_sites[0u64..pe_call_site_count],
+                                                                            pe_import_groups,
+                                                                            @mutable pe_next_in_library[0u64..pe_imports_list.length],
+                                                                            @mutable pe_hint_name_offsets[0u64..pe_imports_list.length],
+                                                                            @mutable pe_iat_table_offsets[0u64..pe_imports_list.length],
+                                                                            pe_rdata_scratch,
+                                                                            output_image
+                                                                        )
+                                                                };
+                                                                match !pe_result.ok {
+                                                                    true -> {
+                                                                        let mapped_error: u32 = match pe_result.status == |image_pe|::PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL {
+                                                                            true -> EMIT_ERR_IMAGE_BUFFER_TOO_SMALL,
+                                                                            false ->
+                                                                                match pe_result.status == |image_pe|::PE_IMPORT_EMIT_ERR_CONTAINER {
+                                                                                    true -> EMIT_ERR_IMAGE_EMISSION,
+                                                                                    false -> EMIT_ERR_PE_IMPORT
+                                                                                }
+                                                                        };
+                                                                        let detail: u32 = ((pe_result.status as u32) * 256u32) + (pe_result.detail_code as u32);
+                                                                        fail_emission(mapped_error, detail, request)
+                                                                    },
+                                                                    false ->
+                                                                        Stage04EmittedImageResult {
+                                                                            status: EMIT_OK,
+                                                                            detail_code: 0u32,
+                                                                            target_architecture: request.target_architecture,
+                                                                            object_format: request.object_format,
+                                                                            prologue_byte_count: prologue_byte_count,
+                                                                            body_byte_count: body_byte_count,
+                                                                            epilogue_byte_count: epilogue_byte_count,
+                                                                            unpadded_text_bytes: unpadded_text_bytes,
+                                                                            padded_text_bytes: final_text_bytes,
+                                                                            prologue_step_count: prologue_step_count,
+                                                                            epilogue_step_count: epilogue_step_count,
+                                                                            applied_epilogue_offset: applied_epilogue_offset,
+                                                                            image_byte_count: pe_result.bytes_written,
+                                                                            entry_virtual_address: |pe_headers|::IMAGE_BASE + (pe_result.entry_rva as u64),
+                                                                            text_file_offset: pe_result.plan.text_raw,
+                                                                            import_directory_rva: pe_result.import_directory_rva,
+                                                                            import_directory_size: pe_result.import_directory_size,
+                                                                            iat_rva: pe_result.iat_rva,
+                                                                            iat_size: pe_result.iat_size
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                 }
                             },
@@ -913,7 +1255,11 @@ public machine emit_bound_framed_image_into(
                                                             applied_epilogue_offset: applied_epilogue_offset,
                                                             image_byte_count: macho_result.bytes_written,
                                                             entry_virtual_address: macho_entry_vaddr,
-                                                            text_file_offset: macho_result.plan.text_offset
+                                                            text_file_offset: macho_result.plan.text_offset,
+                                                            import_directory_rva: 0u32,
+                                                            import_directory_size: 0u32,
+                                                            iat_rva: 0u32,
+                                                            iat_size: 0u32
                                                         }
                                                     }
                                                 }
@@ -927,24 +1273,88 @@ public machine emit_bound_framed_image_into(
     }
 }
 
-// Legacy fixed-workspace facade delegating directly to `emit_bound_framed_image_into`.
-public machine emit_bound_framed_image(
+// Executes the canonical Stage 04 pipeline over caller-owned scratch slices
+// without PE DLL imports (delegates directly to `emit_bound_framed_image_with_pe_imports_into`).
+public machine emit_bound_framed_image_into(
     request: Stage04EmitRequest,
     fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
     saved_slots: @[BoundFrameSlotSpec],
     body_instructions: @[BoundBodyInstruction],
     incoming_homes: @[|structural_validation|::IncomingHomeRow],
     data_section_bytes: @[u8],
-    workspace: @mutable Stage04EmitWorkspace,
+    frame_slots: @mutable [|frame_code|::FrameSlotSpec],
+    prologue_bytes: @mutable [u8],
+    epilogue_bytes: @mutable [u8],
+    body_prefix_bytes: @mutable [u8],
+    frame_rows: @mutable [|frame_app|::InstructionRow],
+    frame_widths: @mutable [u64],
+    frame_row_offsets: @mutable [u64],
+    assembled_text: @mutable [u8],
+    macho_sha_state: @mutable |sha256|::Sha256,
+    macho_signature_scratch: @mutable [u8],
     output_image: @mutable [u8]
 ) -> Stage04EmittedImageResult {
-    emit_bound_framed_image_into(
+    let empty_pool: [u8; 0] = [];
+    let empty_imports: [|pe_imports|::PeImportSpec; 0] = [];
+    mutable empty_groups: [|pe_imports|::PeLibraryGroup; 0];
+    mutable empty_next: [u64; 0];
+    mutable empty_hints: [u64; 0];
+    mutable empty_iat: [u64; 0];
+    mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0];
+    mutable empty_calls: [|pe_imports|::PeIatCallSite; 0];
+    mutable empty_rdata: [u8; 0];
+    emit_bound_framed_image_with_pe_imports_into(
         request,
         fixed_activations,
         saved_slots,
         body_instructions,
         incoming_homes,
         data_section_bytes,
+        @empty_pool[..],
+        @empty_imports[..],
+        frame_slots,
+        prologue_bytes,
+        epilogue_bytes,
+        body_prefix_bytes,
+        frame_rows,
+        frame_widths,
+        frame_row_offsets,
+        assembled_text,
+        macho_sha_state,
+        macho_signature_scratch,
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @mutable empty_thunks[..],
+        @mutable empty_calls[..],
+        @mutable empty_rdata[..],
+        output_image
+    )
+}
+
+// Fixed-workspace facade with Windows PE32+ DLL import table & IAT emission.
+public machine emit_bound_framed_image_with_pe_imports(
+    request: Stage04EmitRequest,
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    saved_slots: @[BoundFrameSlotSpec],
+    body_instructions: @[BoundBodyInstruction],
+    incoming_homes: @[|structural_validation|::IncomingHomeRow],
+    data_section_bytes: @[u8],
+    pe_import_name_pool: @[u8],
+    pe_imports_list: @[|pe_imports|::PeImportSpec],
+    workspace: @mutable Stage04EmitWorkspace,
+    output_image: @mutable [u8]
+) -> Stage04EmittedImageResult {
+    emit_bound_framed_image_with_pe_imports_into(
+        request,
+        fixed_activations,
+        saved_slots,
+        body_instructions,
+        incoming_homes,
+        data_section_bytes,
+        pe_import_name_pool,
+        pe_imports_list,
         @mutable workspace.frame_slots[..],
         @mutable workspace.prologue_bytes[..],
         @mutable workspace.epilogue_bytes[..],
@@ -955,6 +1365,40 @@ public machine emit_bound_framed_image(
         @mutable workspace.assembled_text[..],
         @mutable workspace.macho_sha_state,
         @mutable workspace.macho_signature_scratch[..],
+        @mutable workspace.pe_import_groups[..],
+        @mutable workspace.pe_next_in_library[..],
+        @mutable workspace.pe_hint_name_offsets[..],
+        @mutable workspace.pe_iat_table_offsets[..],
+        @mutable workspace.pe_thunks[..],
+        @mutable workspace.pe_call_sites[..],
+        @mutable workspace.pe_rdata_scratch[..],
+        output_image
+    )
+}
+
+// Legacy fixed-workspace facade delegating directly to `emit_bound_framed_image_with_pe_imports`.
+public machine emit_bound_framed_image(
+    request: Stage04EmitRequest,
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    saved_slots: @[BoundFrameSlotSpec],
+    body_instructions: @[BoundBodyInstruction],
+    incoming_homes: @[|structural_validation|::IncomingHomeRow],
+    data_section_bytes: @[u8],
+    workspace: @mutable Stage04EmitWorkspace,
+    output_image: @mutable [u8]
+) -> Stage04EmittedImageResult {
+    let empty_pool: [u8; 0] = [];
+    let empty_imports: [|pe_imports|::PeImportSpec; 0] = [];
+    emit_bound_framed_image_with_pe_imports(
+        request,
+        fixed_activations,
+        saved_slots,
+        body_instructions,
+        incoming_homes,
+        data_section_bytes,
+        @empty_pool[..],
+        @empty_imports[..],
+        workspace,
         output_image
     )
 }

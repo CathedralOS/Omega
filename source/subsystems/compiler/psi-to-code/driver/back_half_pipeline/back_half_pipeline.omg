@@ -146,7 +146,11 @@ machine empty_emission_result(
         applied_epilogue_offset: 0u64,
         image_byte_count: 0u64,
         entry_virtual_address: 0u64,
-        text_file_offset: 0u64
+        text_file_offset: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32
     }
 }
 
