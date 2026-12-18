@@ -132,10 +132,11 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
 }
 
 impl IssuedProviderDemand<()> {
-    /// Close the saved program's logical entry and explicit host boundaries on this target.
+    /// Close the saved program's logical entry, any extra cohort roots, and explicit host boundaries on this target.
     pub fn from_saved_program(
         artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
         profile: target::TargetProfile,
+        cohort_extra_roots: &[MachineId],
         mut requested_boundaries: Vec<BoundaryMachineId>,
         installation: host_provider_inputs::TargetProviderInstallation,
     ) -> Result<Self, Vec<Diagnostic>> {
@@ -202,10 +203,13 @@ impl IssuedProviderDemand<()> {
             }
             requested_boundaries.dedup();
         }
+        let mut entry_roots = Vec::with_capacity(1 + cohort_extra_roots.len());
+        entry_roots.push(contract.entry);
+        entry_roots.extend_from_slice(cohort_extra_roots);
         Self::close_saved_roots(
             artifact,
             profile,
-            &[contract.entry],
+            &entry_roots,
             &requested_boundaries,
             origins,
             metadata.has_bound_applications(),

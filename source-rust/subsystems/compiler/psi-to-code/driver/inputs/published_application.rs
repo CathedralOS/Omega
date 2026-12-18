@@ -281,6 +281,7 @@ pub fn review_side_table_providers(
     let (issued, _) = side_table_demand(
         &authorization,
         target.profile,
+        &[],
         target.package_permissions,
         target.semantic_bindings,
         native_bindings,
@@ -336,6 +337,7 @@ pub fn prepare_side_table_source_cohort_program_with_timings(
             side_table_demand(
                 &authorization,
                 target.profile,
+                cohort_extra_roots,
                 target.package_permissions,
                 target.semantic_bindings,
                 native_bindings,
@@ -407,6 +409,7 @@ pub fn prepare_side_table_source_cohort_program_with_timings(
 fn side_table_demand(
     authorization: &psi_authorization::AuthorizedTerminalArtifact,
     profile: target::TargetProfile,
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
     permissions: Option<declaration_scope::ProductDeclarationScope>,
     bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
     native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
@@ -420,7 +423,7 @@ fn side_table_demand(
     let artifact = authorization.shared_artifact();
     let module = artifact.semantic_module();
     let target_name = profile.target_name();
-    let roots: Vec<semantic_vocabulary::MachineId> =
+    let mut roots: Vec<semantic_vocabulary::MachineId> =
         match module.program_entry_contract(target_name) {
             Ok(contract) => vec![contract.entry],
             Err(_) => match module.entry {
@@ -428,6 +431,7 @@ fn side_table_demand(
                 _ => Vec::new(),
             },
         };
+    roots.extend_from_slice(cohort_extra_roots);
     let numeric_support = profile.numeric_source_capabilities();
     let closed = psi_provider_selections::logical_reach::ProviderReach::with_identity(
         module,
@@ -563,6 +567,7 @@ fn prepare_admitted_saved_program(
         provider_demand::IssuedProviderDemand::from_saved_program(
             authorization.shared_artifact(),
             target.profile,
+            cohort_extra_roots,
             target.requested_boundaries,
             target.installation,
         )?
