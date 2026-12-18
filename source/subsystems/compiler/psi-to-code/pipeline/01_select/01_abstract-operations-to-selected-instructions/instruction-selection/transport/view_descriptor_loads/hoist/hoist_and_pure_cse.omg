@@ -14,7 +14,7 @@ hoist_and_pure_cse.omg:
 Zero `terminates?`: every loop and fixpoint carries a proved `terminates by` bound.
 */
 
-use view_descriptor_loads.omg as vdl;
+use model/descriptor_model.omg as vdl;
 
 public const NO_SUBSTITUTION: u32 = 4294967295u32;
 
