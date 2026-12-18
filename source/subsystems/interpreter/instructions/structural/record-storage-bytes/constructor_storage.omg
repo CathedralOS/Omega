@@ -320,3 +320,14 @@ public machine resident_field_has_bindings_check(
         false -> any_place_overlaps_step(bindings, target, 0u64)
     }
 }
+
+// Mirrors `ConstructorStorage::prepare_resident_writes` lazy zeroed byte-array
+// materialization when an original byte-array cell holds resident sub-fields.
+public machine needs_zeroed_byte_array_resident_materialization(
+    original_has_residents: bool,
+    already_in_byte_arrays: bool,
+    is_zeroed_byte_array: bool,
+    byte_length: u64
+) -> bool {
+    original_has_residents && !already_in_byte_arrays && is_zeroed_byte_array && byte_length > 0u64
+}

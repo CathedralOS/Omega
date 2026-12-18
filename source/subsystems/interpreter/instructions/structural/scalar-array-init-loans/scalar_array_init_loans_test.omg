@@ -432,3 +432,50 @@ public machine test_unified_scalar_array_init_loans_entrypoints()
     assert_true(|entry|::empty_scalar_array_leaf_admitted(false, false, true, 0u64));
     assert_true(!|entry|::empty_scalar_array_leaf_admitted(false, false, true, 4u64));
 }
+
+public machine test_zero_byte_array_and_primitive_cell_guard()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+{
+    let root_row: |ai|::InitRow = mk_row(10u64, 0u64, 0u64, 0u64, 4u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
+    let vacant_row: |ai|::InitRow = mk_row(10u64, 1u64, 6u64, 0u64, 3u64, false, |ai|::VALUE_ZEROED_ELEMENTS);
+    let pad: |ai|::InitRow = mk_row(0u64, 0u64, 0u64, 0u64, 0u64, false, 0u64);
+    let table: |ai|::InitTable = |ai|::InitTable {
+        len: 2u64,
+        rows: [root_row, vacant_row, pad, pad, pad, pad, pad, pad]
+    };
+
+    // Element 5's [u8; 64] field resolves as a zeroed byte array; empty or non-byte or vacant fail closed.
+    let fifth_bytes: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 10u64,
+        len: 2u64,
+        segments: [5u64, 11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let ok_bytes: |ai|::ZeroByteArrayResult = |ai|::resolve_zero_byte_array(table, fifth_bytes, 2u64, true, 64u64);
+    assert_true(ok_bytes.found && ok_bytes.structural_type == 2u64 && ok_bytes.byte_length == 64u64);
+    assert_true(!|ai|::resolve_zero_byte_array(table, fifth_bytes, 2u64, true, 0u64).found);
+    assert_true(!|ai|::resolve_zero_byte_array(table, fifth_bytes, 2u64, false, 64u64).found);
+
+    let vacant_bytes: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 10u64,
+        len: 2u64,
+        segments: [6u64, 11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(!|ai|::resolve_zero_byte_array(table, vacant_bytes, 2u64, true, 64u64).found);
+
+    // A byte cell inside [u8; 64] must never materialize as a standalone primitive cell;
+    // a scalar field sibling outside the byte array remains allowed.
+    let byte_cell: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 10u64,
+        len: 3u64,
+        segments: [5u64, 11u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(!|ai|::zero_primitive_allowed(table, byte_cell, true, true, 64u64));
+    assert_true(|ai|::zero_primitive_allowed(table, byte_cell, true, false, 0u64));
+    let scalar_field: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 10u64,
+        len: 2u64,
+        segments: [5u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|ai|::zero_primitive_allowed(table, scalar_field, false, false, 0u64));
+}

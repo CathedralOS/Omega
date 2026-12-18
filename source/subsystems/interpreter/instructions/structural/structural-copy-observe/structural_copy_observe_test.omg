@@ -426,3 +426,39 @@ public machine test_unified_structural_copy_observe_entrypoints()
     assert_true(|entry|::execute_byte_sequence_read(seq, 0u64, 2u64, 8u64).status == |obs|::OBS_OK);
     assert_true(|entry|::execute_byte_sequence_read(seq, 2u64, 2u64, 8u64).status == |obs|::OBS_MALFORMED);
 }
+
+public machine test_decode_zeroed_byte_carrier_record()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+{
+    let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 1u64,
+        offset: 0u64,
+        byte_width: 4u64,
+        max_value: 4294967295u64,
+        has_field_qualifications: false
+    };
+    let f1: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 2u64,
+        offset: 4u64,
+        byte_width: 4u64,
+        max_value: 4294967295u64,
+        has_field_qualifications: false
+    };
+    let layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
+        total_size: 8u64,
+        field_count: 2u64,
+        fields: [f0, f1, f0, f0],
+        require_ordered_pair: true
+    };
+    let ok: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 56u64, true, layout);
+    assert_true(ok.status == |br|::DECODE_OK && ok.field_count == 2u64 && ok.values[0u64] == 0u64 && ok.values[1u64] == 0u64);
+
+    // Out-of-bounds start index fails closed.
+    let oob: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 57u64, true, layout);
+    assert_true(oob.status == |br|::DECODE_OUT_OF_BOUNDS);
+
+    // Non-plain unrestricted record fails closed.
+    let bad_plain: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 0u64, false, layout);
+    assert_true(bad_plain.status == |br|::DECODE_MALFORMED);
+}

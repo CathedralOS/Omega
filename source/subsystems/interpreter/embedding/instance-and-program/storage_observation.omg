@@ -241,6 +241,37 @@ public machine evaluate_direct_walker_eligibility(
     byte_storage_identities: @[u64],
     byte_storage_count: u64
 ) -> DirectWalkerEligibility {
+    evaluate_direct_walker_eligibility_with_zeroed(
+        value_structural_type_id,
+        expected_root_type_id,
+        has_byte_region_overlays,
+        is_backed_owner,
+        has_conflicting_activation_owner,
+        value_opaque_identity,
+        value_path_fingerprint,
+        live_owners,
+        live_owner_count,
+        byte_storage_identities,
+        byte_storage_count,
+        false
+    )
+}
+
+// Mirrors `TerminalStorageCursor` walker eligibility including `array_initialization.has_zeroed_elements(&place)`.
+public machine evaluate_direct_walker_eligibility_with_zeroed(
+    value_structural_type_id: u64,
+    expected_root_type_id: u64,
+    has_byte_region_overlays: bool,
+    is_backed_owner: bool,
+    has_conflicting_activation_owner: bool,
+    value_opaque_identity: u64,
+    value_path_fingerprint: u64,
+    live_owners: @[LiveOwnerEntry],
+    live_owner_count: u64,
+    byte_storage_identities: @[u64],
+    byte_storage_count: u64,
+    has_zeroed_elements: bool
+) -> DirectWalkerEligibility {
     match value_structural_type_id != expected_root_type_id || has_byte_region_overlays || live_owner_count > live_owners.length || byte_storage_count > byte_storage_identities.length {
         true -> DirectWalkerEligibility { eligible: false, root_has_byte_storage: false },
         false -> {
@@ -262,10 +293,56 @@ public machine evaluate_direct_walker_eligibility(
                 true ->
                     DirectWalkerEligibility {
                         eligible: true,
-                        root_has_byte_storage: any_byte_storage_for_identity(byte_storage_identities, 0u64, byte_storage_count, value_opaque_identity)
+                        root_has_byte_storage: has_zeroed_elements || any_byte_storage_for_identity(
+                            byte_storage_identities,
+                            0u64,
+                            byte_storage_count,
+                            value_opaque_identity
+                        )
                     }
             }
         }
+    }
+}
+
+public data ByteLeafObservationOutcome [copy] {
+    status: u32;
+    is_zeroed_view: bool;
+    byte_length: u64;
+}
+
+// Mirrors `observe_leaf_with_root` for `StorageLeafKind::ByteArray`:
+// returns materialized bytes, else O(1) zeroed view from `RepeatedZeroedElement`, else `OpaqueContents`.
+public machine observe_byte_array_leaf_storage(
+    has_materialized_storage: bool,
+    materialized_length: u64,
+    has_zeroed_byte_array: bool,
+    zeroed_length: u64,
+    is_initialized_empty: bool
+) -> ByteLeafObservationOutcome {
+    match is_initialized_empty {
+        true -> ByteLeafObservationOutcome { status: OBS_OK, is_zeroed_view: false, byte_length: 0u64 },
+        false ->
+            match has_materialized_storage {
+                true -> ByteLeafObservationOutcome {
+                        status: OBS_OK,
+                        is_zeroed_view: false,
+                        byte_length: materialized_length
+                    },
+                false ->
+                    match has_zeroed_byte_array && zeroed_length > 0u64 {
+                        true -> ByteLeafObservationOutcome {
+                                status: OBS_OK,
+                                is_zeroed_view: true,
+                                byte_length: zeroed_length
+                            },
+                        false -> ByteLeafObservationOutcome {
+                                status: OBS_ERR_OPAQUE_CONTENTS,
+                                is_zeroed_view: false,
+                                byte_length: 0u64
+                            }
+                    }
+            }
     }
 }
 

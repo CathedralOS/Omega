@@ -1116,3 +1116,18 @@ public machine test_wired_all_memory_primitives_entrypoints()
     };
     assert_true(|mpe|::mp_byte_ranges_intersect(ra, @no_coords[..], rb, @no_coords[..]));
 }
+
+public machine test_fill_zeroed_byte_array_overlap()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+{
+    mutable out: [u8; 6] = [9u8, 9u8, 9u8, 9u8, 9u8, 9u8];
+    // Request [10, 16) overlaps zeroed byte array [12, 15) -> zeroes out[2..5].
+    let filled: u64 = |gm|::fill_zeroed_byte_array_overlap(10u64, 16u64, 12u64, 3u64, @mutable out[..]);
+    assert_true(filled == 3u64);
+    assert_true(out[0u64] == 9u8 && out[1u64] == 9u8 && out[2u64] == 0u8 && out[3u64] == 0u8 && out[4u64] == 0u8 && out[5u64] == 9u8);
+
+    // Disjoint range zeroes 0 bytes and leaves buffer untouched.
+    let disjoint: u64 = |gm|::fill_zeroed_byte_array_overlap(10u64, 16u64, 20u64, 4u64, @mutable out[..]);
+    assert_true(disjoint == 0u64 && out[0u64] == 9u8 && out[5u64] == 9u8);
+}

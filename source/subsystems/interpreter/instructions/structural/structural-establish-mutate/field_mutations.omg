@@ -191,3 +191,36 @@ machine repair_owners_loop(
         }
     }
 }
+
+public const WINDOW_ARRAY_STORE_NOT_APPLICABLE: u64 = 0u64;
+public const WINDOW_ARRAY_STORE_ROUTE_INDEXED: u64 = 1u64;
+public const WINDOW_ARRAY_STORE_REJECT_MALFORMED: u64 = 2u64;
+
+// Mirrors `execute_store_structural_field` (PR #20821): when replacing a whole
+// fixed-array destination whose element view has no separate whole structural
+// backing (borrowed subslice window or byte-representation view), validates
+// unrestricted replace-discardable disposition, descriptor home/type match,
+// and primitive scalar fixed-array shape before routing to indexed writes.
+public machine classify_borrowed_window_array_replacement(
+    path_empty: bool,
+    has_field: bool,
+    has_element_view: bool,
+    has_whole_structural_backing: bool,
+    copies_storage: bool,
+    is_replace_discardable: bool,
+    descriptor_home_matches: bool,
+    target_type_matches_value_type: bool,
+    value_is_primitive_fixed_array: bool
+) -> u64 {
+    let enters_window_branch: bool = path_empty && !has_field && has_element_view && !has_whole_structural_backing;
+    transition (enters_window_branch) {
+        false -> WINDOW_ARRAY_STORE_NOT_APPLICABLE,
+        true -> {
+            let valid: bool = copies_storage && is_replace_discardable && descriptor_home_matches && target_type_matches_value_type && value_is_primitive_fixed_array;
+            transition (valid) {
+                true -> WINDOW_ARRAY_STORE_ROUTE_INDEXED,
+                false -> WINDOW_ARRAY_STORE_REJECT_MALFORMED
+            }
+        }
+    }
+}

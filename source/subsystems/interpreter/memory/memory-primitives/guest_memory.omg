@@ -452,6 +452,64 @@ public machine decode_u64_le(
     decode_u64_le_rev_loop(bytes, n, 0u64)
 }
 
+machine zero_fill_slice_loop(
+    out: @mutable [u8],
+    write_index: u64,
+    write_end: u64
+)
+    requires write_index <= write_end
+    requires write_end <= out.length
+    terminates by write_end - write_index
+{
+    transition (write_index >= write_end) {
+        true -> {},
+        false -> {
+            out[write_index] = 0u8;
+            zero_fill_slice_loop(out, write_index + 1u64, write_end)
+        }
+    }
+}
+
+// Mirrors `guest_memory.rs::read_place_range` zero-byte-array fast path:
+// zero-fills the overlap between `[req_offset, req_end)` and `[node_offset, node_offset + byte_length)`
+// inside `out` and returns the number of bytes zeroed.
+public machine fill_zeroed_byte_array_overlap(
+    req_offset: u64,
+    req_end: u64,
+    node_offset: u64,
+    byte_length: u64,
+    out: @mutable [u8]
+) -> u64 {
+    transition (req_offset >= req_end || byte_length > 18446744073709551615u64 - node_offset) {
+        true -> 0u64,
+        false -> {
+            let node_end: u64 = node_offset + byte_length;
+            let overlap_start: u64 = match req_offset >= node_offset {
+                true -> req_offset,
+                false -> node_offset
+            };
+            let overlap_end: u64 = match req_end <= node_end {
+                true -> req_end,
+                false -> node_end
+            };
+            transition (overlap_start < req_offset || overlap_start >= overlap_end) {
+                true -> 0u64,
+                false -> {
+                    let out_start: u64 = overlap_start - req_offset;
+                    let out_end: u64 = overlap_end - req_offset;
+                    transition (out_start > out_end || out_end > out.length) {
+                        true -> 0u64,
+                        false -> {
+                            zero_fill_slice_loop(out, out_start, out_end);
+                            out_end - out_start
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Checked / saturating arithmetic helpers (exact 1:1 with Rust guest_memory.rs)
 // ---------------------------------------------------------------------------

@@ -194,3 +194,72 @@ machine decode_fields_loop(
         }
     }
 }
+
+machine decode_zeroed_fields_loop(
+    byte_length: u64,
+    start_index: u64,
+    layout: ByteRecordLayout,
+    field_index: u64,
+    values: [u64; 4]
+) -> DecodedByteRecord
+    requires start_index <= byte_length
+    requires field_index <= MAX_RECORD_FIELDS
+    terminates by MAX_RECORD_FIELDS - field_index
+{
+    transition (field_index >= layout.field_count || field_index >= MAX_RECORD_FIELDS) {
+        true -> DecodedByteRecord {
+                status: DECODE_OK,
+                field_count: layout.field_count,
+                values: values
+            },
+        false -> {
+            let leaf: ByteRecordLeaf = layout.fields[field_index];
+            transition (leaf.has_field_qualifications) {
+                true -> DecodedByteRecord {
+                        status: DECODE_UNSUPPORTED_DOMAIN,
+                        field_count: 0u64,
+                        values: values
+                    },
+                false -> {
+                    transition (leaf.byte_width == 0u64 || leaf.byte_width > 8u64 || leaf.offset > layout.total_size || leaf.byte_width > layout.total_size - leaf.offset) {
+                        true -> DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0u64, values: values },
+                        false -> {
+                            transition (leaf.offset > byte_length - start_index || leaf.byte_width >(byte_length - start_index) - leaf.offset) {
+                                true -> DecodedByteRecord {
+                                        status: DECODE_OUT_OF_BOUNDS,
+                                        field_count: 0u64,
+                                        values: values
+                                    },
+                                false -> decode_zeroed_fields_loop(byte_length, start_index, layout, field_index + 1u64, values)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `byte_record.rs` O(1) decoding from an unmaterialized zeroed byte array
+// (`runtime_byte_array_length` + `TerminalByteRead::zeroed(size)`).
+public machine decode_zeroed_byte_carrier_record(
+    byte_length: u64,
+    start_index: u64,
+    is_plain_unrestricted: bool,
+    layout: ByteRecordLayout
+) -> DecodedByteRecord {
+    let zeros: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    transition (!is_plain_unrestricted || layout.field_count > MAX_RECORD_FIELDS) {
+        true -> DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0u64, values: zeros },
+        false -> {
+            transition (start_index > byte_length || !layout_fits_at(layout.total_size, start_index, byte_length)) {
+                true -> DecodedByteRecord {
+                        status: DECODE_OUT_OF_BOUNDS,
+                        field_count: 0u64,
+                        values: zeros
+                    },
+                false -> decode_zeroed_fields_loop(byte_length, start_index, layout, 0u64, zeros)
+            }
+        }
+    }
+}
