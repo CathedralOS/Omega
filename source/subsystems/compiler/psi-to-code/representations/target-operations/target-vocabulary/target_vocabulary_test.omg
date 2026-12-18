@@ -681,6 +681,14 @@ public machine test_fixed_activation_encoding_and_frame()
     require_true(cres.len == 67u64);
     require_true(cbuf[8u64] == 2u8); // MacosArm64 wire tag
     require_true(cbuf[10u64] == 1u8); // Split storage
+    require_true(|fact|::profile_wire_tag(|tp|::PROFILE_LINUX_RISCV64) == 15u8);
+    let rv_call: |fact|::FixedActivationCall = |fact|::FixedActivationCall {
+        boundary: 7u64,
+        profile: |tp|::PROFILE_LINUX_RISCV64,
+        action: prep_action
+    };
+    let rv_cres: |fact|::EncodeResult = |fact|::encode_activation_call(rv_call, @mutable cbuf[..], 0u64);
+    require_true(rv_cres.ok && rv_cres.len == 67u64 && cbuf[8u64] == 15u8);
 
     // Frame planning on AArch64 vs x86-64 SysV vs x86-64 Win64 shadow space.
     let params: [|fact|::FrameShapeArg; 2] = [
@@ -874,8 +882,10 @@ public machine test_boundary_execution_and_realizations()
         x86_fma_profile: |tp|::PROFILE_NONE
     };
     let alpha_target: |tp|::NativeTarget = |tp|::target_alpha_bootstrap();
+    let riscv_target: |tp|::NativeTarget = |tp|::target_linux_riscv64();
     require_true(|bnd|::nearest_ieee_float_supports_target(fma_base, linux_arm64));
     require_true(|bnd|::nearest_ieee_float_supports_target(fma_base, alpha_target));
+    require_true(|bnd|::nearest_ieee_float_supports_target(fma_base, riscv_target));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_base, linux_x64));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_base, wasm32));
     let fma_x86: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
@@ -887,6 +897,7 @@ public machine test_boundary_execution_and_realizations()
     require_true(|bnd|::nearest_ieee_float_supports_target(fma_x86, linux_x64));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_x86, linux_arm64));
     require_true(!|bnd|::nearest_ieee_float_supports_target(fma_x86, alpha_target));
+    require_true(!|bnd|::nearest_ieee_float_supports_target(fma_x86, riscv_target));
     let dir_bin: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
         op: dir_add,
         format: |bnd|::FLOAT_FMT_BINARY64,
@@ -895,6 +906,7 @@ public machine test_boundary_execution_and_realizations()
     };
     require_true(|bnd|::nearest_ieee_float_supports_target(dir_bin, linux_x64));
     require_true(|bnd|::nearest_ieee_float_supports_target(dir_bin, alpha_target));
+    require_true(|bnd|::nearest_ieee_float_supports_target(dir_bin, riscv_target));
     require_true(!|bnd|::nearest_ieee_float_supports_target(dir_bin, wasm32));
 
     // CompilerImport & NativeBindingStack + TableBindingSource commitments.
@@ -1225,6 +1237,17 @@ public machine test_values_and_identity_codec()
     |idc|::encode_code_catalog_frame(@mutable enc2, @cat_bytes[..]);
     let digest_b: [u8; 32] = |de|::dde_finish(@enc2);
     require_true(|pubf|::digest32_eq(@digest_a, @digest_b));
+
+    // RISC-V register and calling-policy wire tags produce distinct canonical digests.
+    |de|::dde_init(@mutable enc1, @domain[..]);
+    |idc|::encode_register(@mutable enc1, |idc|::MachineRegister { tag: |idc|::REG_RISCV_X, index: 10u8 });
+    |de|::dde_byte(@mutable enc1, |cfi|::POLICY_RISCV_LP64D);
+    let rv_d1: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @domain[..]);
+    |idc|::encode_register(@mutable enc2, |idc|::MachineRegister { tag: |idc|::REG_RISCV_F, index: 10u8 });
+    |de|::dde_byte(@mutable enc2, |cfi|::POLICY_LINUX_SYSCALL_RISCV64);
+    let rv_d2: [u8; 32] = |de|::dde_finish(@enc2);
+    require_true(!|pubf|::digest32_eq(@rv_d1, @rv_d2));
 
     // Changing option absence vs Some(0) changes canonical bytes.
     |de|::dde_init(@mutable enc2, @domain[..]);

@@ -17,6 +17,8 @@ public const POLICY_WASM32_CORE: u8 = 7u8;
 public const POLICY_WASM64_CORE: u8 = 8u8;
 public const POLICY_WASM_CANONICAL_ABI: u8 = 9u8;
 public const POLICY_ALPHA: u8 = 10u8;
+public const POLICY_RISCV_LP64D: u8 = 11u8;
+public const POLICY_LINUX_SYSCALL_RISCV64: u8 = 12u8;
 
 // --- EntryControl wire tags (calling.rs:60-71) ---
 public const ENTRY_CALL_RETURN: u8 = 1u8;

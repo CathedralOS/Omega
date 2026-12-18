@@ -24,6 +24,9 @@ public const REG_X86_R15: u8 = 15u8;
 public const REG_X86_XMM: u8 = 16u8;
 public const REG_AARCH64_X: u8 = 17u8;
 public const REG_AARCH64_V: u8 = 18u8;
+public const REG_ALPHA: u8 = 19u8;
+public const REG_RISCV_X: u8 = 20u8;
+public const REG_RISCV_F: u8 = 21u8;
 
 // ScalarType wire tags (matching `identity::encode_scalar_type`).
 public const WIRE_SCALAR_BOOL: u8 = 0u8;
