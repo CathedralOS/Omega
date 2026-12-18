@@ -235,6 +235,49 @@ public machine tte_rebinding_insert_execution(
     |srb|::rebinding_insert_execution(rb, source, target)
 }
 
+public machine tte_rebinding_insert_slice(
+    pairs: @mutable [|srb|::SymbolPair],
+    count: @mutable u64,
+    source: u64,
+    target: u64
+) -> |srb|::RebindInsertOutcome {
+    |srb|::rebinding_insert_slice(pairs, count, source, target)
+}
+
+public machine tte_rebinding_lookup_slice(
+    pairs: @[|srb|::SymbolPair],
+    count: u64,
+    source: u64
+) -> u64 {
+    |srb|::rebinding_lookup_slice(pairs, count, source)
+}
+
+public machine tte_rebinding_finalize_first_wins_slices(
+    pairs: @mutable [|srb|::SymbolPair],
+    count: @mutable u64,
+    sorted_order: @mutable [u64]
+) -> bool {
+    |srb|::rebinding_finalize_first_wins_slices(pairs, count, sorted_order)
+}
+
+public machine tte_rebinding_lookup_sorted_slice(
+    pairs: @[|srb|::SymbolPair],
+    sorted_order: @[u64],
+    count: u64,
+    source: u64
+) -> u64 {
+    |srb|::rebinding_lookup_sorted_slice(pairs, sorted_order, count, source)
+}
+
+public machine tte_rebinding_remapped_sorted_slice(
+    pairs: @[|srb|::SymbolPair],
+    sorted_order: @[u64],
+    count: u64,
+    source: u64
+) -> u64 {
+    |srb|::rebinding_remapped_sorted_slice(pairs, sorted_order, count, source)
+}
+
 // 13. plan_laid_schema.omg
 public machine tte_resolve_plan_laid_record_storage(
     field: |pls|::PlanLaidSchemaField,
