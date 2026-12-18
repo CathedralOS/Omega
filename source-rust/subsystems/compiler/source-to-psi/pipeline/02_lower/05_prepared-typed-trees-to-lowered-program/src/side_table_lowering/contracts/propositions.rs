@@ -917,6 +917,15 @@ pub(super) fn lower_scalar_term(
             }
         }
         ExpressionNode::Call(call) => {
+            if let Some((_, term)) = scope
+                .layout_queries
+                .iter()
+                .find(|&&(handle, _)| handle == expr_handle)
+            {
+                let u64_scalar =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
+                return Ok((term.clone(), u64_scalar));
+            }
             if let Some((terminal_psi::StorageLocationQuery::Alignment, operand)) =
                 super::super::storage_location_operand(context, expr_handle, &call)
                 && let Some((root, path, place_type)) =

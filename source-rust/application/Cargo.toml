@@ -363,6 +363,10 @@ name = "composition_stress_fuzzer"
 path = "tests/language/ownership/composition_stress_fuzzer.rs"
 
 [[test]]
+name = "heap_and_affine_torture"
+path = "tests/language/ownership/heap_and_affine_torture.rs"
+
+[[test]]
 name = "owned_record_sequence"
 path = "tests/language/ownership/owned_record_sequence.rs"
 

@@ -316,6 +316,16 @@ pub(crate) fn lower_machine_contracts(
         match contract.kind {
             CapabilityContractKind::Requires => {
                 for fact in facts {
+                    if let ProofFact::Expression(expression_handle) = fact {
+                        super::collect_contract_layout_queries(
+                            context,
+                            machine_id,
+                            spec_type_args,
+                            &requires_scope.type_param_bindings,
+                            expression_handle,
+                            &mut requires_scope.layout_queries,
+                        )?;
+                    }
                     let before = requires_clauses.len();
                     let mut rendered = clause_text_from_proof_fact(
                         context.syntax,
@@ -359,6 +369,16 @@ pub(crate) fn lower_machine_contracts(
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
+                    if let ProofFact::Expression(expression_handle) = fact {
+                        super::collect_contract_layout_queries(
+                            context,
+                            machine_id,
+                            spec_type_args,
+                            &ensures_scope.type_param_bindings,
+                            expression_handle,
+                            &mut ensures_scope.layout_queries,
+                        )?;
+                    }
                     let before = ensures_clauses.len();
                     let rendered = clause_text_from_proof_fact(
                         context.syntax,

@@ -513,9 +513,9 @@ fn expand_displaced_stores(
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow};
     use terminal_psi::{
-        Operation, OperationKind, OperationResult, StructuralAccess, StructuralMultiplicity,
-        StructuralOperationResult, StructuralPathSegment, StructuralPlaceDeclaration,
-        StructuralStoreDisposition,
+        Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
+        StructuralMultiplicity, StructuralOperationResult, StructuralPathSegment,
+        StructuralPlaceDeclaration, StructuralStoreDisposition,
     };
 
     let has_non_discardable_type = module
@@ -534,6 +534,7 @@ fn expand_displaced_stores(
         Option<StructuralFieldId>,
         semantic_vocabulary::StructuralTypeId,
         StructuralMultiplicity,
+        bool,
     );
 
     // Every condition except whether the store actually overwrites an occupied
@@ -564,9 +565,7 @@ fn expand_displaced_stores(
                         parameter.place == *destination
                             && parameter.access == StructuralAccess::MutableBorrow
                     });
-            if !is_mutable_borrow_param && !crosses_referent {
-                continue;
-            }
+            let borrowed_window = is_mutable_borrow_param || crosses_referent;
             if terminal_semantics::structural_store_value_admitted(
                 machine,
                 module.types.structural_types.iter(),
@@ -613,6 +612,7 @@ fn expand_displaced_stores(
                 *field,
                 structural_type,
                 multiplicity,
+                borrowed_window,
             ));
         }
         if !candidates.is_empty() {
@@ -705,8 +705,15 @@ fn expand_displaced_stores(
                 if let Ok(position) =
                     displacements.binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
                 {
-                    let (_, destination, ref path, field, structural_type, multiplicity) =
-                        displacements[position];
+                    let (
+                        _,
+                        destination,
+                        ref path,
+                        field,
+                        structural_type,
+                        multiplicity,
+                        borrowed_window,
+                    ) = displacements[position];
                     let origin = machine_sources
                         .operations
                         .get(operation.id)
@@ -753,10 +760,33 @@ fn expand_displaced_stores(
                             qualification_establishments: Vec::new(),
                             claims: Vec::new(),
                         })),
-                        OperationKind::MoveStructuralField {
-                            source: destination,
-                            path: path.clone(),
-                            field,
+                        if borrowed_window {
+                            OperationKind::MoveStructuralField {
+                                source: destination,
+                                path: path.clone(),
+                                field,
+                            }
+                        } else {
+                            let mut source_path = path.clone();
+                            if let Some(field_id) = field {
+                                let identity =
+                                    module.types.structural_types.iter().find_map(|decl| {
+                                        decl.shape
+                                            .fields()
+                                            .find(|item| item.id == field_id)
+                                            .map(|item| item.identity)
+                                    });
+                                if let Some(identity) = identity {
+                                    source_path.push(StructuralPathSegment::Field(identity));
+                                }
+                            }
+                            OperationKind::MoveStructuralValue {
+                                source: StructuralArgument {
+                                    place: destination,
+                                    path: source_path,
+                                    access: StructuralAccess::Owned,
+                                },
+                            }
                         },
                     ));
                     relocated.push((before, ProgramPoint::AfterOperation(move_op_id)));

@@ -107,7 +107,8 @@ struct ClauseScope<'a> {
     is_boundary_ensures: bool, // True when lowering `ensures` on a boundary declaration.
     arg_substitutions: Vec<(String, ExpressionHandle, usize)>, // Current inline call's `(param_name, arg_expr, caller_frame_depth)` bindings.
     parent_substitutions: SubstitutionFrames, // Saved caller substitution frames for nested inline contract expansions.
-    inline_depth: u8, // Guarded at 128 to prevent infinite recursion on cyclic inline predicates.
+    inline_depth: u8,
+    layout_queries: Vec<(ExpressionHandle, ScalarTerm)>, // Guarded at 128 to prevent infinite recursion on cyclic inline predicates.
 }
 
 /// Flat stack of saved argument-substitution frames, avoiding nested `Vec<Vec<...>>`
@@ -266,6 +267,7 @@ impl<'a> ClauseScope<'a> {
             arg_substitutions: Vec::new(),
             parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
+            layout_queries: Vec::new(),
         }
     }
 
@@ -352,6 +354,7 @@ impl<'a> ClauseScope<'a> {
             arg_substitutions: Vec::new(),
             parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
+            layout_queries: Vec::new(),
         }
     }
 
@@ -390,6 +393,7 @@ impl<'a> ClauseScope<'a> {
             arg_substitutions: Vec::new(),
             parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
+            layout_queries: Vec::new(),
         }
     }
 
@@ -951,6 +955,387 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                 .push((machine_id, tp_index, param_name, proof_position));
             proof_position = proof_position.saturating_add(1);
         }
+    }
+    Ok(())
+}
+
+fn lower_primitive_layout_name(spelling: &str) -> Option<Option<ValueType>> {
+    match spelling {
+        "unit" | "Unit" => Some(None),
+        "bool" => Some(Some(ValueType::plain(ScalarType::Boolean))),
+        "char" => Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        )))),
+        "f32" => Some(Some(ValueType::plain(ScalarType::IeeeFloat(
+            IeeeFloatFormat::Binary32,
+        )))),
+        "f64" => Some(Some(ValueType::plain(ScalarType::IeeeFloat(
+            IeeeFloatFormat::Binary64,
+        )))),
+        "address" => Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::address(64).expect("64-bit address type"),
+        )))),
+        "usize" => Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("usize"),
+        )))),
+        "isize" => Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Signed, 64).expect("isize"),
+        )))),
+        other => {
+            let fixed = numerics::integer_carrier::FixedInteger::from_decimal_spelling(other)?;
+            let sign = if fixed.is_signed() {
+                IntegerSign::Signed
+            } else {
+                IntegerSign::Unsigned
+            };
+            let width = u16::try_from(fixed.width())
+                .ok()
+                .and_then(|bits| IntegerType::new(sign, bits).ok())?;
+            Some(Some(ValueType::plain(ScalarType::Integer(width))))
+        }
+    }
+}
+
+fn lower_contract_layout_type_reference(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    type_param_bindings: &[(symbol_resolved_trees::side_table::SymbolId, TypeId)],
+    handle: syntax_trees::types::TypeReferenceHandle,
+) -> Checked<Option<Option<ValueType>>> {
+    if !handle.is_valid() {
+        return Ok(None);
+    }
+    if let Some(type_id) = context.type_reference_type(handle) {
+        return Ok(Some(context.lower_type_for_reference(
+            machine_id,
+            handle,
+            type_id,
+            spec_type_args,
+        )?));
+    }
+    let node = context
+        .syntax
+        .type_references
+        .type_reference(handle)
+        .clone();
+    match node {
+        syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+            lower_contract_layout_type_reference(
+                context,
+                machine_id,
+                spec_type_args,
+                type_param_bindings,
+                base_type,
+            )
+        }
+        syntax_trees::types::TypeReferenceNode::Named(identifier) => {
+            if let Some(symbol) = context.resolved.type_symbol(context.dense_index, handle) {
+                if let Some(&(_, concrete_ty)) = type_param_bindings
+                    .iter()
+                    .find(|&&(param_sym, _)| param_sym == symbol)
+                {
+                    return Ok(Some(context.lower_type(machine_id, concrete_ty, &[])?));
+                }
+                return Ok(Some(context.lower_named_type_symbol(
+                    machine_id,
+                    symbol.raw(),
+                    None,
+                )?));
+            }
+            let spelling = identifier.as_str(context.syntax);
+            Ok(lower_primitive_layout_name(spelling))
+        }
+        syntax_trees::types::TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => {
+            let Some(Some(lowered_elem)) = lower_contract_layout_type_reference(
+                context,
+                machine_id,
+                spec_type_args,
+                type_param_bindings,
+                element_type,
+            )?
+            else {
+                return Ok(None);
+            };
+            let concrete_length: u64 = match length {
+                syntax_trees::types::FixedArrayLength::Literal(n) => n as u64,
+                syntax_trees::types::FixedArrayLength::Expression(type_ref) => {
+                    match context.syntax.type_references.type_reference(type_ref) {
+                        syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
+                            match context.syntax.expressions.expression(*expr) {
+                                ExpressionNode::Integer(lit) => match lit.value_u64() {
+                                    Some(n) => n,
+                                    None => return Ok(None),
+                                },
+                                _ => return Ok(None),
+                            }
+                        }
+                        _ => return Ok(None),
+                    }
+                }
+                _ => return Ok(None),
+            };
+            let (elem_record, elem_mult) = match lowered_elem {
+                ValueType::Record(record_id, _, _) => {
+                    let mult = context
+                        .records
+                        .get(record_id)
+                        .map_or(terminal_psi::StructuralMultiplicity::Affine, |r| {
+                            r.multiplicity
+                        });
+                    (record_id, mult)
+                }
+                ValueType::Scalar(scalar_type, qual) => (
+                    context.intern_scalar_element_record(scalar_type, qual),
+                    terminal_psi::StructuralMultiplicity::Unrestricted,
+                ),
+                ValueType::Rigid(_) => return Ok(None),
+            };
+            let array_record = context.intern_fixed_array_record(
+                elem_record,
+                crate::body::Qualification::NONE,
+                concrete_length,
+                elem_mult,
+            );
+            Ok(Some(Some(ValueType::record(array_record))))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn collect_contract_layout_queries(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    type_param_bindings: &[(symbol_resolved_trees::side_table::SymbolId, TypeId)],
+    expr_handle: ExpressionHandle,
+    out: &mut Vec<(ExpressionHandle, ScalarTerm)>,
+) -> Checked<()> {
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    use symbol_resolved_trees::side_table::CallRouteKind;
+    use terminal_psi::LayoutMeasurement;
+
+    if !expr_handle.is_valid() {
+        return Ok(());
+    }
+    let node = context.syntax.expressions.expression(expr_handle).clone();
+    match node {
+        ExpressionNode::Binary(binary) => {
+            collect_contract_layout_queries(
+                context,
+                machine_id,
+                spec_type_args,
+                type_param_bindings,
+                binary.left,
+                out,
+            )?;
+            collect_contract_layout_queries(
+                context,
+                machine_id,
+                spec_type_args,
+                type_param_bindings,
+                binary.right,
+                out,
+            )?;
+        }
+        ExpressionNode::Unary(unary) => {
+            collect_contract_layout_queries(
+                context,
+                machine_id,
+                spec_type_args,
+                type_param_bindings,
+                unary.operand,
+                out,
+            )?;
+        }
+        ExpressionNode::Cast(cast) => {
+            collect_contract_layout_queries(
+                context,
+                machine_id,
+                spec_type_args,
+                type_param_bindings,
+                cast.value,
+                out,
+            )?;
+        }
+        ExpressionNode::Block(block) => {
+            if block.tail.is_valid() {
+                collect_contract_layout_queries(
+                    context,
+                    machine_id,
+                    spec_type_args,
+                    type_param_bindings,
+                    block.tail,
+                    out,
+                )?;
+            }
+        }
+        ExpressionNode::Match(match_expr) => {
+            let subjects: Vec<ExpressionHandle> = context
+                .syntax
+                .expressions
+                .match_captures(match_expr)
+                .iter()
+                .map(|&capture| context.syntax.expressions.match_subject(capture).subject)
+                .collect();
+            for subject in subjects {
+                collect_contract_layout_queries(
+                    context,
+                    machine_id,
+                    spec_type_args,
+                    type_param_bindings,
+                    subject,
+                    out,
+                )?;
+            }
+            let arm_bodies: Vec<ExpressionHandle> = context
+                .syntax
+                .expressions
+                .match_arms(match_expr.arms)
+                .iter()
+                .map(|arm| arm.value)
+                .collect();
+            for body in arm_bodies {
+                collect_contract_layout_queries(
+                    context,
+                    machine_id,
+                    spec_type_args,
+                    type_param_bindings,
+                    body,
+                    out,
+                )?;
+            }
+        }
+        ExpressionNode::Call(call) => {
+            let arg_handles: Vec<ExpressionHandle> = context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments)
+                .to_vec();
+            if arg_handles.is_empty()
+                && !call.receiver.is_valid()
+                && call.lifetime_arguments.is_empty()
+                && call.evidence_arguments.is_empty()
+                && let Some(CallRouteKind::DataLayout(query)) = context
+                    .resolved
+                    .call_route_for_expression(context.dense_index, expr_handle)
+                    .map(|route| route.kind)
+                && !out.iter().any(|&(handle, _)| handle == expr_handle)
+            {
+                let static_args = if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = context.syntax.expressions.expression(call.callee)
+                {
+                    if application.member.is_valid()
+                        || !application.lifetime_arguments.is_empty()
+                        || !call.machine_arguments.is_empty()
+                    {
+                        return Ok(());
+                    }
+                    application.arguments.clone()
+                } else {
+                    call.machine_arguments.clone()
+                };
+                let [operand] = &static_args[..] else {
+                    return Ok(());
+                };
+                let measurement = match query {
+                    DataLayoutQueryKind::Size => LayoutMeasurement::Size,
+                    DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
+                };
+                let lowered_value_type = if operand.type_reference.is_valid() {
+                    let Some(lowered) = lower_contract_layout_type_reference(
+                        context,
+                        machine_id,
+                        spec_type_args,
+                        type_param_bindings,
+                        operand.type_reference,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    lowered
+                } else if !operand.path.is_empty() && operand.application.is_none() {
+                    if let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, operand)
+                    {
+                        if let Some(&(_, concrete_ty)) = type_param_bindings
+                            .iter()
+                            .find(|&&(param_sym, _)| param_sym == symbol)
+                        {
+                            context.lower_type(machine_id, concrete_ty, &[])?
+                        } else {
+                            context.lower_named_type_symbol(machine_id, symbol.raw(), None)?
+                        }
+                    } else if operand.path.len() == 1 {
+                        let spelling = operand.path[0].as_str(context.syntax);
+                        let Some(lowered) = lower_primitive_layout_name(spelling) else {
+                            return Ok(());
+                        };
+                        lowered
+                    } else {
+                        return Ok(());
+                    }
+                } else {
+                    return Ok(());
+                };
+                let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+                let u64_scalar = ScalarType::Integer(u64_int);
+                let term = match lowered_value_type {
+                    None => {
+                        let unit_bytes = match measurement {
+                            LayoutMeasurement::Size => 0u128,
+                            LayoutMeasurement::Alignment => 1u128,
+                        };
+                        ScalarTerm::integer(u64_int, IntegerValue::Unsigned(unit_bytes))
+                            .expect("0/1 fits in u64")
+                    }
+                    Some(ValueType::Record(record_id, _, _)) => {
+                        let application = context.intern_layout_observation(
+                            machine_id,
+                            record_id,
+                            measurement,
+                        )?;
+                        ScalarTerm::Application {
+                            application,
+                            scalar_type: u64_scalar,
+                        }
+                    }
+                    Some(ValueType::Scalar(scalar_type, _)) => {
+                        let subject = context.intern_scalar_element_record(
+                            scalar_type,
+                            crate::body::Qualification::NONE,
+                        );
+                        let application =
+                            context.intern_layout_observation(machine_id, subject, measurement)?;
+                        ScalarTerm::Application {
+                            application,
+                            scalar_type: u64_scalar,
+                        }
+                    }
+                    Some(ValueType::Rigid(_)) => return Ok(()),
+                };
+                out.push((expr_handle, term));
+            } else {
+                for arg in arg_handles {
+                    collect_contract_layout_queries(
+                        context,
+                        machine_id,
+                        spec_type_args,
+                        type_param_bindings,
+                        arg,
+                        out,
+                    )?;
+                }
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
