@@ -1,12 +1,14 @@
+// Describes dynamic reference regions and claim paths carried on callable
+// contracts for indirect dispatch.
 use semantic_vocabulary::StructuralTypeId;
 
 use crate::{StructuralAccess, StructuralPathSegment};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TerminalDynamicReferenceRegion {
-    pub path: Vec<StructuralPathSegment>,
-    pub origin: TerminalDynamicReferenceOrigin,
-    pub source_path: Vec<StructuralPathSegment>,
+    pub path: Vec<StructuralPathSegment>, // Projection within the returned value.
+    pub origin: TerminalDynamicReferenceOrigin, // Where the borrowed backing originates.
+    pub source_path: Vec<StructuralPathSegment>, // Projection within the originating parameter or carrier.
     pub access: StructuralAccess,
 }
 

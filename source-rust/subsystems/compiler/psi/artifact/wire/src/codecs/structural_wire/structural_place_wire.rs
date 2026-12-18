@@ -1,3 +1,6 @@
+// Encodes and decodes structural argument lists and affine cleanup actions, re-exporting
+// structural path codecs from `psi_declaration_encoding::places`.
+
 use crate::codec_error::CodecError;
 use crate::sections::semantic_module::wire::{Reader, Writer};
 use crate::wire_fields::{
@@ -28,6 +31,8 @@ wire_record! {
     }
 }
 
+// @Volatile: Cleanup tags intentionally skip 3 and 5 (retired borrowed-cleanup tags); keep
+// discriminants 1, 2, 4, 6 synchronized with `encoding.md`.
 wire_enum! {
     Cleanup: TerminalAffineCleanupAction, "TerminalAffineCleanupAction" {
         1 => DiscardRoot(place: Id),

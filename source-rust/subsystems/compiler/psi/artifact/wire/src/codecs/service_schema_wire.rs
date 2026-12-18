@@ -1,5 +1,5 @@
-//! Encode the complete normalized service surface beside its checked program.
-//! Identity-table order and every contract field survive a round trip.
+// Encodes and decodes normalized service schemas, provider selections/exports, entry contracts,
+// and sealed native intrinsics so identity-table order and contract fields round-trip losslessly.
 
 use crate::codec_error::CodecError;
 use crate::semantic_module::structural_signature_wire::Completion;
@@ -117,6 +117,8 @@ impl Field<ProviderIdentityTable> for Identities {
     }
 }
 
+// @Volatile: All 1-based enum discriminants below (including the retired tag 3 gap in `Hosted`)
+// are fixed by `encoding.md` and `spec_tag_tables`.
 wire_enum! {
     Composition: CompositionMode, "CompositionMode" {
         1 => Fused,
@@ -127,6 +129,8 @@ wire_enum! {
         2 => FixedImage(operation: FixedImage),
         3 => Wasm(operation: Wasm),
     }
+    // Tag 3 (`ConsoleReadByte`) is retired and actively refused on both write and read so
+    // obsolete artifacts cannot sneak past transport.
     Hosted: HostedOperation, "HostedOperation" {
         2 => ConsoleWriteByte,
         4 => ProcessExit,

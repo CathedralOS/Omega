@@ -1,3 +1,6 @@
+// Wire codecs for canonical structural field paths and IEEE float format and
+// comparison kind tags.
+
 use crate::{
     CodecError,
     wire::{Reader, Writer, decode_counted},

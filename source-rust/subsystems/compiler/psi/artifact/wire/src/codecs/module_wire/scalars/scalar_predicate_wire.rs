@@ -1,3 +1,6 @@
+// Wire codec for DAG-structured `ScalarPredicateNode` trees in `ScalarConditions`, enforcing
+// backward-only node coordinates so cycles and forward edges reject on decode.
+
 use super::super::super::super::wire_fields::{Field, wire_enum};
 use super::super::super::super::{
     CodecError,
@@ -19,6 +22,9 @@ wire_enum! {
     }
 }
 
+// A dense arena without freed slots places each handle at `ordinal == arena_index - 1`, so we
+// check that index in O(1) before falling back to a linear scan over already-emitted nodes.
+// Because `references` only holds preceding nodes, forward or cyclic edges fail immediately.
 fn coordinate(
     references: &[Handle<ScalarPredicateNode>],
     reference: Handle<ScalarPredicateNode>,

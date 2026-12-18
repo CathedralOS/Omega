@@ -1,3 +1,5 @@
+// Calling ABI declarations, storage and signature telescopes, opaque carrier representations, and calling-policy requests.
+
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{
     BoundaryMachineId, CallbackRequirementId, CallingOperandKind, CallingSignatureId,
@@ -6,10 +8,10 @@ use semantic_vocabulary::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingAbiDeclaration {
-    pub id: CallingSignatureId,
+    pub id: CallingSignatureId, // Compact key hash; `identity()` re-derives and cross-checks it against the full key.
     pub requirement_identity: TerminalIdentityIndex,
     pub declaring_application: TerminalIdentityIndex,
-    pub operands: Vec<CallingStaticOperand>,
+    pub operands: Vec<CallingStaticOperand>, // Ordered static operands; omitted native callback binders are excluded.
     pub formals: Vec<semantic_vocabulary::CallingGenericFormal>,
     pub default_eligible: bool,
     pub physical_owner: Result<semantic_vocabulary::CallingDeclarationOwner, String>,
@@ -51,6 +53,8 @@ impl CallingAbiDeclaration {
             operands,
         };
         identity.validate()?;
+        // Cross-check the stored compact coordinate against the recomputed key
+        // so stale or mismatched IDs cannot slip past ABI lookup.
         if identity.id() != self.id {
             return Err("declaration ABI compact coordinate differs from its complete key".into());
         }
@@ -68,7 +72,7 @@ pub struct CallingAbiStorage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingAbiParameter {
     pub structural_type: StructuralTypeId,
-    pub callback_backing: Option<StructuralTypeId>,
+    pub callback_backing: Option<StructuralTypeId>, // Present when this parameter carries an explicit callback backing carrier.
     pub access: crate::StructuralAccess,
 }
 

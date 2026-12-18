@@ -4,6 +4,9 @@
 //! formal-input associations. Encoding it does not prove the analysis correct;
 //! an independent source validator still compares it with the admitted program.
 
+// Support codec for `ReachableCallableInvocations` and its invocation-site and
+// resolved storage-path records.
+
 use crate::CodecError;
 use crate::fields::{Access, Field, Id, List, Optional, Scalar, U32, U64, wire_enum, wire_record};
 use crate::wire::{Reader, Writer, decode_canonical};
@@ -135,7 +138,9 @@ wire_enum! {
         6 => Referent,
         7 => AnyElement,
         9 => FixedRange { start: U64, end: U64 },
-        // Unknown contents are logical obligations, never executable addresses.
+        // Tag 8 is intentionally left unassigned; `UnknownContents` is a logical
+        // obligation, never an executable address, so we refuse it on write and
+        // reject tag 8 on read.
         ; refuse ResolvedStructuralPathSegment::UnknownContents =>
             CodecError::MalformedStructuralFoundation(
                 "unknown generic contents are not an executable storage path"

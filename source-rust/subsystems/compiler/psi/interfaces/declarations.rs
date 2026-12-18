@@ -1,3 +1,5 @@
+// Top-level `ProgramInterfaces` aggregate holding all service, boundary, calling-ABI, provider, and callback tables for a `TerminalModule`.
+
 use crate::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

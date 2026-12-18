@@ -1,6 +1,10 @@
+// Wire tag tables for trapping integer operations and float result policies inside block operations.
+
 use super::super::super::wire_fields::{Id, wire_enum};
 use terminal_psi::{FloatResultPolicy, TrappingIntegerOperation};
 
+// @Volatile: discriminants are part of the published Psi wire format and must stay in sync with
+// `encoding.md` and `spec_tag_tables`.
 wire_enum! {
     TrappingInteger: TrappingIntegerOperation, "TrappingIntegerOperation" {
         1 => Add { left: Id, right: Id },

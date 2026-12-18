@@ -1,3 +1,6 @@
+// Wire codecs for content algebras, conservation terms, and content
+// transformation derivations.
+
 use semantic_vocabulary::{
     ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentDomainId, ContentPlaceSegment,
     ContentPlaceVersion, ContentProjectionIdentity, ContentStructuralPlace, ContentTerm,
@@ -90,6 +93,8 @@ wire_enum! {
     }
 }
 
+// Content places are always entry/current structural places, never block
+// parameters (tag 8), so we refuse `BlockParameter` on both write and read.
 pub struct ContentPlaceDeclaration;
 impl Field<StructuralPlaceDeclaration> for ContentPlaceDeclaration {
     fn write(writer: &mut Writer, value: &StructuralPlaceDeclaration) -> Result<(), CodecError> {

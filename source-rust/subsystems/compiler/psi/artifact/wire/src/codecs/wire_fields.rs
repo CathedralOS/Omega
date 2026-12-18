@@ -1,4 +1,6 @@
-//! Fields used by the complete Psi artifact. Shared declaration fields come from the declaration encoder.
+// Shared `Field` codecs, `wire_record!`/`wire_enum!` definitions, and packed SIMD selector
+// tables used across the complete Psi artifact codecs, re-exporting declaration-level fields
+// from `psi_declaration_encoding::fields`.
 
 pub(crate) use crate::semantic_module::CodecError;
 
@@ -220,6 +222,11 @@ impl Field<semantic_vocabulary::ScalarBitOperation> for ScalarBitOp {
     }
 }
 
+// @Volatile: Packed SIMD selector tags across `PackedIntegerBinary`, `PackedIntegerUnary`,
+// `PackedFloatUnary`, `PackedFloatBinary`, `PackedIntegerTernary`, and `PackedFloatTernary`
+// preserve historical numbering (including out-of-order additions and retired gaps); keep all
+// six tables synchronized with `encoding.md` and `spec_tag_tables`. Immediates (shuffle lanes,
+// shift/align counts) are range-checked on decode against their lane/vector width.
 pub(crate) struct PackedIntegerBinary;
 impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerBinary {
     fn write(

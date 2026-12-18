@@ -1,3 +1,16 @@
+// Wire codecs for `BoundaryMachineDeclaration` headers: callable execution kinds, parameters,
+// result regions and lifetimes, domain and scalar requirements, content guarantees, retained
+// borrow custody, and reference outputs (delegated to `reference_outputs`). Shared parameter,
+// result, and access codecs are re-exported from `psi_callable_encoding` and
+// `psi_declaration_encoding` so declaration headers and module bodies share one layout.
+//
+// @Volatile: Record field order and enum discriminants in this file (including the intentional
+// gap at tag 1 in `ActivationOp`) must stay synchronized with `encoding.md` and `spec_tag_tables`.
+
+// This module only frames boundary signatures and enforces local tag/encoding validity (such as
+// refusing unsupported hosted primitives or non-canonical numeric intrinsics); cross-module
+// callable contract validation lives in `foundation_validation::calls`.
+
 pub(crate) use psi_callable_encoding::signatures::{ParameterKind, StructuralParameter};
 #[cfg(test)]
 pub(crate) use psi_declaration_encoding::access::mode::decode_structural_access;
@@ -113,6 +126,8 @@ wire_record! {
     }
 }
 
+// Only `ProcessExit` is admitted as a boundary `HostedPrimitive`; other `HostedOperation`
+// variants belong to sealed service intrinsics and are rejected here with tag 255.
 struct HostedOperationWire;
 impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperationWire {
     fn write(

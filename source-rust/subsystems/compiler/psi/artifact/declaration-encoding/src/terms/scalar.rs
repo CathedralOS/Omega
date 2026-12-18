@@ -1,3 +1,6 @@
+// Postorder term-table codec for `ScalarTerm` expressions, including versioned
+// field observations, wide integer literals, and structural read projections.
+
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, IntegerType, PropositionError, ScalarReadProjection, ScalarTerm,
 };
@@ -82,6 +85,9 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
                     "an erased declaration application needs its checked signature for publication",
                 ));
             }
+            // @Volatile: Tag 42 is shared with `BooleanField { version: Entry }`,
+            // which is safe only because `DeclarationApplication` is restricted
+            // to `Writer::checking_identity()` and never decoded by `read_scalar_row`.
             writer.u8(42);
             encode_scalar_type(writer, *scalar_type)?;
             match declaration {
@@ -528,6 +534,9 @@ fn read_scalar_row(
                 path.try_reserve_exact(segment_count)
                     .map_err(|_| CodecError::CollectionTooLong("scalar read path"))?;
             }
+            // Dynamic `Index` projections store their child terms in the outer
+            // postorder table rather than inline, so we record placeholder slots
+            // during the path scan and backfill them in order after reading.
             let mut dynamic_slots = Vec::new();
             for segment_index in 0..segment_count {
                 let projection = match reader.u8()? {

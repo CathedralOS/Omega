@@ -1,4 +1,22 @@
-//! Check each crossing from a requester into a dependency against that use's own ceiling.
+// We enforce package dependency reach ceilings and `Unsafe` opt-in gates across
+// every call crossing from a requester package into a dependency package.
+//
+// `check_provider_reach` builds a dense direct-indexed `CallGraph` from the entry
+// callable by iterating `reachable_callable_invocations` to a fixpoint with any
+// reached scalar-evaluation roots (skipping generated accessor boundaries). For the
+// root Product gate (when `check_unsafe` is active) and every `policy.edges` gate,
+// we seed a BFS (`call_paths::complete_paths`) at every call crossing into
+// `edge.package` (attributing toolchain-owned boundaries only to requesters that
+// actually call them), then walk reached callables in reverse BFS order so the
+// closest concrete intrinsic or boundary operation is reported first.
+//
+// In `Findings::PackageAudit` mode, we also record every admitted unsafe call path
+// (`AdmittedUnsafeCall`) without refusing enabled operations.
+//
+// Scope boundary: this module checks reach ceilings and `Unsafe` authority on
+// already-selected provider bodies; provider closure lives in `logical_reach` and
+// cross-artifact component admission lives in `component`.
+
 use diagnostics::Diagnostic;
 use semantic_vocabulary::TargetMachineCallable as Callable;
 use semantic_vocabulary::dependency_reach::{
@@ -87,9 +105,9 @@ impl<'a> CallableHeaders<'a> {
 /// since `MachineId::get()` is `NonZeroU64`).
 #[derive(Default)]
 struct SeenMachineSet {
-    dense_words: Vec<u64>,
-    overflow_ids: Vec<u64>,
-    overflow_occupied: usize,
+    dense_words: Vec<u64>, // Bitset for `MachineId::get() < MAX_DENSE_WORDS * 64` (65,536).
+    overflow_ids: Vec<u64>, // Open-addressed hash table for sparse IDs `>= 65,536`; `0` is empty sentinel.
+    overflow_occupied: usize, // Grows when `(overflow_occupied + 1) * 4 > overflow_ids.len() * 3` (75% load).
 }
 
 impl SeenMachineSet {
@@ -173,10 +191,10 @@ type PendingCallEdges<'source> = Vec<(Callable, Option<&'source DependencyCallOr
 /// construction and sorted/grouped once by `finalize()`, eliminating O(E^2)
 /// sorted `Vec::insert` shifts across targets and origins.
 pub(super) struct CallGraph<'source> {
-    machines: Vec<CallTargets<'source>>,
-    boundaries: Vec<CallTargets<'source>>,
-    pending_machines: Vec<PendingCallEdges<'source>>,
-    pending_boundaries: Vec<PendingCallEdges<'source>>,
+    machines: Vec<CallTargets<'source>>, // Finalized sorted/grouped callees indexed by `MachineId::get()`.
+    boundaries: Vec<CallTargets<'source>>, // Finalized sorted/grouped callees indexed by `BoundaryMachineId::get()`.
+    pending_machines: Vec<PendingCallEdges<'source>>, // Unsorted O(1) append buffers drained by `finalize()`.
+    pending_boundaries: Vec<PendingCallEdges<'source>>, // Unsorted O(1) append buffers drained by `finalize()`.
 }
 
 impl<'source> CallGraph<'source> {

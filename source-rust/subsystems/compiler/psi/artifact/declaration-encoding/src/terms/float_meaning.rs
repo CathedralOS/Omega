@@ -1,3 +1,6 @@
+// Wire codecs for float meaning projections, semantic operation contracts, and
+// width-parameterized integer carrier identities.
+
 use crate::CodecError;
 use crate::fields::{
     Digest, Field, Id, List, U8, U16, U32, U64, u32_newtypes, wire_enum, wire_record,
@@ -27,6 +30,8 @@ u32_newtypes! {
 use numerics::float_semantics::FloatSemanticOperationIdentity;
 use numerics::integer_carrier::{FixedInteger, IntegerSign};
 
+// Zero-width integer carriers are invalid in float conversion contracts and are
+// rejected on decode via `FixedInteger::new`.
 struct IntegerCarrier;
 impl Field<FixedInteger> for IntegerCarrier {
     fn write(writer: &mut Writer, value: &FixedInteger) -> Result<(), CodecError> {

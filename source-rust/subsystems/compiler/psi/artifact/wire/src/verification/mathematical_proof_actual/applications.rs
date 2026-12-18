@@ -1,3 +1,5 @@
+// Verifies `ProofTerm::MathematicalApplication` arguments by peeling Pi domains against source and kernel carriers before batch replay.
+
 use mathematical_kernel::{Budget, Context, Signature, Term, infer_sort, weak_head_normalize};
 use semantic_vocabulary::{MathematicalArgument, ScalarTerm};
 use terminal_psi::{
@@ -133,6 +135,8 @@ pub(crate) fn prepare(
         let Term::Pi { domain, codomain } = decoded.arena.get(function) else {
             return Err(Error::KernelCarrierMismatch);
         };
+        // Temporarily point both `term` and `expected` at the peeled domain so
+        // `mathematical_carrier_key` hashes the domain type under this exact signature.
         infer_sort(&mut decoded.arena, &context, domain, budget).map_err(Error::Kernel)?;
         decoded.proof_evidence.term = domain;
         decoded.proof_evidence.expected = domain;

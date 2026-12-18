@@ -1,3 +1,5 @@
+// Data model, wire constants, and structured error types for `TerminalTraceV1` observation profiles.
+
 use crate::CodecError;
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, EdgeId, ExternalCompletionKind, IeeeFloatFormat, IntegerType,
@@ -9,21 +11,23 @@ use terminal_psi::{
 };
 
 /// Domain tag opening every canonical revision-2 observation profile.
+// @Volatile: must stay in sync with `wiki/spec/terminal-psi/observations.md` and `wire.rs`.
 pub const OBSERVATION_PROFILE_DOMAIN: &[u8] = b"omega.terminal.observation-profile.v2";
 
 /// Schema version carried immediately after [`OBSERVATION_PROFILE_DOMAIN`].
+// @Volatile: must stay in sync with `wiki/spec/terminal-psi/observations.md` and `wire.rs`.
 pub const OBSERVATION_PROFILE_SCHEMA_VERSION: u16 = 2;
 
 /// Complete static observation profile (`TerminalTraceV1`) bound to one validated Psi module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationProfile {
-    pub identity: TerminalPsiIdentity,
+    pub identity: TerminalPsiIdentity, // `program_fingerprint` must be nonzero.
     pub root: ObservationRootRow,
-    pub crash_sites: Vec<ObservationCrashSite>,
-    pub boundary_crash_sites: Vec<ObservationBoundaryCrashSite>,
-    pub operation_crash_sites: Vec<ObservationOperationCrashSite>,
-    pub external_event_sites: Vec<ObservationExternalEventSite>,
-    pub terminal_external_sites: Vec<ObservationTerminalExternalSite>,
+    pub crash_sites: Vec<ObservationCrashSite>, // Strictly increasing by `site`.
+    pub boundary_crash_sites: Vec<ObservationBoundaryCrashSite>, // Strictly increasing by `(site, cause_tag(route.cause))`.
+    pub operation_crash_sites: Vec<ObservationOperationCrashSite>, // Strictly increasing by `site`.
+    pub external_event_sites: Vec<ObservationExternalEventSite>, // Strictly increasing by `site`.
+    pub terminal_external_sites: Vec<ObservationTerminalExternalSite>, // Strictly increasing by `site`.
 }
 
 /// Mandatory root row binding the executable entry machine and its input/result comparison schemas.
@@ -54,7 +58,7 @@ pub struct ObservationStructuralSchema {
     pub structural_type: StructuralTypeId,
     pub multiplicity: StructuralMultiplicity,
     pub access: StructuralAccess,
-    pub qualifications: Vec<StructuralDomainId>,
+    pub qualifications: Vec<StructuralDomainId>, // Strictly increasing; projected paths are forbidden in v2.
 }
 
 /// Ordered argument or entry-parameter comparison schema.
@@ -119,7 +123,7 @@ pub enum ObservationTrapDenotation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservationOperationCrashSite {
     pub site: ObservationOperationSite,
-    pub cause: CrashCause,
+    pub cause: CrashCause, // Must be `CrashCause::Trap`; `Abort` is rejected on encode and decode.
     pub denotation: ObservationTrapDenotation,
 }
 
@@ -150,9 +154,9 @@ pub struct ObservationExternalEventSite {
 pub struct ObservationTerminalExternalSite {
     pub site: ObservationEdgeSite,
     pub requirement: BoundaryMachineId,
-    pub identity: String,
+    pub identity: String, // Must be non-empty.
     pub completion: ExternalCompletionKind,
-    pub arguments: Vec<ObservationInputSchema>,
+    pub arguments: Vec<ObservationInputSchema>, // For `ProcessExit`, must be exactly `[Exact i32]`.
 }
 
 /// Specific row group or header field where a decoded profile disagreed with the module.

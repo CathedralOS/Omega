@@ -1,3 +1,20 @@
+// `Psi` is the top-level in-memory program shared across source publication,
+// interpretation, and native lowering. Every declaration family lives in a flat
+// table on `Psi` (machines, types, scalars, interfaces, access, execution,
+// proofs, layouts) and cross-references other declarations through interned IDs
+// stored in `identities` rather than raw strings or nested trees.
+//
+// `position_by_identity` serves both finished artifacts and half-built modules:
+// decoded artifacts guarantee strictly ascending IDs, so `partition_point` finds
+// the first matching row in O(log n) while still returning the first duplicate
+// if an unchecked table has them; a miss falls back to a linear scan for
+// builders that haven't sorted their tables yet.
+
+// Scope boundary: this crate owns only the target-neutral in-memory IR and its
+// structural queries. Wire encoding, artifact envelopes, and receiving
+// authorization live in separate crates so producers and consumers do not drag
+// codec or host-policy code into every IR pass.
+
 //! The portable Psi program shared by source publication, interpretation and native lowering.
 //! The wire format, artifact envelope and receiving authorization have separate owners.
 

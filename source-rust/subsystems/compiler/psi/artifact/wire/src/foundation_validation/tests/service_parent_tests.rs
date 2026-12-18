@@ -1,3 +1,6 @@
+// Unit tests verifying service parent graph cycle detection, transitive ancestor closure, and
+// distinct live identity table entries during receiving validation.
+
 use super::super::declaration_foundations::validate_services;
 use crate::CodecError;
 use crate::semantic_module::entry_tests::identity_table;

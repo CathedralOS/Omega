@@ -1,3 +1,5 @@
+// Test module index for `semantic_module` wire codec and validation suites.
+
 use super::*;
 
 mod counted_collection_bound_tests;

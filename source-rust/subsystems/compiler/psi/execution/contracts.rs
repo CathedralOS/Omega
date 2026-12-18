@@ -1,3 +1,5 @@
+// Resolves declaration contracts, required preconditions, and structural
+// parameters for `Psi` call targets.
 use crate::*;
 use semantic_vocabulary::{MachineId, Proposition};
 
@@ -25,6 +27,8 @@ impl Psi {
         if last_index <= 1 {
             return None;
         }
+        // Probe the 1-based dense slot and the offset from `first.id` before
+        // falling back to binary search over the interior slice.
         if let Some(slot) = id
             .get()
             .checked_sub(1)
@@ -78,6 +82,8 @@ impl Psi {
             crate::TargetMachineCallable::Machine(callee) => {
                 Some(&self.invocation_machine_contract(callee, required)?.requires)
             }
+            // Boundaries have no selected realization body, so a `required`
+            // declaration contract cannot apply to them.
             crate::TargetMachineCallable::Boundary(_) if required.is_some() => None,
             crate::TargetMachineCallable::Boundary(boundary) => {
                 Some(&self.boundary_machine(boundary)?.scalar_requires)
@@ -96,6 +102,8 @@ impl Psi {
                     .invocation_machine_contract(callee, required)?
                     .structural_parameters,
             ),
+            // Boundaries have no selected realization body, so a `required`
+            // declaration contract cannot apply to them.
             crate::TargetMachineCallable::Boundary(_) if required.is_some() => None,
             crate::TargetMachineCallable::Boundary(_) => {
                 self.callable_structural_parameters(callee)

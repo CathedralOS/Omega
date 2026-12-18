@@ -1,3 +1,6 @@
+// Wire record and enum codecs for `ClosedConformanceApplication`, schemas, static applications,
+// and conformance rows.
+
 pub(crate) use psi_callable_encoding::signatures::ResultLifetime;
 
 use super::super::super::super::wire_fields::{

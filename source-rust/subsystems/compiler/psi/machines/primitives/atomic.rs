@@ -1,3 +1,5 @@
+// Support module defining atomic access events, RMW variants, ordering validation, and operand mapping.
+
 use language_core::atomic::AtomicOrderingPlan;
 pub use language_core::atomic::{FenceOrdering, MemoryOrdering};
 use semantic_vocabulary::ValueId;
@@ -45,6 +47,8 @@ pub enum AtomicAccessEvent<Operand = ValueId> {
 }
 
 impl<Operand: Copy> AtomicAccessEvent<Operand> {
+    // Compare-exchange-only cells (for example wide double-word cells) admit
+    // only `CompareExchange`, rejecting plain loads, stores, swaps, and RMWs.
     pub fn supports_cell(self, cell: semantic_vocabulary::AtomicCellType) -> bool {
         cell.is_supported()
             && (!cell.is_compare_exchange_only() || matches!(self, Self::CompareExchange { .. }))

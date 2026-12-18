@@ -1,3 +1,5 @@
+// Support module defining architectural register, port, MSR, fence, and CPU-control access events.
+
 use language_core::inline_assembly::{
     AsmInterruptControlKind, AsmRegisterOperation, AsmSystemRegister,
 };
@@ -93,6 +95,8 @@ impl<Operand> RegisterAccessEvent<Operand> {
         }
     }
 
+    // Pack inputs into a fixed 2-slot option array so iterating operands never
+    // allocates on the heap.
     pub fn inputs(&self) -> impl Iterator<Item = &Operand> {
         match self {
             Self::Read { .. }

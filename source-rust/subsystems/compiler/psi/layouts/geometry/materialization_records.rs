@@ -1,3 +1,5 @@
+// Field-identity indexing, scalar/aggregate field value schemas, and bit-fragment window validation for layout materialization.
+
 pub mod field_identities {
     use crate::layout_reports::{LayoutFieldEntryReport, LayoutPlanReport};
     use crate::materialization_records::MaterializationDiagnostic;
@@ -300,6 +302,8 @@ pub mod field_identities {
         extra_noun: &str,
     ) -> Result<(), MaterializationDiagnostic> {
         let supplied_count = supplied.by_key.len();
+        // Up to 64 supplied fields fit in a single `u64` bitmask, avoiding a `Vec<bool>`
+        // allocation and locating the first uncovered field via `trailing_zeros()`.
         if supplied_count <= 64 {
             let mut covered_mask = 0u64;
             for (entry_idx, entry) in layout.entries.iter().enumerate() {
@@ -371,6 +375,10 @@ pub mod field_identities {
         if entries.len() <= 1 {
             return Ok(());
         }
+        // Enforce a bijection between `Some(member_identity)` and `field` name across
+        // all fragments: no identity may name two fields, and all fragments of one
+        // field name must carry the same `member_identity`. Use a quadratic scan up to
+        // 16 entries and pre-sorted fast paths above that to avoid allocation.
         if entries.len() <= 16 {
             for (entry_index, entry) in entries.iter().enumerate() {
                 if let Some(member_identity) = entry.member_identity {
@@ -808,6 +816,7 @@ pub mod scalar_fragments {
     }
 
     pub const fn low_mask(width: u16) -> u64 {
+        // Guard `width == 64` explicitly because `1_u64 << 64` overflows.
         if width == 64 {
             u64::MAX
         } else {

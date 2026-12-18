@@ -1,6 +1,29 @@
-//! Storage layout records, field identities and stored-integer checks.
-//! Producers carry the chosen geometry forward. The packing functions compute
-//! field offsets from the supplied sizes and alignments.
+// We define the target-neutral storage geometry records, layout-plan reports,
+// bit-level materialization validators, and precomputed layout property flags shared
+// across source checking, Psi publication, and native planning:
+// - `geometry`: `StorageGeometry`, `ConventionalSumGeometry`, discriminant encodings,
+//   and endian-aware tag image read/write helpers.
+// - `packing`: offset and extent packing for conventional records, tagged sums, and
+//   zero-sentinel two-case sums.
+// - `tagged`: validation and projection of authored tagged-sum layouts where cases
+//   carry arbitrary wire tags and share payload bytes only across exclusive cases.
+// - `overlay`: physical half-open bit-interval overlap checks for explicit overlay groups.
+// - `properties`: `LayoutPropertyFlags` (`TYF_NO_PADDING`, `TYF_ALL_BITS_VALID`,
+//   `TYF_HAS_BORROWED_STORAGE`) and `LayoutSummary` combinators for O(1) byte-view
+//   and recast admission.
+// - `layout_reports`: normalized plan reports, deterministic placement sort keys,
+//   replay-equivalence predicates, and FNV-1a fingerprints.
+// - `materialization_records`: field-identity indexing (`field_identities`), scalar
+//   and aggregate field schemas/values (`field_values`), and bit-fragment window
+//   validation (`scalar_fragments`).
+// - `private_callback_placements` and `target_facts` (inline below): whole-pointer
+//   and split-bit private callback slot validation/composition and target profile facts.
+//
+// We intentionally stop at geometry math, bit-window validation, and report
+// fingerprinting over caller-supplied sizes, alignments, and target facts. Resolving
+// Omega type declarations, evaluating layout policies, and emitting machine code
+// belong to downstream stages.
+
 #![forbid(unsafe_code)]
 
 macro_rules! numbered_constructor {
@@ -115,6 +138,8 @@ mod private_callback_placements {
         let storage_size = usize::try_from(storage_size)
             .map_err(|_| "private callback storage exceeds host range")?;
         let mut destinations = Vec::with_capacity(placements.len());
+        // Fast path: most split-pointer descriptors list source bits contiguously
+        // from 0..source_bits, so we only allocate and sort `sources` if out of order.
         let mut contiguous_covered = 0u64;
         let mut sources_contiguous = true;
         for placement in placements {
@@ -465,11 +490,11 @@ pub mod test_support {
 mod target_facts {
     #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
     pub struct LayoutTargetFacts {
-        pub profile: String,
-        pub pointer_size: u64,
-        pub pointer_alignment: u64,
-        pub case_tag_size: u64,
-        pub case_tag_alignment: u64,
+        pub profile: String,         // Non-empty target profile identifier.
+        pub pointer_size: u64,       // Nonzero multiple of `pointer_alignment`.
+        pub pointer_alignment: u64,  // Power of two.
+        pub case_tag_size: u64,      // Nonzero multiple of `case_tag_alignment`.
+        pub case_tag_alignment: u64, // Power of two.
         pub little_endian: bool,
     }
     impl LayoutTargetFacts {

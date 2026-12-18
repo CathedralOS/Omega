@@ -1,3 +1,5 @@
+// Policy-requested per-field `ObservationDemand` and its wire-compatible tag and flag encoding.
+
 use crate::{AccessPermissions, AtomicPermissions, ExternalRead};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 
@@ -83,6 +85,8 @@ impl ObservationDemand {
     }
 
     pub const fn from_stored_permissions(tag: u8, flags: AccessPermissions) -> Option<Self> {
+        // Stable swap is encoded via tag `3`, never via `flags.swap`, so each demand has one
+        // canonical wire representation.
         if flags.swap {
             return None;
         }

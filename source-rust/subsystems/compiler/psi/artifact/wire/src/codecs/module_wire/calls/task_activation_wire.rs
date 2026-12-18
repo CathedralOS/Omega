@@ -1,3 +1,6 @@
+// Wire record and enum codecs for `TerminalTaskActivationDemand` and its frame, crossing, and
+// runtime-selection tables.
+
 use super::super::super::super::wire_fields::{
     Digest, Flag, Id, Index, List, Scalar, TaskPackage, U32, U64, wire_enum, wire_record,
 };

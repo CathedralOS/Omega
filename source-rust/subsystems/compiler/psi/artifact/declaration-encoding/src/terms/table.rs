@@ -1,24 +1,22 @@
-/*
-Postorder term tables: the one wire shape for every recursive Terminal Psi term
-family (scalar terms, integer math terms, propositions, proof terms,
-proof evidence, capacity scalars and static bindings).
-
-A recursive term is encoded as a `u32` entry count followed by its entries in
-postorder. Each entry is the node's row: its form tag and non-recursive fields,
-then one `u32` handle per recursive child, in the child's declared order. A
-handle names an earlier entry of the same table, so nesting depth is bounded
-only by the table's encoded size, and encoding and decoding are loops over an
-explicit stack rather than host-stack recursion
-(`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#canonical-form`).
-
-The table is a tree, not a DAG: every entry except the roots is the child of
-exactly the next entry that consumes it. The decoder keeps the entries not yet
-consumed on a stack, and a row with `k` children must name exactly the top `k`
-of that stack, in order. A handle to the current or a later entry is a forward
-reference; any other mismatch (a consumed entry, a skipped entry, children out
-of order) is noncanonical. Either refusal rejects the module, so one term has
-exactly one table spelling and decoding re-encodes byte-for-byte.
-*/
+// Postorder term tables: the one wire shape for every recursive Terminal Psi
+// term family (scalar terms, integer math terms, propositions, proof terms,
+// proof evidence, capacity scalars and static bindings).
+//
+// A recursive term is encoded as a `u32` entry count followed by its entries in
+// postorder. Each entry is the node's row: its form tag and non-recursive
+// fields, then one `u32` handle per recursive child, in the child's declared
+// order. A handle names an earlier entry of the same table, so nesting depth is
+// bounded only by the table's encoded size, and encoding and decoding are loops
+// over an explicit stack rather than host-stack recursion
+// (`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#canonical-form`).
+//
+// The table is a tree, not a DAG: every entry except the roots is the child of
+// exactly the next entry that consumes it. The decoder keeps the entries not
+// yet consumed on a stack, and a row with `k` children must name exactly the
+// top `k` of that stack, in order. A handle to the current or a later entry is
+// a forward reference; any other mismatch (a consumed entry, a skipped entry,
+// children out of order) is noncanonical. Either refusal rejects the module, so
+// one term has exactly one table spelling and decoding re-encodes byte-for-byte.
 
 use crate::CodecError;
 use crate::wire::bounded_count;
@@ -28,9 +26,9 @@ use crate::wire::{Reader, Writer};
 /// small-arity nodes, spilling seamlessly to `Vec` when a node has more than
 /// 16 children.
 pub struct ChildSink<'term, T> {
-    inline: [Option<&'term T>; 16],
+    inline: [Option<&'term T>; 16], // Active when `spill.is_empty()`; holds indices `0..len`.
     len: usize,
-    spill: Vec<&'term T>,
+    spill: Vec<&'term T>, // Takes over once arity exceeds 16; `inline` is ignored while non-empty.
 }
 
 impl<'term, T> ChildSink<'term, T> {
@@ -107,9 +105,9 @@ impl<'term, T> ChildSink<'term, T> {
 }
 
 struct SmallU32Stack {
-    inline: [u32; 32],
+    inline: [u32; 32], // Active when `spill.is_empty()`; holds indices `0..len`.
     len: usize,
-    spill: Vec<u32>,
+    spill: Vec<u32>, // Mirrors full stack once depth exceeds 32.
 }
 
 impl SmallU32Stack {
@@ -190,9 +188,9 @@ impl<T> Clone for Step<'_, T> {
 impl<T> Copy for Step<'_, T> {}
 
 struct SmallStepStack<'term, T> {
-    inline: [Option<Step<'term, T>>; 32],
+    inline: [Option<Step<'term, T>>; 32], // Active when `spill.is_empty()`; holds indices `0..len`.
     len: usize,
-    spill: Vec<Step<'term, T>>,
+    spill: Vec<Step<'term, T>>, // Mirrors full traversal stack once depth exceeds 32.
 }
 
 impl<'term, T> SmallStepStack<'term, T> {
@@ -265,9 +263,9 @@ pub trait TermEncoding: Sized {
 
 /// The completed entries a row may consume while it is decoded.
 pub struct TableChildren<'stack, T> {
-    pending_rows: &'stack mut SmallU32Stack,
-    pending_terms: &'stack mut Vec<T>,
-    row: u32,
+    pending_rows: &'stack mut SmallU32Stack, // Unconsumed row indices in strictly increasing order; matches `pending_terms` 1:1.
+    pending_terms: &'stack mut Vec<T>,       // Decoded subterms awaiting a parent row.
+    row: u32, // Current row index; any handle `>= row` is a forward reference.
     label: &'static str,
 }
 

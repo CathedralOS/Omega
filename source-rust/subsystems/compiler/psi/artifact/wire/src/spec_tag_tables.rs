@@ -1,16 +1,7 @@
-/*
-The tag tables in this crate's `encoding.md` are closed: a tag the table omits
-must reject, and a tag it lists must decode. These tests read every
-marked table straight from the page and feed every `u8` to the codec's decoder
-for that space, so a codec tag the page does not list, or a page row the codec
-no longer accepts, fails here instead of surviving as silent drift.
-
-Each probe is the tag byte, after the fields the decoder reads before it (a
-short valid prefix) and before any fields a decoder must read before it can
-refuse the tag (a suffix). A listed tag then either decodes or fails on its own
-fields; only an omitted tag returns `InvalidTag` for this space. The check
-compares the set of accepted tags, not the row names or field lists.
-*/
+// Closed-set sync tests verifying that every marked tag table in `encoding.md` matches the exact `u8` tags accepted by the wire decoders.
+//
+// @Volatile: every `TagTable` entry below must stay in sync with the `<!-- *-tags -->`
+// tables in `encoding.md`; `every_marked_tag_table_is_checked_or_explained` catches drift.
 
 use crate::CodecError;
 use crate::sections::debug_map;
@@ -48,10 +39,10 @@ fn read<T, F: Field<T>>(reader: &mut Reader<'_>) -> Refusal {
 }
 
 struct TagTable {
-    marker: &'static str,
-    spaces: &'static [&'static str],
-    prefix: Vec<u8>,
-    suffix: Vec<u8>,
+    marker: &'static str,            // `<!-- marker -->` anchor in `encoding.md`.
+    spaces: &'static [&'static str], // Error-space labels reported by `InvalidTag` for this byte.
+    prefix: Vec<u8>, // Valid leading bytes consumed before the decoder reads the tag.
+    suffix: Vec<u8>, // Trailing bytes needed so the decoder reaches tag validation instead of EOF.
     /// A byte the page's prose, not its table, gives as the absent form.
     absent: Option<u8>,
     probe: Probe,

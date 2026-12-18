@@ -1,3 +1,5 @@
+// Unit tests for diagnostic formatting of canonical callable paths, signatures, and type identities.
+
 use super::{callable_display_path as requirement_path, callable_display_signature, display_type};
 
 const OWNER: &str =

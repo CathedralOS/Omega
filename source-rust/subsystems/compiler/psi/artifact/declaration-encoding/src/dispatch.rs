@@ -1,4 +1,6 @@
-//! Reference regions, claim paths and finite-family scalar values retained at dispatch.
+// Encodes and decodes dynamic dispatch metadata: `InvocationPathSegment`,
+// `TerminalDynamicClaimPath`, `TerminalDynamicReferenceRegion`, and
+// `FiniteScalarValue`.
 use crate::fields::{Access, Flag, I128, Id, List, Path, U32, wire_enum, wire_record};
 use application_identity::const_value::FiniteScalarValue;
 use semantic_vocabulary::InvocationPathSegment as NamedStep;

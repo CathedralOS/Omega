@@ -1,3 +1,5 @@
+// Encodes and decodes `TerminalAccessLifecyclePlan` catalogs, sharing
+// validated field-placement encoding with `access::views`.
 use crate::CodecError;
 use crate::fields::{Field, Flag, Id, Ids, Index, List, Nominal, Optional, OptionalId, Text, U64};
 use crate::wire::{Reader, Writer, decode_canonical, decode_counted};
@@ -17,6 +19,8 @@ pub fn encode_access_lifecycle_catalog(
     Ok(writer.finish())
 }
 
+// Decodes through `decode_canonical` so any byte stream whose re-encoding
+// differs from the input is rejected at ingress.
 pub fn decode_access_lifecycle_catalog(
     bytes: &[u8],
 ) -> Result<Vec<TerminalAccessLifecyclePlan>, CodecError> {

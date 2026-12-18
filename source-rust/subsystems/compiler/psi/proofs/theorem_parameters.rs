@@ -1,3 +1,5 @@
+// Erased theorem parameter contracts, edge-attached proof applications, and cited theorem instantiations.
+
 //! Logical parameters carry implications, not executable machine selections.
 //! Their applications retain the exact fixed subjects and premise obligations
 //! even though they add no runtime call, storage access or resource authority.

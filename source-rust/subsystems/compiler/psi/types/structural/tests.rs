@@ -1,3 +1,5 @@
+// Unit tests verifying structural reference-containment edge cases such as zero-length fixed arrays.
+
 use super::*;
 
 #[test]

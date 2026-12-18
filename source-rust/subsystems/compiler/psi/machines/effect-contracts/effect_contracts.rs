@@ -1,3 +1,23 @@
+// Effect-contract dependencies represent a machine's operational effects
+// (suspension, blocking, crashes, termination, service reach, and write frames)
+// as a join-semilattice over two parts: a `concrete` contribution from the
+// machine's own body, plus `parameters` naming static callback binders whose
+// selected callees contribute additional effects when instantiated.
+//
+// Canonical form keeps every vector strictly increasing and deduplicated; for
+// boolean OR terms (`ContractDependency<bool, Vec<Parameter>>`), `concrete ==
+// true` absorbs all binder projections and clears `parameters`. Merging sorted
+// rows (`union_sorted_rows`) runs a read-only pass to count missing entries,
+// resizes once, and merges backwards in place so repeated joins reuse existing
+// capacity without intermediate allocations.
+
+// This module owns the algebraic representation, normalization, substitution,
+// evaluation, and digest commitment of effect dependencies. Collecting raw
+// effects from machine bodies belongs to the checking pipeline.
+
+// Unit tests for boolean dependencies, set unions, write frames, and template
+// commitments live in `tests.rs` alongside this file.
+
 //! Effects that a Psi program retains over explicit parameter positions.
 #![forbid(unsafe_code)]
 mod commitment;
@@ -46,8 +66,8 @@ impl CapabilityFlowKind {
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
 )]
 pub struct ContractDependency<Contribution, Parameters> {
-    pub concrete: Contribution,
-    pub parameters: Parameters,
+    pub concrete: Contribution, // Fixed effects from this machine's own body; `true` absorbs `parameters` for boolean terms.
+    pub parameters: Parameters, // Strictly increasing callback binder positions when normalized.
 }
 
 impl<Parameters: Default> From<bool> for ContractDependency<bool, Parameters> {

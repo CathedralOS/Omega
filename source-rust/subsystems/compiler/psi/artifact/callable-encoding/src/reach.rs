@@ -1,4 +1,6 @@
-//! The closed service reach of an applied machine.
+// Encodes and decodes ClosedReachApplication — the closed service reach,
+// operational contract dependencies, telescope bindings, and forwarded call
+// graph of an applied machine.
 use semantic_vocabulary::{ServiceId, StructuralFieldId};
 use terminal_psi::{
     CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachArgument, ClosedReachCall,
@@ -133,6 +135,7 @@ fn decode_kinds(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
         return Ok(Vec::new());
     }
     let bytes = reader.take(count)?;
+    // Validate kind tags (0..=5) before allocating so malformed bytes fail fast.
     if let Some(kind) = bytes.iter().copied().find(|&kind| kind > 5) {
         return Err(CodecError::InvalidTag("ReachParameterKind", kind));
     }
@@ -159,6 +162,8 @@ fn encode_telescope(
                 writer.string("reach proposition argument", argument)?;
             }
             ClosedReachParameter::Machine(binding) => {
+                // Tag 3 signals an explicit upper_bound service ceiling follows;
+                // tag 4 omits it.
                 writer.u8(if binding.upper_bound.is_some() { 3 } else { 4 });
                 writer.boolean(binding.nominal_requirement.is_some());
                 if let Some(requirement) = &binding.nominal_requirement {
@@ -562,6 +567,8 @@ fn decode_write_frame_dependency(
     }))
 }
 
+// Crashes are always encoded as a fixed two-element [trap, abort] pair right
+// before termination and write_frame_dependency.
 fn encode_operational(
     writer: &mut Writer,
     base: [u8; 32],

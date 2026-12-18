@@ -1,3 +1,5 @@
+// Support test suite verifying effect-contract semilattice laws, write-frame normalization/substitution, and template commitments.
+
 #[test]
 fn capability_flow_kind_names_are_stable() {
     use super::CapabilityFlowKind;

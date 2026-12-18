@@ -1,3 +1,6 @@
+// Validates byte-sequence and byte-view operations (field stores, subslices, lengths, reads,
+// and writes) against their carrier shapes, access modes, and producer custody.
+
 use super::*;
 use semantic_vocabulary::IntegerSign;
 use terminal_psi::StructuralAccess;

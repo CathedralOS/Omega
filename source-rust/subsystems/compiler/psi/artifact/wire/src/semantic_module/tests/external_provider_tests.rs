@@ -1,3 +1,5 @@
+// Tests `ExternalProviderConformance` wire round-trips, fingerprint binding, coordinate validation, and retired binding-tag refusal.
+
 use super::{entry_tests::identity_table, module_wire::encode_raw, numeric_intrinsic_tests};
 use crate::{decode_module, encode_module, semantic_fingerprint};
 use numerics::intrinsics::NumericIntrinsic;

@@ -1,5 +1,5 @@
-// Receiving a canonical artifact must refuse an affine cleanup roster that
-// overlaps a whole-root discard. The fixture comes from the public CLI.
+// Qualification test verifying that decoding a canonical artifact refuses an
+// affine cleanup roster overlapping a whole-root discard.
 
 use crate::{CanonicalTerminalArtifact, CodecError, decode_module};
 use terminal_psi::{StructuralAccess, TerminalAffineCleanupAction, Terminator};
@@ -96,6 +96,8 @@ fn qualified_owned_cleanup_rejects_overlapping_whole_discard() {
         mutated,
         "fixture must exercise a qualified owned residual root"
     );
+    // Re-encode with `encode_raw` to bypass encoder checks and exercise the
+    // decoder's structural-foundation refusal directly.
     let wire = encode_raw(&module).expect("encode intentional malformed wire");
     assert_eq!(
         decode_module(&wire).unwrap_err(),

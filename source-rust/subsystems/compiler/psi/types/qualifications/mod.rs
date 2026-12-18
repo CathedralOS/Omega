@@ -1,3 +1,17 @@
+// Structural and scalar domain qualifications in `Psi`. A domain attaches
+// logical predicates, issuer restrictions (`establishment_routes`), content
+// projections, and/or access policies to a carrier type without changing its
+// runtime representation.
+//
+// `establishment_routes` uses a deliberate three-state Option: `None` imposes
+// no issuer restriction (a pure predicate domain if nothing else restricts it),
+// `Some([])` permits nobody, and `Some(routes)` limits establishment to the
+// listed callables or boundary requirements. `StructuralPathQualification`
+// projects and restores memberships along field/element paths while refusing to
+// restore an ancestor membership from a descendant write. Transitive
+// requirement-closure walks live in `requirements.rs`, and scalar-side tables
+// and numeric entry ranges live in `scalar.rs`.
+
 //! Domain declarations and qualifications on structural and scalar values.
 
 mod requirements;
@@ -117,6 +131,7 @@ impl StructuralDomainDeclaration {
         fn component(text: &str) -> Option<(&str, &str)> {
             let digits = text.bytes().take_while(u8::is_ascii_digit).count();
             let (length, framed) = text.split_at_checked(digits)?;
+            // Reject leading zeros (including "0:...") so every component has one canonical framing.
             if length.as_bytes().first() == Some(&b'0') || framed.as_bytes().first() != Some(&b':')
             {
                 return None;

@@ -1,7 +1,12 @@
+// Encodes and decodes unoptimized machine behavior records and their operation and crash-cause
+// wire tags.
+
 use super::super::super::super::wire_fields::{Id, InvocationSite, List, wire_enum, wire_record};
 use semantic_vocabulary::CrashCause;
 use terminal_psi::{UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior};
 
+// @Volatile: Unlike the 1-based tags in sibling storage codecs, `Operation` and `Cause` use
+// 0-based discriminants; keep both tag tables synchronized with `encoding.md`.
 wire_record! {
     Behavior: UnoptimizedMachineBehavior { machine: Id, operations: List<Operation> }
 }

@@ -1,3 +1,13 @@
+// We validate storage-facing operations during wire ingress: access references, native
+// borrows (`BorrowAt` and `UpgradeMutability`), reference establishment and release,
+// hardware-array loans (GDT, FX state, task/segment descriptor operations), and shared
+// field-store carrier resolution. Specialized operation families live in sibling submodules:
+// `byte_sequences`, `element_views`, `structural_fields`, and `structural_transfers`.
+
+// These checks verify declared carrier shapes, access modes, qualification preservation, and
+// conserved-content rules from the wire tables. Flow-sensitive case establishment and affine
+// availability across blocks are checked separately in `case_path_foundations`.
+
 use super::super::{declared_scalar_type, structural_place_type, validate_structural_path};
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{

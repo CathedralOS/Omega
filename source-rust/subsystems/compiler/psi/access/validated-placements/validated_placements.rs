@@ -1,6 +1,18 @@
-//! Admit complete access decisions against explicit layout and resource inputs.
-//! Geometry, provenance and commitment checks retain private issuance. Runtime
-//! operation authorization belongs to the interpreter's `storage_access` module; raw policy is vocabulary.
+// Placement admission and resource-compatibility validation for Terminal Psi access plans.
+//
+// `validate_placement` joins an independently validated `LayoutPlanReport` with complete
+// per-field `AccessFields` decisions and a `BoundaryReach` to mint a sealed
+// `ValidatedPlacement`. It validates field geometry and permissions through
+// `validate_access_fields`, computes a non-authoritative 64-bit compatibility fingerprint
+// (`PlacementId`), and seals the result with a SHA-256 `ExtentContentInterpretation`
+// commitment. Sibling submodules normalize backing `ResourceProfile`s, check placement-to-
+// resource supply and base-address congruence, and validate multi-cell run relocations.
+//
+// Scope: this crate validates and seals placement and resource-supply facts. It does not
+// authorize live runtime operations (that belongs to the interpreter's `storage_access`
+// module) and does not invent layout, supply, or permissions from raw policy vocabulary.
+// This crate forbids `unsafe` code.
+
 #![forbid(unsafe_code)]
 use crate::plan_policy::normalized_identities::{
     authoritative_access_interpretation, non_authoritative_access_compatibility_fingerprint,
@@ -53,6 +65,8 @@ pub fn validate_placement(
                     identity.compatibility_fingerprint(),
                 )
                 .map_err(|diagnostic| AccessPlanDiagnostic(diagnostic.to_string()))?,
+                // Seeded with a zero commitment; overwritten immediately below once `validated`
+                // is assembled so `authoritative_access_interpretation` can hash the full struct.
                 [0; 32],
             ),
         layout,

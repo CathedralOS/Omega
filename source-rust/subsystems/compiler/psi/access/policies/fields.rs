@@ -1,3 +1,5 @@
+// Field observation models, stable/external/atomic permission sets, and their wire-compatible encodings.
+
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -218,6 +220,7 @@ pub enum FieldAccess {
 }
 
 impl FieldAccess {
+    // Returns ordinary non-atomic operation names; `Atomic` and `Inaccessible` yield empty.
     pub fn operation_names(&self) -> Vec<&'static str> {
         match self {
             FieldAccess::Inaccessible | FieldAccess::Atomic { .. } => Vec::new(),

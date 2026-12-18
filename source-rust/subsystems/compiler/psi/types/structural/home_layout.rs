@@ -1,10 +1,10 @@
-//! Home-layout eligibility for compact two-case sums (`wiki/spec/layouts/plans.md#home-layout-realization`).
-//!
-//! A two-case sum with a payload-free first case and a single provably nonzero
-//! fixed-width integer payload in its second case may encode case 0 as zero and
-//! case 1 as the payload itself. Every producer and consumer shares this single
-//! predicate so size queries, recasts, interpreter value images, and native
-//! code generation always agree.
+// Compact zero-sentinel home-layout eligibility for two-case sums (`wiki/spec/layouts/plans.md#home-layout-realization`).
+//
+// A two-case sum with a payload-free first case and a single provably nonzero
+// fixed-width integer payload in its second case may encode case 0 as zero and
+// case 1 as the payload itself. Every producer and consumer shares this single
+// predicate so size queries, recasts, interpreter value images, and native
+// code generation always agree.
 
 use super::{
     StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape,
@@ -16,6 +16,8 @@ use semantic_vocabulary::{
     StructuralTypeId, ValueId,
 };
 
+// Caps single-field wrapper peeling and sizes the stack-allocated path/visited buffers
+// so wrapper traversal never heap-allocates and cyclic types cannot loop.
 const MAX_WRAPPER_DEPTH: usize = 8;
 
 /// Proven zero-sentinel encoding metadata for a two-case sum.
@@ -364,6 +366,7 @@ enum Target<'a> {
 }
 
 impl Target<'_> {
+    // Declaration `requires` clauses always bind `self` to place 1.
     fn matches_scalar(&self, term: &ScalarTerm) -> bool {
         match (self, term) {
             (Target::Value(expected), ScalarTerm::Value { id, .. }) => id == expected,

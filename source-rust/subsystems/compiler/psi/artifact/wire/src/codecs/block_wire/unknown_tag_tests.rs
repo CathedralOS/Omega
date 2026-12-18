@@ -1,3 +1,5 @@
+// Regression tests ensuring every unlisted operation tag and unknown CPU-feature tag rejects on decode.
+
 use super::super::super::entry_tests::unit_machine;
 use super::{Writer, encode_operation};
 use crate::{CodecError, decode_module, encode_module};

@@ -1,3 +1,5 @@
+// Collects every call, terminator invocation, and control-flow edge carrying mathematical proof formals or actuals and binds their rosters between received and expected modules.
+
 use super::MathematicalProofActualError as Error;
 use semantic_vocabulary::ProofTerm;
 use terminal_psi::{
@@ -32,8 +34,8 @@ const DENSE_CARRIER_LIMIT: usize = 65_536;
 
 #[derive(Default)]
 struct CarrierIndex {
-    dense: Vec<bool>,
-    sparse: Vec<u32>,
+    dense: Vec<bool>, // Direct-indexed bitset for `TerminalIdentityIndex < DENSE_CARRIER_LIMIT`.
+    sparse: Vec<u32>, // Sorted deduplicated fallback for identity indices `>= DENSE_CARRIER_LIMIT`.
 }
 
 impl CarrierIndex {
@@ -174,11 +176,11 @@ fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Optio
 }
 
 pub(crate) struct Slot<'a> {
-    pub key: (u64, u64, u8, u64, u64),
-    pub target: (u64, u64),
+    pub key: (u64, u64, u8, u64, u64), // `(machine_id, block_id, site_kind 1..=8, op_ordinal_or_edge, op_or_edge_id)` — unique per module.
+    pub target: (u64, u64), // `(callee_machine_id, 0)` for calls, `(0, target_block_id)` for jumps/branches.
     pub owner: &'a TerminalMachine,
     pub block: &'a Block,
-    pub callee: Option<&'a CheckedMachineDeclaration>,
+    pub callee: Option<&'a CheckedMachineDeclaration>, // Present for machine calls; `None` for intra-machine control edges.
     pub formals: &'a [ErasedProofFormal],
     pub actuals: &'a [ProofTerm],
 }

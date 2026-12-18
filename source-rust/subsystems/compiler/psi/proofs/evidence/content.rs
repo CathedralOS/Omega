@@ -1,3 +1,5 @@
+// Content-conservation claims, partition compositions, custody lineages, and place remapping.
+
 use crate::StructuralPlaceDeclaration;
 use semantic_vocabulary::{
     ClaimId, ContentAlgebra, ContentConservation, ContentProjectionIdentity,
@@ -158,6 +160,7 @@ impl ContentTransformationDerivation {
                 addresses.sort_unstable();
             }
         }
+        // Re-sort after remapping roots because place remapping can permute canonical ordering.
         if self.inputs.len() > 1 && !self.inputs.is_sorted() {
             self.inputs.sort_unstable();
         }

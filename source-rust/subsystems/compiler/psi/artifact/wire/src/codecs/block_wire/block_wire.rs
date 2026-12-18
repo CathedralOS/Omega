@@ -1,8 +1,24 @@
-/*
-Canonical wire encoding and decoding for `TerminalMachine` control-flow blocks (`Block`,
-`Operation`, `OperationKind`, `Terminator`), atomic and storage operations, call sites, and
-terminator edges.
-*/
+// Mechanism:
+// This module owns canonical wire encoding and decoding for `TerminalMachine`
+// control-flow blocks (`Block`, `Operation`, `OperationKind`, and `Terminator`).
+// `BlockRow` and `OperationRow` serialize the uniform block/operation envelopes,
+// while `operation_wire!` splits `OperationKind` into three buckets: uniform
+// single-tag `rows`, `paired` tags that select between two opcodes based on an
+// optional trailing `ObligationId`, and custom multi-tag encodings delegated to
+// `atomic_operations`, `call_operations`, `scalar_operations`, and
+// `storage_operations`. Terminator edges live in `terminator_wire`, and checked
+// assembly exit constraints live in `assembly_exit`.
+
+// Scope boundary:
+// We encode and decode block syntax and local wire invariants (tag validity,
+// non-empty projected paths, service-authority tag agreement). Whole-block
+// semantic validation of assembly exits lives in `assembly_exit::validate`, and
+// broader module-level checks run after decoding.
+
+// Provenance:
+// Wire regression tests for block operations and assembly exits live in
+// `assembly_exit/tests.rs`, `element_view_tests.rs`, `owned_value_tests.rs`,
+// and `unknown_tag_tests.rs`.
 
 pub(crate) mod assembly_exit;
 use assembly_exit::AssemblyExit;
@@ -219,6 +235,8 @@ macro_rules! operation_wire {
     };
 }
 
+// @Volatile: OperationKind tags here must stay in sync with
+// `source-rust/subsystems/compiler/psi/artifact/wire/encoding.md`.
 operation_wire! {
     rows {
         1 => IntegerConstant { value: Integer },

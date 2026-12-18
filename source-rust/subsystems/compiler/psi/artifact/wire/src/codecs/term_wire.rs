@@ -1,8 +1,15 @@
-/*
-Canonical wire encoders and decoders for propositions, scalar terms, integer math terms, content
-transformations, callable contracts, proof declarations, proof terms, mathematical proof evidence,
-and scalar qualifications.
-*/
+// Wire codecs for propositions, scalar terms, integer math terms, content transformations,
+// callable contracts, proof declarations, proof terms, mathematical proof evidence, and scalar
+// qualifications. Inline submodules own `contract_wire` (`SuccessorEdge`),
+// `mathematical_proof_evidence_wire` (`PSICORE\0` DAG-deduplicated term tables and prefix-order
+// universe levels), `proof_term_wire` (bottom-up term tables via `term_table`), and
+// `scalar_qualification_wire` (strictly ordered domain, set, and range catalogs); the remaining
+// term families are re-exported from `psi_declaration_encoding` and `psi_callable_encoding`.
+
+// `mathematical_proof_evidence_wire` enforces canonical wire bytes on decode via
+// `decode_canonical`, and `scalar_qualification_wire::validate` checks strict key ordering and
+// non-empty sets; full proof checking and cross-module type resolution live outside the wire
+// layer.
 
 pub(crate) use crate::semantic_module::*;
 
@@ -46,6 +53,8 @@ pub(crate) mod mathematical_proof_evidence_wire {
     use super::wire::{Reader, Writer, bounded_count, decode_canonical, decode_counted};
     use super::wire_fields::{Field, U32, wire_enum};
 
+    // @Volatile: Magic and format marker are pinned against `encoding.md` (verified by
+    // `mathematical_actual_round_trips_complete_signature_and_rejects_wire_changes`).
     const MAGIC: &[u8; 8] = b"PSICORE\0";
     const FORMAT_MARKER: u16 = 5;
 
@@ -303,20 +312,20 @@ pub(crate) mod mathematical_proof_evidence_wire {
     #[derive(Default)]
     struct TermRow {
         hash: u64,
-        end: u32,
-        previous: u32,
+        end: u32, // Byte offset in the term table (relative to `table_start`) after this row.
+        previous: u32, // 1-based link to the previous row in the same hash bucket, or 0 for none.
     }
 
     struct MathematicalTermWriter<'arena> {
         arena: &'arena TermArena,
         writer: Writer,
-        table_start: usize,
-        row_scratch: Writer,
+        table_start: usize, // Byte offset in `writer` where the term-row table begins.
+        row_scratch: Writer, // Reused per-row buffer for hashing and byte-level deduplication.
         pending: Vec<TermStep>,
-        by_handle: Vec<u32>,
-        // Slot zero supplies the start offset of the first encoded row.
+        by_handle: Vec<u32>, // Indexed by `TermHandle::arena_index()`; stores `row_index + 1` (0 = absent).
+        // Slot zero supplies the start offset (0) of the first encoded row.
         rows: Vec<TermRow>,
-        buckets: Vec<u32>,
+        buckets: Vec<u32>, // Power-of-two hash table of 1-based row links; grown at 50% load.
     }
 
     impl<'arena> MathematicalTermWriter<'arena> {
@@ -658,6 +667,9 @@ pub(crate) mod proof_term_wire {
 
     pub(crate) use psi_callable_encoding::contracts::{decode_proof_formals, encode_proof_formals};
 
+    // @Volatile: Proof-term row tags 1..=9 are fixed by `encoding.md`. Tag 8 (mixed) is emitted
+    // only when at least one argument is a scalar term so formal-only applications stay compact
+    // under tag 6 and keep one canonical encoding.
     const PROOF_TERM_CONSTRUCTION: u8 = 1;
     const PROOF_TERM_FORMAL: u8 = 2;
     const PROOF_TERM_SCALAR: u8 = 3;

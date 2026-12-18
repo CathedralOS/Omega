@@ -1,3 +1,5 @@
+// Temporary hiding (`take_opaque_storage_shapes`) and restoration (`OpaqueStorageShapes::restore`) of opaque types' physical shapes during guest checking.
+
 use crate::*;
 
 /// Physical members hidden while checking guest operations. An opaque value
@@ -43,6 +45,7 @@ fn find_structural_type_sorted(
     if types.is_empty() {
         return None;
     }
+    // Fast path for dense 1-based structural type tables before falling back to binary search.
     if let Some(slot) = id
         .get()
         .checked_sub(1)
@@ -99,6 +102,7 @@ impl Psi {
                 restriction: None,
             });
         }
+        // Validate every row before mutating `structural_types` so a failure leaves the module untouched.
         for saved in &mut shapes {
             let row = &mut self.types.structural_types[saved.index];
             std::mem::swap(&mut row.shape, &mut saved.shape);

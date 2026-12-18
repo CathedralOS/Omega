@@ -1,13 +1,15 @@
+// Support module defining trapping and saturating IEEE float result policies.
+
 use semantic_vocabulary::{IeeeFloatFormat, ScalarType, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FloatResultPolicy {
     Trapping {
-        raw_result: ValueId,
+        raw_result: ValueId, // Raw IEEE float checked for trap conditions before publication.
     },
     Saturating {
-        raw_result: ValueId,
-        eligible: ValueId,
+        raw_result: ValueId, // Raw IEEE float to clamp when `eligible` is true.
+        eligible: ValueId,   // Boolean guard (`ScalarType::Boolean`) enabling saturation.
     },
 }
 

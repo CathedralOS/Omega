@@ -1,3 +1,5 @@
+// Deterministic FNV-1a fingerprinting for SemanticSchemaGraph revisions.
+
 use wire::fnv1a::Fnv1a;
 
 use super::{SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape};
@@ -25,6 +27,8 @@ fn query_authority(hash: &mut Fnv1a, authority: &SchemaQueryAuthority) {
     hash.string_framed(requester_identity);
 }
 
+// @Volatile: the domain tag, reserved zero byte, and field encoding order must stay in sync
+// with published schema images verified by `runtime_image::from_runtime_image` (word 3).
 pub(super) fn graph_revision(
     authority: &SchemaQueryAuthority,
     nodes: &[SchemaNode],
@@ -85,6 +89,8 @@ pub(super) fn graph_revision(
                 optional_text(&mut hash, &declaration.application_identity);
                 handles(&mut hash, &declaration.members);
                 identities(&mut hash, &declaration.retired_identities);
+                // Only hash the parameter-references section when non-empty so non-dependent
+                // declarations keep their existing revision fingerprints unchanged.
                 if !declaration.parameter_references.is_empty() {
                     hash.string_framed("schema application parameters");
                     handles(&mut hash, &declaration.parameter_references);
@@ -128,8 +134,10 @@ pub(super) fn graph_revision(
             }
         }
     }
+    // Omitting an empty source revision preserves identical fingerprints for older unbound graphs.
     if !source_revision.is_empty() {
         hash.bytes_framed(source_revision);
     }
+    // Map a zero digest to 1 so a computed revision is never indistinguishable from an unset slot.
     hash.finish_or(1)
 }

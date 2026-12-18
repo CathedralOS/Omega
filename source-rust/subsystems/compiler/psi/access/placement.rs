@@ -1,3 +1,5 @@
+// Access view inputs, validated placement plans, lifecycle storage custody, and RAM field correspondence types.
+
 use crate::StructuralAccess;
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::MachineId;
@@ -34,6 +36,7 @@ pub struct TerminalAccessViewInput {
     pub placement_commitment: [u8; 32],
 }
 
+// Length-prefixing both segments prevents collisions when either name contains `:`.
 pub fn canonical_access_view_identity(policy: &str, schema: &str) -> String {
     format!(
         "access-view:{}:{policy}:{}:{schema}",
@@ -141,6 +144,8 @@ pub enum TerminalAccessOwner {
 }
 
 impl TerminalAccessStorage {
+    // Ignores `Run::singleton` because storage custody is determined by the carrier, backing
+    // storage field, count field, and content domains rather than singleton qualification.
     pub fn same_custody(&self, other: &Self) -> bool {
         let owner_roles = |owner| match owner {
             TerminalAccessOwner::Run {
@@ -179,6 +184,8 @@ impl TerminalAccessStorage {
                 else {
                     return None;
                 };
+                // Fast path: when field IDs are dense and ascending from `fields[0].id`, index
+                // directly in O(1); fall back to identity search if the table is sparse or reordered.
                 let backing = fields
                     .first()
                     .and_then(|first| storage.get().checked_sub(first.id.get()))
@@ -241,6 +248,8 @@ pub struct TerminalAccessProfileOperand {
 }
 
 impl TerminalAccessLifecycleOperation {
+    // Maps each lifecycle operation to its fixed `(storage, profile)` argument positions and
+    // whether that storage slot must already be occupied (`Relocate` touches source then target).
     pub const fn profile_operands(self) -> &'static [TerminalAccessProfileOperand] {
         match self {
             Self::Initialize => &[TerminalAccessProfileOperand {

@@ -1,3 +1,5 @@
+// Mathematical carrier bindings, shared `Id` family formations, and indexed theorem rows.
+
 use crate::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

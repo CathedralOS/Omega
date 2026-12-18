@@ -1,3 +1,5 @@
+// Builds and validates `TerminalArtifactManifest` commitments binding a semantic module, optimization receipt, and optional installation, debug, and publication sections.
+
 use terminal_psi::TerminalModule;
 
 use crate::{
@@ -5,6 +7,8 @@ use crate::{
     PsiOptimizationExecutionRecordError, TerminalPsiIdentity, terminal_psi_identity,
 };
 
+// @Volatile: format marker and domain separators are hashed directly into
+// `TerminalArtifactIdentity`; changing any value invalidates existing manifests.
 const MANIFEST_FORMAT_MARKER: u16 = 4;
 const INSTALLATION_DOMAIN: &[u8] = b"psi-terminal-installation-section\0";
 const DEBUG_DOMAIN: &[u8] = b"psi-terminal-debug-section\0";
@@ -42,8 +46,8 @@ pub struct TerminalArtifactManifest {
     optimization: PsiOptimizationExecutionIdentity,
     installation: Option<SectionFingerprint>,
     debug: Option<SectionFingerprint>,
-    publication: Option<SectionFingerprint>,
-    identity: TerminalArtifactIdentity,
+    publication: Option<SectionFingerprint>, // Layered over the unpublished identity via `with_publication`.
+    identity: TerminalArtifactIdentity, // Commits to all present sections; re-derived on publication.
 }
 
 impl TerminalArtifactManifest {
@@ -70,6 +74,8 @@ impl TerminalArtifactManifest {
     pub fn with_publication(mut self, section: &[u8]) -> Self {
         let publication_fingerprint = hash_section(b"psi-publication-section\0", section);
         let mut identity_input = [0u8; 64];
+        // Recompute the unpublished base if a publication section was already attached
+        // so calling `with_publication` repeatedly replaces rather than double-hashing it.
         let unpublished_identity = if self.publication.is_some() {
             artifact_identity(
                 self.semantic,

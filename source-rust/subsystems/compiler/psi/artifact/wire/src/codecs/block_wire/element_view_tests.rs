@@ -1,3 +1,6 @@
+// Wire-compatibility tests verifying that `ElementViewRead` tags 81 and 92
+// preserve their legacy byte layout for whole-descriptor and projected reads.
+
 use super::{Reader, Writer, decode_operation_kind, encode_operation_kind};
 use semantic_vocabulary::{ObligationId, PlaceId, ValueId};
 use terminal_psi::{OperationKind, StructuralAccess, StructuralArgument, StructuralPathSegment};

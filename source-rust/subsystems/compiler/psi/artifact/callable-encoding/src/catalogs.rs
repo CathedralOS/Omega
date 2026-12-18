@@ -1,4 +1,5 @@
-//! Complete contracts, descriptors and invocation envelopes retained in native code catalogs.
+// Wire record and enum codecs for `TerminalCallableCatalog`, callable contracts, machine descriptors, and invocation envelopes.
+
 use crate::CodecError;
 use crate::contracts::Contract as ProofContract;
 use crate::evidence::{LaneKind, Subject, Term};

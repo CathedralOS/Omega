@@ -1,3 +1,5 @@
+// Loop-header `ScalarBlockInvariant` predicates and per-edge arrival obligations.
+
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, ObligationId, Proposition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

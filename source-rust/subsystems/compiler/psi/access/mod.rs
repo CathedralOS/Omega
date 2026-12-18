@@ -1,8 +1,18 @@
-/*
-Structural ownership, multiplicity (`StructuralMultiplicity`), access capabilities
-(`StructuralAccess`, `ReferenceAccessCapability`), placed loan regions, affine cleanup actions
-(`TerminalAffineCleanupAction`), and claim transfer contracts in `TerminalModule`.
-*/
+// Portable Terminal Psi vocabulary for structural ownership, access capabilities, borrow
+// tracking, claim transfers, affine cleanup, and placed access views and lifecycles.
+//
+// `AccessDeclarations` collects the module-level tables (`access_view_inputs`,
+// `access_view_plans`, `access_lifecycle_plans`, `reborrow_restored_call_uses`). The
+// submodules split the vocabulary by responsibility:
+// - `capabilities`: `StructuralMultiplicity` and `StructuralAccess` lattices and loan attenuation.
+// - `borrows`: call-boundary reborrow restoration records and retained borrow custody.
+// - `claims`: loan completions, entry claims, call-site transfers, and completion receipts.
+// - `cleanup`: affine discards, nominal cleanup selections, and owned cleanup invocations.
+// - `placement`: access view inputs/plans, lifecycle storage custody, and RAM correspondence.
+//
+// These types carry lowered, checked facts and plans inside `TerminalModule`. They do not
+// perform borrow checking, admission validation, or native lowering; policy and placement
+// validation live in the sibling `access/policies` and `access/validated-placements` crates.
 
 mod capabilities;
 mod declarations;

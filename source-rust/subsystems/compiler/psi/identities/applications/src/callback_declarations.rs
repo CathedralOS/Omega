@@ -1,15 +1,17 @@
+// Defines private callback slot selections, registration declarations, and
+// boundary callback telescopes with their capacity bounds.
 use semantic_vocabulary::{CallbackRequirementId, NativeParameterId, StaticMachineBinderId};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PrivateCallbackSlotSelection {
-    pub declaration_identity: String,
-    pub trait_identity: String,
-    pub semantic_identity: String,
-    pub layout_identity: String,
-    pub requirement_identity: String,
-    pub application_report_fingerprint: u64,
-    pub application_commitment: [u8; 32],
-    pub application_encoding: std::sync::Arc<[u8]>,
+    pub declaration_identity: String,               // Must be non-empty.
+    pub trait_identity: String,                     // Must be non-empty.
+    pub semantic_identity: String,                  // Must be non-empty.
+    pub layout_identity: String,                    // Must be non-empty.
+    pub requirement_identity: String,               // Must be non-empty.
+    pub application_report_fingerprint: u64,        // FNV-1a digest of `application_encoding`.
+    pub application_commitment: [u8; 32], // Must be non-zero and match `source_identity_commitments`.
+    pub application_encoding: std::sync::Arc<[u8]>, // Non-empty Source-v4 preimage.
 }
 
 impl PrivateCallbackSlotSelection {

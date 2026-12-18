@@ -1,11 +1,17 @@
+// Validates 1:1 correspondence between `StaticInterruptInstall` boundary calls and
+// `installed_interrupt_registrations`, including control service reach, registrar boundary,
+// slot commitments, and unique callback application IDs.
+
 use super::super::*;
 use terminal_psi::{CheckedBoundaryExecution, OperationKind};
 
+// Cap the direct-indexed presence table so an untrusted high wire ID falls back to the sorted
+// sparse vector instead of triggering a large allocation.
 const DENSE_CALLBACK_LIMIT: usize = 65_536;
 
 struct CallbackIdSet {
-    dense: Vec<bool>,
-    sparse: Vec<u32>,
+    dense: Vec<bool>, // Direct-indexed presence flags for application indices < `DENSE_CALLBACK_LIMIT`.
+    sparse: Vec<u32>, // Sorted unique fallback for indices >= `DENSE_CALLBACK_LIMIT`.
 }
 
 impl CallbackIdSet {

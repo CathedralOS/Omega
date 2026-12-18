@@ -1,10 +1,12 @@
+// Binds a target profile name to one `TerminalPsiIdentity` and resolves
+// executable entry machines against it.
 use terminal_psi::{TargetMachineCallable, TerminalPsiIdentity};
 
 /// Bind target-dependent observations to one code artifact. This context
 /// does not choose a source body or authorize any boundary provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalTargetContext {
-    terminal_psi: TerminalPsiIdentity,
+    terminal_psi: TerminalPsiIdentity, // Artifact identity that every resolved entry must match.
     target: String,
 }
 

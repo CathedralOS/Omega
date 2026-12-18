@@ -1,5 +1,7 @@
-//! A record lists its field markers in storage order.
-//! Each marker supplies both the writer and the reader for that field.
+// Defines the `Field<T>` codec trait, primitive and container field markers,
+// and the `wire_record!` / `wire_enum!` / `delegated_fields!` schema macros.
+// Each record lists its field markers in storage order so one schema drives
+// both encoding and decoding.
 
 pub use crate::access::mode::Access;
 pub use crate::invocations::InvocationSite;
@@ -81,6 +83,8 @@ impl<T: NumericId> Field<Vec<T>> for Ids {
     }
 }
 
+// Encodes `Option<StructuralFieldId>` as a single `u64` using 0 for `None`
+// (valid `StructuralFieldId`s are non-zero), avoiding a separate tag byte.
 pub struct OptionalField;
 impl Field<Option<StructuralFieldId>> for OptionalField {
     fn write(writer: &mut Writer, value: &Option<StructuralFieldId>) -> Result<(), CodecError> {
@@ -177,8 +181,9 @@ impl<Left, Right, LeftField: Field<Left>, RightField: Field<Right>> Field<(Left,
     }
 }
 
-// Catalogs with known row prefixes can bound allocation before reading a row.
-// The default preserves existing schemas, and the minimum never changes bytes.
+// `MIN_ELEMENT_BYTES` lets catalogs with known row prefixes bound allocation
+// via `bounded_count` and pre-reserve `Writer` capacity without changing wire
+// bytes; the default of 1 preserves existing schemas.
 pub struct List<K, const MIN_ELEMENT_BYTES: usize = 1>(std::marker::PhantomData<K>);
 impl<T, K: Field<T>, const MIN_ELEMENT_BYTES: usize> Field<Vec<T>> for List<K, MIN_ELEMENT_BYTES> {
     fn write(writer: &mut Writer, value: &Vec<T>) -> Result<(), CodecError> {
@@ -409,6 +414,8 @@ wire_record! {
     }
 }
 
+// Const-generic `MODE` selects one of the four path wire families at the type
+// level so record schemas stay explicit about which path codec they use.
 pub const STRUCTURAL_PATH: u8 = 0;
 pub const DECLARED_LIFETIME_FAMILY: u8 = 1;
 pub const QUALIFICATION_PATH: u8 = 2;

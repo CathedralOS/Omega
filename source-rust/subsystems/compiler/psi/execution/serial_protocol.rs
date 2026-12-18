@@ -1,5 +1,6 @@
-//! Evidence for closed, single-participant protocols. Recompute from checked
-//! operations at each selected entry, including installation of a saved image.
+// Verifies closed, single-participant protocol properties (caller-owned
+// activation transfers and provably immediate waits) directly from a checked
+// `TerminalModule`.
 use crate::{
     CheckedBoundaryExecution, Operation, OperationKind, OperationResult, StructuralAccess,
     TargetMachineCallable, TerminalActivationOrigin, TerminalModule, TerminalSuspensionCallTarget,
@@ -63,6 +64,9 @@ impl TerminalModule {
         {
             return false;
         }
+        // Every suspension crossing in the module must be accounted for 1:1 by
+        // a direct `Park*` boundary call inside a caller-owned worker; reject
+        // any callbacks, interrupts, providers, descriptors, atomics, or direct calls.
         let mut covered = vec![false; plans.len()];
         for machine in &self.machines {
             let worker = owners.iter().any(|&(owner, _)| owner == machine.id);
@@ -272,6 +276,9 @@ type CallSite<'module> = (
 // Walk only the straight-line constant suffix. No intervening operation
 // can publish an alias, write the word, call another body or suspend.
 fn different_words(prefix: &[Operation], word: PlaceId, expected: ValueId, bits: u32) -> bool {
+    // Walk only the straight-line constant suffix preceding the wait; stop at
+    // the first other operation so no intervening write, alias, or call can
+    // invalidate the constant comparison.
     let mut initial = None;
     let mut stored = None;
     let mut compared = None;

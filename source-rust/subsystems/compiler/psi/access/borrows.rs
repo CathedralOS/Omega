@@ -1,3 +1,5 @@
+// Borrow and reborrow metadata carried in Terminal Psi for call-boundary restoration and retained custody.
+
 use crate::TerminalIdentityIndex;
 use crate::{StructuralAccess, StructuralContentProjection, StructuralMultiplicity};
 use semantic_vocabulary::{DomainSemanticId, MachineId, OperationId};

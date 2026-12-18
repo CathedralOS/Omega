@@ -1,13 +1,15 @@
+// Cursor-based lexer and framing reader for canonical `tag(arg,...)` identities, escaped atoms, and byte atoms.
+
 use super::vocabulary::{Spelled, Vocabulary, is_vocabulary_spelling};
 use super::{Error, Result, TypeIdentityPackageOwnerVisitor, scoped};
 use std::borrow::Cow;
 
 pub(super) struct Reader<'a> {
-    text: &'a str,
-    position: usize,
-    pub(super) callable_regions: bool,
-    pub(super) erased_schema: Option<Box<super::ErasedSchema>>,
-    projected_owners: Option<Vec<(usize, usize, String)>>,
+    text: &'a str,                     // Full canonical identity slice being walked.
+    position: usize,                   // Current byte offset in `text`; always on a UTF-8 boundary.
+    pub(super) callable_regions: bool, // True inside `callable(...)` or callable-coordinate wrappers where region forms are permitted.
+    pub(super) erased_schema: Option<Box<super::ErasedSchema>>, // Populated when erasing schema regions to compare against a carrier.
+    projected_owners: Option<Vec<(usize, usize, String)>>, // Recorded `(start, end, replacement)` edits when stripping toolchain source digests.
 }
 
 impl<'a> Reader<'a> {
@@ -194,6 +196,7 @@ impl<'a> Reader<'a> {
         visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
     ) -> Result<Cow<'a, str>> {
         let (raw, decoded) = self.raw_value()?;
+        // Borrow directly when no escape sequences appeared, skipping both allocation and visitor byte reservation.
         if raw.len() == decoded {
             return Ok(Cow::Borrowed(raw));
         }
@@ -233,6 +236,7 @@ impl<'a> Reader<'a> {
     fn hexadecimal_value(&mut self) -> Result<&'a str> {
         let (raw, _) = self.raw_value()?;
         let (length, hexadecimal) = raw.split_once(':').ok_or(Error::MalformedIdentity)?;
+        // Reject leading zeros on multi-digit lengths so every byte atom has one canonical decimal prefix.
         if length.is_empty() || (length.len() > 1 && length.starts_with('0')) {
             return Err(Error::MalformedIdentity);
         }

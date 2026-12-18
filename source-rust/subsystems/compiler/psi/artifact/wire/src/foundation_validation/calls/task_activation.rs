@@ -1,13 +1,17 @@
-//! Validate the storage, frames and suspension crossings of recorded task activations.
+// Validates recorded task-activation storage demands, frame identity hashes, suspension
+// monotonicity across call edges, and live-carry crossings.
+
 use crate::codec_error::{CodecError, malformed};
 use terminal_psi::*;
 
+// Cap direct-indexed sets so crafted high wire IDs fall back to sorted sparse storage instead
+// of forcing a huge allocation.
 const DENSE_ID_LIMIT: usize = 65_536;
 
 #[derive(Default)]
 struct DenseU64Set {
-    dense: Vec<bool>,
-    sparse: Vec<u64>,
+    dense: Vec<bool>, // Presence flags for IDs < `DENSE_ID_LIMIT`.
+    sparse: Vec<u64>, // Sorted unique fallback for IDs >= `DENSE_ID_LIMIT`.
 }
 
 impl DenseU64Set {
@@ -30,9 +34,9 @@ impl DenseU64Set {
 
 #[derive(Default)]
 struct GenerationStateSet {
-    marks: Vec<u32>,
-    generation: u32,
-    sparse: Vec<u32>,
+    marks: Vec<u32>, // Per-state generation stamps; `marks[id] == generation` means present in the current frame.
+    generation: u32, // Bumped on `reset()` to clear membership in O(1); only zeroes `marks` on u32 wraparound.
+    sparse: Vec<u32>, // Sorted unique fallback for state indices >= `DENSE_ID_LIMIT`.
 }
 
 impl GenerationStateSet {
@@ -173,6 +177,8 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         for frame in &demand.frames {
             identity(frame.machine_callable_identity)?;
             identity(frame.entry)?;
+            // @Volatile: Domain byte `0x57` and `finish_or(1)` must match the producer's
+            // task-activation frame identity hash.
             let mut hash = wire::fnv1a::Fnv1a::new();
             hash.byte(0x57);
             hash.string_terminated(

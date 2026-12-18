@@ -1,9 +1,11 @@
-//! Field representations and byte-sequence carriers.
+// Structural field type representations, borrowed/copy presentation mappings, and byte-sequence carriers.
 
 use super::{StructuralTypeDeclaration, StructuralTypeShape};
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{IeeeFloatFormat, ScalarType, StructuralTypeId};
 
+// Bounded/refined variants are boxed so `StructuralFieldType` stays <= 40 bytes
+// (enforced by `size_tests::structural_field_type_stays_compact`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StructuralFieldType {
     Scalar(ScalarType),
@@ -258,14 +260,14 @@ impl StructuralFieldType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ByteSequenceCarrier {
     BorrowedView {
-        access: Option<crate::access::StructuralAccess>,
+        access: Option<crate::access::StructuralAccess>, // `None` marks a canonical/unspecialized view descriptor.
     },
     BoundedView {
-        access: Option<crate::access::StructuralAccess>,
-        capacity: u64,
+        access: Option<crate::access::StructuralAccess>, // `None` marks a canonical/unspecialized view descriptor.
+        capacity: u64, // Maximum byte length proved for the viewed buffer.
     },
     BoundedOwned {
-        capacity: u64,
+        capacity: u64, // Inline owned buffer capacity in bytes.
     },
 }
 

@@ -1,3 +1,5 @@
+// Central macro-generated tag vocabulary enums (`TypeForm`, `IndexForm`, `Label`, etc.) and their spelling audit.
+
 pub trait Spelled: Copy {
     fn spelling(self) -> &'static str;
 }
@@ -10,8 +12,8 @@ pub trait Vocabulary: Spelled + 'static {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unadmitted {
-    InvalidIdentity,
-    ApplicationScope,
+    InvalidIdentity, // Syntax carries an error/unresolved marker that can never enter a valid artifact.
+    ApplicationScope, // Syntax carries a local/elided/schema region outside an admitted declaration scope.
 }
 
 macro_rules! vocabulary {
@@ -54,6 +56,8 @@ macro_rules! vocabulary {
     };
 }
 
+// Verifies every variant spelling is unique within its enum and round-trips
+// through `Reader::production` as a single token (ASCII lowercase, `-`, `_`).
 #[cfg(test)]
 fn audit_enum<F: Vocabulary + PartialEq + std::fmt::Debug>(name: &str) {
     let mut seen = Vec::new();

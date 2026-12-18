@@ -1,11 +1,15 @@
+// Maintains `EncodedIntegerTypes`, the sorted, deduplicated catalog of
+// fixed-width `ClosedIntegerType` descriptors seen while encoding a module.
 use crate::CodecError;
 use semantic_vocabulary::{ClosedIntegerType, IntegerType};
 
 /// Integer descriptors recorded while encoding a declaration or a complete program.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EncodedIntegerTypes(Vec<(IntegerType, ClosedIntegerType)>);
+pub struct EncodedIntegerTypes(Vec<(IntegerType, ClosedIntegerType)>); // Strictly sorted and unique by `IntegerType`.
 
 impl EncodedIntegerTypes {
+    // Check the first and last entries before binary searching the interior so
+    // boundary hits and out-of-range inserts skip binary search.
     fn search_integer(&self, integer: IntegerType) -> Result<usize, usize> {
         let Some((&(first_key, _), rest)) = self.0.split_first() else {
             return Err(0);
@@ -35,6 +39,8 @@ impl EncodedIntegerTypes {
         if integer.width().is_none() {
             return Ok(());
         }
+        // Fast path for monotonically increasing inserts: append in O(1)
+        // without searching or shifting elements.
         if let Some(&(last_key, _)) = self.0.last() {
             match last_key.cmp(&integer) {
                 std::cmp::Ordering::Less => {

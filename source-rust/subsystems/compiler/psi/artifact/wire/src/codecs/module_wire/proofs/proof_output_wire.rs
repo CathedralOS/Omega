@@ -1,3 +1,6 @@
+// Wire record and enum codecs for `ProofOutputCall`, evidence arguments, proof outputs, and
+// runtime call/result descriptors.
+
 pub(crate) use psi_callable_encoding::signatures::Dispatch;
 
 use super::super::super::super::wire_fields::{

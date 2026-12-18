@@ -1,4 +1,7 @@
-//! Closed-conformance, proof-output, proof-scope, and theorem-parameter wire codecs.
+// Wire codecs for proof-related `TerminalModule` sections: closed-conformance applications,
+// proof-output calls, proof-application scopes, and theorem parameters/applications/citations.
+// Each submodule maps its proof records onto `wire_fields` primitives and is re-exported by
+// `module_wire`.
 
 pub(crate) mod closed_conformance_wire;
 pub(crate) mod proof_output_wire;

@@ -1,3 +1,6 @@
+// Encodes and decodes boundary reference-output mappings and their lifetime dependencies for
+// `structural_signature_wire`.
+
 use super::super::structural_place_wire::{decode_structural_path, encode_structural_path};
 use super::{Access, CodecError, Field, List, Path, Reader, U32, Writer, wire_enum, wire_record};
 use terminal_psi::{

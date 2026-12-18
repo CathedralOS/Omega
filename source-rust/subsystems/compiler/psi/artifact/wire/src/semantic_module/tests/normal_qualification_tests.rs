@@ -1,3 +1,5 @@
+// Tests wire round-trips, fingerprint sensitivity, and carrier validation for boundary result lifetimes, authored records, issuer sets, and normal/input qualifications.
+
 use super::entry_tests::{identity_table, unit_machine};
 use super::module_wire::encode_raw;
 use crate::{CodecError, decode_module, encode_module, semantic_fingerprint};

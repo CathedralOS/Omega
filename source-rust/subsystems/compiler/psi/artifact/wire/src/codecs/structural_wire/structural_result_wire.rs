@@ -1,3 +1,6 @@
+// Encodes and decodes structural operation results and qualification changes, and validates
+// machine reference-result sources against formal ingresses and package-hidden referents.
+
 use terminal_psi::{
     ResultQualificationEstablishment, StructuralOperationResult, StructuralQualificationChange,
 };
@@ -132,6 +135,8 @@ wire_record! {
     }
 }
 
+// @Volatile: Qualification route indices are widened to `u64` on the wire for format stability
+// even though the in-memory index is `u32`, so we range-check on decode.
 struct RouteIndex;
 impl Field<u32> for RouteIndex {
     fn write(writer: &mut Writer, value: &u32) -> Result<(), CodecError> {

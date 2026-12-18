@@ -1,3 +1,5 @@
+// Callable `MachineContract` headers, write frames, crash buckets, and outcome-specific ensures/call evidence.
+
 use crate::{CrashCause, EvidenceInterfaceIdentity};
 use semantic_vocabulary::{
     ContractId, EvidenceTermId, MachineId, ObligationId, PlaceId, Proposition, PropositionId,
@@ -101,6 +103,7 @@ impl MachineContract {
         if index < self.structural_parameters.len() {
             return Some((crate::BoundaryParameterKind::Structural, index));
         }
+        // Only integer scalar formals can carry an address write target; non-integer scalars fail closed.
         let scalar = index - self.structural_parameters.len();
         let parameter = self.parameters.get(scalar)?;
         matches!(
@@ -125,6 +128,8 @@ impl MachineContract {
         Ok(())
     }
 
+    // Maps each entry in the split telescopes (scalars first, then structurals) back to its
+    // unified source formal position in `parameter_order`.
     pub fn runtime_parameter_formals(&self) -> Result<Vec<u32>, &'static str> {
         let total = self.parameter_order.len();
         let scalar_len = self.parameters.len();

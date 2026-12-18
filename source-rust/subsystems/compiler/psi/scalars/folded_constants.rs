@@ -1,17 +1,19 @@
+// Target-bound `FoldedConstantClosure` commitments and validation against provider candidates and plan digests.
+
 use crate::{NominalDeclarationIdentity, TerminalIdentityIndex, TerminalModule};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoldedConstantClosure {
-    pub target: Option<String>,
-    pub dependencies: Vec<FoldedConstantDependency>,
+    pub target: Option<String>, // Must be `Some(non-empty)` iff `dependencies` is non-empty.
+    pub dependencies: Vec<FoldedConstantDependency>, // Strictly ascending canonical order; no duplicates.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FoldedConstantDependency {
     pub target: String,
     pub requirement: TerminalIdentityIndex,
-    pub plan: [u8; 32],
+    pub plan: [u8; 32], // Non-zero content digest of the normalized realization plan.
     pub candidate: Option<FoldedConstantCandidate>,
 }
 
@@ -81,6 +83,8 @@ impl FoldedConstantClosure {
         if self.dependencies.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("folded constant dependencies are repeated or out of canonical order");
         }
+        // Use binary search only when the candidate table is sorted and large enough to beat a scan;
+        // `.take(2).count()` checks exact uniqueness (must be 1) without scanning the rest of the bucket.
         let candidates = &module.interfaces.provider_candidates;
         let candidates_sorted =
             candidates.len() > 8 && candidates.is_sorted_by_key(|candidate| candidate.boundary);

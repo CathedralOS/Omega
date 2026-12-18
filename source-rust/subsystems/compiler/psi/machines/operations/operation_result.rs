@@ -1,3 +1,5 @@
+// Support module defining `OperationResult` and `StructuralOperationResult` for operation outputs.
+
 use crate::{
     StructuralMultiplicity, StructuralPathQualification, StructuralPathSegment, ValueDeclaration,
 };
@@ -7,7 +9,7 @@ use semantic_vocabulary::{ClaimId, PlaceId, StructuralDomainId, StructuralTypeId
 pub enum OperationResult {
     Unit,
     Scalar(ValueDeclaration),
-    Structural(Box<StructuralOperationResult>),
+    Structural(Box<StructuralOperationResult>), // Boxed so every `Operation` stays compact (<= 48 bytes; guarded by `size_tests`).
 }
 
 impl OperationResult {

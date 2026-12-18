@@ -1,3 +1,6 @@
+// Unit tests for receiving native-borrow and reference-view geometry validation in
+// `storage_foundations`.
+
 use super::validate_establish_reference;
 use crate::codec_error::CodecError;
 use crate::semantic_module::entry_tests::unit_machine;

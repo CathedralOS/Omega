@@ -1,3 +1,6 @@
+// Wire record codecs for `FoldedConstantClosure`, `FoldedConstantDependency`, and
+// `FoldedConstantCandidate`.
+
 use super::super::super::super::wire_fields::{
     Digest, Id, Index, List, Nominal, Optional, Text, wire_record,
 };

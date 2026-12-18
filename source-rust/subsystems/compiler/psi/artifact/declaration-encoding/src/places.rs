@@ -1,3 +1,6 @@
+// Wire codecs for structural place kinds and the four structural path flavors
+// (operand, reference-origin, qualification, and declared-lifetime paths).
+
 use crate::{
     CodecError,
     terms::scalar_types::{decode_scalar_type, encode_scalar_type},
@@ -37,11 +40,13 @@ pub fn encode_reference_origin_path(
     for projection in path {
         match projection {
             terminal_psi::ReferenceOriginProjection::Exact(segment) => {
+                // `AllElements` (tag 10) is a qualification wildcard, not a concrete reference origin.
                 if matches!(segment, StructuralPathSegment::AllElements) {
                     return crate::malformed("qualification wildcard is not a reference origin");
                 }
                 encode_projection(writer, segment)?
             }
+            // Tag 9 sits outside `SegmentTag`'s exact-segment range to mark an element projection.
             terminal_psi::ReferenceOriginProjection::Element => writer.u8(9),
         }
     }
@@ -103,6 +108,7 @@ pub fn encode_structural_place_kind(writer: &mut Writer, kind: StructuralPlaceKi
             structural_type,
             construction,
         } => {
+            // Tag 3 omits construction metadata; tag 7 appends root type and element index.
             writer.u8(if construction.is_some() { 7 } else { 3 });
             writer.u32(declaration_ordinal);
             writer.id(structural_type);

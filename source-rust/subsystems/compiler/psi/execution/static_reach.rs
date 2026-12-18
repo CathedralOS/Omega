@@ -1,6 +1,5 @@
-//! A generic call's service reach is its fixed services plus the published
-//! reach of the callbacks it invokes. These checking records keep an open
-//! callback distinct from an empty service set; they are not executable rows.
+// Records static service-reach and operational-axis dependency summaries for
+// generic calls with callback parameters.
 
 use semantic_vocabulary::{InvocationSite, MachineId, ServiceId};
 

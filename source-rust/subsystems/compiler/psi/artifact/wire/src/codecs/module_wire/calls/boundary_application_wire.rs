@@ -1,3 +1,6 @@
+// Wire codecs for boundary operator requirements, generic/const boundary applications, demands,
+// and specialization candidates.
+
 use super::super::super::super::CodecError;
 use super::super::super::super::wire::{Reader, Writer, bounded_count};
 use super::super::super::super::wire_fields::{
@@ -149,6 +152,8 @@ pub(crate) fn decode_candidate(
 ) -> Result<BoundaryApplicationCandidate, CodecError> {
     let requirement = decode_requirement(reader)?;
     let application = decode_application(reader)?;
+    // Candidates must name a non-absent selection identity and, when target-scoped, a non-empty
+    // target string; rejecting both here prevents ambiguous empty commitments from entering the IR.
     let selection_identity = Index::read(reader)?;
     if selection_identity.is_absent() {
         return Err(CodecError::MalformedStructuralFoundation(

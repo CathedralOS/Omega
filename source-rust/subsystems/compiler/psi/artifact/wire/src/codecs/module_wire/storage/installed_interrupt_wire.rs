@@ -1,8 +1,12 @@
+// Encodes and decodes installed-interrupt registration records linking a machine-local
+// operation to its registrar boundary, slot commitment, and callbacks.
+
 use super::super::super::super::wire_fields::{
     Bytes, Digest, Id, List, Nominal, Strings, Text, wire_record,
 };
 use terminal_psi::TerminalInstalledInterruptRegistration;
 
+// @Volatile: Field order is fixed by the Psi wire layout (`machine` leads as a non-zero u64 ID).
 wire_record! {
     Registration: TerminalInstalledInterruptRegistration {
         machine: Id,

@@ -1,3 +1,5 @@
+// Canonical sorted, deduplicated set of `BoundaryServiceReachId`s with dense-ID lookup and set operations.
+
 use crate::AccessPlanDiagnostic;
 use crate::normalized_identity;
 
@@ -8,7 +10,7 @@ normalized_identity!(
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundaryReach {
-    services: Vec<BoundaryServiceReachId>,
+    services: Vec<BoundaryServiceReachId>, // Strictly ascending, deduplicated.
 }
 
 impl record_storage::Record for BoundaryReach {
@@ -28,6 +30,8 @@ impl record_storage::Record for BoundaryReach {
     ) -> Result<Self, record_storage::RecordError> {
         let length = input.sequence::<BoundaryServiceReachId>()?;
         let mut services: Vec<BoundaryServiceReachId> = Vec::with_capacity(length);
+        // Fast path: most wire payloads arrive already sorted; only sort if we see an inversion,
+        // and reject duplicates on both the sorted and unsorted paths.
         let mut needs_sort = false;
         for _ in 0..length {
             let service = BoundaryServiceReachId::read(input)?;
@@ -68,6 +72,8 @@ impl BoundaryReach {
         let Some(&first) = self.services.first() else {
             return false;
         };
+        // Fast path: when service IDs are dense 1..=N, check the 1-based slot in O(1) before
+        // falling back to endpoint checks and binary search over the interior.
         if let Some(slot) = service
             .normalized_identity()
             .checked_sub(1)
@@ -90,6 +96,8 @@ impl BoundaryReach {
         self.services[1..last_index].binary_search(&service).is_ok()
     }
 
+    // Linear two-pointer subset check over the sorted slices, with early exits on cardinality,
+    // endpoint bounds, and remaining-element count.
     pub fn contains_all(&self, required: &Self) -> bool {
         let Some(&req_first) = required.services.first() else {
             return true;

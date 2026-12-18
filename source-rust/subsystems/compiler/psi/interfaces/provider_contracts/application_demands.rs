@@ -5,8 +5,8 @@ use crate::{TerminalBoundaryApplicationDemand, TerminalPsiIdentity};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalBoundaryApplicationDemands {
-    terminal_psi: TerminalPsiIdentity,
-    rows: std::sync::Arc<[TerminalBoundaryApplicationDemand]>,
+    terminal_psi: TerminalPsiIdentity, // Pins this demand subset to one exact Psi vocabulary and program fingerprint.
+    rows: std::sync::Arc<[TerminalBoundaryApplicationDemand]>, // Strictly sorted by `terminal_operation()`, with no duplicate operations.
 }
 
 impl TerminalBoundaryApplicationDemands {
@@ -14,6 +14,7 @@ impl TerminalBoundaryApplicationDemands {
         terminal_psi: TerminalPsiIdentity,
         mut rows: Vec<TerminalBoundaryApplicationDemand>,
     ) -> Result<Self, &'static str> {
+        // Sort by operation ID so duplicates become adjacent and can be rejected in one linear pass.
         if !rows.is_sorted_by_key(|row| row.terminal_operation().get()) {
             rows.sort_unstable_by_key(|row| row.terminal_operation().get());
         }

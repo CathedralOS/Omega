@@ -1,4 +1,20 @@
-//! Bind the receiving target to an exact Psi program and check its selected layouts.
+// We bind a published Psi artifact to a receiving target (`TerminalTargetContext`
+// and validated `LayoutTargetFacts`) and admit its precomputed target layouts.
+// `admit_target_layouts` walks every `TargetLayoutApplication`, finds the
+// realization for the selected target profile, verifies that its pointer, case-tag,
+// and endianness facts still match the receiving target (rejecting stale
+// realizations), patches record and target-sum storage plus non-erased field
+// layouts, builds `OverlayFields`, and filters `access_lifecycle_plans` to at
+// most one placement per boundary.
+//
+// `TargetLayoutGeometry` then overlays the admitted `records` onto the module's
+// portable `structural_types` so downstream layout and scalar consumers see
+// target-resolved declarations without mutating the artifact.
+
+// Scope boundary: this crate validates and overlays precomputed target
+// realizations carried in the artifact. It does not synthesize new layouts from
+// scratch or authorize boundary providers.
+
 #![forbid(unsafe_code)]
 mod target_context;
 pub use layout_plans::LayoutTargetFacts;
@@ -34,8 +50,8 @@ pub struct AdmittedTargetLayouts {
     target: layout_plans::LayoutTargetFacts,
     closures: Vec<TargetLayoutClosure>,
     pub overlay_fields: OverlayFields,
-    records: Vec<StructuralTypeDeclaration>,
-    lifecycles: Vec<terminal_psi::TerminalAccessLifecyclePlan>,
+    records: Vec<StructuralTypeDeclaration>, // Sorted by `StructuralTypeId` for dense-slot probe + binary search.
+    lifecycles: Vec<terminal_psi::TerminalAccessLifecyclePlan>, // At most one placement per boundary.
 }
 impl AdmittedTargetLayouts {
     pub const fn terminal_psi(&self) -> TerminalPsiIdentity {
@@ -86,6 +102,8 @@ impl<'a> TargetLayoutGeometry<'a> {
             layouts: None,
         }
     }
+    // Probe the 1-based dense slot first, then check endpoints before falling
+    // back to an interior binary search over `records[1..last_index]`.
     fn resolved_record(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         let records = &self.layouts?.records;
         let first = records.first()?;
@@ -275,6 +293,8 @@ pub fn admit_target_layouts<'artifact>(
         {
             continue;
         }
+        // Relies on `access_lifecycle_plans` being grouped by `boundary` so
+        // adjacent duplicates catch multiple placements for the same target.
         if lifecycles
             .last()
             .is_some_and(|previous: &terminal_psi::TerminalAccessLifecyclePlan| {
@@ -322,6 +342,8 @@ fn find_sorted_by<T>(items: &[T], mut compare: impl FnMut(&T) -> std::cmp::Order
     Some(&items[1 + position])
 }
 
+// Same 1-based dense-slot probe + endpoint + interior binary-search pattern
+// used for `TargetLayoutGeometry::resolved_record`.
 fn find_dense_or_sorted_field(
     fields: &[terminal_psi::TargetLayoutFieldStorage],
     id: semantic_vocabulary::StructuralFieldId,

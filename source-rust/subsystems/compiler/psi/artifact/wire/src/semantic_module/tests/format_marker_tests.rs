@@ -1,3 +1,5 @@
+// Tests that predecessor vocabulary markers and retired `PSITERM\0` format markers are refused before payload decoding.
+
 use super::*;
 
 #[test]

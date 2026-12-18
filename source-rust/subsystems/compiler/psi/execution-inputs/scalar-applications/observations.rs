@@ -1,4 +1,5 @@
-//! Record scalar results and check layout, range and predicate observations against their artifact.
+// Records scalar evaluation values, entry results, and layout measurements, and
+// discharges range and predicate conditions against `ScalarApplicationObservations`.
 use super::{
     AdmittedScalarApplications, ApplicationObservations, CallingAbiStorageDemand, EntryResult,
     ScalarApplicationObservations, ScalarApplicationValues, ScalarConditionScope,
@@ -136,6 +137,9 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             return Err("scalar output request has no additional local result".into());
         }
         let position = self.position(application)?;
+        // Clear the slot in our copy-on-write arena so the re-execution can
+        // record fresh results; `self.inherited` keeps the immutable prior
+        // value so `store_value` can still reject any divergence.
         let applications = std::sync::Arc::make_mut(&mut self.applications);
         let handle = applications
             .handle_of(&applications.storage_slice()[position])
@@ -317,6 +321,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         Ok(selected)
     }
 
+    // `ScalarApplicationId` is 1-based; convert to a dense 0-based arena index.
     fn position(&self, application: ScalarApplicationId) -> Result<usize, String> {
         let position = usize::try_from(application.get() - 1)
             .map_err(|_| "scalar application coordinate exceeds the host range")?;
@@ -582,6 +587,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         })
         .with_target_carriers(self.carrier_layout);
         let layout = geometry.layout(subject);
+        // Drop `geometry` before reading `input_error` to release the closure's mutable borrow.
         drop(geometry);
         if let Some(reason) = input_error {
             return Err(ScalarLayoutObservationError::Invalid(reason));

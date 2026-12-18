@@ -1,3 +1,5 @@
+// Lazy leaf-by-leaf borrow-region query trait (`ReferenceResultShape`) and its `BoundaryMachineDeclaration` impl.
+
 use crate::{
     BoundaryMachineDeclaration, BoundaryMachineResult, StructuralAccess,
     TerminalDynamicReferenceRegion,

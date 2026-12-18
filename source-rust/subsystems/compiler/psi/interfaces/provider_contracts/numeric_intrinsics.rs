@@ -1,3 +1,7 @@
+// Boundary signature validation for compiler-known numeric intrinsic declarations.
+
+// Numeric intrinsics must be plain, unattached, normally returning scalar callables
+// with no structural parameters; only `FloatClass` returns a structural carrier.
 pub fn validate_numeric_intrinsic_signature(
     boundary: &crate::BoundaryMachineDeclaration,
     structural_types: &[crate::StructuralTypeDeclaration],

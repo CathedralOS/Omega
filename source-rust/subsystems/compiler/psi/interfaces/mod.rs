@@ -1,7 +1,14 @@
-/*
-Target-neutral boundary declarations, external provider contracts, runtime callable rows, dynamic
-dispatch families, effect ceilings, and suspension/carry obligations in `TerminalModule`.
-*/
+// We define the target-neutral interface tables carried by a `TerminalModule`:
+// boundary machine declarations (`boundary_machines`), callback and calling-ABI
+// records (`callbacks`), external provider contracts and closed conformances
+// (`provider_contracts`), service schemas and reach ceilings
+// (`service_contracts`), module-wide interface queries (`queries`), and the
+// `ProgramInterfaces` aggregate (`declarations`).
+//
+// Every submodule here describes portable Psi contracts and validation helpers
+// shared between source-to-psi publication, the Psi interpreter, and
+// psi-to-code lowering. Target-specific ABI layouts, calling conventions, and
+// object emission belong in `psi-to-code`.
 
 mod boundary_machines;
 mod callbacks;

@@ -1,7 +1,5 @@
-//! Static interrupt scopes select local machines for both the scope helpers
-//! and the installed hardware entries. Check those selections against the
-//! bodies covered by the synchronization scan. Native admission still owns
-//! Calling, installation, arrival and completion correspondence.
+// Validates static interrupt scopes and their helper/hardware callback
+// selections against the bodies covered by the synchronization scan.
 
 use terminal_psi::{
     CheckedBoundaryCallable, CheckedBoundaryExecution, ClosedReachArgument, OperationKind,
@@ -57,6 +55,9 @@ fn helpers_match(module: &TerminalModule) -> bool {
             else {
                 continue;
             };
+            // Install ordinal 0 is a logical table predicate, so nominal helper
+            // binders occupy 1..=3 (validation, work, completion); begin-completion
+            // binds only the controller at ordinal 0.
             let ordinals = match callable.execution {
                 CheckedBoundaryExecution::StaticInterruptInstall => 1..=3,
                 CheckedBoundaryExecution::StaticInterruptBeginCompletion => 0..=0,

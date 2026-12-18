@@ -1,4 +1,5 @@
-//! Stored result types, including the input paths available to a borrowed result.
+// Encodes, decodes, and order-validates StructuralResultDeclaration records,
+// including borrowed-result reference origins and projected qualifications.
 use crate::CodecError;
 use crate::fields::{Field, List, PathQualification};
 use crate::wire::{Reader, Writer, decode_counted, decode_ids, strictly_increasing};
@@ -8,6 +9,8 @@ use psi_declaration_encoding::places::{
 };
 use psi_declaration_encoding::results::{decode_multiplicity, encode_multiplicity};
 use terminal_psi::{StructuralPathQualification, StructuralResultDeclaration};
+// Enforce strictly increasing result paths and nonempty, strictly increasing
+// origin lists so equivalent borrow sets have a single canonical wire encoding.
 pub fn validate_reference_source_order(
     result: &StructuralResultDeclaration,
 ) -> Result<(), CodecError> {
@@ -55,6 +58,9 @@ pub fn encode_function_result(
                     writer.u8(1);
                     writer.id(source.place);
                 }
+                // Tag 3 (UpgradedParameter) is only valid when upgrading a
+                // SharedBorrow input; reject other access modes on both encode
+                // and decode so forged bytes cannot claim an invalid upgrade.
                 terminal_psi::StructuralReferenceOrigin::UpgradedParameter(source) => {
                     if source.access != terminal_psi::StructuralAccess::SharedBorrow {
                         return Err(CodecError::NonCanonicalEncoding);

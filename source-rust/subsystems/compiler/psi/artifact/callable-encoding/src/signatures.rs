@@ -1,4 +1,6 @@
-//! Parameters, results and static dispatch facts in a checked call signature.
+// Encodes and decodes checked call signatures: value and structural parameters,
+// entry claims, argument substitutions, static requirement dispatches, and
+// declared result lifetimes.
 use crate::{
     CodecError,
     fields::*,
@@ -44,6 +46,8 @@ wire_record! {
         results: List<Path<DECLARED_LIFETIME_FAMILY>, 4>,
     }
 }
+// MachineParameterKind and ParameterKind share identical 0/1 wire tags and
+// differ only in the diagnostic label reported on an invalid tag.
 wire_enum! {
     MachineParameterKind: BoundaryParameterKind, "machine parameter kind" { 0 => Scalar, 1 => Structural }
     ParameterKind: BoundaryParameterKind, "BoundaryParameterKind" { 0 => Scalar, 1 => Structural }
@@ -69,6 +73,8 @@ impl Field<terminal_psi::ClosedConformanceApplicationCommitment> for Commitment 
     }
 }
 
+// Path encoding is parameterized so the same BoundaryLifetimeDependency framing
+// serves any path family (e.g. DECLARED_LIFETIME_FAMILY below).
 pub fn encode_dependency(
     writer: &mut Writer,
     dependency: &BoundaryLifetimeDependency,

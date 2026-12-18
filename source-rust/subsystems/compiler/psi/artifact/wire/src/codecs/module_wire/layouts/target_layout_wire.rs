@@ -1,3 +1,6 @@
+// Wire codecs for `TargetLayoutApplication`, target layout inputs, and ABI-versioned
+// `TargetLayoutRealization` records.
+
 use super::super::super::super::structural_type_wire::{
     decode_authored_field_storage, encode_authored_field_storage,
 };
@@ -72,8 +75,10 @@ wire_enum! {
     }
 }
 
-// ABI 4 is the existing record schema and has no suffix. ABI 5 carries the
-// case inputs and selected tag for this same target realization.
+// @Volatile: schema ABI version selects the trailing payload for a target realization:
+// ABI 4 is a plain record schema with no suffix, ABI 5 appends `TargetTaggedLayout` for tagged
+// sums, and ABI 6 appends non-empty `overlay_members`. Any mismatch between `abi_version` and
+// those optional fields fails closed on write and unknown ABI versions reject on read.
 pub struct Realization;
 impl Field<TargetLayoutRealization> for Realization {
     fn write(writer: &mut Writer, value: &TargetLayoutRealization) -> Result<(), CodecError> {

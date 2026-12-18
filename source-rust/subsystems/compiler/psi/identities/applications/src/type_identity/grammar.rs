@@ -1,3 +1,5 @@
+// Recursive-descent grammar parser for canonical types, names, package/toolchain owners, regions, and constraints.
+
 use super::vocabulary::{
     CallableForm, ConstraintForm, DomainFamily, IndexForm, Label, NameForm, OwnerForm, RegionForm,
     Spelled, TypeForm, Unadmitted, Vocabulary,
@@ -75,6 +77,9 @@ pub(super) fn type_identity(
                 has_other |= !region;
                 index::static_argument(reader, visitor)?;
             }
+            // If a generic application carries only schema regions, erasing
+            // those regions leaves no static arguments, so its erased carrier
+            // is `named(name(...))` rather than `generic(name(...))`.
             if has_region
                 && !has_other
                 && !reader.callable_regions
@@ -401,6 +406,7 @@ fn owner(
     match form {
         OwnerForm::Package => {
             let digest = owner_digest(reader, visitor)?;
+            // All-zero digest is the sentinel for an absent package key and is never valid on the wire.
             if digest == [0; 32] {
                 return Err(Error::MalformedIdentity);
             }

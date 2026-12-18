@@ -1,3 +1,6 @@
+// Wire codecs for calling signatures, ABI declarations, policy requests/instances, and
+// non-zero native parameter, binder, and callback requirement IDs.
+
 use super::super::super::super::wire_fields::{
     Field, Flag, Id, Index, List, Optional, ResultField, Text, U32, wire_record,
 };
@@ -144,6 +147,8 @@ impl Field<semantic_vocabulary::CallingOperandKind> for OperandKind {
     }
 }
 
+// All three native calling IDs use `0` as the absent sentinel in `semantic_vocabulary`, so decode
+// rejects zero explicitly instead of letting invalid handles enter the signature telescope.
 macro_rules! native_ids {
     ($($marker:ident: $ty:ident, $zero:literal;)*) => {$(
         struct $marker;

@@ -1,5 +1,5 @@
-//! Calls and possible code values discovered from the program’s execution roots.
-//! The checker, interpreter and native compiler share these results after analysis.
+// Records post-analysis call reach and possible callable values discovered from
+// execution roots, shared by the checker, interpreter, and native compiler.
 
 use crate::types::descriptor_locations::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
@@ -27,9 +27,9 @@ pub struct CallableFormalInput {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CallableValuePossibilities {
-    pub descriptors: Vec<MachineDescriptorId>,
-    pub inputs: Vec<CallableFormalInput>,
-    pub unresolved_ceilings: Vec<CallableContractId>,
+    pub descriptors: Vec<MachineDescriptorId>, // Strictly increasing, deduplicated.
+    pub inputs: Vec<CallableFormalInput>,      // Strictly increasing, deduplicated.
+    pub unresolved_ceilings: Vec<CallableContractId>, // Strictly increasing, deduplicated.
 }
 
 impl CallableValuePossibilities {
@@ -71,6 +71,9 @@ impl CallableValuePossibilities {
     }
 }
 
+// Keep `values` strictly increasing and deduplicated. When `values` is already
+// strictly sorted, handle single-element inserts and already-contained batches
+// in place without triggering a full sort.
 fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
     if incoming.is_empty() {
         return;
@@ -186,7 +189,7 @@ impl ReachableCallableInvocation {
 pub struct ReachableCallableInvocations {
     pub roots: Vec<MachineId>,
     pub reached_machines: Vec<MachineId>,
-    pub invocations: Vec<ReachableCallableInvocation>,
+    pub invocations: Vec<ReachableCallableInvocation>, // Sorted by `(caller, invocation.site)`.
     pub inputs: Vec<(CallableFormalInput, CallableValuePossibilities)>,
 }
 

@@ -1,4 +1,5 @@
-//! Follow the published program's calls, including scalar evaluation and chosen provider bodies.
+// Computes the fixpoint closure of reached boundary requirements and their selected provider bodies (including scalar evaluation roots and checked float primitives) for one module and target.
+
 use std::cell::OnceCell;
 
 use diagnostics::Diagnostic;
@@ -716,9 +717,9 @@ pub fn admit_interpreted_providers(
 }
 
 struct InvokedMachineSet {
-    dense_bound: usize,
-    dense_words: Vec<u64>,
-    overflow_slots: Option<Box<[u64]>>,
+    dense_bound: usize, // Exclusive upper bound for direct bitset indexing; capped at `4 * machines + 64`.
+    dense_words: Vec<u64>, // Bitset for `MachineId::get() < dense_bound`.
+    overflow_slots: Option<Box<[u64]>>, // Open-addressed table for sparse IDs `>= dense_bound`; `0` is empty sentinel.
     overflow_count: usize,
 }
 

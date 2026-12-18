@@ -1,3 +1,5 @@
+// Top-level `ScalarDeclarations` container on `Psi` for scalar applications, folded constants, float meanings, and predicates.
+
 use crate::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

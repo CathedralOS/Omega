@@ -1,3 +1,5 @@
+// Affine discard records, nominal cleanup selections, and owned cleanup invocations for death edges.
+
 use crate::{ClaimTransfer, NominalDeclarationIdentity, StructuralArgument, StructuralPathSegment};
 use semantic_vocabulary::{MachineId, ObligationId, PlaceId, StructuralTypeId};
 
@@ -30,6 +32,9 @@ pub struct OwnedCleanupInvocation {
 }
 
 impl OwnedCleanupInvocation {
+    // Packages owned cleanup into the standard call input view so downstream passes validate
+    // and lower it through the same path as ordinary calls (one owned subject, no erased args
+    // or crash continuations).
     pub const fn module_invocation(&self) -> crate::ModuleInvocationInputs<'_> {
         crate::ModuleInvocationInputs {
             callee: self.cleanup_machine,

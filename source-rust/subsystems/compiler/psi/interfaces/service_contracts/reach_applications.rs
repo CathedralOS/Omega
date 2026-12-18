@@ -1,3 +1,5 @@
+// Closed generic reach applications, specialization telescopes, forwarded calls, and template contract commitments.
+
 use crate::TerminalIdentityIndex;
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::effect_contracts::{
@@ -9,6 +11,9 @@ use semantic_vocabulary::{MachineId, ServiceId, StructuralFieldId};
 
 pub type ClosedWriteFrameDependency = WriteFrameDependency<StructuralFieldId>;
 
+// @Volatile: Domain tag `omega.machine-template-binder-bounds.v2\0` binds each
+// machine binder's effect/crash/termination upper bounds and sorted canonical
+// service identity strings before chaining into `template_contract_commitment`.
 /// The template publishes each binder's admissible reach, independently of
 /// the callable chosen for this application. Use the service identities
 /// rather than their module-local coordinates in the commitment.
@@ -144,7 +149,7 @@ pub struct ClosedReachApplication {
     pub write_frame_dependency: ClosedWriteFrameDependency,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,
-    pub telescope: Vec<ClosedReachParameter>,
+    pub telescope: Vec<ClosedReachParameter>, // Indexed after any `capture.telescope` prefix in binder order.
     pub capture: Option<ClosedReachCapture>,
     pub reach_dependency: crate::effect_contracts::ContractDependency<Vec<ServiceId>, Vec<u32>>,
     pub calls: Vec<ClosedReachCall>,

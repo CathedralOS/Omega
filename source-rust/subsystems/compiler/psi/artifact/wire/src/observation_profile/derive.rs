@@ -1,3 +1,5 @@
+// Derives a canonical `ObservationProfile` from a validated `TerminalModule` by walking every machine, operation, and terminator.
+
 use std::cell::OnceCell;
 
 use psi_declaration_encoding::crash_routes::{
@@ -77,6 +79,8 @@ pub fn derive_observation_profile_for_validated_module(
     let mut terminal_external_sites = Vec::new();
 
     for machine in &module.machines {
+        // Build the sorted scalar type index lazily per machine so machines without
+        // trapping operations or external completions never allocate or sort it.
         let types = OnceCell::new();
         let value_types = || {
             types

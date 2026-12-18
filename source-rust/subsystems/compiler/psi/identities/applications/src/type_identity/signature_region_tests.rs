@@ -1,3 +1,5 @@
+// Unit tests for word-policy arithmetic identities, `schema_referent`, `schema_carrier_region_count`, and schema-region gating.
+
 use super::*;
 
 #[test]

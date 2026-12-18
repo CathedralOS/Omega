@@ -1,3 +1,5 @@
+// Defines `CodecError`, the shared error type for wire framing, canonical
+// order, structural-foundation, and host resource-limit refusals.
 use semantic_vocabulary::PropositionError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,3 +1,5 @@
+// Support module defining `TerminalMachine` and its indexed block, operation, and place lookups.
+
 pub use super::block::Block;
 use crate::{
     ContentIdentityReshuffle, ContentPartitionComposition, EntryClaim, MachineContract, Operation,
@@ -13,16 +15,16 @@ pub struct TerminalMachine {
     pub call_formations: Vec<crate::CallFormation>,
     pub assembly_target_requirement: crate::RegisterTargetApplicability,
     pub id: MachineId,
-    pub attachment: Option<StructuralTypeId>,
-    pub ranked_scc: Option<TerminalRankedScc>,
-    pub structural_places: Vec<StructuralPlaceDeclaration>,
+    pub attachment: Option<StructuralTypeId>, // Owner type when this machine is attached to a structural type.
+    pub ranked_scc: Option<TerminalRankedScc>, // Loop-termination ranking witnesses for cyclic blocks in this machine.
+    pub structural_places: Vec<StructuralPlaceDeclaration>, // Sorted by `PlaceId` in checked machines; lookup falls back to linear scan otherwise.
     pub block_entry_claims: Vec<EntryClaim>,
     pub loan_completions: Vec<crate::LoanCompletion>,
     pub content_identity_reshuffles: Vec<ContentIdentityReshuffle>,
     pub content_partition_compositions: Vec<ContentPartitionComposition>,
     pub entry: BlockId,
-    pub blocks: Vec<Block>,
-    pub contract: MachineContract,
+    pub blocks: Vec<Block>, // Checked machines store block `n` at index `n - 1` with ascending `OperationId`s.
+    pub contract: MachineContract, // Exposed via `Deref`/`DerefMut` so header readers share one contract layout.
 }
 
 // Existing machine-header readers borrow the same declaration contract.

@@ -1,6 +1,20 @@
-//! A program may use only declarations its package can select. Match retained
-//! source reads to the calls and values in the published program before checking
-//! the dependency permissions for each read's Build or Product purpose.
+// Source-selection validation and Build/Product dependency-edge admission for published
+// `TerminalModule` artifacts.
+//
+// `validate_selection_questions` verifies a private source-issued `SelectionQuestions`
+// companion against the emitted `TerminalModule`: it checks declaration uniqueness, validates
+// every question's lexical owner and reference shape, and enforces 1:1 physical coverage
+// between the module's emitted calls, owned cleanup actions, descriptor constructions, and
+// folded-call head edges against `packet.joins`. `admit_selection_questions` and
+// `admit_selection_questions_with_consent` then enforce package-edge dependency policy
+// (`SelectionAuthorities`) per question's `Build` or `Product` purpose, admitting exact
+// `InvocationSelectionConsent` only for unowned user Build source within an invocation-scoped
+// module. `ProductSchemaCustody` indexes Product schema declaration owners for calling-policy
+// and entry-contract lookups.
+//
+// Scope: this module checks a private source-issued companion and dependency edges; it does
+// not authenticate untrusted decoded bytes or synthesize missing package custody. Compiler-
+// generated access-view accessor boundaries are excluded from source-call coverage.
 
 use declaration_scope::DeclarationSelectionAuthority;
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
@@ -1266,6 +1280,8 @@ fn admit_questions(
                     let owner = declaration(packet, *selected)?;
                     let same_package = matches!((requester.custody, owner.custody),
                         (DeclarationCustody::Package(a), DeclarationCustody::Package(b)) if a == b);
+                    // Cross-package selections always target Product declarations; a package's
+                    // Build declarations are private to that package.
                     let required_purpose = if same_package {
                         row.purpose
                     } else {

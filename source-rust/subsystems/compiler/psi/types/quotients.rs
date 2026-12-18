@@ -1,3 +1,5 @@
+// Quotient representation, operation, and adaptation catalog records for Terminal Psi.
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct QuotientRelationIdentity {
     pub quotient_declaration: String,
@@ -37,16 +39,21 @@ pub struct TerminalQuotientRepresentation {
 pub struct TerminalQuotientOperation {
     pub public_machine: MachineId,
     pub representative_machine: MachineId,
-    pub call: OperationId,
-    pub input_relations: Vec<QuotientPositionalRelation>,
+    pub call: OperationId, // Call site in `public_machine` delegating to `representative_machine`.
+    pub input_relations: Vec<QuotientPositionalRelation>, // Positional, aligned with the call's inputs.
     pub result_relation: QuotientPositionalRelation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalQuotientAdaptationLicense {
-    Mint,
-    Input { operation: u32, position: u32 },
-    Result { operation: u32 },
+    Mint, // Standalone carrier-to-quotient introduction, not tied to a catalog operation.
+    Input {
+        operation: u32, // Index into `TerminalQuotientCatalog::operations`.
+        position: u32,  // Zero-based index into that operation's `input_relations`.
+    },
+    Result {
+        operation: u32, // Index into `TerminalQuotientCatalog::operations`.
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +64,6 @@ pub struct TerminalQuotientAdaptation {
     pub result: PlaceId,
     pub source_type: StructuralTypeId,
     pub result_type: StructuralTypeId,
-    pub representation: u32,
+    pub representation: u32, // Index into `TerminalQuotientCatalog::representations`.
     pub license: TerminalQuotientAdaptationLicense,
 }

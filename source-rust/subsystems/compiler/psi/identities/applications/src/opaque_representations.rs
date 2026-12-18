@@ -1,3 +1,5 @@
+// Defines selected opaque-representation applications, their lifecycle and copy
+// dispositions, and the domain-separated commitment validating them.
 use ::wire::digest_encoder::DomainDigestEncoder;
 
 pub const OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION: u16 = 1;
@@ -18,6 +20,9 @@ pub enum OpaqueRepresentationApplicationOrigin {
     NamedConformance,
 }
 
+// @Volatile: domain tag (`omega.opaque-representation-application.v1`), schema
+// version, and variant discriminant bytes must stay in sync with publishers and
+// receivers validating `SelectedOpaqueApplication::selected_application_commitment`.
 pub fn selected_application_commitment(
     conformance_application_commitment: [u8; 32],
     lifecycle: OpaqueRepresentationLifecycleDisposition,
@@ -42,17 +47,17 @@ pub fn selected_application_commitment(
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct SelectedOpaqueApplication {
-    pub opaque_identity: String,
-    pub carrier_identity: String,
-    pub conformance_identity: String,
-    pub application_report_fingerprint: u64,
-    pub conformance_application_commitment: [u8; 32],
-    pub identity_encoding: Vec<u8>,
-    pub schema_version: u16,
+    pub opaque_identity: String,                      // Must be non-empty.
+    pub carrier_identity: String,                     // Must be non-empty.
+    pub conformance_identity: String,                 // Must be non-empty.
+    pub application_report_fingerprint: u64,          // FNV-1a digest of `identity_encoding`.
+    pub conformance_application_commitment: [u8; 32], // Source-v4 commitment of `identity_encoding`.
+    pub identity_encoding: Vec<u8>,                   // Non-empty Source-v4 preimage.
+    pub schema_version: u16, // Must equal `OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION`.
     pub origin: OpaqueRepresentationApplicationOrigin,
     pub lifecycle: OpaqueRepresentationLifecycleDisposition,
     pub copy_disposition: OpaqueRepresentationCopyDisposition,
-    pub selected_application_commitment: [u8; 32],
+    pub selected_application_commitment: [u8; 32], // Digest from `selected_application_commitment`.
 }
 
 impl SelectedOpaqueApplication {

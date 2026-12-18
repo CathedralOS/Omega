@@ -1,5 +1,21 @@
-//! Pairs the receiving host's producer-trust decision with the exact immutable
-//! artifact it authorizes. Decoding bytes alone grants no trust.
+// Host producer-trust authorization and contained-interpretation admission for canonical
+// Terminal Psi artifacts.
+//
+// `authorize_terminal_artifact` binds an explicit `HostProducerTrust` capability to an exact
+// immutable `CanonicalTerminalArtifact`, running the codec's execution-preparation checks
+// (`record_host_authorization`) under the artifact's original load budget to produce an
+// `AuthorizedTerminalArtifact`. `admit_contained_interpretation` runs the same preparation
+// checks via `record_contained_admission` without producer trust, yielding a
+// `ContainedTerminalArtifact` restricted to dynamic-checked interpretation. Both leave the
+// caller's received `Arc` un-executable. `AdmittedTerminalArtifact` unifies both forms for
+// shared runtime-setup stages, while `AdmittedTerminalArtifact::authorized` gates optimization
+// and native lowering.
+//
+// Scope: decoding bytes alone grants no trust, and holding an `AuthorizedTerminalArtifact`
+// never authorizes another artifact (even with equal semantics — `require_artifact` checks
+// full manifest identity). `only_authorization_records_host_acceptance` enforces across the
+// workspace that only this file calls the codec's execution-admission hooks. This crate
+// forbids `unsafe` code.
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +48,7 @@ impl HostProducerTrust {
     }
 }
 
+// Pointer equality keeps separate `accept` calls distinct even with identical descriptions.
 impl PartialEq for HostProducerTrust {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.identity, &other.identity)

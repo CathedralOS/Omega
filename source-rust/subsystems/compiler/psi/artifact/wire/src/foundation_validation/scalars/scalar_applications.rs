@@ -1,3 +1,6 @@
+// Validates the scalar-application catalog, proof-scope callable/operator associations, and
+// pending target-evaluation conditions for layout calls, array extents, and arithmetic ranges.
+
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{IntegerCarrier, IntegerSign, ScalarType};
 use terminal_psi::{

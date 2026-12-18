@@ -1,3 +1,5 @@
+// Data records for `TerminalDebugMap` source files, byte spans, and Psi subject coordinates.
+
 use semantic_vocabulary::{
     BlockId, ClaimId, ContractId, EdgeId, MachineId, ObligationId, OperationId, PlaceId, ValueId,
 };
@@ -56,8 +58,8 @@ pub struct DebugSourceFile {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DebugSourceSpan {
-    pub file: DebugFileId,
-    pub start: u64,
+    pub file: DebugFileId, // Must reference an entry in `TerminalDebugMap::files`.
+    pub start: u64,        // Byte offset; must satisfy `start <= end <= file.byte_len`.
     pub end: u64,
 }
 
@@ -83,6 +85,6 @@ pub struct DebugSite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalDebugMap {
     pub semantic: TerminalPsiIdentity,
-    pub files: Vec<DebugSourceFile>,
-    pub sites: Vec<DebugSite>,
+    pub files: Vec<DebugSourceFile>, // Strictly increasing by `id`.
+    pub sites: Vec<DebugSite>,       // Strictly increasing by `subject`.
 }

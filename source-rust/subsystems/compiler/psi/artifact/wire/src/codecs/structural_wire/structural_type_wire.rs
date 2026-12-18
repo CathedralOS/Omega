@@ -1,3 +1,6 @@
+// Encodes and decodes `StructuralTypeDeclaration` records, shape tags, authored record/field
+// storage geometry, and `requires` clauses.
+
 use semantic_vocabulary::{
     AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage, AuthoredRecordStorage,
 };
@@ -22,6 +25,8 @@ use crate::sections::semantic_module::wire::bounded_count;
 /// A record keeps its invariant regardless of how its fields are laid
 /// out. Its existing requires wrapper encloses the ordinary storage shape;
 /// declarations without clauses keep their original shape encoding.
+// @Volatile: Shape tags (1..=24, with intentional gaps) and the `RECORD_WITH_REQUIRES`
+// prefix wrapper are fixed by `encoding.md` and `spec_tag_tables`.
 const RECORD_WITH_REQUIRES: u8 = 17;
 const SUM_WITH_REQUIRES: u8 = 18;
 const TARGET_SUM: u8 = 22;
@@ -462,6 +467,8 @@ pub(crate) fn decode_authored_field_storage(
             byte_offset: reader.u64()?,
         }),
         6 => {
+            // Each `BitFragment` is five `u64` fields (40 bytes); bound the count before
+            // allocating and reject an empty fragment list.
             let count = bounded_count(reader, 40).map_err(|_| {
                 CodecError::MalformedStructuralFoundation(
                     "fragmented field requires a complete recipe",

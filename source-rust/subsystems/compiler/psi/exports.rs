@@ -1,4 +1,4 @@
-//! Public names provided by the Psi schema.
+// Defines the public re-export surface of the `terminal_psi` crate.
 
 pub use crate::Psi as TerminalModule;
 

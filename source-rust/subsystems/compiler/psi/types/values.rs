@@ -1,3 +1,5 @@
+// Storage paths, operation projection/use traversals, reference origins, and machine signature records for Terminal Psi.
+
 pub(crate) mod places {
 
     use crate::TerminalIdentityIndex;
@@ -418,6 +420,7 @@ pub(crate) mod places {
                                 .map_or(place, |(_, target)| *target)
                         });
                     }
+                    // Re-sort derivations after remapping place IDs so canonical ordering holds.
                     derivations.sort();
                 }
                 Self::RegisterAccess {
@@ -1707,7 +1710,7 @@ pub(crate) mod signatures {
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct StructuralParameterDeclaration {
         pub place: PlaceId,
-        pub position: u32,
+        pub position: u32, // Zero-based parameter slot in the machine's structural parameter list.
         pub structural_type: StructuralTypeId,
         pub multiplicity: StructuralMultiplicity,
         pub access: StructuralAccess,
@@ -1805,7 +1808,7 @@ pub(crate) mod signatures {
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct StructuralArgument {
         pub place: PlaceId,
-        pub path: Vec<StructuralPathSegment>,
+        pub path: Vec<StructuralPathSegment>, // Empty when passing the whole place without projection.
         pub access: StructuralAccess,
     }
 

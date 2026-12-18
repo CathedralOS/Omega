@@ -1,3 +1,5 @@
+// Wire codecs for basic-block terminators, structural-case successor edges, and external completions.
+
 use super::super::super::CodecError;
 use super::super::super::contract_wire::{CrashPredicate, Successor};
 use super::super::super::wire::{Reader, Writer};
@@ -19,6 +21,8 @@ wire_record! {
     }
 }
 
+// @Volatile: terminator and external-completion tags are part of the published Psi wire format
+// and must stay in sync with `encoding.md` and `spec_tag_tables`.
 wire_enum! {
     TerminatorRow: Terminator, "Terminator" {
         20 => EliminateEmpty { edge: Id, source: Id, path: Path },

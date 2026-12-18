@@ -1,3 +1,5 @@
+// Support module providing borrowed invocation iterators and the `ExternalReach` classifier across operations, terminators, and edge cleanups.
+
 use super::super::{OperationKind, Terminator};
 use crate::{ClaimTransfer, CrashRouteBucket, StructuralArgument};
 use semantic_vocabulary::{
@@ -403,6 +405,10 @@ pub struct ModuleInvocation<'a> {
 }
 
 impl super::super::Block {
+    // Emit invocations in execution order: ordinary operations first, then a
+    // non-returning terminator call, then owned cleanup calls on outgoing edges
+    // where each edge's `action_ordinal` restarts at 0 (matching raw cleanup
+    // roster positions, including non-invoking cleanup actions).
     pub fn module_invocations(&self) -> impl Iterator<Item = ModuleInvocation<'_>> {
         self.operations
             .iter()

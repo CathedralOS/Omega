@@ -1,3 +1,6 @@
+// Wire codecs for `TheoremParameter`, `TheoremApplication`, `TheoremCitation`, and two-level
+// `TheoremContract` / `Hypothesis` clauses.
+
 use crate::CodecError;
 use crate::obligation_evidence::ProofEvidence;
 use crate::wire::{Reader, Writer};

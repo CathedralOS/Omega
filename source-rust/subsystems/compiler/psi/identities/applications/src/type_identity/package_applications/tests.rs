@@ -1,3 +1,5 @@
+// Unit tests for `package_applications` witness substitution, ordering, and trailing-text rejection.
+
 use super::*;
 
 #[test]

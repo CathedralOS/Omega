@@ -1,3 +1,6 @@
+// Encodes and decodes structural field declarations, field type variants, and byte-sequence
+// carriers, re-exporting shared canonical field-path codecs from `psi_declaration_encoding`.
+
 use semantic_vocabulary::{BoundedIntegerType, ScalarRefinement};
 use terminal_psi::{
     BindingRelevance, ByteSequenceCarrier, ByteSequencePredicateSet, StructuralFieldDeclaration,
@@ -71,10 +74,14 @@ pub(crate) fn decode_structural_field(
         relevance: Relevance::read(reader)?,
         inline_carrier: OptionalId::read(reader)?,
         field_type: decode_structural_field_type(reader)?,
+        // Storage layout is populated by layout resolution rather than serialized per field.
         storage: None,
     })
 }
 
+// @Volatile: Tags 1..=11 are fixed by `encoding.md`. `Erased` splits across tag 3 (`scalar: None`)
+// and tag 11 (`scalar: Some`) so erased fields without a scalar witness keep their original tag 3
+// encoding.
 pub(crate) fn encode_structural_field_type(
     writer: &mut Writer,
     field_type: &StructuralFieldType,
@@ -156,6 +163,7 @@ pub(crate) fn decode_structural_field_type(
         7 => {
             let carrier = Carrier::read(reader)?;
             let bits = reader.u8()?;
+            // Reject an empty predicate bitset here; unpredicated byte sequences must use tag 5.
             let predicates = ByteSequencePredicateSet::from_bits(bits)
                 .filter(|predicates| !predicates.is_empty())
                 .ok_or(CodecError::InvalidTag("ByteSequencePredicateSet", bits))?;

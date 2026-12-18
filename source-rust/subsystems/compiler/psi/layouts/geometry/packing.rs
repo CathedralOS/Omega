@@ -1,4 +1,5 @@
-//! Compute field offsets and aggregate size from supplied storage geometry.
+// Offset and extent packing for conventional records, tagged sums, and zero-sentinel two-case sums.
+
 use crate::{
     AggregateGeometryError, ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding,
 };
@@ -8,6 +9,8 @@ pub fn conventional_sum_geometry(
     common_fields: impl IntoIterator<Item = StorageGeometry>,
     cases: impl IntoIterator<Item = impl IntoIterator<Item = StorageGeometry>>,
 ) -> Result<ConventionalSumGeometry, AggregateGeometryError> {
+    // Flatten all case fields into one contiguous buffer plus per-case end indices
+    // so we can determine `payload_alignment` in one pass without nested `Vec`s.
     let cases_iter = cases.into_iter();
     let mut all_fields = Vec::new();
     let mut case_ends = Vec::with_capacity(cases_iter.size_hint().0);
@@ -121,6 +124,7 @@ fn valid_alignment(alignment: u64) -> Result<(), AggregateGeometryError> {
 
 fn align_up(value: u64, alignment: u64) -> Result<u64, AggregateGeometryError> {
     valid_alignment(alignment)?;
+    // Power-of-two alignments avoid integer division/remainder via bitmasking.
     if alignment.is_power_of_two() {
         let mask = alignment - 1;
         return value

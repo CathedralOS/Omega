@@ -1,3 +1,6 @@
+// Validates `StructuralTypeDeclaration` shapes, inline carriers, multiplicity and linearity
+// constraints, authored record alignments, and non-overlapping field bit extents.
+
 use super::super::require_unique_nonempty_identities;
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::AuthoredFieldStorage;
@@ -13,6 +16,8 @@ macro_rules! extent {
     };
 }
 
+// Lightweight borrowed view of a module's identity and type tables so shape validation can run
+// without owning or borrowing a complete `TerminalModule`.
 pub(crate) struct StructuralCatalog<'a> {
     identities: &'a terminal_psi::TerminalIdentityTable,
     pub(crate) structural_types: &'a [StructuralTypeDeclaration],
@@ -51,6 +56,7 @@ fn contains_sorted_structural_type(sorted: &[StructuralTypeId], target: Structur
     if last_index <= 1 {
         return false;
     }
+    // Fast path for dense 1-based `StructuralTypeId`s before falling back to binary search.
     if let Some(slot) = target
         .get()
         .checked_sub(1)

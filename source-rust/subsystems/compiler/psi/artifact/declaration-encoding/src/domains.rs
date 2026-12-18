@@ -1,3 +1,5 @@
+// Encodes and decodes `StructuralDomainDeclaration`, `ServiceDeclaration`,
+// `InstallationReachDependency`, and `StructuralDomainAccessPlan` records.
 use access_vocabulary::AtomicPermissions as DomainAtomicPermissions;
 use access_vocabulary::{AccessPermissions, ObservationDemand};
 
@@ -33,6 +35,7 @@ wire_record! {
     ReachDependency: InstallationReachDependency { requirement_identity: Index, upper_bound: Ids }
 }
 
+// Tags 4..=6 preserve wire compatibility with retired route variants.
 wire_enum! {
     Route: StructuralEstablishmentRoute, "StructuralEstablishmentRoute" {
         4 => CheckedRequirement { declaration: Nominal, requirement_identity: Index },
@@ -224,6 +227,8 @@ impl Field<Policy> for DomainAccess {
     }
 }
 
+// Encodes `None` as 0 and each single predicate as its distinct `mask_bit()`
+// power-of-two tag (1/2/4/8), failing closed on any other byte.
 struct OptionalBytePredicate;
 impl Field<Option<ByteSequencePredicate>> for OptionalBytePredicate {
     fn write(writer: &mut Writer, value: &Option<ByteSequencePredicate>) -> Result<(), CodecError> {

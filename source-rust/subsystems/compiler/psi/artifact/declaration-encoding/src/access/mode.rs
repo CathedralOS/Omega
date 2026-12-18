@@ -1,4 +1,5 @@
-//! Access modes on structural parameters, arguments and stored views.
+// Encodes and decodes `StructuralAccess` modes on structural parameters,
+// arguments, and stored views.
 use crate::CodecError;
 use crate::fields::Field;
 use crate::wire::{Reader, Writer};
@@ -17,6 +18,8 @@ impl Field<StructuralAccess> for Access {
     }
 }
 
+// @Volatile: tags 1..=4 (0 is intentionally unused) must stay in sync with
+// `decode_structural_access_tag` and `wire/encoding.md`.
 pub fn encode_structural_access(writer: &mut Writer, access: StructuralAccess) {
     writer.u8(match access {
         StructuralAccess::Owned => 1,

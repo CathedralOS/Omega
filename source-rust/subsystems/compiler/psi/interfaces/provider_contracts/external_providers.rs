@@ -1,3 +1,5 @@
+// External and intrinsic provider conformance records and their identity-table completeness checks.
+
 use crate::{
     CheckedMachineDeclaration, NominalDeclarationIdentity, TerminalIdentityIndex,
     TerminalIdentityTable,
@@ -24,11 +26,11 @@ pub struct ExternalProviderConformance {
     pub requirement: NominalDeclarationIdentity,
     pub requirement_identity: TerminalIdentityIndex,
     pub requirement_package: Option<PackageKeyIdentity>,
-    pub numeric_intrinsic: Option<numerics::intrinsics::NumericIntrinsic>,
-    pub sealed_intrinsic: Option<crate::TerminalSealedNativeIntrinsic>,
+    pub numeric_intrinsic: Option<numerics::intrinsics::NumericIntrinsic>, // Requires `requirement_schema`; mutually exclusive with `sealed_intrinsic`.
+    pub sealed_intrinsic: Option<crate::TerminalSealedNativeIntrinsic>, // Requires `binding == CompilerIntrinsic`; mutually exclusive with `numeric_intrinsic`.
     pub requirement_schema: Option<ExternalRequirementSchema>,
-    pub target: Option<String>,
-    pub realization: CheckedMachineDeclaration,
+    pub target: Option<String>, // When `Some`, must be non-empty.
+    pub realization: CheckedMachineDeclaration, // `contract` and any specialization commitments must be non-zero.
     pub realization_package: Option<PackageKeyIdentity>,
     pub provider: Option<ExternalProviderOwner>,
     pub binding: ExternalBindingIdentity,

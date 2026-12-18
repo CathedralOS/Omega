@@ -1,5 +1,29 @@
-//! Check the receiver’s supplied entry memory against the exact borrowed row
-//! and admitted target layout before either execution path can consume it.
+// We admit receiver-supplied private entry RAM bytes against an artifact's exact
+// borrowed entry row and admitted target layout before either execution path
+// (interpreter or native) can consume the memory.
+//
+// `admit_private_entry_ram` verifies four invariants in order:
+//   1. The `PrivateEntryRamRecipe` names an exact `SharedBorrow` or `MutableBorrow`
+//      row in `access_view_inputs` for the requested entry machine, with no
+//      qualifications and non-linear multiplicity.
+//   2. The admitted target geometry supplies a placed `access_view_plan` and
+//      `AccessRamCorrespondence` whose base congruence admits offset 0 and whose
+//      nonempty byte extent (`1..=65536`) matches `recipe.contents.len()`.
+//   3. `initialize_record` decodes every plain scalar field against the artifact's
+//      `ClosedTypeCatalog` (checking non-overlapping byte spans, canonical boolean
+//      bytes, whole-byte integer widths, range/refinement literals, and zeroed
+//      padding bytes across a 64-byte-word bitset).
+//   4. Any field writable through the access plan (`changing`) cannot require
+//      field-level evidence or participate in `schema.requires`, because future raw
+//      writes could break an invariant that only held on the initial bytes.
+//
+// Scope boundary: this crate admits plain no-code-cleanup scalar records only; it
+// does not establish linear custody, domain qualifications, erased fields, or
+// declaration predicates.
+//
+// Provenance: unit tests for record requirements, integer bounds/refinements,
+// mutable-field refusal, identity pairs, and bitset padding live in `tests.rs`.
+
 #![forbid(unsafe_code)]
 
 use semantic_vocabulary::{
@@ -26,10 +50,10 @@ pub struct CheckedPrivateEntryRamRecipe {
     input: terminal_psi::TerminalAccessViewInput,
     parameter: terminal_psi::StructuralParameterDeclaration,
     schema: StructuralTypeId,
-    alignment: u64,
+    alignment: u64, // `max(schema_alignment, required_base.modulus())`.
     correspondence: terminal_psi::AccessRamCorrespondence,
-    contents: Vec<u8>,
-    fields: Vec<PrivateEntryRamScalarInitialization>,
+    contents: Vec<u8>, // Exact initialized bytes (`1..=65536`), with all padding bytes verified zero.
+    fields: Vec<PrivateEntryRamScalarInitialization>, // Decoded scalar initializers in field order.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,3 +1,5 @@
+// Target layout applications, per-target realizations, cross-target overlapping-field indices, and sum geometry projection.
+
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, StructuralCaseId, StructuralFieldId,
@@ -191,6 +193,7 @@ pub struct TargetLayoutFieldStorage {
 
 /// Physical intersections of distinct fields under any target selected by
 /// the program. A proof that relies on disjointness must hold on each target.
+// Sorted, deduplicated symmetric pairs `(a, b)` and `(b, a)` across all target realizations.
 #[derive(Debug, Default)]
 pub struct OverlappingFields(Vec<(StructuralFieldId, StructuralFieldId)>);
 
@@ -247,6 +250,8 @@ impl OverlappingFields {
             for (interval_index, &(_, end, a)) in bits.iter().enumerate() {
                 for &(_, _, b) in bits[interval_index + 1..].iter().take_while(|b| b.0 < end) {
                     if a != b {
+                        // Store both directions so `siblings(field)` slices one contiguous
+                        // range and `intersects(a, b)` binary-searches `(a, b)` directly.
                         pairs.push((a, b));
                         pairs.push((b, a));
                     }
@@ -335,6 +340,7 @@ fn lookup_sorted_field_by_key<T>(
 }
 
 impl TargetLayoutRealization {
+    // Assumes `overlay_members` is sorted by `field`.
     pub fn overlay_group(&self, field: StructuralFieldId) -> Option<u64> {
         let first = self.overlay_members.first()?;
         if field < first.field {

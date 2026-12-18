@@ -1,3 +1,5 @@
+// Defines suspension call sites, live-value frontiers, loan graphs, and the
+// deterministic frontier commitment digest for `Psi` modules.
 use crate::{StructuralAccess, StructuralArgument, StructuralPathSegment, TerminalIdentityTable};
 use arena::{Arena, Handle, HandleSpan};
 use semantic_vocabulary::{
@@ -18,7 +20,7 @@ pub struct TerminalSuspensionCallPlan {
     pub operation: OperationId,
     pub crossing: SuspensionCrossingId,
     pub target: TerminalSuspensionCallTarget,
-    pub live_value_count: u32,
+    pub live_value_count: u32, // Must match `live_values.len()`.
     pub live_values: Vec<TerminalSuspensionLiveValue>,
     pub loans: TerminalSuspensionLoans,
 }
@@ -37,9 +39,9 @@ pub struct TerminalSuspensionLoan {
     pub capture: TerminalSuspensionLoanCapture,
     pub backing: TerminalSuspensionLoanBacking,
     pub resource: TerminalSuspensionLoanResource,
-    pub parent: Handle<TerminalSuspensionLoan>,
-    pub suppliers: HandleSpan<Handle<TerminalSuspensionLoan>>,
-    pub inputs: HandleSpan<Handle<TerminalSuspensionLoan>>,
+    pub parent: Handle<TerminalSuspensionLoan>, // `Handle::invalid()` for root loans.
+    pub suppliers: HandleSpan<Handle<TerminalSuspensionLoan>>, // Span into `TerminalSuspensionLoans::supplier_links`.
+    pub inputs: HandleSpan<Handle<TerminalSuspensionLoan>>, // Span into `TerminalSuspensionLoans::input_links`.
     pub access: StructuralAccess,
     pub active_at_call: bool,
 }
@@ -208,6 +210,9 @@ pub enum TerminalSuspensionStorage {
     CallArgument,
 }
 
+// @Volatile: the domain tag (`terminal-suspension-frontier-v9\0`) and every
+// variant discriminant byte hashed below must stay in sync with the checker
+// and wire verifier that validate `TerminalSuspensionCallSite::frontier_commitment`.
 pub fn suspension_frontier_commitment(
     identities: &TerminalIdentityTable,
     plan: &TerminalSuspensionCallPlan,

@@ -1,3 +1,6 @@
+// Validates structural paths, parameter/qualification rosters, call arguments, and claim
+// actions, and dispatches per-`OperationKind` foundation checks.
+
 use super::super::*;
 
 pub(crate) fn validate_structural_path(
@@ -856,8 +859,8 @@ pub(in crate::foundation_validation) fn callee_exact_payloadless_return(
 
 #[derive(Clone, Copy)]
 pub(in crate::foundation_validation) enum StructuralArgumentPresentation {
-    Ordinary,
-    Boundary,
+    Ordinary, // Call to an internal machine; allows bounded byte owners and mutable field views.
+    Boundary, // Call to an external boundary machine; permits boundary buffer capacity views.
 }
 
 pub(in crate::foundation_validation) fn validate_structural_arguments(

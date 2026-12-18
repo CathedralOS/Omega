@@ -1,9 +1,4 @@
-/*
-We define normalized layout plan reports (`LayoutPlanReport`,
-`ConventionalSumLayoutReport`, and nested record-sum path reports), deterministic
-placement sort keys, and replay-equivalence fingerprints used to compare and
-cache layout geometry across compilation stages.
-*/
+// Normalized layout plan reports, deterministic placement sort keys, replay-equivalence checks, and FNV-1a fingerprints.
 
 use crate::materialization_records::field_identities::validate_materialization_field_identities;
 
@@ -89,6 +84,8 @@ pub struct NativeLayoutPlanReport<SlotApplication> {
     pub private_callback_demands: Vec<PrivateCallbackLayoutDemandReport<SlotApplication>>,
 }
 
+// @Volatile: Prefix `omega.layout-plan.v3` and `.max(1)` (reserving `0` as absent)
+// are relied on by cached layout report comparisons; bump the tag on encoding changes.
 pub fn normalized_layout_plan_report_fingerprint(layout: &LayoutPlanReport) -> u64 {
     let mut hash = wire::fnv1a::Fnv1a::new();
     hash.bytes(b"omega.layout-plan.v3");
@@ -139,6 +136,8 @@ fn hash_layout_entry(hash: &mut wire::fnv1a::Fnv1a, entry: &LayoutFieldEntryRepo
     }
 }
 
+// @Volatile: Prefix `omega.conventional-sum-layout.v1` and `.max(1)` (reserving `0`
+// as absent) are relied on by cached sum-layout comparisons.
 pub fn normalized_conventional_sum_layout_report_fingerprint(
     layout: &ConventionalSumLayoutReport,
 ) -> u64 {
@@ -253,6 +252,8 @@ fn has_repeated_member<Member>(
         let (identity, name) = member(item);
         (identity, identity.is_none().then_some(name.as_str()))
     };
+    // Small member lists (<= 16) avoid heap allocation via pairwise scan; larger lists
+    // first check for strictly ascending keys before allocating and sorting.
     if members.len() <= 16 {
         return members.iter().enumerate().any(|(member_index, item)| {
             members[..member_index]
@@ -363,6 +364,8 @@ fn hash_callback_demand<SlotApplication>(
     }
 }
 
+// @Volatile: Prefix `omega.native-layout-plan.v2` and `.max(1)` (reserving `0` as
+// absent) are relied on by native layout plan caching.
 pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
     layout: &NativeLayoutPlanReport<SlotApplication>,
 ) -> u64 {

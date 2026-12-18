@@ -1,8 +1,4 @@
-/*
-We define the per-field access decisions (`AccessFields`, `FieldAccess`,
-`ObservationModel`), logical field extents and effect footprints, sealed
-`ValidatedAccessFields` descriptors, and `AccessPlanDiagnostic`.
-*/
+// Per-field access decisions (`AccessFields`), logical bit extents, byte footprints, and sealed `ValidatedAccessFields` descriptors.
 
 pub(crate) mod diagnostic {
     macro_rules! reject_when {
@@ -71,6 +67,8 @@ pub struct AccessFields {
     pub(crate) entries: Vec<AccessFieldEntry>,
 }
 
+// Omits `retained_layout` because `layout_report_fingerprint` and `layout_commitment` already
+// commit to the layout structure.
 impl std::hash::Hash for AccessFields {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         std::hash::Hash::hash(&self.layout_report_fingerprint, state);
@@ -536,6 +534,8 @@ impl ValidatedAccessFields {
             .filter(|entry| entry.key == key)
     }
 
+    // Checks endpoints and direct `key.slot` indexing before binary-searching the interior,
+    // falling back to a linear scan if descriptor slots are non-dense.
     pub fn field_descriptor(&self, key: AccessFieldKey) -> Option<&FieldAccessDescriptor> {
         if key.layout_report_fingerprint != self.layout_report_fingerprint
             || key.layout_commitment != self.layout_commitment
@@ -614,6 +614,8 @@ impl ValidatedAccessFields {
         self.layout_size_bytes
     }
 
+    // Verifies the projected leaf matches the region's exact power-of-two byte transfer width
+    // (1..=16 bytes), stays in bounds, and aligns with both the region start and `byte_alignment`.
     pub fn validate_region_projection(
         &self,
         key: AccessFieldKey,

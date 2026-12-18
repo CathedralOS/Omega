@@ -1,3 +1,5 @@
+// Tests for `ObligationEvidenceSeal` fingerprint sensitivity, iterative deep-proof encoding, and exhaustive `ProofRule`/`PrimitiveJudgment` wire round-trips.
+
 use semantic_vocabulary::EvidenceIdentity;
 use terminal_psi::{
     CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofNode, ProofRule, ProofSystemMarker,

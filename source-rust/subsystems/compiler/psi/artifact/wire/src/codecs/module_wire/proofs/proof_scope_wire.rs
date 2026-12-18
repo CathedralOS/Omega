@@ -1,3 +1,6 @@
+// Wire codec for `ProofApplicationScope`, serializing arena-backed declaration, plan, call-graph,
+// postorder static-binding, and recursive-component tables.
+
 use super::super::super::super::CodecError;
 use super::super::super::super::wire::{Reader, Writer, bounded_count};
 use super::super::super::super::wire_fields::{
@@ -232,6 +235,8 @@ pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Resu
         }
         references(writer, &graph.cleanup, row.cleanup)?;
     }
+    // @Volatile: the recursive-component count precedes `pending_evaluation_conditions` while the
+    // component rows follow it; `decode` reads them in this exact split order.
     writer.len(
         "checked recursive components",
         scope.recursive_components.len(),
@@ -402,6 +407,8 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
             cleanup,
         });
     }
+    // Rebuild the machine lookup index once all call-graph rows are inserted so downstream
+    // `ProofApplicationScope::applications()` queries find every machine.
     graph.index_machines();
     let component_count = bounded_count(reader, 8)?;
     for _ in 0..bounded_count(reader, 4)? {

@@ -1,3 +1,5 @@
+// Support module defining block terminators, successor edges, and their storage/scalar use walkers.
+
 use crate::{
     CrashPredicateTerm, StructuralArgument, StructuralResultClaimBinding,
     TerminalAffineCleanupAction,
@@ -387,6 +389,8 @@ impl Terminator {
         )
     }
 
+    // Panics on branching terminators (`Conditional`, `StructuralCase`); use
+    // `edges()` when the caller has not already ruled out multi-edge forms.
     pub const fn edge(&self) -> EdgeId {
         match self {
             Self::InvokeNoNormal { edge, .. }
@@ -669,21 +673,21 @@ struct Successor<'a> {
 pub struct SuccessorEdge {
     pub edge: EdgeId,
     pub target: BlockId,
-    pub arguments: Vec<ValueId>,
-    pub erased_arguments: Vec<ScalarTerm>,
-    pub erased_proof_arguments: Vec<ProofTerm>,
-    pub structural_arguments: Vec<StructuralArgument>,
-    pub cleanup_actions: Vec<TerminalAffineCleanupAction>,
+    pub arguments: Vec<ValueId>, // Runtime scalar actuals matching `target.parameters` positionally.
+    pub erased_arguments: Vec<ScalarTerm>, // Proof-only scalar actuals matching `target.erased_scalar_formals`.
+    pub erased_proof_arguments: Vec<ProofTerm>, // Proof-only witnesses matching `target.erased_proof_formals`.
+    pub structural_arguments: Vec<StructuralArgument>, // Structural actuals transferred to `target.structural_parameters`.
+    pub cleanup_actions: Vec<TerminalAffineCleanupAction>, // Affine disposals executed on this edge before entering `target`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructuralCaseSuccessorEdge {
     pub edge: EdgeId,
     pub target: BlockId,
-    pub case: StructuralCaseId,
-    pub payload_fields: Vec<StructuralFieldId>,
-    pub structural_arguments: Vec<StructuralArgument>,
-    pub cleanup_actions: Vec<TerminalAffineCleanupAction>,
+    pub case: StructuralCaseId, // Variant matched by this arm.
+    pub payload_fields: Vec<StructuralFieldId>, // Fields extracted from the matched case payload into `target`.
+    pub structural_arguments: Vec<StructuralArgument>, // Additional structural arguments forwarded alongside the case payload.
+    pub cleanup_actions: Vec<TerminalAffineCleanupAction>, // Affine disposals executed on this arm before entering `target`.
 }
 
 #[macro_export]

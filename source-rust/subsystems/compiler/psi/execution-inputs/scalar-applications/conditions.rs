@@ -1,3 +1,5 @@
+// Selects the applicable range, predicate, and completion conditions for a scalar evaluation scope (`ScalarConditionSelection`) and provides dense/sorted lookup helpers.
+
 use numerics::integer_bounds::IntegerBoundStep;
 use numerics::scalar_predicates::PredicateNode;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ScalarApplicationId};
@@ -30,10 +32,10 @@ pub struct ScalarConditionSelection<'artifact> {
     target: Option<String>,
     primary: bool,
     providers: Vec<(BoundaryMachineId, MachineId)>,
-    ranges: Vec<usize>,
-    predicates: Vec<usize>,
-    completions: Vec<usize>,
-    application_machines: Option<Vec<terminal_psi::ProofDeclarationId>>,
+    ranges: Vec<usize>,      // Selected row indices into `conditions.ranges()`.
+    predicates: Vec<usize>,  // Selected row indices into `conditions.predicates()`.
+    completions: Vec<usize>, // Selected row indices into `conditions.completions()`.
+    application_machines: Option<Vec<terminal_psi::ProofDeclarationId>>, // `None` for `Source` scope (all machines admitted); `Some` for restricted scopes.
     condition_scope: super::ScalarConditionScope,
 }
 
@@ -381,8 +383,8 @@ pub(crate) fn sorted_position_contains(positions: &[usize], position: usize) -> 
 
 #[derive(Default)]
 struct DenseOrOpenU64Set {
-    dense_words: Vec<u64>,
-    overflow_slots: Option<Box<[u64]>>,
+    dense_words: Vec<u64>, // Bitset for values `< DENSE_LIMIT` (65,536).
+    overflow_slots: Option<Box<[u64]>>, // Open-addressed table for values `>= DENSE_LIMIT`; `0` is empty sentinel (valid because overflow values are `>= 65,536`).
     overflow_count: usize,
 }
 

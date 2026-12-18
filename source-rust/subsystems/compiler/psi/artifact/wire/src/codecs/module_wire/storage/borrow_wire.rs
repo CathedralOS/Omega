@@ -1,3 +1,6 @@
+// Encodes and decodes reborrow restoration records, borrow places, owner paths, and boundary
+// sources for the semantic module wire section.
+
 use crate::sections::semantic_module::wire_fields::{
     Access, Id, Index, List, U64, wire_enum, wire_record,
 };
@@ -7,6 +10,8 @@ use terminal_psi::{
     TerminalReborrowSharedCohortMember,
 };
 
+// @Volatile: Variant tags (1-based) and record field order below are part of the Psi wire
+// layout; keep them synchronized with `encoding.md`.
 wire_enum! {
     Boundary: TerminalBorrowBoundarySource, "TerminalBorrowBoundarySource" {
         1 => Statement { statement_index: U64 },

@@ -1,3 +1,6 @@
+// Low-level little-endian `Writer` and `Reader` primitives, bounded collection
+// decoders, and canonical round-trip verification for declaration codecs.
+
 use crate::CodecError;
 use arena::NumericId;
 
@@ -13,7 +16,9 @@ enum EncodingRole {
 #[derive(Default)]
 pub struct Writer {
     bytes: Vec<u8>,
-    role: EncodingRole,
+    role: EncodingRole, // Distinguishes closed artifact publication from internal checking keys.
+    // Shared across `nested()` writers so sub-encodings accumulate fixed integer
+    // widths into the enclosing module's closure set without manual merging.
     closed_types: std::rc::Rc<std::cell::RefCell<crate::EncodedIntegerTypes>>,
 }
 
@@ -200,8 +205,8 @@ impl Writer {
 
 pub struct Reader<'bytes> {
     bytes: &'bytes [u8],
-    offset: usize,
-    closed_types: crate::EncodedIntegerTypes,
+    offset: usize, // Cursor into `bytes`; always `<= bytes.len()`.
+    closed_types: crate::EncodedIntegerTypes, // Fixed integer widths observed while decoding.
 }
 
 impl<'bytes> Reader<'bytes> {
@@ -330,6 +335,8 @@ pub fn encode_optional_id<I: NumericId>(writer: &mut Writer, id: Option<I>) {
     }
 }
 
+// Caps element counts against remaining input bytes before allocating so a
+// forged length prefix cannot trigger an OOM allocation on a short buffer.
 pub fn bounded_count(
     reader: &mut Reader<'_>,
     min_element_bytes: usize,
@@ -418,6 +425,8 @@ pub fn decode_optional_id<I: NumericId>(
     }
 }
 
+// Enforces unique wire representation by rejecting trailing bytes and
+// re-encoding the decoded value to confirm byte-for-byte identity.
 pub fn decode_canonical<T>(
     bytes: &[u8],
     decode: impl FnOnce(&mut Reader<'_>) -> Result<T, CodecError>,

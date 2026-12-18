@@ -1,8 +1,8 @@
-//! Gives retained storage paths one byte vocabulary across Psi and native stages.
-//!
-//! Enclosing formats own list framing, scalar-type encoding and which projections
-//! their context admits. They share segment tags and fixed-width payloads here;
-//! identity encoders must not invent a second numbering for the same path.
+// Shared byte encoding for StructuralPathSegment across Psi and native stages.
+//
+// Enclosing formats own list framing, scalar-type encoding and which projections
+// their context admits. They share segment tags and fixed-width payloads here;
+// identity encoders must not invent a second numbering for the same path.
 
 use crate::StructuralPathSegment;
 use semantic_vocabulary::ScalarType;
@@ -27,6 +27,9 @@ pub fn encode_structural_path_segment<Output>(
     }
 }
 
+// @Volatile: tag bytes come from `semantic_vocabulary::structural_path_encoding::SegmentTag`,
+// and fixed-width little-endian layouts must stay in sync with every wire/digest decoder
+// and the byte-vector assertions in `tests`.
 /// Writes one segment, propagating scalar encoding failures without changing its bytes.
 pub fn try_encode_structural_path_segment<Output, Error>(
     output: &mut Output,

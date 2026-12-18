@@ -1,8 +1,20 @@
-/*
-Whole-artifact encoding and retained execution-code ownership. The immutable closed
-module owns semantic identity; borrowing or retaining it never creates a second
-module/identity pair that a later consumer has to reconcile.
-*/
+// Owns whole-artifact envelope encoding (`CanonicalTerminalArtifact`) and
+// retained execution-code views (`execution_code`). An immutable
+// `ClosedTerminalModule` is the single source of semantic identity; borrowing
+// or retaining it through `Arc` never creates a second module/identity pair
+// that a later consumer has to reconcile.
+//
+// On wire (`PSIART\0\0`), an artifact packs the semantic module, optimization
+// execution record, optional debug map, and (in format marker 4) optional
+// publication section (entry metadata plus operation evidence seals). On
+// decode, we charge one `LoadAccount` for the whole envelope and every
+// section's parse + re-encode pass, then reject any section whose canonical
+// re-encoding differs byte-for-byte from the received slice.
+//
+// Scope boundary: portable artifacts (`CanonicalTerminalArtifact`) refuse
+// invocation-local code (`invocation_scope().is_some()`), while
+// `InvocationTerminalCode` requires an invocation scope so local-code owners
+// can never leak into a portable artifact envelope.
 
 use crate::cursor::Cursor;
 use terminal_psi::TerminalModule;
@@ -14,9 +26,11 @@ use crate::{
     encode_debug_map, encode_psi_optimization_execution_record,
 };
 
+// @Volatile: magic and format markers must match the envelope table in
+// `../wire/encoding.md` (enforced by `wire_guide_lists_both_artifact_envelopes`).
 const ARTIFACT_MAGIC: &[u8; 8] = b"PSIART\0\0";
-const ARTIFACT_FORMAT_MARKER: u16 = 3;
-const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4;
+const ARTIFACT_FORMAT_MARKER: u16 = 3; // Bare artifact without publication section.
+const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4; // Artifact with trailing publication section.
 
 /// Facts needed to reopen a published program after the producing process exits.
 #[derive(Debug, Clone)]
@@ -48,14 +62,16 @@ impl<'artifact> TerminalArtifactView<'artifact> {
 #[derive(Clone)]
 #[must_use = "a canonical Terminal artifact owns the Psi-to-Omega handoff bytes"]
 pub struct CanonicalTerminalArtifact {
-    optimization_bytes: std::sync::Arc<[u8]>,
+    optimization_bytes: std::sync::Arc<[u8]>, // Canonical wire bytes matching `optimization`.
     optimization: PsiOptimizationExecutionRecord,
-    debug_bytes: Option<std::sync::Arc<[u8]>>,
-    manifest: TerminalArtifactManifest,
-    publication: Option<PublicationSection>,
-    semantic_module: std::sync::Arc<ClosedTerminalModule>,
+    debug_bytes: Option<std::sync::Arc<[u8]>>, // Validated canonical debug-map bytes, if present.
+    manifest: TerminalArtifactManifest, // Commits to semantic, optimization, debug, and publication bytes.
+    publication: Option<PublicationSection>, // Attached once via `with_publication`; switches wire marker to 4.
+    semantic_module: std::sync::Arc<ClosedTerminalModule>, // Always portable (`invocation_scope().is_none()`).
 }
 
+// Cloned artifacts share immutable `Arc<[u8]>` buffers, so pointer+length
+// equality avoids scanning megabytes of identical bytes.
 fn slice_eq_fast(left: &[u8], right: &[u8]) -> bool {
     (left.len() == right.len() && left.as_ptr() == right.as_ptr()) || left == right
 }

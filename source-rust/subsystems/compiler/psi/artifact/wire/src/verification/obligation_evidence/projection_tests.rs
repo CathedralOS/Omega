@@ -1,3 +1,5 @@
+// Tests for companion `PSIOEVD\0` round-trips, per-machine seal projection, dormant-seal validation, and exact operation/block site ownership.
+
 use super::*;
 use semantic_vocabulary::{
     ContractId, EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId,

@@ -1,3 +1,5 @@
+// Support module defining `Operation`, `OperationKind`, and storage-location queries.
+
 pub use super::operands::{
     ByteSequenceOperand, ElementViewRegion, ReferenceStorageView, StructuralStoreDisposition,
 };
@@ -17,13 +19,13 @@ use semantic_vocabulary::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
-    pub static_reach_binding: Option<u32>,
+    pub static_reach_binding: Option<u32>, // Caller callback binder ordinal when this operation dispatches through a static binder.
     /// Keep the public entry contract beside this exact operation. The
     /// implementation remains the kind's physical target; no other call
     /// of that implementation acquires this route.
     pub required_contract: Option<semantic_vocabulary::ContractId>,
-    pub suspension_crossing: Option<SuspensionCrossingId>,
-    pub id: OperationId,
+    pub suspension_crossing: Option<SuspensionCrossingId>, // Present only when this operation can actually suspend execution.
+    pub id: OperationId, // Monotonically increasing across blocks in checked machines.
     pub result: OperationResult,
     pub kind: OperationKind,
 }

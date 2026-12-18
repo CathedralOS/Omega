@@ -1,3 +1,5 @@
+// Support module implementing write-frame dependency normalization, composition, evaluation, and portable hashing.
+
 //! Write-frame contract dependencies and portable write-frame commitments.
 //!
 //! A checked body's write frame is a normalized set of static paths: a formal
@@ -110,6 +112,9 @@ pub fn normalize_write_frame_paths<Field: Ord>(paths: &mut Vec<(u32, Vec<Field>)
     if paths.len() <= 1 || is_normalized_write_frame_paths(paths) {
         return;
     }
+    // Lexicographic sort places every `(formal, prefix)` immediately before all
+    // of its descendants, so a single linear compaction pass drops every
+    // subsumed path in place.
     paths.sort_unstable();
     let mut write = 1usize;
     for read in 1..paths.len() {
@@ -571,6 +576,8 @@ pub fn commit_published_write_frame(
     base: [u8; 32],
     frame: Option<&[PortableWriteEntry]>,
 ) -> [u8; 32] {
+    // @Volatile: domain tag and tag bytes are part of the published write-frame
+    // commitment; keep aligned with portable write-frame consumers.
     let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(
         b"omega.machine-published-write-frame.v1\0",
     );

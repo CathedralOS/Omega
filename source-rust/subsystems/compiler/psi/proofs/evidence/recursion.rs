@@ -1,3 +1,5 @@
+// Recursive proof termination components, structural-subterm ranking relations, and call-site edges.
+
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::ContractId;
 

@@ -1,3 +1,5 @@
+// Descriptive `AccessPlan` normalization, sealed `ValidatedPlacement` wrapper, and round-trippable `PlacementSnapshot`.
+
 use crate::validate_placement;
 use crate::{AccessFields, AccessPlanDiagnostic, BoundaryReach, ValidatedAccessFields};
 use layout_plans::LayoutPlanReport;
@@ -145,6 +147,8 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
         if region <= first {
             return (region == first).then_some(0);
         }
+        // Fast path: when governed field handles are dense from `first`, probe `region - first`
+        // in O(1) before falling back to endpoint checks and binary search.
         if let Some(slot) = region.index().checked_sub(first.index())
             && fields
                 .get(slot)
@@ -273,6 +277,8 @@ impl ValidatedPlacement {
 }
 
 impl PlacementSnapshot {
+    // Rebuilds `AccessFields` from `inaccessible(&self.layout)` so every slot key is freshly
+    // bound to the layout's fingerprint and commitment rather than trusting snapshot indices.
     pub fn validate(self) -> Result<ValidatedPlacement, AccessPlanDiagnostic> {
         let mut access = AccessFields::inaccessible(&self.layout)?;
         if access.entries().len() != self.access.len() {

@@ -1,3 +1,5 @@
+// Tests wire round-trips and structural validation for `FiniteFamily` records, task activation demands, reference transport roles, inline field carriers, and opaque storage representations.
+
 use super::entry_tests::identity_table;
 use crate::{CodecError, decode_module, encode_module};
 use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};

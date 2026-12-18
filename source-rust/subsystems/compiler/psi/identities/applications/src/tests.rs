@@ -1,3 +1,5 @@
+// Crate-level unit tests for `application_identity` type-application and
+// compiler-type identity round trips, plus submodule test harnesses.
 #[test]
 fn related_carriers_compare_the_whole_application_not_their_outer_name() {
     use crate::type_identity::{

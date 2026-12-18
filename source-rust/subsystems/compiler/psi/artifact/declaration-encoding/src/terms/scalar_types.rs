@@ -1,3 +1,6 @@
+// Wire codecs for scalar types, fixed/unbounded/address integer types, and
+// scalar literal values.
+
 use semantic_vocabulary::{
     IeeeFloatValue, IntegerCarrier, IntegerSign, IntegerType, IntegerValue, ScalarType,
 };
@@ -38,6 +41,8 @@ pub fn encode_ieee_float_value(writer: &mut Writer, value: IeeeFloatValue) {
     }
 }
 
+// Records the integer width into `writer`'s closure set so closed publication
+// refuses symbolic widths while checking keys still allow them.
 pub fn encode_integer_type(
     writer: &mut Writer,
     integer_type: IntegerType,

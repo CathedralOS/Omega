@@ -1,3 +1,5 @@
+// Exhaustive mapping from `OperationKind` to its static observation role so new operations cannot default to internal.
+
 use semantic_vocabulary::{BoundaryMachineId, ServiceId, ValueId};
 use terminal_psi::{OperationKind, TrappingIntegerOperation};
 
@@ -11,7 +13,10 @@ pub(super) enum OperationObservation {
     TrappingNonFiniteFloat(ValueId),
 }
 
-// Every new operation variant must be explicitly classified here with no wildcard fallback.
+// We intentionally omit a wildcard arm so adding a new `OperationKind` forces an
+// explicit decision here. Hardware hint events (`CpuPause`, `PrefetchRead`) have no
+// observable side effects and stay `Internal`, while all other `RegisterAccess`
+// variants fail closed as `Unsupported`.
 pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
     use OperationKind::*;
     match kind {

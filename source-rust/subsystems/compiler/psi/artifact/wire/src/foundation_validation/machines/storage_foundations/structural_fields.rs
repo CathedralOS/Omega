@@ -1,3 +1,6 @@
+// Validates case-membership queries, write-only primitive stores, scalar and structural field
+// stores/moves, and scalar field reads against custody and membership preservation rules.
+
 use super::*;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, PlaceId, ScalarType, StructuralDomainId, StructuralFieldId,

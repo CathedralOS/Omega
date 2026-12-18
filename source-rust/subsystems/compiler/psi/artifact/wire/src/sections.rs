@@ -1,8 +1,16 @@
-/*
-Companion artifact section codecs for `TerminalArtifactManifest` (`artifact_manifest`),
-`TerminalDebugMap` (`debug_map`), `InterfaceSummarySection` (`interface_summary`), and
-`OptimizationExecutionReceipt` (`optimization_execution`), plus re-export of `semantic_module`.
-*/
+// Companion artifact section codecs alongside the core `semantic_module` wire format.
+//
+// We group the four auxiliary artifact sections here — `artifact_manifest`
+// (`TerminalArtifactManifest`), `debug_map` (`PSIDBG\0\0` / `TerminalDebugMap`),
+// `interface_summary` (`PSISUM\0\0`, `PSIMOD\0\0`, `PSIALN\0\0` / `InterfaceSummarySection`),
+// and `optimization_execution` (`PSIOEXE\0` / `PsiOptimizationExecutionRecord`) —
+// re-export `semantic_module`, and share the stack-allocated `write_hex_32`
+// formatter used by every 32-byte section digest type.
+
+// Scope boundary: each section codec here validates only its own wire framing,
+// canonical ordering, and internal digest consistency. Host trust and execution
+// admission decisions live at the receiving-host boundary (`stage_trust.md`)
+// rather than inside section decoders.
 
 pub(crate) use crate::semantic_module;
 

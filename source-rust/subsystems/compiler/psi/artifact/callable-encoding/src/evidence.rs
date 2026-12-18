@@ -1,4 +1,5 @@
-//! Callable evidence lanes and their parameter or result subjects.
+// Wire record and enum codecs for callable evidence terms, contract lanes, owners, and argument subjects.
+
 use crate::fields::{Id, List, Optional, Text, U32, wire_enum, wire_record};
 use crate::proof_declarations::Interface as EvidenceInterface;
 use crate::signatures::ArgumentSubstitution;

@@ -1,3 +1,5 @@
+// Support module defining field initializers and value states for record and structural-case constructors.
+
 use semantic_vocabulary::{ObligationId, StructuralFieldId, ValueId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

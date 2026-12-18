@@ -1,3 +1,5 @@
+// Tests `bounded_count`, crash-route roster bounds, string/byte length guards, and proper-prefix truncation refusal.
+
 use semantic_vocabulary::Proposition;
 use terminal_psi::{CrashCause, CrashPredicateTerm, CrashRouteBucket, CrashRouteGuard};
 

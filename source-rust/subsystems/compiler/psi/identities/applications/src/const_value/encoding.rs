@@ -1,3 +1,5 @@
+// Encodes `DecodedCanonicalConstValue` trees into the canonical length-prefixed
+// string format under either application-key or declaration size/node bounds.
 use std::fmt::Write as _;
 
 use super::{DecodedCanonicalConstValue, MAX_DECODE_DEPTH, byte_limit, node_limit};
@@ -88,6 +90,8 @@ fn encode_node(
             if output.len() > limit {
                 return None;
             }
+            // Reuse one scratch `String` per nesting depth across sibling
+            // elements to avoid per-element heap allocations.
             let mut child_buffer = pool.pop().unwrap_or_default();
             for element in values {
                 child_buffer.clear();

@@ -1,4 +1,8 @@
 //! Register versions that a checked assembly block must deliver at its exit.
+
+// Support codec and structural validator for `AssemblyExitConstraint` (adjacent
+// register handoffs, scalar register returns, and x86-64 hardware entry exits).
+
 use crate::codec_error::{CodecError, malformed};
 use crate::wire::{Reader, Writer};
 use crate::wire_fields::{Field, Id, List, wire_enum};
@@ -156,6 +160,9 @@ fn is_u64_fixed_array(
     })
 }
 
+// Enforces that hardware-entry blocks use `PrivilegeExit`, target x86-64,
+// return unit, never mix ordinary returns in the same machine, and declare only
+// the arrival-frame/linear-opaque parameters matching the IDT or SYSCALL ABI.
 fn validate_hardware_entry(
     module: &TerminalModule,
     machine: &TerminalMachine,
