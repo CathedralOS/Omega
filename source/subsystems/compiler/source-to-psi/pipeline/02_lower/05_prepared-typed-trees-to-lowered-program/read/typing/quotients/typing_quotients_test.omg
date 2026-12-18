@@ -405,3 +405,80 @@ public machine test_wired_all_typing_quotients_entrypoints()
     assert_eq_u64(|ep|::classify_law_script_dispatch(disp_cases).mode, |sc|::MODE_CASES);
     assert_eq_u64(|ep|::classify_law_script_dispatch(disp_direct).mode, |sc|::MODE_DIRECT);
 }
+
+public machine test_quotient_lift_is_mere_and_cast_identity_twins()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    let pure_meta: |q|::MachinePurityMeta = |q|::MachinePurityMeta {
+        has_crashes: false,
+        has_reaches: false,
+        has_invokes: false,
+        suspends: false,
+        blocks: false,
+        has_result: true,
+        has_erased: false,
+        has_borrowed: false
+    };
+    let lift_ok_in: |q|::QuotientLiftCallInput = |q|::QuotientLiftCallInput {
+        op_kind: |q|::OP_LIFT,
+        rep_symbol_valid: true,
+        rep_purity: pure_meta,
+        rep_param_count: 1u64,
+        call_arg_count: 1u64,
+        rep_return_type_id: 77u64,
+        expected_return_type_id: 77u64,
+        has_expected_return_type: true,
+        carrier_structural_id: 11u64,
+        quotient_structural_id: 22u64
+    };
+    let lift_res: |q|::QuotientLiftCallResult = |q|::validate_quotient_lift_call(lift_ok_in);
+    assert_eq_u64(lift_res.status, |q|::STATUS_OK);
+    assert_eq_u64(lift_res.result_type_id, 77u64);
+    assert_eq_u64(lift_res.aliased_carrier_id, 11u64);
+
+    // Negative twin: mismatched return type fails closed.
+    mutable lift_bad_ret: |q|::QuotientLiftCallInput = lift_ok_in;
+    lift_bad_ret.expected_return_type_id = 88u64;
+    assert_eq_u64(|q|::validate_quotient_lift_call(lift_bad_ret).status, |q|::STATUS_VIOLATION);
+
+    // IsMere Hedberg lowering positive/negative twins.
+    let mere_ok: |q|::IsMereLoweringResult = |q|::lower_is_mere_proposition(|q|::IsMereLoweringInput {
+        target_valid: true,
+        target_is_type: true,
+        carrier_level: 1u64,
+        has_equality_identity_type: true
+    });
+    assert_eq_u64(mere_ok.status, |q|::STATUS_OK);
+    assert_eq_u64(mere_ok.pi_binder_count, 2u64);
+    assert_eq_u64(mere_ok.result_level, 1u64);
+
+    let mere_bad: |q|::IsMereLoweringResult = |q|::lower_is_mere_proposition(|q|::IsMereLoweringInput {
+        target_valid: true,
+        target_is_type: true,
+        carrier_level: 1u64,
+        has_equality_identity_type: false
+    });
+    assert_eq_u64(mere_bad.status, |q|::STATUS_VIOLATION);
+
+    // Representation-preserving quotient cast positive/negative twins.
+    let cast_ok: |q|::QuotientCastIdentityResult = |q|::validate_quotient_cast_identity(|q|::QuotientCastIdentityInput {
+        source_is_quotient: false,
+        target_is_quotient: true,
+        source_carrier_id: 11u64,
+        target_carrier_id: 11u64,
+        quotient_declared_in_signature: true
+    });
+    assert_eq_u64(cast_ok.status, |q|::STATUS_OK);
+    assert_eq_u64(cast_ok.preserved_carrier_id, 11u64);
+    assert_true(cast_ok.emits_identity_law);
+
+    let cast_bad: |q|::QuotientCastIdentityResult = |q|::validate_quotient_cast_identity(|q|::QuotientCastIdentityInput {
+        source_is_quotient: false,
+        target_is_quotient: true,
+        source_carrier_id: 11u64,
+        target_carrier_id: 99u64,
+        quotient_declared_in_signature: true
+    });
+    assert_eq_u64(cast_bad.status, |q|::STATUS_VIOLATION);
+}

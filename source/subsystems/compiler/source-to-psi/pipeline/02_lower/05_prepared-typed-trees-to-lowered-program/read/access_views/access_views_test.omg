@@ -323,3 +323,108 @@ public machine test_wired_access_views_sibling_modules()
     assert_true(|av_ep|::access_views_find_structural_type_index(@decls[..], 12u64) == 1u64);
     assert_true(|av_ep|::access_views_find_structural_type_index(@decls[..], 99u64) == 2u64);
 }
+
+public machine test_external_access_views_layout_ops_and_view_resident_twins()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    // Non-alphabetical layout entries (`status` at offset 0, `command` at offset 4).
+    let layout_entries: [|av|::LayoutFieldOffsetRow; 2] = [
+        |av|::LayoutFieldOffsetRow {
+            field_id: 20u64,
+            byte_offset: 0u64,
+            transfer_width_bits: 32u16
+        },
+        |av|::LayoutFieldOffsetRow {
+            field_id: 10u64,
+            byte_offset: 4u64,
+            transfer_width_bits: 32u16
+        }
+    ];
+    assert_true(|av|::find_layout_field_offset(@layout_entries[..], 20u64) == 0u64);
+    assert_true(|av|::find_layout_field_offset(@layout_entries[..], 10u64) == 1u64);
+
+    // External read-only register (`FieldAccess::External { read: Read, write: false, exposure: Exported }`).
+    let ext_ro: |av|::FieldAccessPolicy = |av|::FieldAccessPolicy {
+        kind: |av|::FIELD_ACCESS_EXTERNAL,
+        exposure: |av|::EXPOSURE_EXPORTED,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        external_read: |av|::EXTERNAL_READ_READ,
+        external_write: false,
+        transfer_width_bits: 32u16
+    };
+    let read_ok: |av|::AccessOpOutcome = |av|::authorize_layout_accessor_op(@layout_entries[..], 20u64, ext_ro, |av|::LAYOUT_OP_READ, |av|::BORROW_SHARED);
+    assert_true(read_ok.status == |av|::ACCESS_OP_OK && read_ok.byte_offset == 0u64 && read_ok.transfer_width_bits == 32u16);
+    // Negative twins: wrong borrow mutability, disallowed write/take/swap.
+    assert_true(|av|::authorize_layout_accessor_op(@layout_entries[..], 20u64, ext_ro, |av|::LAYOUT_OP_READ, |av|::BORROW_MUTABLE).status == |av|::ACCESS_OP_ERR_INVALID_BORROW);
+    assert_true(|av|::authorize_layout_accessor_op(@layout_entries[..], 20u64, ext_ro, |av|::LAYOUT_OP_WRITE, |av|::BORROW_MUTABLE).status == |av|::ACCESS_OP_ERR_NOT_WRITABLE);
+    assert_true(|av|::authorize_layout_accessor_op(@layout_entries[..], 20u64, ext_ro, |av|::LAYOUT_OP_TAKE, |av|::BORROW_MUTABLE).status == |av|::ACCESS_OP_ERR_NOT_TAKEABLE);
+    assert_true(|av|::authorize_layout_accessor_op(@layout_entries[..], 20u64, ext_ro, |av|::LAYOUT_OP_SWAP, |av|::BORROW_MUTABLE).status == |av|::ACCESS_OP_ERR_NOT_SWAPPABLE);
+
+    // External take+write register (`FieldAccess::External { read: Take, write: true, exposure: Exported }`).
+    let ext_tw: |av|::FieldAccessPolicy = |av|::FieldAccessPolicy {
+        kind: |av|::FIELD_ACCESS_EXTERNAL,
+        exposure: |av|::EXPOSURE_EXPORTED,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        external_read: |av|::EXTERNAL_READ_TAKE,
+        external_write: true,
+        transfer_width_bits: 32u16
+    };
+    let take_ok: |av|::AccessOpOutcome = |av|::authorize_layout_accessor_op(@layout_entries[..], 10u64, ext_tw, |av|::LAYOUT_OP_TAKE, |av|::BORROW_MUTABLE);
+    assert_true(take_ok.status == |av|::ACCESS_OP_OK && take_ok.byte_offset == 4u64);
+    let write_ok: |av|::AccessOpOutcome = |av|::authorize_layout_accessor_op(@layout_entries[..], 10u64, ext_tw, |av|::LAYOUT_OP_WRITE, |av|::BORROW_MUTABLE);
+    assert_true(write_ok.status == |av|::ACCESS_OP_OK && write_ok.byte_offset == 4u64);
+    assert_true(|av|::authorize_layout_accessor_op(@layout_entries[..], 10u64, ext_tw, |av|::LAYOUT_OP_SWAP, |av|::BORROW_MUTABLE).status == |av|::ACCESS_OP_ERR_NOT_SWAPPABLE);
+
+    // Stable field with swap enabled vs unexported field refusal.
+    let stable_rw: |av|::FieldAccessPolicy = |av|::FieldAccessPolicy {
+        kind: |av|::FIELD_ACCESS_STABLE,
+        exposure: |av|::EXPOSURE_EXPORTED,
+        stable_read: true,
+        stable_take: true,
+        stable_write: false,
+        stable_swap: true,
+        external_read: |av|::EXTERNAL_READ_NONE,
+        external_write: false,
+        transfer_width_bits: 32u16
+    };
+    assert_true(|av|::authorize_layout_accessor_op(@layout_entries[..], 10u64, stable_rw, |av|::LAYOUT_OP_SWAP, |av|::BORROW_MUTABLE).status == |av|::ACCESS_OP_OK);
+    // Direct AccessView field read/write twins.
+    assert_true(|av|::authorize_direct_access_view_field_op(@layout_entries[..], 10u64, stable_rw, false).status == |av|::ACCESS_OP_OK);
+    assert_true(|av|::authorize_direct_access_view_field_op(@layout_entries[..], 10u64, stable_rw, true).status == |av|::ACCESS_OP_ERR_NOT_WRITABLE);
+    mutable unexported: |av|::FieldAccessPolicy = stable_rw;
+    unexported.exposure = |av|::EXPOSURE_INTERNAL;
+    assert_true(|av|::authorize_direct_access_view_field_op(@layout_entries[..], 10u64, unexported, false).status == |av|::ACCESS_OP_ERR_UNEXPORTED);
+
+    // `|access|::view_resident` and `|access|::view_resident_mut` positive/negative twins.
+    let vr_mut_ok: |av|::ViewResidentInput = |av|::ViewResidentInput {
+        is_mut: true,
+        runtime_arg_count: 1u64,
+        arg_is_borrow: true,
+        borrow_access: |av|::BORROW_MUTABLE,
+        expected_is_record: true,
+        expected_carrier: 42u64,
+        static_arg_count: 3u64,
+        source_path_len: 1u64,
+        source_has_application: false,
+        view_resolves_to_expected: true,
+        view_carrier_found: true,
+        domain_target_matches_source: true
+    };
+    let vr_res: |av|::ViewResidentOutcome = |av|::validate_view_resident_call(vr_mut_ok);
+    assert_true(vr_res.status == |av|::ACCESS_OP_OK && vr_res.carrier_id == 42u64 && vr_res.is_mutable_view);
+
+    mutable vr_bad_borrow: |av|::ViewResidentInput = vr_mut_ok;
+    vr_bad_borrow.borrow_access = |av|::BORROW_SHARED;
+    assert_true(|av|::validate_view_resident_call(vr_bad_borrow).status == |av|::ACCESS_OP_ERR_INVALID_BORROW);
+
+    mutable vr_bad_target: |av|::ViewResidentInput = vr_mut_ok;
+    vr_bad_target.domain_target_matches_source = false;
+    assert_true(|av|::validate_view_resident_call(vr_bad_target).status == |av|::ACCESS_OP_ERR_INVALID_POLICY);
+}

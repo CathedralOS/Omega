@@ -664,3 +664,295 @@ public machine check_domain_cast_entry(
         _ -> CAST_OUTCOME_ERR_UNSUPPORTED
     }
 }
+
+// =========================================================================
+// External access views, `|layout|::{read,write,take,swap}`, direct
+// AccessView field read/write, and `|access|::view_resident{,_mut}`
+// Mirrors PR #21316 (`27b17b138c8`) & PR #21464 (`c5a76523d3c`) in
+// `side_table_lowering/views.rs` and `side_table_lowering/views/policy.rs`.
+// =========================================================================
+
+public const FIELD_ACCESS_STABLE: u8 = 0u8;
+public const FIELD_ACCESS_EXTERNAL: u8 = 1u8;
+
+public const EXTERNAL_READ_NONE: u8 = 0u8;
+public const EXTERNAL_READ_READ: u8 = 1u8;
+public const EXTERNAL_READ_TAKE: u8 = 2u8;
+
+public const EXPOSURE_INTERNAL: u8 = 0u8;
+public const EXPOSURE_EXPORTED: u8 = 1u8;
+
+public const LAYOUT_OP_READ: u8 = 0u8;
+public const LAYOUT_OP_WRITE: u8 = 1u8;
+public const LAYOUT_OP_TAKE: u8 = 2u8;
+public const LAYOUT_OP_SWAP: u8 = 3u8;
+
+public const BORROW_SHARED: u8 = 0u8;
+public const BORROW_MUTABLE: u8 = 1u8;
+
+public const ACCESS_OP_OK: u64 = 0u64;
+public const ACCESS_OP_ERR_NOT_READABLE: u64 = 1u64;
+public const ACCESS_OP_ERR_NOT_WRITABLE: u64 = 2u64;
+public const ACCESS_OP_ERR_NOT_TAKEABLE: u64 = 3u64;
+public const ACCESS_OP_ERR_NOT_SWAPPABLE: u64 = 4u64;
+public const ACCESS_OP_ERR_UNEXPORTED: u64 = 5u64;
+public const ACCESS_OP_ERR_MISSING_FIELD: u64 = 6u64;
+public const ACCESS_OP_ERR_INVALID_BORROW: u64 = 7u64;
+public const ACCESS_OP_ERR_INVALID_POLICY: u64 = 8u64;
+
+public data LayoutFieldOffsetRow [copy] {
+    field_id: u64;
+    byte_offset: u64;
+    transfer_width_bits: u16;
+}
+
+public data FieldAccessPolicy [copy] {
+    kind: u8;
+    exposure: u8;
+    stable_read: bool;
+    stable_take: bool;
+    stable_write: bool;
+    stable_swap: bool;
+    external_read: u8;
+    external_write: bool;
+    transfer_width_bits: u16;
+}
+
+public data AccessOpOutcome [copy] {
+    status: u64;
+    byte_offset: u64;
+    transfer_width_bits: u16;
+}
+
+public data ViewResidentInput [copy] {
+    is_mut: bool;
+    runtime_arg_count: u64;
+    arg_is_borrow: bool;
+    borrow_access: u8;
+    expected_is_record: bool;
+    expected_carrier: u64;
+    static_arg_count: u64;
+    source_path_len: u64;
+    source_has_application: bool;
+    view_resolves_to_expected: bool;
+    view_carrier_found: bool;
+    domain_target_matches_source: bool;
+}
+
+public data ViewResidentOutcome [copy] {
+    status: u64;
+    carrier_id: u64;
+    is_mutable_view: bool;
+}
+
+machine find_layout_field_offset_loop(
+    entries: @[LayoutFieldOffsetRow],
+    field_id: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+    ensures result <= entries.length
+{
+    match entry_index >= entries.length {
+        true -> entries.length,
+        false ->
+            match entries[entry_index].field_id == field_id {
+                true -> entry_index,
+                false -> find_layout_field_offset_loop(entries, field_id, entry_index + 1u64)
+            }
+    }
+}
+
+// Resolves a field's byte offset by field identity in `placement.layout().entries`
+// rather than by sorted access-slot index (prevents field-order swaps on
+// non-alphabetical schemas such as `DeviceRegs { status, command }`).
+public machine find_layout_field_offset(
+    entries: @[LayoutFieldOffsetRow],
+    field_id: u64
+) -> u64
+    ensures result <= entries.length
+{
+    find_layout_field_offset_loop(entries, field_id, 0u64)
+}
+
+machine check_field_access_permission(
+    policy: FieldAccessPolicy,
+    operation: u8
+) -> u64 {
+    match policy.exposure != EXPOSURE_EXPORTED {
+        true -> ACCESS_OP_ERR_UNEXPORTED,
+        false ->
+            match policy.kind {
+                0u8 ->
+                    match operation {
+                        0u8 ->
+                            match policy.stable_read {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_READABLE
+                            },
+                        1u8 ->
+                            match policy.stable_write {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_WRITABLE
+                            },
+                        2u8 ->
+                            match policy.stable_take {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_TAKEABLE
+                            },
+                        3u8 ->
+                            match policy.stable_swap {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_SWAPPABLE
+                            },
+                        _ -> ACCESS_OP_ERR_INVALID_POLICY
+                    },
+                1u8 ->
+                    match operation {
+                        0u8 ->
+                            match policy.external_read == EXTERNAL_READ_READ || policy.external_read == EXTERNAL_READ_TAKE {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_READABLE
+                            },
+                        1u8 ->
+                            match policy.external_write {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_WRITABLE
+                            },
+                        2u8 ->
+                            match policy.external_read == EXTERNAL_READ_TAKE {
+                                true -> ACCESS_OP_OK,
+                                false -> ACCESS_OP_ERR_NOT_TAKEABLE
+                            },
+                        3u8 -> ACCESS_OP_ERR_NOT_SWAPPABLE,
+                        _ -> ACCESS_OP_ERR_INVALID_POLICY
+                    },
+                _ -> ACCESS_OP_ERR_INVALID_POLICY
+            }
+    }
+}
+
+// Authorizes `|layout|::{read,write,take,swap}` on a placed access view field,
+// checking borrow mutability, `FieldAccess::Stable`/`FieldAccess::External`
+// permissions, `Exposure::Exported`, and field-identity byte offset lookup.
+public machine authorize_layout_accessor_op(
+    entries: @[LayoutFieldOffsetRow],
+    field_id: u64,
+    policy: FieldAccessPolicy,
+    operation: u8,
+    borrow_access: u8
+) -> AccessOpOutcome {
+    let required_borrow: u8 = match operation == LAYOUT_OP_READ {
+        true -> BORROW_SHARED,
+        false -> BORROW_MUTABLE
+    };
+    match borrow_access != required_borrow {
+        true -> AccessOpOutcome {
+                status: ACCESS_OP_ERR_INVALID_BORROW,
+                byte_offset: 0u64,
+                transfer_width_bits: 0u16
+            },
+        false -> {
+            let perm_status: u64 = check_field_access_permission(policy, operation);
+            match perm_status != ACCESS_OP_OK {
+                true -> AccessOpOutcome {
+                        status: perm_status,
+                        byte_offset: 0u64,
+                        transfer_width_bits: 0u16
+                    },
+                false -> {
+                    let layout_slot: u64 = find_layout_field_offset(entries, field_id);
+                    match layout_slot >= entries.length {
+                        true -> AccessOpOutcome {
+                                status: ACCESS_OP_ERR_MISSING_FIELD,
+                                byte_offset: 0u64,
+                                transfer_width_bits: 0u16
+                            },
+                        false -> {
+                            let entry: LayoutFieldOffsetRow = entries[layout_slot];
+                            AccessOpOutcome {
+                                status: ACCESS_OP_OK,
+                                byte_offset: entry.byte_offset,
+                                transfer_width_bits: entry.transfer_width_bits
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Authorizes direct AccessView field reads and writes (`view.field` / `view.field = value`).
+public machine authorize_direct_access_view_field_op(
+    entries: @[LayoutFieldOffsetRow],
+    field_id: u64,
+    policy: FieldAccessPolicy,
+    is_write: bool
+) -> AccessOpOutcome {
+    let operation: u8 = match is_write {
+        true -> LAYOUT_OP_WRITE,
+        false -> LAYOUT_OP_READ
+    };
+    let perm_status: u64 = check_field_access_permission(policy, operation);
+    match perm_status != ACCESS_OP_OK {
+        true -> AccessOpOutcome {
+                status: perm_status,
+                byte_offset: 0u64,
+                transfer_width_bits: 0u16
+            },
+        false -> {
+            let layout_slot: u64 = find_layout_field_offset(entries, field_id);
+            match layout_slot >= entries.length {
+                true -> AccessOpOutcome {
+                        status: ACCESS_OP_ERR_MISSING_FIELD,
+                        byte_offset: 0u64,
+                        transfer_width_bits: 0u16
+                    },
+                false -> {
+                    let entry: LayoutFieldOffsetRow = entries[layout_slot];
+                    AccessOpOutcome {
+                        status: ACCESS_OP_OK,
+                        byte_offset: entry.byte_offset,
+                        transfer_width_bits: entry.transfer_width_bits
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates `|access|::view_resident` (shared) and `|access|::view_resident_mut` (mutable).
+public machine validate_view_resident_call(
+    input: ViewResidentInput
+) -> ViewResidentOutcome {
+    let required_borrow: u8 = match input.is_mut {
+        true -> BORROW_MUTABLE,
+        false -> BORROW_SHARED
+    };
+    let borrow_ok: bool = input.runtime_arg_count == 1u64 && input.arg_is_borrow && input.borrow_access == required_borrow;
+    match !borrow_ok {
+        true -> ViewResidentOutcome {
+                status: ACCESS_OP_ERR_INVALID_BORROW,
+                carrier_id: 0u64,
+                is_mutable_view: false
+            },
+        false -> {
+            let static_ok: bool = input.expected_is_record && input.static_arg_count == 3u64 && input.source_path_len == 1u64 && !input.source_has_application
+                && input.view_resolves_to_expected && input.view_carrier_found && input.domain_target_matches_source;
+            match static_ok {
+                true -> ViewResidentOutcome {
+                        status: ACCESS_OP_OK,
+                        carrier_id: input.expected_carrier,
+                        is_mutable_view: input.is_mut
+                    },
+                false -> ViewResidentOutcome {
+                        status: ACCESS_OP_ERR_INVALID_POLICY,
+                        carrier_id: 0u64,
+                        is_mutable_view: false
+                    }
+            }
+        }
+    }
+}

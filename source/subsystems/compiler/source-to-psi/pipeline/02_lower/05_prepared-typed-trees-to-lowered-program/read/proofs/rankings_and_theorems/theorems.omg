@@ -1459,3 +1459,147 @@ public machine encode_carrier_key_hex(
 {
     encode_hex_loop(key, 0u64, out, prefix_len)
 }
+
+// =========================================================================
+// Theorem generic value parameters (`Lemma: TheoremType`), ProofSupply call
+// binding, and TheoremApplication lowering (PR #21434 `81f133398b0`).
+// =========================================================================
+
+public const PARAM_KIND_RUNTIME_VALUE: u64 = 0u64;
+public const PARAM_KIND_THEOREM_VALUE: u64 = 1u64;
+
+public data TheoremValueParamInput [copy] {
+    is_value_type_param: bool;
+    annotation_resolves_to_theorem: bool;
+    authored_requires_count: u64;
+    authored_ensures_count: u64;
+    existing_erased_proof_formals: u64;
+    mathematical_carrier_count: u64;
+}
+
+public data TheoremValueParamResult [copy] {
+    status: u64;
+    param_kind: u64;
+    erased_proof_formal_index: u64;
+    preserved_requires_count: u64;
+    carrier_count: u64;
+}
+
+public data TheoremProofSupplyInput [copy] {
+    expected_theorem_param_count: u64;
+    supplied_proof_arg_count: u64;
+    supply_source_kind: u64;
+    supply_contract_matches: bool;
+    formal_index: u64;
+    caller_erased_formal_count: u64;
+}
+
+public data TheoremProofSupplyResult [copy] {
+    status: u64;
+    bound_source_kind: u64;
+    bound_id_or_index: u64;
+}
+
+public data TheoremFormalCallInput [copy] {
+    formal_index: u64;
+    erased_proof_formal_count: u64;
+    expected_arg_count: u64;
+    actual_arg_count: u64;
+    is_proof_only_math_lemma: bool;
+}
+
+public data TheoremFormalCallResult [copy] {
+    status: u64;
+    emits_theorem_application: bool;
+    skips_scalar_contract_lowering: bool;
+}
+
+// Detects theorem-typed `TypeParameterKind::Value` binders (e.g.
+// `Lemma: DoubleNonnegative`), preserving authored `requires` clause order and
+// assigning the next `erased_proof_formal_index`.
+public machine classify_theorem_value_parameter(
+    input: TheoremValueParamInput
+) -> TheoremValueParamResult {
+    match !input.is_value_type_param {
+        true ->
+            TheoremValueParamResult {
+                status: THM_REJECT,
+                param_kind: PARAM_KIND_RUNTIME_VALUE,
+                erased_proof_formal_index: 0u64,
+                preserved_requires_count: 0u64,
+                carrier_count: 0u64
+            },
+        false ->
+            match !input.annotation_resolves_to_theorem {
+                true ->
+                    TheoremValueParamResult {
+                        status: THM_OK,
+                        param_kind: PARAM_KIND_RUNTIME_VALUE,
+                        erased_proof_formal_index: 0u64,
+                        preserved_requires_count: 0u64,
+                        carrier_count: 0u64
+                    },
+                false ->
+                    match input.authored_ensures_count == 0u64 || input.mathematical_carrier_count == 0u64 {
+                        true ->
+                            TheoremValueParamResult {
+                                status: THM_REJECT,
+                                param_kind: PARAM_KIND_THEOREM_VALUE,
+                                erased_proof_formal_index: 0u64,
+                                preserved_requires_count: 0u64,
+                                carrier_count: 0u64
+                            },
+                        false ->
+                            TheoremValueParamResult {
+                                status: THM_OK,
+                                param_kind: PARAM_KIND_THEOREM_VALUE,
+                                erased_proof_formal_index: input.existing_erased_proof_formals,
+                                preserved_requires_count: input.authored_requires_count,
+                                carrier_count: input.mathematical_carrier_count
+                            }
+                    }
+            }
+    }
+}
+
+// Validates `ProofSupply` argument binding at a call to a machine declaring
+// `TheoremParameter`s.
+public machine bind_theorem_proof_supply_argument(
+    input: TheoremProofSupplyInput
+) -> TheoremProofSupplyResult {
+    let arity_ok: bool = input.expected_theorem_param_count > 0u64 && input.supplied_proof_arg_count == input.expected_theorem_param_count;
+    let formal_in_bounds: bool = input.supply_source_kind != SRC_FORMAL || input.formal_index < input.caller_erased_formal_count;
+    let source_known: bool = input.supply_source_kind == SRC_FORMAL || input.supply_source_kind == SRC_NAMED || input.supply_source_kind == SRC_STORED;
+    match arity_ok && source_known && formal_in_bounds && input.supply_contract_matches {
+        true -> TheoremProofSupplyResult {
+                status: THM_OK,
+                bound_source_kind: input.supply_source_kind,
+                bound_id_or_index: input.formal_index
+            },
+        false -> TheoremProofSupplyResult {
+                status: THM_REJECT,
+                bound_source_kind: SRC_NONE,
+                bound_id_or_index: 0u64
+            }
+    }
+}
+
+// Lowers calls to theorem formals as `ExpressionKind::TheoremApplication`,
+// verifying formal bounds and arity while marking proof-only mathematical lemma
+// machines to skip scalar contract lowering.
+public machine lower_theorem_formal_application(
+    input: TheoremFormalCallInput
+) -> TheoremFormalCallResult {
+    match input.formal_index < input.erased_proof_formal_count && input.actual_arg_count == input.expected_arg_count {
+        true -> TheoremFormalCallResult {
+                status: THM_OK,
+                emits_theorem_application: true,
+                skips_scalar_contract_lowering: input.is_proof_only_math_lemma
+            },
+        false -> TheoremFormalCallResult {
+                status: THM_REJECT,
+                emits_theorem_application: false,
+                skips_scalar_contract_lowering: false
+            }
+    }
+}

@@ -350,6 +350,7 @@ public machine init_side_table(
     seed_core(resolved, 0);
     address_member(resolved);
     seed_standard_builtins(resolved);
+    quotient_members(resolved);
 
     machine seed_if_absent(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -401,6 +402,7 @@ public machine init_side_table(
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicAddress", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicUsize", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicIsize", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Quotient", false);
 
         // Built-in atomic ordering atoms matching Rust Stage 02 STANDARD_BUILTIN_ORDERINGS.
         seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "GlobalOrder", false);
@@ -446,6 +448,22 @@ public machine init_side_table(
             true -> {
                 let name: u32 = |rside|::intern_name(@mutable resolved.names, "Bound");
                 _ = insert_symbol_raw(resolved, |rside|::KIND_MATHEMATICAL_DEFINITION, owner, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+            },
+            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+        };
+    }
+
+    machine quotient_members(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let atom: u32 = lookup_name_id(@resolved.names, "Quotient");
+        let owner: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, atom, NS_TYPE);
+        match owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE {
+            true -> {
+                let lift_name: u32 = |rside|::intern_name(@mutable resolved.names, "lift");
+                _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, owner, lift_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+                let define_name: u32 = |rside|::intern_name(@mutable resolved.names, "define");
+                _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, owner, define_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
             },
             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
         };
@@ -3485,8 +3503,13 @@ machine resolve_name_expression(
                             false -> find_attached_domain(resolved, resolved.symbol_name[(owner - 1) as u64], leaf, resolved.domain_count)
                         }
                     },
-                    resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE ->
-                        find_attached_domain(resolved, resolved.symbol_name[(owner - 1) as u64], leaf, resolved.domain_count),
+                    resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE -> {
+                        let builtin_fn: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_BUILTIN_FUNCTION);
+                        match builtin_fn != SYMBOL_NONE {
+                            true -> builtin_fn,
+                            false -> find_attached_domain(resolved, resolved.symbol_name[(owner - 1) as u64], leaf, resolved.domain_count)
+                        }
+                    },
                     resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_TRAIT -> {
                         let req: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_STATE);
                         match req != SYMBOL_NONE {
@@ -3602,7 +3625,7 @@ machine resolve_name_expression(
                             resolved,
                             current_symbol,
                             member_name,
-                            NS_VALUE | NS_TYPE | |rside|::NS_MATHEMATICAL | |rside|::NS_CONFORMANCE | NS_DOMAIN
+                            NS_VALUE | NS_TYPE | |rside|::NS_MATHEMATICAL | |rside|::NS_CONFORMANCE | NS_DOMAIN | |rside|::NS_BUILTIN_FUNCTION
                         );
                         let direct_child: u32 = match ordinary == SYMBOL_NONE {
                             true -> scoped_field(resolved, current_symbol, member_name),
@@ -4744,7 +4767,12 @@ machine drain_worklist(
                                         );
                                         match leaf_id != 0 {
                                             true -> {
-                                                let found_val: u32 = lookup_lexical(resolved, scope_symbol, leaf_id, NS_VALUE | |rside|::NS_CONFORMANCE);
+                                                let found_val: u32 = lookup_lexical(
+                                                    resolved,
+                                                    scope_symbol,
+                                                    leaf_id,
+                                                    NS_VALUE | |rside|::NS_CONFORMANCE | |rside|::NS_MATHEMATICAL
+                                                );
                                                 match found_val != SYMBOL_NONE {
                                                     true -> found_val,
                                                     false ->
@@ -4765,9 +4793,11 @@ machine drain_worklist(
                                         resolved.type_syms[slot] = const_val;
                                     },
                                     false -> {
-                                        let namespace: u32 = match allow_const_value && name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
-                                            true -> |rside|::NS_CONSTANT,
-                                            false -> NS_TYPE
+                                        let namespace: u32 = match {
+                                            allow_const_value && name.qualifier.kind != |ids|::IDENT_KIND_MISSING ->
+                                                |rside|::NS_CONSTANT | |rside|::NS_MATHEMATICAL,
+                                            allow_const_value -> NS_TYPE | |rside|::NS_MATHEMATICAL,
+                                            _ -> NS_TYPE
                                         };
                                         resolved.type_syms[slot] = |declarations|::resolve_static_name(source, tables, name, scope_symbol, namespace, resolved);
                                     }
@@ -4784,7 +4814,7 @@ machine drain_worklist(
                                     },
                                     false -> {
                                         let base_ns: u32 = match allow_const_value {
-                                            true -> NS_TYPE | |rside|::NS_CONFORMANCE,
+                                            true -> NS_TYPE | |rside|::NS_CONFORMANCE | |rside|::NS_MATHEMATICAL,
                                             false -> NS_TYPE
                                         };
                                         let symbol: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope_symbol, base_ns, resolved);
@@ -5373,20 +5403,34 @@ public machine resolve_data_types(
     data_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    // A quotient has a carrier in the data scope, but no record fields.
-    // Keep the first carrier error. Until we can resolve its mathematical
-    // relation, never publish a successful empty record to the typer.
+    // A quotient has a carrier and a mathematical equivalence relation in the
+    // data scope, with no record fields. Resolve the carrier first, then resolve
+    // the relation in argument position (including NS_MATHEMATICAL); fail closed
+    // if the relation handle is missing or undeclared.
     match definition.quotient.carrier.arena_index != 0 && is_ok(resolved) {
         true -> {
             _ = resolve_type_reference(source, tables, signatures, parameters, definition.quotient.carrier, data_sym, resolved);
-            record_refusal(
-                resolved,
-                |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                definition.name.source_span.span.start,
-                definition.name.source_span.span.end,
-                data_sym,
-                SYMBOL_NONE
-            );
+            match is_ok(resolved) {
+                true ->
+                    match definition.quotient.relation.arena_index != 0 {
+                        true -> {
+                            mutable relation_stack: WorkStack;
+                            relation_stack.len = 0u64;
+                            push_work(@mutable relation_stack, WORK_CONST_ARG, definition.quotient.relation, data_sym, resolved);
+                            drain_worklist(source, tables, signatures, parameters, @mutable relation_stack, resolved);
+                        },
+                        false ->
+                            record_refusal(
+                                resolved,
+                                |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
+                                definition.name.source_span.span.start,
+                                definition.name.source_span.span.end,
+                                data_sym,
+                                SYMBOL_NONE
+                            )
+                    },
+                false -> {}
+            };
         },
         false -> {}
     };
