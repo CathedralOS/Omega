@@ -5,6 +5,7 @@ use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predic
 use view_cells.omg as vc;
 use alignment_and_arrivals.omg as aa;
 use backing_and_writes.omg as bw;
+use byte_views_and_predicates.omg as bvp;
 use views_entrypoints.omg as entry;
 
 public trait StorageViewsAndStructureTests {
@@ -579,4 +580,68 @@ public machine test_wired_all_views_entrypoints()
         bits: 8u64
     };
     assert_true(|entry|::views_is_plain_byte_element(elem));
+}
+
+public machine test_wired_unbounded_byte_view_slice_entrypoints()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+{
+    // Pool layout: [0..3] = "abc" (ASCII), [3..5] = UTF-8 "é" (0xC3, 0xA9), [5] = NUL (0x00), [6] = invalid UTF-8 (0xFF).
+    let pool: [u8; 7] = [97u8, 98u8, 99u8, 195u8, 169u8, 0u8, 255u8];
+
+    assert_true(|entry|::views_bytes_slice_is_valid_utf8(@pool[..], 0u64, 5u64));
+    assert_true(!|entry|::views_bytes_slice_is_valid_utf8(@pool[..], 5u64, 2u64));
+    assert_true(!|entry|::views_bytes_slice_is_valid_utf8(@pool[..], 6u64, 2u64));
+
+    assert_true(|entry|::views_bytes_slice_has_no_nul(@pool[..], 0u64, 5u64));
+    assert_true(!|entry|::views_bytes_slice_has_no_nul(@pool[..], 3u64, 3u64));
+    assert_true(!|entry|::views_bytes_slice_has_no_nul(@pool[..], 7u64, 1u64));
+
+    assert_true(|entry|::views_bytes_slice_is_ascii_only(@pool[..], 0u64, 3u64));
+    assert_true(!|entry|::views_bytes_slice_is_ascii_only(@pool[..], 0u64, 5u64));
+    assert_true(!|entry|::views_bytes_slice_is_ascii_only(@pool[..], 8u64, 0u64));
+
+    assert_true(|entry|::views_byte_predicate_holds_for_slice(|bvp|::BYTE_PRED_VALID_UTF8, @pool[..], 3u64, 2u64));
+    assert_true(!|entry|::views_byte_predicate_holds_for_slice(|bvp|::BYTE_PRED_ASCII_ONLY, @pool[..], 3u64, 2u64));
+    assert_true(|entry|::views_byte_predicate_holds_for_slice(|bvp|::BYTE_PRED_NO_NUL, @pool[..], 0u64, 5u64));
+    assert_true(|entry|::views_byte_predicate_holds_for_slice(|bvp|::BYTE_PRED_NON_EMPTY, @pool[..], 0u64, 1u64));
+    assert_true(!|entry|::views_byte_predicate_holds_for_slice(|bvp|::BYTE_PRED_NON_EMPTY, @pool[..], 0u64, 0u64));
+    assert_true(!|entry|::views_byte_predicate_holds_for_slice(|bvp|::BYTE_PRED_NO_NUL, @pool[..], 5u64, 3u64));
+
+    assert_true(|entry|::views_predicate_set_holds_for_slice(|bvp|::BYTE_PRED_ALL_MASK, @pool[..], 0u64, 3u64));
+    assert_true(!|entry|::views_predicate_set_holds_for_slice(|bvp|::BYTE_PRED_ALL_MASK, @pool[..], 0u64, 5u64));
+    assert_true(|entry|::views_predicate_set_holds_for_slice(
+        |bvp|::BYTE_PRED_BIT_VALID_UTF8 | |bvp|::BYTE_PRED_BIT_NO_NUL | |bvp|::BYTE_PRED_BIT_NON_EMPTY,
+        @pool[..],
+        0u64,
+        5u64
+    ));
+    assert_true(!|entry|::views_predicate_set_holds_for_slice(|bvp|::BYTE_PRED_BIT_NO_NUL, @pool[..], 4u64, 2u64));
+    assert_true(!|entry|::views_predicate_set_holds_for_slice(|bvp|::BYTE_PRED_ALL_MASK, @pool[..], 6u64, 2u64));
+
+    let literal_defs: [|bvp|::LiteralDefinitionEntry; 3] = [
+        |bvp|::LiteralDefinitionEntry {
+            destination_place: 10u64,
+            byte_offset: 0u64,
+            byte_length: 3u64
+        },
+        |bvp|::LiteralDefinitionEntry {
+            destination_place: 20u64,
+            byte_offset: 3u64,
+            byte_length: 2u64
+        },
+        |bvp|::LiteralDefinitionEntry {
+            destination_place: 20u64,
+            byte_offset: 5u64,
+            byte_length: 1u64
+        }
+    ];
+    let found_unique: |bvp|::LiteralBytesRangeResult = |entry|::views_resolve_literal_bytes_slice(10u64, |bvp|::ROOT_KIND_BYTE_LITERAL, @literal_defs[..]);
+    assert_true(found_unique.found && found_unique.byte_offset == 0u64 && found_unique.byte_length == 3u64);
+    let non_literal: |bvp|::LiteralBytesRangeResult = |entry|::views_resolve_literal_bytes_slice(10u64, 0u64, @literal_defs[..]);
+    assert_true(!non_literal.found);
+    let dup_place: |bvp|::LiteralBytesRangeResult = |entry|::views_resolve_literal_bytes_slice(20u64, |bvp|::ROOT_KIND_BYTE_LITERAL, @literal_defs[..]);
+    assert_true(!dup_place.found);
+    let missing_place: |bvp|::LiteralBytesRangeResult = |entry|::views_resolve_literal_bytes_slice(99u64, |bvp|::ROOT_KIND_BYTE_LITERAL, @literal_defs[..]);
+    assert_true(!missing_place.found);
 }

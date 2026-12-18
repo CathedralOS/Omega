@@ -38,3 +38,53 @@ public machine views_is_plain_byte_element(
 ) -> bool {
     |vc|::is_plain_byte_element(elem)
 }
+
+public machine views_bytes_slice_is_valid_utf8(
+    bytes: @[u8],
+    start_offset: u64,
+    byte_count: u64
+) -> bool {
+    |bvp|::bytes_slice_is_valid_utf8(bytes, start_offset, byte_count)
+}
+
+public machine views_bytes_slice_has_no_nul(
+    bytes: @[u8],
+    start_offset: u64,
+    byte_count: u64
+) -> bool {
+    |bvp|::bytes_slice_has_no_nul(bytes, start_offset, byte_count)
+}
+
+public machine views_bytes_slice_is_ascii_only(
+    bytes: @[u8],
+    start_offset: u64,
+    byte_count: u64
+) -> bool {
+    |bvp|::bytes_slice_is_ascii_only(bytes, start_offset, byte_count)
+}
+
+public machine views_byte_predicate_holds_for_slice(
+    predicate_kind: u64,
+    bytes: @[u8],
+    start_offset: u64,
+    byte_count: u64
+) -> bool {
+    |bvp|::byte_predicate_holds_for_slice(predicate_kind, bytes, start_offset, byte_count)
+}
+
+public machine views_predicate_set_holds_for_slice(
+    predicate_mask: u64,
+    bytes: @[u8],
+    start_offset: u64,
+    byte_count: u64
+) -> bool {
+    |bvp|::predicate_set_holds_for_slice(predicate_mask, bytes, start_offset, byte_count)
+}
+
+public machine views_resolve_literal_bytes_slice(
+    place_id: u64,
+    root_kind: u64,
+    literal_defs: @[|bvp|::LiteralDefinitionEntry]
+) -> |bvp|::LiteralBytesRangeResult {
+    |bvp|::resolve_literal_bytes_slice(place_id, root_kind, literal_defs)
+}
