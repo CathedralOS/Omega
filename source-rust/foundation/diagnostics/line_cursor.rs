@@ -1,6 +1,28 @@
 // Incremental O(N) byte-offset to one-based `(line, column)` cursor for batch
 // diagnostic resolution and line-map tables.
 
+/// Resolve diagnostic spans in source order, keeping Unicode scalar columns
+/// distinct from the byte columns used by native line maps.
+#[derive(Default)]
+pub struct DiagnosticLineCursor<'source> {
+    current: Option<source_text::LineCursor<'source>>,
+}
+
+impl<'source> DiagnosticLineCursor<'source> {
+    pub fn resolve(
+        &mut self,
+        source: &'source str,
+        span: source_text::Span,
+    ) -> source_text::SourcePosition {
+        // Compare allocation and length in constant time, even for equal text.
+        let cursor = match &mut self.current {
+            Some(cursor) if std::ptr::eq(cursor.source(), source) => cursor,
+            _ => self.current.insert(source_text::LineCursor::new(source)),
+        };
+        cursor.advance_to(span.start)
+    }
+}
+
 /// One-based `(line, column)` coordinate inside a source text buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LineColumn {
@@ -137,6 +159,24 @@ pub fn resolve_line_column(source: &str, byte_offset: usize) -> LineColumn {
 #[cfg(test)]
 mod tests {
     use super::{LineColumn, LineCursor, resolve_line_column};
+
+    #[test]
+    fn diagnostic_spans_switch_sources_and_rewind_without_losing_scalar_columns() {
+        use source_text::{SourcePosition, Span};
+        let mut cursor = super::DiagnosticLineCursor::default();
+        for (source, offset) in [
+            ("é\nabc", 3),
+            ("é\nabc", 5),
+            ("abcdef", 5),
+            ("abcdef", 2),
+            ("é\r\n", 3),
+        ] {
+            assert_eq!(
+                cursor.resolve(source, Span::new(offset, offset)),
+                SourcePosition::of(source, offset)
+            );
+        }
+    }
 
     fn naive_line_column(source: &str, byte_offset: usize) -> LineColumn {
         let bytes = source.as_bytes();

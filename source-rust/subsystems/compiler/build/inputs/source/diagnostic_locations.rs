@@ -7,6 +7,7 @@ pub fn attribute_diagnostics(
     sources: &source_compiler::representations::source_inputs::SourceMap,
     package_inputs: Option<&PackageCompilationInputs>,
 ) {
+    let mut cursor = diagnostics::DiagnosticLineCursor::default();
     for diagnostic in diagnostics {
         // Leave already-attributed diagnostics untouched so earlier stage attributions survive.
         if diagnostic.resolved_location.is_some() {
@@ -21,7 +22,7 @@ pub fn attribute_diagnostics(
         let Some(file) = sources.file_at(source_span) else {
             continue;
         };
-        let position = source_text::SourcePosition::of(&file.source, source_span.span.start);
+        let position = cursor.resolve(&file.source, source_span.span);
         let package = file
             .package_identity
             .and_then(|identity| package_inputs.and_then(|inputs| inputs.package_name(identity)))
