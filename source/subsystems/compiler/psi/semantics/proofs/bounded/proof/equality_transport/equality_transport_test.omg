@@ -356,3 +356,384 @@ public machine test_closed_equations_csr_worklist_and_transitivity_window()
     require_true(queue_out[0u64] == 0u64 && queue_out[1u64] == 1u64 && queue_out[2u64] == 2u64 && queue_out[3u64] == 3u64);
     require_true(is_closed[0u64] && is_closed[1u64] && is_closed[2u64] && is_closed[3u64] && !is_closed[4u64]);
 }
+
+machine intern_dummy_atoms_loop(
+    h: @mutable |et|::TransportArenaHeader,
+    terms: @mutable [|et|::TermRow],
+    idx: u32,
+    count: u32
+)
+    requires idx <= count && count <= 1000000u32
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            let _id: u32 = |et|::arena_intern_slice(
+                h,
+                terms,
+                |et|::TermRow {
+                    kind: |et|::TK_ATOM,
+                    carrier: |et|::CARRIER_INT,
+                    a: 1000u32 + idx,
+                    b: 0u32,
+                    c: 0u32,
+                    int_val: 0i64
+                }
+            );
+            intern_dummy_atoms_loop(h, terms, idx + 1u32, count)
+        }
+    }
+}
+
+machine build_left_case_two_chain(
+    h: @mutable |et|::TransportArenaHeader,
+    terms: @mutable [|et|::TermRow],
+    cur: u32,
+    b_term: u32,
+    c_term: u32,
+    rem: u32
+) -> u32
+    terminates by rem
+{
+    match rem == 0u32 {
+        true -> cur,
+        false -> {
+            let next: u32 = |et|::arena_intern_slice(
+                h,
+                terms,
+                |et|::TermRow {
+                    kind: |et|::TK_CASE_TWO,
+                    carrier: |et|::CARRIER_TWO,
+                    a: cur,
+                    b: b_term,
+                    c: c_term,
+                    int_val: 0i64
+                }
+            );
+            build_left_case_two_chain(h, terms, next, b_term, c_term, rem - 1u32)
+        }
+    }
+}
+
+machine build_left_sigma_chain(
+    h: @mutable |et|::TransportArenaHeader,
+    terms: @mutable [|et|::TermRow],
+    base_ty: u32,
+    tag_base: u32,
+    rem: u32
+) -> u32
+    requires tag_base <= 1000000u32 && rem <= 1000000u32
+    terminates by rem
+{
+    match rem == 0u32 {
+        true -> base_ty,
+        false -> {
+            let leaf: u32 = |et|::arena_intern_slice(
+                h,
+                terms,
+                |et|::TermRow {
+                    kind: |et|::TK_ATOM,
+                    carrier: |et|::CARRIER_TWO,
+                    a: tag_base + rem,
+                    b: 0u32,
+                    c: 0u32,
+                    int_val: 0i64
+                }
+            );
+            let inner: u32 = build_left_sigma_chain(h, terms, base_ty, tag_base, rem - 1u32);
+            |et|::arena_intern_slice(h, terms, |et|::TermRow { kind: |et|::TK_SIGMA, carrier: |et|::CARRIER_TWO, a: inner, b: leaf, c: 0u32, int_val: 0i64 })
+        }
+    }
+}
+
+machine dirty_bool_loop(
+    arr: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx >= arr.length {
+        true -> {},
+        false -> {
+            arr[idx] = val;
+            dirty_bool_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_equality_transport_unbounded_slices()
+    satisfies EqualityTransportTests::run
+    crashes? Trap
+{
+    // 1. Fail-closed header init on undersized term slice (< 2 builtins).
+    mutable tiny_h: |et|::TransportArenaHeader;
+    mutable tiny_terms: [|et|::TermRow; 1];
+    require_true(!|et|::arena_header_init(@mutable tiny_h, @mutable tiny_terms[..]));
+
+    // 2. Unbounded >128-term arena (1024 slots).
+    mutable h: |et|::TransportArenaHeader;
+    mutable terms: [|et|::TermRow; 1024];
+    require_true(|et|::arena_header_init(@mutable h, @mutable terms[..]));
+    intern_dummy_atoms_loop(@mutable h, @mutable terms[..], 0u32, 140u32);
+    require_true(h.term_count == 142u32);
+
+    // 3. Unbounded pick_two_split_atom_slice: 40-deep CaseTwo chain pushes 81 stack entries (> 32) at IDs > 128.
+    let target_atom: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_ATOM,
+            carrier: |et|::CARRIER_TWO,
+            a: 500u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let deep_case: u32 = build_left_case_two_chain(@mutable h, @mutable terms[..], target_atom, h.two_zero, h.two_one, 40u32);
+    let empty_ctx: [|et|::CtxEntry; 1] = [|et|::CtxEntry { ty: 0u32, ev: 0u32 }];
+    mutable split_stack: [u32; 128];
+    mutable visited: [bool; 1024];
+    dirty_bool_loop(@mutable visited[..], true, 0u64);
+
+    let split_ok: |et|::PickSplitResult = |et|::pick_two_split_atom_slice(
+        @h,
+        @terms[..],
+        @empty_ctx[..],
+        0u32,
+        deep_case,
+        @mutable split_stack[..],
+        @mutable visited[..]
+    );
+    require_true(split_ok.ok && split_ok.atom == target_atom);
+    // Fail-closed on undersized stack and visited slices.
+    let split_small_stack: |et|::PickSplitResult = |et|::pick_two_split_atom_slice(
+        @h,
+        @terms[..],
+        @empty_ctx[..],
+        0u32,
+        deep_case,
+        @mutable split_stack[0u64..32u64],
+        @mutable visited[..]
+    );
+    require_true(!split_small_stack.ok);
+    let split_small_vis: |et|::PickSplitResult = |et|::pick_two_split_atom_slice(
+        @h,
+        @terms[..],
+        @empty_ctx[..],
+        0u32,
+        deep_case,
+        @mutable split_stack[..],
+        @mutable visited[0u64..128u64]
+    );
+    require_true(!split_small_vis.ok);
+
+    // 4. Unbounded replacement_context_slice: 40-deep CaseTwo pushes 121 work items (> 64) at IDs > 128.
+    let to_atom: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_ATOM,
+            carrier: |et|::CARRIER_TWO,
+            a: 501u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    mutable rw_memo: [|et|::RewriteMemoRow; 256];
+    mutable rw_work: [|et|::RwWorkItem; 256];
+    mutable done_rw: [u32; 128];
+    mutable done_ctx: [u32; 128];
+    let rw_ok: |et|::RewritePair = |et|::replacement_context_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_case,
+        target_atom,
+        to_atom,
+        0u32,
+        200u32,
+        @mutable rw_memo[..],
+        @mutable rw_work[..],
+        @mutable done_rw[..],
+        @mutable done_ctx[..]
+    );
+    let expected_rw: u32 = build_left_case_two_chain(@mutable h, @mutable terms[..], to_atom, h.two_zero, h.two_one, 40u32);
+    let hole_v0: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_VAR,
+            carrier: |et|::CARRIER_TWO,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let expected_ctx: u32 = build_left_case_two_chain(@mutable h, @mutable terms[..], hole_v0, h.two_zero, h.two_one, 40u32);
+    require_true(rw_ok.ok && rw_ok.rewritten == expected_rw && rw_ok.context == expected_ctx);
+
+    // Fail-closed on undersized work slice and low max_expands budget.
+    let rw_small_work: |et|::RewritePair = |et|::replacement_context_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_case,
+        target_atom,
+        to_atom,
+        0u32,
+        200u32,
+        @mutable rw_memo[..],
+        @mutable rw_work[0u64..64u64],
+        @mutable done_rw[..],
+        @mutable done_ctx[..]
+    );
+    require_true(!rw_small_work.ok);
+    let rw_low_budget: |et|::RewritePair = |et|::replacement_context_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_case,
+        target_atom,
+        to_atom,
+        0u32,
+        16u32,
+        @mutable rw_memo[..],
+        @mutable rw_work[..],
+        @mutable done_rw[..],
+        @mutable done_ctx[..]
+    );
+    require_true(!rw_low_budget.ok);
+
+    // 5. Unbounded saturate_ctx_slice: 72-deep left-nested Sigma (> 64 queue, > 64 ctx, > 128 unpacked)
+    //    ending in cmp_lt(10, x) = 1 /\ cmp_le(x, 5) = 1 -> SAT_REFUTED_CLOSED_ORDER!
+    let ten: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_INT_LIT,
+            carrier: |et|::CARRIER_INT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 10i64
+        }
+    );
+    let five: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_INT_LIT,
+            carrier: |et|::CARRIER_INT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 5i64
+        }
+    );
+    let x_int: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_ATOM,
+            carrier: |et|::CARRIER_INT,
+            a: 777u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let cmp_lt: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_CMP_LT,
+            carrier: |et|::CARRIER_TWO,
+            a: ten,
+            b: x_int,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let cmp_le: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_CMP_LE,
+            carrier: |et|::CARRIER_TWO,
+            a: x_int,
+            b: five,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let eq_lt: u32 = |et|::mk_id_two_slice(@mutable h, @mutable terms[..], cmp_lt, h.two_one);
+    let eq_le: u32 = |et|::mk_id_two_slice(@mutable h, @mutable terms[..], cmp_le, h.two_one);
+    let base_pair: u32 = |et|::arena_intern_slice(
+        @mutable h,
+        @mutable terms[..],
+        |et|::TermRow {
+            kind: |et|::TK_SIGMA,
+            carrier: |et|::CARRIER_TWO,
+            a: eq_lt,
+            b: eq_le,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let deep_sigma: u32 = build_left_sigma_chain(@mutable h, @mutable terms[..], base_pair, 2000u32, 72u32);
+    let hyps: [|et|::CtxEntry; 1] = [|et|::CtxEntry { ty: deep_sigma, ev: 1u32 }];
+
+    mutable sat_ctx: [|et|::CtxEntry; 128];
+    mutable sat_queue: [|et|::CtxEntry; 128];
+    mutable sat_unpacked: [bool; 1024];
+    dirty_bool_loop(@mutable sat_unpacked[..], true, 0u64);
+
+    let sat_ok: |et|::SaturateOutcome = |et|::saturate_ctx_slice(
+        @mutable h,
+        @mutable terms[..],
+        @hyps[..],
+        1u32,
+        @mutable sat_ctx[..],
+        @mutable sat_queue[..],
+        @mutable sat_unpacked[..]
+    );
+    require_true(sat_ok.status == |et|::SAT_REFUTED_CLOSED_ORDER);
+    require_true(sat_ok.ctx_len > 64u32);
+
+    // Fail-closed SAT_ERR_CAPACITY checks on undersized queue, ctx, and unpacked slices.
+    let sat_small_q: |et|::SaturateOutcome = |et|::saturate_ctx_slice(
+        @mutable h,
+        @mutable terms[..],
+        @hyps[..],
+        1u32,
+        @mutable sat_ctx[..],
+        @mutable sat_queue[0u64..32u64],
+        @mutable sat_unpacked[..]
+    );
+    require_true(sat_small_q.status == |et|::SAT_ERR_CAPACITY);
+
+    let sat_small_ctx: |et|::SaturateOutcome = |et|::saturate_ctx_slice(
+        @mutable h,
+        @mutable terms[..],
+        @hyps[..],
+        1u32,
+        @mutable sat_ctx[0u64..64u64],
+        @mutable sat_queue[..],
+        @mutable sat_unpacked[..]
+    );
+    require_true(sat_small_ctx.status == |et|::SAT_ERR_CAPACITY);
+
+    let sat_small_unp: |et|::SaturateOutcome = |et|::saturate_ctx_slice(
+        @mutable h,
+        @mutable terms[..],
+        @hyps[..],
+        1u32,
+        @mutable sat_ctx[..],
+        @mutable sat_queue[..],
+        @mutable sat_unpacked[0u64..128u64]
+    );
+    require_true(sat_small_unp.status == |et|::SAT_ERR_CAPACITY);
+}
