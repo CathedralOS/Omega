@@ -223,35 +223,37 @@ machine poly_eq(
 }
 
 // Project a wrapping ring DAG (ordered bottom-up in `nodes`) into its modular
-// normal form mod `2^bits`, including bitwise complement `~x == -1 - x`.
-// Mirrors `wrapping_equality.rs::project`.
-public machine project_wrap_ring_poly(
+// normal form mod `2^bits`, including bitwise complement `~x == -1 - x`, using
+// a caller-owned `table` buffer of at least `nodes.length` entries.
+// Mirrors `wrapping_equality.rs::project` without any fixed node cap.
+public machine project_wrap_ring_poly_into(
     nodes: @[WrapRingNode],
     root: u16,
-    bits: u16
+    bits: u16,
+    table: @mutable [ModPoly4]
 ) -> ModPoly4 {
-    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || nodes.length > 64u64 || (root as u64) >= nodes.length {
+    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (root as u64) >= nodes.length {
         true -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 },
         _ -> {
             let mask: u64 = wrap_mask(bits);
-            mutable table: [ModPoly4; 64];
-            init_table(@mutable table[..], 0u64);
-            eval_dag(nodes, mask, @mutable table[..], 0u64);
+            init_table(table, nodes.length, 0u64);
+            eval_dag(nodes, mask, table, 0u64);
             table[root as u64]
         }
     }
 
     machine init_table(
         table: @mutable [ModPoly4],
+        len: u64,
         i: u64
     )
-        requires i <= table.length
-        terminates by table.length - i
+        requires len <= table.length && i <= len
+        terminates by len - i
     {
-        transition i < table.length {
+        transition i < len {
             true -> {
                 table[i] = ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 };
-                init_table(table, i + 1u64)
+                init_table(table, len, i + 1u64)
             },
             _ -> {}
         }
@@ -263,7 +265,7 @@ public machine project_wrap_ring_poly(
         table: @mutable [ModPoly4],
         i: u64
     )
-        requires nodes.length <= 64u64 && table.length == 64u64 && i <= nodes.length
+        requires nodes.length <= table.length && i <= nodes.length
         terminates by nodes.length - i
     {
         transition i < nodes.length {
@@ -363,16 +365,77 @@ public machine project_wrap_ring_poly(
     }
 }
 
+// Convenience wrapper with a 64-node stack scratch table.
+public machine project_wrap_ring_poly(
+    nodes: @[WrapRingNode],
+    root: u16,
+    bits: u16
+) -> ModPoly4 {
+    match nodes.length > 64u64 {
+        true -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 },
+        _ -> {
+            mutable table: [ModPoly4; 64];
+            project_wrap_ring_poly_into(nodes, root, bits, @mutable table[..])
+        }
+    }
+}
+
 // Wrapping equality & implication mod `2^bits`, mirroring `wrapping_equality.rs::{equal, implies}`.
+public machine decide_wrapping_equality_into(
+    nodes: @[WrapRingNode],
+    left: u16,
+    right: u16,
+    bits: u16,
+    table: @mutable [ModPoly4]
+) -> bool {
+    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (left as u64) >= nodes.length || (right as u64) >= nodes.length {
+        true -> false,
+        _ -> {
+            let lp: ModPoly4 = project_wrap_ring_poly_into(nodes, left, bits, table);
+            let rp: ModPoly4 = table[right as u64];
+            poly_eq(lp, rp)
+        }
+    }
+}
+
 public machine decide_wrapping_equality(
     nodes: @[WrapRingNode],
     left: u16,
     right: u16,
     bits: u16
 ) -> bool {
-    let lp: ModPoly4 = project_wrap_ring_poly(nodes, left, bits);
-    let rp: ModPoly4 = project_wrap_ring_poly(nodes, right, bits);
-    poly_eq(lp, rp)
+    match nodes.length > 64u64 {
+        true -> false,
+        _ -> {
+            mutable table: [ModPoly4; 64];
+            decide_wrapping_equality_into(nodes, left, right, bits, @mutable table[..])
+        }
+    }
+}
+
+public machine decide_wrapping_implication_into(
+    nodes: @[WrapRingNode],
+    prem_l: u16,
+    prem_r: u16,
+    conc_l: u16,
+    conc_r: u16,
+    bits: u16,
+    table: @mutable [ModPoly4]
+) -> bool {
+    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (prem_l as u64) >= nodes.length || (prem_r as u64) >= nodes.length
+            || (conc_l as u64) >= nodes.length || (conc_r as u64) >= nodes.length {
+        true -> false,
+        _ -> {
+            let mask: u64 = wrap_mask(bits);
+            let a: ModPoly4 = project_wrap_ring_poly_into(nodes, prem_l, bits, table);
+            let b: ModPoly4 = table[prem_r as u64];
+            let c: ModPoly4 = table[conc_l as u64];
+            let d: ModPoly4 = table[conc_r as u64];
+            let diff: ModPoly4 = poly_sub(a, b, mask);
+            let goal: ModPoly4 = poly_sub(c, d, mask);
+            poly_eq(diff, goal) || poly_eq(diff, poly_neg(goal, mask))
+        }
+    }
 }
 
 public machine decide_wrapping_implication(
@@ -383,17 +446,11 @@ public machine decide_wrapping_implication(
     conc_r: u16,
     bits: u16
 ) -> bool {
-    match bits < 1u16 || bits > 64u16 {
+    match nodes.length > 64u64 {
         true -> false,
         _ -> {
-            let mask: u64 = wrap_mask(bits);
-            let a: ModPoly4 = project_wrap_ring_poly(nodes, prem_l, bits);
-            let b: ModPoly4 = project_wrap_ring_poly(nodes, prem_r, bits);
-            let c: ModPoly4 = project_wrap_ring_poly(nodes, conc_l, bits);
-            let d: ModPoly4 = project_wrap_ring_poly(nodes, conc_r, bits);
-            let diff: ModPoly4 = poly_sub(a, b, mask);
-            let goal: ModPoly4 = poly_sub(c, d, mask);
-            poly_eq(diff, goal) || poly_eq(diff, poly_neg(goal, mask))
+            mutable table: [ModPoly4; 64];
+            decide_wrapping_implication_into(nodes, prem_l, prem_r, conc_l, conc_r, bits, @mutable table[..])
         }
     }
 }

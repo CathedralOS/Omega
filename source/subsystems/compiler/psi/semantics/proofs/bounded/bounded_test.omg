@@ -1833,3 +1833,363 @@ public machine test_wired_all_bounded_entrypoints()
     mutable rprops: [u32; 2] = [0u32, 0u32];
     require_true(|bep|::pa_roster_record(@mutable ridx[..], @mutable rprops[..], 0u64, 1u32, 77u32) == 1u64);
 }
+
+public machine test_unbounded_into_deciders_beyond_64_nodes()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Wrapping ring DAG beyond 64 nodes (72 nodes): x0 + 1 + 1 ... (68 times) == x0 + 68.
+    mutable wnodes: [|wft|::WrapRingNode; 72];
+    init_wrap_chain(@mutable wnodes[..], 0u64);
+    wnodes[0u64] = |wft|::WrapRingNode { kind: |wft|::WRAP_VAR, left: 0u16, right: 0u16, val: 0i64 };
+    wnodes[1u64] = |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 1i64 };
+    wnodes[70u64] = |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 68i64 };
+    wnodes[71u64] = |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 0u16, right: 70u16, val: 0i64 };
+
+    mutable wtable: [|wft|::ModPoly4; 72];
+    require_true(!|wft|::decide_wrapping_equality(@wnodes[..], 69u16, 71u16, 64u16));
+    require_true(!|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[0u64..71u64]));
+    require_true(|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[..]));
+    require_true(!|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 68u16, 71u16, 64u16, @mutable wtable[..]));
+    require_true(|wft|::decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 71u16, 0u16, 64u16, @mutable wtable[..]));
+    require_true(!|wft|::decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 68u16, 0u16, 64u16, @mutable wtable[..]));
+
+    // 2. Float-meaning congruence beyond 64 nodes (72 nodes):
+    //    even chain 0==2==...==68 and odd chain 1==3==...==69 => add(0,1) == add(68,69), while 0 != 1.
+    mutable fm_init: [|fmd|::FloatMeaningNode; 72];
+    init_fm_nodes(@mutable fm_init[..], 0u64);
+    fm_init[70u64] = |fmd|::FloatMeaningNode {
+        kind: |fmd|::FM_VAL_APP,
+        fmt: |fmd|::FMT_F32,
+        op: |fmd|::FM_OP_ADD,
+        a: 0u16,
+        b: 1u16,
+        c: 0u16,
+        lit_bits: 0u64
+    };
+    fm_init[71u64] = |fmd|::FloatMeaningNode {
+        kind: |fmd|::FM_VAL_APP,
+        fmt: |fmd|::FMT_F32,
+        op: |fmd|::FM_OP_ADD,
+        a: 68u16,
+        b: 69u16,
+        c: 0u16,
+        lit_bits: 0u64
+    };
+    mutable fm_prems: [|fmd|::FloatMeaningEq; 68];
+    init_fm_prems(@mutable fm_prems[..], 0u64);
+    let fm_goal_ok: |fmd|::FloatMeaningEq = |fmd|::FloatMeaningEq { left: 70u16, right: 71u16 };
+    let fm_goal_no: |fmd|::FloatMeaningEq = |fmd|::FloatMeaningEq { left: 0u16, right: 1u16 };
+
+    mutable fm_nodes: [|fmd|::FloatMeaningNode; 72];
+    mutable fm_parent: [u16; 72];
+    mutable fm_sz: [u16; 72];
+    mutable fm_repr: [bool; 72];
+    require_true(|fmd|::check_float_meaning_congruence(@fm_init[..], @fm_prems[..], fm_goal_ok) == |fmd|::FM_ERR_LIMIT);
+    require_true(|bep|::pa_check_float_meaning_congruence_into(
+        @fm_init[..],
+        @fm_prems[..],
+        fm_goal_ok,
+        @mutable fm_nodes[0u64..71u64],
+        @mutable fm_parent[..],
+        @mutable fm_sz[..],
+        @mutable fm_repr[..]
+    ) == |fmd|::FM_ERR_LIMIT);
+    require_true(|bep|::pa_check_float_meaning_congruence_into(
+        @fm_init[..],
+        @fm_prems[..],
+        fm_goal_ok,
+        @mutable fm_nodes[..],
+        @mutable fm_parent[..],
+        @mutable fm_sz[..],
+        @mutable fm_repr[..]
+    ) == |fmd|::FM_OK);
+    require_true(|bep|::pa_check_float_meaning_congruence_into(
+        @fm_init[..],
+        @fm_prems[..],
+        fm_goal_no,
+        @mutable fm_nodes[..],
+        @mutable fm_parent[..],
+        @mutable fm_sz[..],
+        @mutable fm_repr[..]
+    ) == |fmd|::FM_ERR_NOT_ESTABLISHED);
+
+    // 3. Value-equality substitution beyond 64 nodes and val_id >= 64 (72 nodes, val_id 1..=70).
+    mutable snodes: [|fmd|::SubTermNode; 72];
+    init_sub_nodes(@mutable snodes[..], 0u64);
+    snodes[0u64] = |fmd|::SubTermNode {
+        kind: |fmd|::SUB_LIT,
+        val_id: 0u16,
+        left: 0u16,
+        right: 0u16,
+        lit: 100i64
+    };
+    snodes[71u64] = |fmd|::SubTermNode {
+        kind: |fmd|::SUB_ADD,
+        val_id: 0u16,
+        left: 70u16,
+        right: 0u16,
+        lit: 0i64
+    };
+    mutable sdefs: [|fmd|::ValueDefEq; 70];
+    init_sub_defs(@mutable sdefs[..], 0u64);
+
+    mutable s_def_rhs: [u16; 72];
+    mutable s_state: [u8; 72];
+    mutable s_closed: [bool; 72];
+    mutable s_vals: [i64; 72];
+    mutable s_stk_node: [u16; 160];
+    mutable s_stk_leave: [bool; 160];
+
+    let legacy_sub: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@snodes[..], @sdefs[..], 71u16, 500u32);
+    require_true(legacy_sub.status == |fmd|::DENOTE_ERR_INVALID);
+
+    let short_state: |fmd|::DenoteEvalResult = |bep|::pa_evaluate_value_equality_substitution_into(
+        @snodes[..],
+        @sdefs[..],
+        71u16,
+        500u32,
+        @mutable s_def_rhs[..],
+        @mutable s_state[0u64..71u64],
+        @mutable s_closed[..],
+        @mutable s_vals[..],
+        @mutable s_stk_node[..],
+        @mutable s_stk_leave[..]
+    );
+    require_true(short_state.status == |fmd|::DENOTE_ERR_INVALID);
+
+    let short_stk: |fmd|::DenoteEvalResult = |bep|::pa_evaluate_value_equality_substitution_into(
+        @snodes[..],
+        @sdefs[..],
+        71u16,
+        500u32,
+        @mutable s_def_rhs[..],
+        @mutable s_state[..],
+        @mutable s_closed[..],
+        @mutable s_vals[..],
+        @mutable s_stk_node[0u64..20u64],
+        @mutable s_stk_leave[0u64..20u64]
+    );
+    require_true(short_stk.status == |fmd|::DENOTE_ERR_BUDGET);
+
+    let ok_sub: |fmd|::DenoteEvalResult = |bep|::pa_evaluate_value_equality_substitution_into(
+        @snodes[..],
+        @sdefs[..],
+        71u16,
+        500u32,
+        @mutable s_def_rhs[..],
+        @mutable s_state[..],
+        @mutable s_closed[..],
+        @mutable s_vals[..],
+        @mutable s_stk_node[..],
+        @mutable s_stk_leave[..]
+    );
+    require_true(ok_sub.status == |fmd|::DENOTE_OK && ok_sub.is_closed && ok_sub.value == 200i64);
+
+    // 4. Bitwise relation decider beyond 64 ops (72-op tape: 70 NOTs => x & x == x).
+    mutable bw_tape: [|kdr|::BitwiseOp; 72];
+    init_bw_tape(@mutable bw_tape[..], 0u64);
+    bw_tape[0u64] = |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 0u8, b: 0u8, const_val: 0u64 };
+    bw_tape[71u64] = |kdr|::BitwiseOp { kind: |kdr|::BW_AND, a: 70u8, b: 0u8, const_val: 0u64 };
+    mutable bw_vals: [u64; 72];
+
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|bep|::pa_decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|bep|::pa_decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|bep|::pa_decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 69u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
+
+    // 5. Additive DFA decider beyond 64 terms (72 terms: (x + 0) + 0 == x in u8).
+    mutable add_terms: [|kdr|::AdditiveOp; 72];
+    init_add_terms(@mutable add_terms[..], 0u64);
+    add_terms[0u64] = |kdr|::AdditiveOp {
+        kind: |kdr|::ADD_ATOM,
+        a: 0u8,
+        b: 0u8,
+        carry_bit: 0u16,
+        literal_val: 0u64
+    };
+    add_terms[1u64] = |kdr|::AdditiveOp {
+        kind: |kdr|::ADD_LITERAL,
+        a: 0u8,
+        b: 0u8,
+        carry_bit: 0u16,
+        literal_val: 0u64
+    };
+    add_terms[70u64] = |kdr|::AdditiveOp {
+        kind: |kdr|::ADD_WRAP_ADD,
+        a: 0u8,
+        b: 1u8,
+        carry_bit: 1u16,
+        literal_val: 0u64
+    };
+    add_terms[71u64] = |kdr|::AdditiveOp {
+        kind: |kdr|::ADD_WRAP_ADD,
+        a: 70u8,
+        b: 1u8,
+        carry_bit: 2u16,
+        literal_val: 0u64
+    };
+    let add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 71u8, right: 0u8, state_bit: 4u16 }];
+    mutable add_vals: [bool; 72];
+
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|bep|::pa_decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|bep|::pa_decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    add_terms[1u64] = |kdr|::AdditiveOp {
+        kind: |kdr|::ADD_LITERAL,
+        a: 0u8,
+        b: 0u8,
+        carry_bit: 0u16,
+        literal_val: 1u64
+    };
+    require_true(|bep|::pa_decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
+
+    machine init_wrap_chain(
+        buf: @mutable [|wft|::WrapRingNode],
+        i: u64
+    )
+        requires i <= buf.length && buf.length <= 72u64
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                let prev: u16 = match i >= 2u64 {
+                    true -> (i - 1u64) as u16,
+                    _ -> 0u16
+                };
+                let left_idx: u16 = match i == 2u64 {
+                    true -> 0u16,
+                    _ -> prev
+                };
+                buf[i] = |wft|::WrapRingNode {
+                    kind: |wft|::WRAP_ADD,
+                    left: left_idx,
+                    right: 1u16,
+                    val: 0i64
+                };
+                init_wrap_chain(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_fm_nodes(
+        buf: @mutable [|fmd|::FloatMeaningNode],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = |fmd|::FloatMeaningNode {
+                    kind: |fmd|::FM_VAL_PROJ,
+                    fmt: |fmd|::FMT_F32,
+                    op: 0u8,
+                    a: 0u16,
+                    b: 0u16,
+                    c: 0u16,
+                    lit_bits: i
+                };
+                init_fm_nodes(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_fm_prems(
+        buf: @mutable [|fmd|::FloatMeaningEq],
+        i: u64
+    )
+        requires i <= buf.length && buf.length <= 68u64
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = |fmd|::FloatMeaningEq { left: i as u16, right: (i + 2u64) as u16 };
+                init_fm_prems(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_sub_nodes(
+        buf: @mutable [|fmd|::SubTermNode],
+        i: u64
+    )
+        requires i <= buf.length && buf.length <= 72u64
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = |fmd|::SubTermNode {
+                    kind: |fmd|::SUB_VAL,
+                    val_id: i as u16,
+                    left: 0u16,
+                    right: 0u16,
+                    lit: 0i64
+                };
+                init_sub_nodes(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_sub_defs(
+        buf: @mutable [|fmd|::ValueDefEq],
+        i: u64
+    )
+        requires i <= buf.length && buf.length <= 70u64
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = |fmd|::ValueDefEq { val_id: (i + 1u64) as u16, rhs_node: i as u16 };
+                init_sub_defs(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_bw_tape(
+        buf: @mutable [|kdr|::BitwiseOp],
+        i: u64
+    )
+        requires i <= buf.length && buf.length <= 72u64
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                let prev: u8 = match i > 0u64 {
+                    true -> (i - 1u64) as u8,
+                    _ -> 0u8
+                };
+                buf[i] = |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: prev, b: 0u8, const_val: 0u64 };
+                init_bw_tape(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_add_terms(
+        buf: @mutable [|kdr|::AdditiveOp],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = |kdr|::AdditiveOp {
+                    kind: |kdr|::ADD_LITERAL,
+                    a: 0u8,
+                    b: 0u8,
+                    carry_bit: 0u16,
+                    literal_val: i
+                };
+                init_add_terms(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
