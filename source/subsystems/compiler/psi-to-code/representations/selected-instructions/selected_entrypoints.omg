@@ -130,3 +130,41 @@ public machine si_arithmetic_shr_u64(
 {
     |si_sh|::arithmetic_shr_u64(value, shift)
 }
+
+public machine si_prune_and_renumber_vregs_u32(
+    used_vreg_ids: @[u32],
+    live_block_ids: @[u32],
+    vregs: @mutable [|si_cat|::VregMeta],
+    vreg_len: u64,
+    live_vreg_words: @mutable [u64],
+    live_block_words: @mutable [u64],
+    extra_vregs: @mutable [u32],
+    remap: @mutable [u32]
+) -> u64
+    requires vreg_len <= vregs.length
+    ensures result <= vreg_len
+{
+    |si_cat|::prune_and_renumber_vregs_u32(used_vreg_ids, live_block_ids, vregs, vreg_len, live_vreg_words, live_block_words, extra_vregs, remap)
+}
+
+public machine si_prune_dead_local_slots_sorted(
+    slots: @mutable [|si_cat|::LocalSlotRow],
+    len: u64,
+    sorted_live_slots: @[u64]
+) -> u64
+    requires len <= slots.length
+    ensures result <= len
+{
+    |si_cat|::prune_dead_local_slots_sorted(slots, len, sorted_live_slots)
+}
+
+public machine si_rebind_origin_instructions(
+    vregs: @mutable [|si_comp|::VirtualRegister],
+    vreg_len: u64,
+    remaps: @[|si_comp|::InstructionRemap],
+    sorted_scratch: @mutable [|si_comp|::InstructionRemap]
+) -> bool
+    requires vreg_len <= vregs.length
+{
+    |si_comp|::rebind_origin_instructions(vregs, vreg_len, remaps, sorted_scratch)
+}
