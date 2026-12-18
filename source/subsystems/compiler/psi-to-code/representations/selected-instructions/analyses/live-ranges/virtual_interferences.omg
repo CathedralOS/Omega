@@ -485,78 +485,35 @@ machine insertion_sort_u32_slice(
     }
 }
 
-const MAX_HEAP_DEPTH: u64 = 64u64;
-
 machine heap_sift_down_u32(
     slice: @mutable [u32],
     root_index: u64,
-    heap_length: u64,
-    remaining_levels: u64
+    heap_length: u64
 )
-    requires heap_length <= slice.length && root_index <= heap_length
-    terminates by remaining_levels
+    requires heap_length <= slice.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    transition remaining_levels > 0u64 {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let next_levels: u64 = remaining_levels - 1u64;
-            transition heap_length > 1u64 && heap_length <= slice.length && root_index < heap_length && root_index < slice.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let max_doubled: u64 = heap_length - 1u64;
-                    transition root_index < 9223372036854775807u64 && root_index < max_doubled - root_index {
-                        true -> {
-                            let left_child: u64 = root_index + root_index + 1u64;
-                            transition left_child < heap_length && left_child < slice.length {
-                                true -> {
-                                    let root_value: u32 = slice[root_index];
-                                    let left_value: u32 = slice[left_child];
-                                    let best_after_left: u64 = match left_value > root_value {
-                                        true -> left_child,
-                                        _ -> root_index
-                                    };
-                                    let best_value_after_left: u32 = match left_value > root_value {
-                                        true -> left_value,
-                                        _ -> root_value
-                                    };
-                                    transition left_child < max_doubled {
-                                        true -> {
-                                            let right_child: u64 = left_child + 1u64;
-                                            transition right_child < heap_length && right_child < slice.length {
-                                                true -> {
-                                                    let largest_index: u64 = match slice[right_child] > best_value_after_left {
-                                                        true -> right_child,
-                                                        _ -> best_after_left
-                                                    };
-                                                    transition largest_index != root_index && largest_index < heap_length && largest_index < slice.length {
-                                                        true -> {
-                                                            let largest_value: u32 = slice[largest_index];
-                                                            slice[root_index] = largest_value;
-                                                            slice[largest_index] = root_value;
-                                                            heap_sift_down_u32(slice, largest_index, heap_length, next_levels)
-                                                        },
-                                                        _ -> {}
-                                                    }
-                                                },
-                                                _ -> {}
-                                            }
-                                        },
-                                        _ -> {
-                                            transition best_after_left != root_index && best_after_left < heap_length && best_after_left < slice.length {
-                                                true -> {
-                                                    let largest_value: u32 = slice[best_after_left];
-                                                    slice[root_index] = largest_value;
-                                                    slice[best_after_left] = root_value;
-                                                    heap_sift_down_u32(slice, best_after_left, heap_length, next_levels)
-                                                },
-                                                _ -> {}
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    match slice[right_child] > slice[left_child] {
+                        true -> right_child,
+                        _ -> left_child
                     }
+                },
+                _ -> left_child
+            };
+            transition largest_child > root_index && heap_length - largest_child < heap_length - root_index && slice[largest_child] > slice[root_index] {
+                true -> {
+                    let root_value: u32 = slice[root_index];
+                    slice[root_index] = slice[largest_child];
+                    slice[largest_child] = root_value;
+                    heap_sift_down_u32(slice, largest_child, heap_length)
                 },
                 _ -> {}
             }
@@ -576,7 +533,7 @@ machine heapify_u32_loop(
         true -> {
             let parent_index: u64 = remaining_parents - 1u64;
             let total_length: u64 = slice.length;
-            heap_sift_down_u32(slice, parent_index, total_length, MAX_HEAP_DEPTH);
+            heap_sift_down_u32(slice, parent_index, total_length);
             heapify_u32_loop(slice, parent_index)
         },
         _ -> {}
@@ -597,7 +554,7 @@ machine heap_extract_u32_loop(
             let tail_value: u32 = slice[last_index];
             slice[0u64] = tail_value;
             slice[last_index] = max_value;
-            heap_sift_down_u32(slice, 0u64, last_index, MAX_HEAP_DEPTH);
+            heap_sift_down_u32(slice, 0u64, last_index);
             heap_extract_u32_loop(slice, last_index)
         },
         _ -> {}
