@@ -16,6 +16,7 @@ use target::TargetProfile;
 fn check_internal_helper(
     module: &terminal_psi::TerminalModule,
     instance: semantic_vocabulary::MachineId,
+    reviewed_services: &[super::services::ReviewedService],
 ) -> Result<(), Vec<Diagnostic>> {
     let missing = || unavailable("the complete effects of a private indexed helper");
     let body = module.machine(instance).ok_or_else(missing)?;
@@ -27,13 +28,20 @@ fn check_internal_helper(
     let writes = terminal_semantics::borrowed_storage::portable_write_frame(module, contract)
         .map_err(unavailable)?
         .ok_or_else(missing)?;
+    let all_reviewed = |services: &[semantic_vocabulary::ServiceId]| {
+        services.iter().all(|service_id| {
+            reviewed_services
+                .iter()
+                .any(|reviewed| reviewed.id == *service_id)
+        })
+    };
     if !writes.is_empty()
-        || !reach.is_empty()
-        || !entries.is_empty()
+        || !all_reviewed(&reach)
+        || !all_reviewed(&entries)
         || suspends
         || blocks
-        || !contract.published_service_ceiling.is_empty()
-        || !contract.published_synchronous_entries.is_empty()
+        || !all_reviewed(&contract.published_service_ceiling)
+        || !all_reviewed(&contract.published_synchronous_entries)
         || contract.published_may_suspend
         || contract.published_may_block
         || !contract.crash_routes.is_empty()
@@ -89,6 +97,12 @@ pub(super) fn project(
     if input.sources().package_identity() != Some(package) {
         return Err(unavailable("the checked package owner"));
     }
+    let reviewed_services = super::providers::reviewed_services(
+        declarations,
+        files,
+        module,
+        input.sources().exact_toolchain_sources(),
+    )?;
     for &handle in ast.root_mathematical_definition_handles() {
         let definition = ast.root_mathematical_definition(handle);
         let file = files
@@ -170,7 +184,7 @@ pub(super) fn project(
                     // Check each specialization against the original effect inventory.
                     // The module-wide instruction authority check still covers these bodies.
                     for &instance in &helper.instances {
-                        check_internal_helper(module, instance)?;
+                        check_internal_helper(module, instance, &reviewed_services)?;
                     }
                     continue;
                 }
@@ -194,7 +208,7 @@ pub(super) fn project(
                     .find(|helper| helper.symbol == symbol.raw())
                     .ok_or_else(|| unavailable(format!("the complete conformance of {path}")))?;
                 for &instance in &helper.instances {
-                    check_internal_helper(module, instance)?;
+                    check_internal_helper(module, instance, &reviewed_services)?;
                 }
             }
             Item::Conformance(witness) => {
@@ -213,7 +227,9 @@ pub(super) fn project(
                         handle,
                         identity,
                         witness,
-                        check_internal_helper,
+                        |module, instance| {
+                            check_internal_helper(module, instance, &reviewed_services)
+                        },
                     )?);
                 }
             }
@@ -222,7 +238,7 @@ pub(super) fn project(
                     public_domains.push(domain_shape(declarations, files, identity, domain)?);
                 }
             }
-            Item::Trait(definition) if !definition.is_public && !definition.is_boundary => {}
+            Item::Trait(definition) if !definition.is_public => {}
             Item::Trait(definition) if definition.is_public => {
                 public_traits.push(super::traits::trait_shape(
                     declarations,
@@ -347,7 +363,7 @@ pub(super) fn project(
     callables::validate_body_effect_inventory(module, |id| retained.contains(&id))?;
     let inventory = callables::Inventory {
         module,
-        services: &[],
+        services: &reviewed_services,
         declarations,
         files,
     };
@@ -371,6 +387,41 @@ pub(super) fn project(
     let calling = bindings.calling.as_ref().map_err(Clone::clone)?;
     let numeric = review.numeric.as_ref().map_err(Clone::clone)?;
     let candidates = review.provider_candidates.as_ref().map_err(Clone::clone)?;
+    let (selected_plans, _provided_services) = super::providers::selected_provider_plans(
+        declarations,
+        files,
+        module,
+        checked,
+        providers,
+        &reviewed_services,
+        input.sources().exact_toolchain_sources(),
+        package,
+        target,
+    )?;
+    let mut provided_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = candidates
+        .iter()
+        .filter(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan))
+        .flat_map(|row| row.candidates.iter().map(|&(boundary, _)| boundary))
+        .collect();
+    provided_boundaries.sort_unstable();
+    provided_boundaries.dedup();
+    let all_candidates_covered = candidates
+        .iter()
+        .all(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan));
+    let all_selections_covered = module
+        .interfaces
+        .provider_selections
+        .iter()
+        .all(|selection| {
+            selection.target != target.target_name()
+                || selected_plans.iter().any(|plan| {
+                    plan.target == selection.target
+                        && module
+                            .identities
+                            .text(selection.provider_identity)
+                            .is_some_and(|name| name == plan.provider_type)
+                })
+        });
     let unsupported = [
         (!review.admitted_paths.is_empty(), "Unsafe dependency paths"),
         (
@@ -379,22 +430,15 @@ pub(super) fn project(
         ),
         (!calling.is_empty(), "target calling applications"),
         (!numeric.is_empty(), "target numeric bindings"),
-        (!candidates.is_empty(), "checked provider candidates"),
-        (
-            !module.interfaces.provider_selections.is_empty(),
-            "published provider selections",
-        ),
+        (!all_candidates_covered, "checked provider candidates"),
+        (!all_selections_covered, "published provider selections"),
         (
             !module.interfaces.provider_exports.is_empty(),
             "published provider exports",
         ),
         (
-            !module.interfaces.provider_candidates.is_empty(),
+            !module.interfaces.provider_candidates.is_empty() && selected_plans.is_empty(),
             "published provider candidates",
-        ),
-        (
-            !providers.providers.plans().plans().is_empty(),
-            "selected providers",
         ),
         (!policy.grants.is_empty(), "grants"),
         (!policy.exclusions.is_empty(), "exclusions"),
@@ -412,7 +456,10 @@ pub(super) fn project(
             !policy.native_export_constants.is_empty(),
             "native export constants",
         ),
-        (!checked.prepared.providers.is_empty(), "providers"),
+        (
+            !checked.prepared.providers.is_empty() && selected_plans.is_empty(),
+            "providers",
+        ),
         (
             !checked.prepared.default_providers.is_empty(),
             "default providers",
@@ -429,7 +476,6 @@ pub(super) fn project(
             inputs.accepted_semantic_bindings().next().is_some(),
             "semantic bindings",
         ),
-        (!module.interfaces.services.is_empty(), "services"),
         (
             checked
                 .unsafe_services()
@@ -468,27 +514,27 @@ pub(super) fn project(
             // The prelude installs unused Build boundary declarations into every
             // program. An invocation, including one removed by optimization,
             // requires its own checked policy evidence.
-            // Effect-free numeric intrinsics are the exception: the
-            // compiler realizes them and their (empty) rows already enter
-            // each caller's checked effects.
+            // Effect-free numeric intrinsics and checked boundaries owned by a
+            // reviewed selected provider plan are admitted; all other boundary
+            // and computed calls remain fail-closed.
             module.execution.unoptimized_behavior.iter().any(|body| {
                 body.operations.iter().any(|operation| {
                     matches!(
                         operation,
                         terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { boundary, .. }
                             if !effect_free_numeric_intrinsic(module, *boundary)
+                                && !reviewed_provider_boundary(module, *boundary, &provided_boundaries)
                     )
                 })
             }) || module.machines.iter().any(|body| {
                 body.blocks.iter().any(|block| {
-                    block
-                        .operations
-                        .iter()
-                        .any(|operation| unreviewed_reach(module, operation.kind.external_reach()))
-                        || unreviewed_reach(
-                            module,
-                            block.terminator.external_reach().map(|(_, reach)| reach),
-                        )
+                    block.operations.iter().any(|operation| {
+                        unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries)
+                    }) || unreviewed_reach(
+                        module,
+                        block.terminator.external_reach().map(|(_, reach)| reach),
+                        &provided_boundaries,
+                    )
                 })
             }),
             "boundary and indirect calls",
@@ -549,7 +595,7 @@ pub(super) fn project(
         selected_providers: PackagePolicySelectedProviders {
             package,
             target,
-            plans: Vec::new(),
+            plans: selected_plans,
             families: Vec::new(),
         },
         terminal_permissions: PackagePolicyTerminalPermissions {
@@ -595,18 +641,30 @@ pub(super) fn project(
     ))
 }
 /// A boundary or computed call needs policy evidence this review does not
-/// produce, unless it is an effect-free numeric intrinsic.
+/// produce, unless it is an effect-free numeric intrinsic or belongs to a
+/// reviewed selected provider plan.
 fn unreviewed_reach(
     module: &terminal_psi::TerminalModule,
     reach: Option<terminal_psi::ExternalReach>,
+    provided_boundaries: &[semantic_vocabulary::BoundaryMachineId],
 ) -> bool {
     match reach {
         Some(terminal_psi::ExternalReach::Boundary(boundary)) => {
             !effect_free_numeric_intrinsic(module, boundary)
+                && !reviewed_provider_boundary(module, boundary, provided_boundaries)
         }
         Some(terminal_psi::ExternalReach::ComputedCall) => true,
         _ => false,
     }
+}
+
+fn reviewed_provider_boundary(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    provided_boundaries: &[semantic_vocabulary::BoundaryMachineId],
+) -> bool {
+    terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary)
+        || provided_boundaries.binary_search(&boundary).is_ok()
 }
 
 /// A toolchain numeric intrinsic (IEEE arithmetic, comparison) carries no

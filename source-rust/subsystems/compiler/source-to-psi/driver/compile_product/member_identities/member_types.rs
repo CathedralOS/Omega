@@ -141,9 +141,15 @@ impl Encoder<'_> {
                             ));
                             continue;
                         }
-                        if !constraint.arguments.is_empty()
-                            || !domain.type_parameters.is_empty()
-                            || !domain.index_arguments.is_empty()
+                        let domain_params =
+                            program.ast.items.type_parameters(domain.type_parameters);
+                        let constraint_args = types.type_reference_handles(constraint.arguments);
+                        let index_args = types.type_reference_handles(domain.index_arguments);
+                        if constraint_args.len() != domain_params.len()
+                            || !domain_params
+                                .iter()
+                                .all(|param| matches!(param.kind, TypeParameterKind::Type))
+                            || (!index_args.is_empty() && index_args.len() != domain_params.len())
                             || domain.alias.is_some()
                         {
                             return Err("member type requires a closed declared domain".into());
@@ -157,7 +163,17 @@ impl Encoder<'_> {
                         if target != carrier && self.layout_subject(carrier)? != target {
                             return Err("member domain requires its exact declared carrier".into());
                         }
-                        domains.push(declared_domain(&self.domain_name(domain)?));
+                        let domain_name = self.domain_name(domain)?;
+                        if constraint_args.is_empty() {
+                            domains.push(declared_domain(&domain_name));
+                        } else {
+                            let mut parts = Vec::with_capacity(1 + constraint_args.len());
+                            parts.push(atom(Label::Name, &domain_name));
+                            for &arg in constraint_args {
+                                parts.push(self.reference(arg, depth + 1)?);
+                            }
+                            domains.push(compound(ConstraintForm::DeclaredDomain, parts));
+                        }
                     }
                     base = *base_type;
                 }

@@ -109,7 +109,6 @@ fn trait_requirement(
         || !signature.type_parameters.is_empty()
         || !signature.conformance_bounds.is_empty()
         || !signature.native_callback_parameters.is_empty()
-        || !signature.service_reaches.is_empty()
         || !signature.invokes.is_empty()
         || signature.service_reach_is_installation_bound
         || signature.suspends
@@ -155,7 +154,28 @@ fn trait_requirement(
             Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
         })
         .transpose()?;
-    let service_reach = (!signature.contract_axes.reaches.is_open()).then(Vec::new);
+    let service_reach = if signature.contract_axes.reaches.is_open() {
+        if !signature.service_reaches.is_empty() {
+            return Err(incomplete());
+        }
+        None
+    } else {
+        let mut reaches = Vec::new();
+        for &reach_ref in syntax
+            .type_references
+            .type_reference_handles(signature.service_reaches)
+        {
+            reaches.push(resolved_public_service_reach(
+                declarations,
+                files,
+                reach_ref,
+                &owner.path,
+            )?);
+        }
+        reaches.sort();
+        reaches.dedup();
+        Some(reaches)
+    };
     let published_crash = (!signature.contract_axes.crashes.is_open()).then(Vec::new);
     let termination = if signature.terminates_guarantee {
         PackagePolicyTermination::Terminates {
@@ -186,6 +206,64 @@ fn trait_requirement(
         termination,
         returned_borrow_origins: Vec::new(),
         parameter_qualification_preconditions: Vec::new(),
+    })
+}
+
+fn resolved_public_service_reach(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    reference: TypeReferenceHandle,
+    owner_path: &str,
+) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let incomplete = || unavailable(format!("the service reach of {owner_path}"));
+    let TypeReferenceNode::Named(_) = ast.type_references.type_reference(reference) else {
+        return Err(incomplete());
+    };
+    let symbol = syntax
+        .resolved
+        .type_symbol(&syntax.dense_index, reference)
+        .ok_or_else(incomplete)?;
+    let mut matches =
+        ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+        });
+    let (Some(handle), None) = (matches.next(), matches.next()) else {
+        return Err(incomplete());
+    };
+    let Item::Trait(target) = ast.root_item(handle) else {
+        return Err(incomplete());
+    };
+    if !target.is_boundary
+        || !target.lifetime_parameters.is_empty()
+        || !target.type_parameters.is_empty()
+    {
+        return Err(incomplete());
+    }
+    let file = files
+        .file_at(target.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(incomplete)?;
+    if !target.is_public && !file.origin.is_toolchain() {
+        return Err(unavailable(format!(
+            "private service `{}` in the public reach of `{owner_path}`",
+            target.name.as_str(ast)
+        )));
+    }
+    let path = format!(
+        "{}::{}",
+        file.logical_filename().map_err(unavailable)?,
+        target.name.as_str(ast)
+    );
+    let declaration = nominal_identity_from_parts(
+        file,
+        &path,
+        files.toolchain_source_identities().map_err(unavailable)?,
+    )?;
+    Ok(PackageReviewServiceIdentity {
+        declaration,
+        application: None,
     })
 }
 
@@ -262,7 +340,7 @@ pub(super) fn public_conformance_shape(
         .file_at(schema.name.source_span())
         .filter(|file| files.source_is_selected(file.source_id))
         .ok_or_else(|| unavailable("the checked conformance trait source"))?;
-    if schema.is_boundary || (!schema.is_public && !trait_file.origin.is_toolchain()) {
+    if !schema.is_public && !trait_file.origin.is_toolchain() {
         return Err(incomplete());
     }
     let members = ast.items.conformance_members(witness.members);

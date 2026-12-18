@@ -4,7 +4,29 @@
 
 mod structural_data;
 
-use super::super::services::ReviewedService;
+use super::super::{
+    callables,
+    declarations::{nominal_identity_from_parts, unavailable},
+    services::ReviewedService,
+};
+use application_identity::type_identity::{
+    encoding::{atom, compound},
+    vocabulary::{Label, TypeForm},
+};
+use build_providers::plans::ProviderBinding;
+use diagnostics::Diagnostic;
+use review_evidence::record::*;
+use semantic_vocabulary::{PackageKeyIdentity, ServiceId, source_selections::ProductTarget};
+use source_compiler::{
+    compile_product::{PackageDeclarations, ReviewedProduct},
+    representations::source_inputs::SourceMap,
+};
+use syntax_trees::{
+    item::{ConformanceMember, Item, TypeParameter},
+    types::{TypeReferenceHandle, TypeReferenceNode},
+};
+use target::TargetProfile;
+use terminal_psi::TerminalModule;
 
 /// Resolve the reviewed surface name of a published service directly from
 /// [`ReviewedService`] metadata without reading `TypedTrees`.
@@ -18,4 +40,509 @@ pub(in crate::planning::package_review) fn surface_service_name_from_reviewed(
         .map_or(service.identity.declaration.path.as_str(), |application| {
             application.canonical.as_str()
         })
+}
+
+/// Join every published service in `module.interfaces.services` to its exact
+/// checked boundary trait declaration via `declarations.service_owners`.
+pub(in crate::planning::package_review) fn reviewed_services(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let mut reviewed = Vec::with_capacity(module.interfaces.services.len());
+    for service in &module.interfaces.services {
+        let incomplete = || unavailable("the checked service declaration");
+        if !service.parents.is_empty() {
+            return Err(unavailable("service inheritance in package review"));
+        }
+        let owner_raw = declarations
+            .service_owners
+            .get((service.id.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(incomplete)?;
+        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax
+                .resolved
+                .item_symbol(&syntax.dense_index, handle)
+                .map(|symbol| symbol.raw())
+                == Some(owner_raw)
+        });
+        let (Some(handle), None) = (matches.next(), matches.next()) else {
+            return Err(incomplete());
+        };
+        let Item::Trait(definition) = ast.root_item(handle) else {
+            return Err(incomplete());
+        };
+        if !definition.is_boundary
+            || !definition.lifetime_parameters.is_empty()
+            || (definition.is_public && !definition.type_parameters.is_empty())
+        {
+            return Err(incomplete());
+        }
+        let file = files
+            .file_at(definition.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .ok_or_else(incomplete)?;
+        let path = format!(
+            "{}::{}",
+            file.logical_filename().map_err(unavailable)?,
+            definition.name.as_str(ast)
+        );
+        let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+        reviewed.push(ReviewedService {
+            id: service.id,
+            identity: PackageReviewServiceIdentity {
+                declaration,
+                application: None,
+            },
+        });
+    }
+    Ok(reviewed)
+}
+
+/// Project pure-Omega `CheckedAdapter` selected provider plans into
+/// `PackagePolicyProviderPlan` records. Returns the canonical plans and the
+/// set of `ServiceId`s covered by those plans. Any native/foreign binding
+/// (`Import`, `Syscall`, `FunctionField`, `CompilerIntrinsic`) stays fail-closed.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::planning::package_review) fn selected_provider_plans(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    checked: &ReviewedProduct,
+    providers: &compiler::ReviewedPackageProviders,
+    reviewed_services: &[ReviewedService],
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    package: PackageKeyIdentity,
+    target: TargetProfile,
+) -> Result<(Vec<PackagePolicyProviderPlan>, Vec<ServiceId>), Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let raw_plans = providers.providers.plans().plans();
+    let target_product = ProductTarget::from_canonical_name(target.target_name());
+    let active_selections: Vec<_> = checked
+        .prepared
+        .providers
+        .iter()
+        .filter(|selection| {
+            selection.target.is_none()
+                || (target_product.is_some() && selection.target == target_product)
+        })
+        .collect();
+    if raw_plans.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    let mut plans = Vec::with_capacity(raw_plans.len());
+    let mut covered_services = Vec::new();
+    for plan in raw_plans {
+        let incomplete = || {
+            unavailable(format!(
+                "the complete selected provider plan `{}`",
+                plan.name
+            ))
+        };
+        if plan.target != target.target_name() || plan.rows.is_empty() {
+            return Err(incomplete());
+        }
+        let schema_name = plan
+            .schema
+            .declaration
+            .identities
+            .text(plan.schema.declaration.trait_name);
+        fn short_name(path: &str) -> &str {
+            let trimmed = path.split('<').next().unwrap_or(path);
+            trimmed.rsplit("::").next().unwrap_or(trimmed)
+        }
+        let mut selection_matches = active_selections.iter().copied().filter(|selection| {
+            (selection.provider.path == plan.provider_type
+                || short_name(&selection.provider.path) == short_name(&plan.provider_type))
+                && (selection.subject.path == schema_name
+                    || short_name(&selection.subject.path) == short_name(schema_name))
+        });
+        let (Some(selection), None) = (selection_matches.next(), selection_matches.next()) else {
+            return Err(unavailable(format!(
+                "one active provider selection matching `{}` ({schema_name})",
+                plan.provider_type
+            )));
+        };
+        let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                == Some(selection.subject.symbol)
+        });
+        let (Some(trait_handle), None) = (trait_matches.next(), trait_matches.next()) else {
+            return Err(incomplete());
+        };
+        let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
+            return Err(incomplete());
+        };
+        let mut conf_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                == Some(selection.provider.symbol)
+        });
+        let (Some(conf_handle), None) = (conf_matches.next(), conf_matches.next()) else {
+            return Err(incomplete());
+        };
+        let Item::Conformance(conformance_def) = ast.root_item(conf_handle) else {
+            return Err(incomplete());
+        };
+        if !trait_def.is_boundary
+            || !trait_def.lifetime_parameters.is_empty()
+            || !trait_def.parents.is_empty()
+            || !conformance_def.lifetime_parameters.is_empty()
+            || !conformance_def.type_parameters.is_empty()
+            || !conformance_def.trait_lifetime_arguments.is_empty()
+        {
+            return Err(incomplete());
+        }
+        if syntax
+            .resolved
+            .static_conformance_argument(conformance_def.trait_name.source_span())
+            != Some((selection.provider.symbol, selection.subject.symbol))
+        {
+            return Err(incomplete());
+        }
+        let trait_file = files
+            .file_at(trait_def.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .ok_or_else(incomplete)?;
+        let trait_path = format!(
+            "{}::{}",
+            trait_file.logical_filename().map_err(unavailable)?,
+            trait_def.name.as_str(ast)
+        );
+        let schema_declaration =
+            nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+
+        let conf_alias = conformance_def.alias.as_ref().ok_or_else(incomplete)?;
+        let conf_file = files
+            .file_at(conf_alias.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .ok_or_else(incomplete)?;
+        let conf_path = format!(
+            "{}::{}",
+            conf_file.logical_filename().map_err(unavailable)?,
+            conf_alias.as_str(ast)
+        );
+        let provider_declaration =
+            nominal_identity_from_parts(conf_file, &conf_path, exact_toolchain_sources)?;
+        let realizing_package = plan.origin_package_identity.or(Some(package));
+
+        // Record the covered ServiceId if present in `reviewed_services`.
+        if let Some(service) = reviewed_services
+            .iter()
+            .find(|service| service.identity.declaration == schema_declaration)
+        {
+            covered_services.push(service.id);
+        }
+
+        let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
+        let mut methods = Vec::with_capacity(plan.rows.len());
+        let mut rows = Vec::with_capacity(plan.rows.len());
+        for row in &plan.rows {
+            let ProviderBinding::CheckedAdapter {
+                machine_identity,
+                machine_package_identity,
+            } = &row.binding
+            else {
+                return Err(unavailable(format!(
+                    "a non-adapter binding on provider plan `{}`",
+                    plan.name
+                )));
+            };
+            let machine_id_text = plan.identity_text(*machine_identity).to_owned();
+            if machine_id_text.is_empty() {
+                return Err(incomplete());
+            }
+            let declared_req_text = plan.identity_text(row.declared_requirement_identity);
+            let req_text = plan.identity_text(row.requirement_identity);
+            let surface_method = plan
+                .schema
+                .declaration
+                .methods
+                .iter()
+                .find(|candidate| {
+                    plan.schema
+                        .declaration
+                        .identities
+                        .text(candidate.requirement_identity)
+                        == declared_req_text
+                })
+                .or_else(|| {
+                    plan.schema
+                        .declaration
+                        .methods
+                        .iter()
+                        .find(|candidate| candidate.name == row.method)
+                })
+                .ok_or_else(|| {
+                    unavailable(format!(
+                        "surface method `{}` on provider plan `{}`",
+                        row.method, plan.name
+                    ))
+                })?;
+            if !surface_method.synchronous_invocations.is_empty()
+                || !surface_method.termination_premises.is_empty()
+                || !surface_method.entry_claims.is_empty()
+                || !surface_method.result_claims.is_empty()
+                || !surface_method.domain_memberships.is_empty()
+            {
+                return Err(unavailable(format!(
+                    "method claims on `{}` in provider plan `{}`",
+                    row.method, plan.name
+                )));
+            }
+            let mut sig_matches = ast
+                .items
+                .state_signatures(trait_def.machines)
+                .iter()
+                .map(|&handle| ast.items.state_signature(handle))
+                .filter(|sig| sig.name.as_str(ast) == row.method);
+            let (Some(signature), None) = (sig_matches.next(), sig_matches.next()) else {
+                return Err(incomplete());
+            };
+            let conf_machine = ast
+                .items
+                .conformance_members(conformance_def.members)
+                .iter()
+                .find_map(|member| match member {
+                    ConformanceMember::Machine(machine)
+                        if machine.name.as_str(ast) == row.method =>
+                    {
+                        Some(machine)
+                    }
+                    _ => None,
+                });
+            let conf_state = conf_machine.and_then(|machine| {
+                ast.items
+                    .state_handles(machine.states)
+                    .first()
+                    .map(|&handle| ast.items.state(handle))
+            });
+            let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+            let mut static_parameters = Vec::new();
+            for param in sig_type_params {
+                match param.kind {
+                    syntax_trees::item::TypeParameterKind::Type => {
+                        static_parameters.push(PackagePolicyTypeParameter {
+                            kind: PackagePolicyTypeParameterKind::Type,
+                            bounds: PackageReviewDataProperties {
+                                multiplicity: param.bounds.multiplicity,
+                            },
+                        });
+                    }
+                    syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                        let canonical =
+                            callables::declared_type(declarations, files, type_reference, None)?;
+                        static_parameters.push(PackagePolicyTypeParameter {
+                            kind: PackagePolicyTypeParameterKind::Const(
+                                PackageReviewTypeIdentity { canonical },
+                            ),
+                            bounds: PackageReviewDataProperties {
+                                multiplicity: param.bounds.multiplicity,
+                            },
+                        });
+                    }
+                    _ => return Err(incomplete()),
+                }
+            }
+
+            let source_params = ast.items.state_parameters(signature.parameters);
+            let conf_params = conf_state.map(|state| ast.items.state_parameters(state.parameters));
+            if source_params.len() != surface_method.parameter_count {
+                return Err(incomplete());
+            }
+            let mut parameters = Vec::with_capacity(source_params.len());
+            for (index, &param_handle) in source_params.iter().enumerate() {
+                let param = ast.items.state_parameter(param_handle);
+                let preferred_ref = conf_params
+                    .and_then(|list| list.get(index))
+                    .map(|&handle| ast.items.state_parameter(handle).type_reference)
+                    .unwrap_or(param.type_reference);
+                let canonical = provider_member_type(
+                    declarations,
+                    files,
+                    trait_type_params,
+                    sig_type_params,
+                    preferred_ref,
+                )?;
+                parameters.push(PackageReviewSignatureParameter {
+                    name: param.name.as_str(ast).to_owned(),
+                    type_identity: PackageReviewTypeIdentity { canonical },
+                    is_const: param.is_const,
+                    is_mutable: param.is_mutable,
+                });
+            }
+            let result = if surface_method.has_result {
+                let preferred_ref = conf_state
+                    .map(|state| state.return_type)
+                    .filter(|handle| handle.is_valid())
+                    .unwrap_or(signature.return_type);
+                if !preferred_ref.is_valid() {
+                    return Err(incomplete());
+                }
+                let canonical = provider_member_type(
+                    declarations,
+                    files,
+                    trait_type_params,
+                    sig_type_params,
+                    preferred_ref,
+                )?;
+                Some(PackageReviewTypeIdentity { canonical })
+            } else {
+                None
+            };
+
+            let mut requirement = schema_declaration.clone();
+            requirement.path.push_str("::");
+            requirement.path.push_str(&row.method);
+            if req_text != declared_req_text && !req_text.is_empty() {
+                requirement.path.push_str("::");
+                requirement.path.push_str(req_text);
+            }
+            let mut realization = provider_declaration.clone();
+            realization.path.push_str("::");
+            realization.path.push_str(&row.method);
+
+            let mut authority_reach = Vec::new();
+            for reach_name in &surface_method.service_reach {
+                let Some(service) = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .find(|service| module.identities.text(service.identity) == Some(reach_name))
+                    .and_then(|service| {
+                        reviewed_services
+                            .iter()
+                            .find(|reviewed| reviewed.id == service.id)
+                    })
+                else {
+                    return Err(incomplete());
+                };
+                authority_reach.push(service.identity.clone());
+            }
+            authority_reach.sort();
+            authority_reach.dedup();
+
+            let parameter_type_identities: Vec<String> = surface_method
+                .parameter_type_identities
+                .iter()
+                .map(|&id| plan.schema.declaration.identities.text(id).to_owned())
+                .collect();
+            let result_type_identity = surface_method.has_result.then(|| {
+                plan.schema
+                    .declaration
+                    .identities
+                    .text(surface_method.result_type_identity)
+                    .to_owned()
+            });
+
+            methods.push(PackagePolicyServiceMethod {
+                completion: surface_method.completion,
+                name: surface_method.name.clone(),
+                requirement_owner: schema_declaration.clone(),
+                requirement: requirement.clone(),
+                signature: PackagePolicyServiceSignature {
+                    schema_arguments: Vec::new(),
+                    schema_lifetime_parameter_count: 0,
+                    schema_lifetime_arguments: Vec::new(),
+                    application_lifetime_parameter_count: 0,
+                    requirement_arguments: Vec::new(),
+                    requirement_lifetime_arguments: Vec::new(),
+                    requirement_lifetime_parameter_count: 0,
+                    static_parameters,
+                    parameters,
+                    result,
+                },
+                authority: PackagePolicyServiceAuthority {
+                    service_reach: authority_reach,
+                    synchronous_invocations: Vec::new(),
+                    progress_premises: Vec::new(),
+                },
+                parameter_count: surface_method.parameter_count,
+                parameter_type_identities,
+                entry_claims: Vec::new(),
+                has_result: surface_method.has_result,
+                result_type_identity,
+                domain_memberships: Vec::new(),
+                result_claims: Vec::new(),
+                service_reach: surface_method.service_reach.clone(),
+                synchronous_invocations: Vec::new(),
+                may_suspend: surface_method.may_suspend,
+                may_block: surface_method.may_block,
+                admitted_same_stack_bytes: surface_method.admitted_same_stack_bytes,
+                terminates_guarantee: surface_method.terminates_guarantee,
+                termination_premises: Vec::new(),
+                identities: Default::default(),
+                calling: Vec::new(),
+            });
+            rows.push(PackagePolicyProviderRow {
+                method: row.method.clone(),
+                requirement,
+                requirement_application: None,
+                realization: Some(realization),
+                native_build: None,
+                requirement_lifetime_partition: row.requirement_lifetime_partition.clone(),
+                admitted_same_stack_bytes: row.admitted_same_stack_bytes,
+                binding: PackagePolicyProviderBinding::CheckedAdapter {
+                    machine_identity: machine_id_text,
+                    machine_package_identity: machine_package_identity.or(realizing_package),
+                },
+                compiler_intrinsic_execution: None,
+                installation_reach: None,
+            });
+        }
+        methods.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+        rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+        plans.push(PackagePolicyProviderPlan {
+            plan_name: plan.name.clone(),
+            realizing_package,
+            schema_declaration,
+            schema_application: None,
+            provider_type: plan.provider_type.clone(),
+            provider_type_declaration: Some(provider_declaration),
+            provider_application: None,
+            target: plan.target.clone(),
+            methods,
+            rows,
+            grants: Vec::new(),
+        });
+    }
+    plans.sort_by(PackagePolicyProviderPlan::compare_canonical);
+    covered_services.sort_unstable();
+    covered_services.dedup();
+    Ok((plans, covered_services))
+}
+
+fn provider_member_type(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    trait_params: &[TypeParameter],
+    sig_params: &[TypeParameter],
+    reference: TypeReferenceHandle,
+) -> Result<String, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax.ast;
+    let is_param = |name: &str| {
+        trait_params
+            .iter()
+            .chain(sig_params.iter())
+            .any(|param| param.name.as_str(syntax) == name)
+    };
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(name) if is_param(name.as_str(syntax)) => Ok(compound(
+            TypeForm::Named,
+            [atom(Label::Name, name.as_str(syntax))],
+        )),
+        TypeReferenceNode::Constrained { base_type, .. }
+            if !sig_params.is_empty()
+                || declarations.syntax.type_reference_type(reference).is_none() =>
+        {
+            provider_member_type(declarations, files, trait_params, sig_params, *base_type)
+        }
+        _ => callables::declared_type(declarations, files, reference, None),
+    }
 }

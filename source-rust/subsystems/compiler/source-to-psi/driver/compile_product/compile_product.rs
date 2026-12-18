@@ -603,6 +603,7 @@ pub struct PackageDeclarations {
     pub bodies: Vec<(u32, semantic_vocabulary::MachineId)>,
     pub indexed_helpers:
         Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::IndexedHelper>,
+    pub service_owners: Vec<Option<u32>>,
 }
 
 impl PackageDeclarations {
@@ -1841,11 +1842,12 @@ fn compile_product_for_extent_target(
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
-        let (bodies, indexed_helpers) = extra_root_machines.into_review_bindings();
+        let (bodies, indexed_helpers, service_owners) = extra_root_machines.into_review_bindings();
         *declarations = Some(PackageDeclarations {
             syntax: typed,
             indexed_helpers,
             bodies,
+            service_owners,
         });
     } else {
         drop(typed);

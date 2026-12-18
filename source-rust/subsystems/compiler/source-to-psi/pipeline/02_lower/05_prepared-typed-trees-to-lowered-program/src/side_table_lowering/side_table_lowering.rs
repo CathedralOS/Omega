@@ -1157,7 +1157,6 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
                     || machine.boundary
                     || machine.bodyless
                     || !machine.satisfies.is_empty()
-                    || !machine.service_reaches.is_empty()
                     || !machine.invokes.is_empty()
                     || machine.service_reach_is_installation_bound
                     || machine.suspends
@@ -1263,8 +1262,15 @@ impl SideTableLoweredRoots {
         self.machines
     }
 
-    pub fn into_review_bindings(self) -> (Vec<(u32, MachineId)>, Vec<IndexedHelper>) {
-        (self.machines, self.indexed_helpers)
+    pub fn into_review_bindings(
+        self,
+    ) -> (Vec<(u32, MachineId)>, Vec<IndexedHelper>, Vec<Option<u32>>) {
+        let service_owners = self
+            .service_owners
+            .into_iter()
+            .map(|owner| owner.map(|symbol| symbol.raw()))
+            .collect();
+        (self.machines, self.indexed_helpers, service_owners)
     }
 
     pub fn machine_for_symbol(&self, symbol: u32) -> Option<MachineId> {
