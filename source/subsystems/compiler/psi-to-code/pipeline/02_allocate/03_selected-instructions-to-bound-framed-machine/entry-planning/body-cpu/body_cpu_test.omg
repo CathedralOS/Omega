@@ -7,6 +7,14 @@ public trait BodyCpuTests {
         crashes? Trap;
 }
 
+public data BodyCpuTestFn = machine() crashes? Trap;
+
+public machine run_body_cpu_test<const Test: BodyCpuTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_eq_u64(
     actual: u64,
     expected: u64

@@ -9,6 +9,14 @@ public trait Stage03PhysicalEntryTests {
         crashes? Trap;
 }
 
+public data Stage03PhysicalEntryTestFn = machine() crashes? Trap;
+
+public machine run_physical_entry_test<const Test: Stage03PhysicalEntryTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

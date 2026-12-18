@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "entry_planning_entry_dispatch" };
-    _ = builder.tests.group::<|test|::EntryDispatchTests::run>();
+    _ = builder.tests.group::<|test|::EntryDispatchTests::run, |test|::run_entry_dispatch_test>();
 }

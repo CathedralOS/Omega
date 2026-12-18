@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "entry_planning_body_cpu" };
-    _ = builder.tests.group::<|test|::BodyCpuTests::run>();
+    _ = builder.tests.group::<|test|::BodyCpuTests::run, |test|::run_body_cpu_test>();
 }

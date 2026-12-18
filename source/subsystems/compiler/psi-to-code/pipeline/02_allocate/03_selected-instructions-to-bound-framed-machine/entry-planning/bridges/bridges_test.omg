@@ -7,6 +7,14 @@ public trait EntryBridgesTests {
         crashes? Trap;
 }
 
+public data EntryBridgesTestFn = machine() crashes? Trap;
+
+public machine run_entry_bridges_test<const Test: EntryBridgesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_eq_u64(
     actual: u64,
     expected: u64
