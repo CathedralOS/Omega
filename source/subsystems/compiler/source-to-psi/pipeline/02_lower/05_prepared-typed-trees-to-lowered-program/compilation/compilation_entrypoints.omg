@@ -30,6 +30,220 @@ public machine compilation_identity_bit_mask(
     |idt|::bit_mask(bit)
 }
 
+public machine mentions_value_slice(
+    nodes: @[|idt|::ScalarTermNode],
+    node_args: @[u64],
+    node_idx: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool {
+    |idt|::mentions_value_slice(nodes, node_args, node_idx, stack, visited)
+}
+
+public machine flatten_identity_slice(
+    in_values: @[|idt|::ClauseValue],
+    in_args: @[u64],
+    nodes: @[|idt|::ScalarTermNode],
+    node_args: @[u64],
+    span: |idt|::ClauseIdentitySpan,
+    out_values: @mutable [|idt|::ClauseValue],
+    out_args: @mutable [u64],
+    val_cursor: u64,
+    arg_cursor: u64,
+    remap_present: @mutable [bool],
+    remap_pos: @mutable [u64],
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    scalar_frame_node: @mutable [u64],
+    scalar_frame_next_arg: @mutable [u64],
+    scalar_frame_buf_base: @mutable [u64],
+    scalar_arg_buf: @mutable [u64]
+) -> |idt|::FlattenResult {
+    |idt|::flatten_identity_slice(
+        in_values,
+        in_args,
+        nodes,
+        node_args,
+        span,
+        out_values,
+        out_args,
+        val_cursor,
+        arg_cursor,
+        remap_present,
+        remap_pos,
+        frame_slot,
+        frame_next_arg,
+        scalar_frame_node,
+        scalar_frame_next_arg,
+        scalar_frame_buf_base,
+        scalar_arg_buf
+    )
+}
+
+public machine identity_from_proposition_slice(
+    prop: |idt|::PropositionRecord,
+    in_values: @[|idt|::ClauseValue],
+    in_args: @[u64],
+    nodes: @[|idt|::ScalarTermNode],
+    node_args: @[u64],
+    out_values: @mutable [|idt|::ClauseValue],
+    out_args: @mutable [u64],
+    val_cursor: u64,
+    arg_cursor: u64,
+    remap_present: @mutable [bool],
+    remap_pos: @mutable [u64],
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    scalar_frame_node: @mutable [u64],
+    scalar_frame_next_arg: @mutable [u64],
+    scalar_frame_buf_base: @mutable [u64],
+    scalar_arg_buf: @mutable [u64]
+) -> |idt|::FlattenResult {
+    |idt|::identity_from_proposition_slice(
+        prop,
+        in_values,
+        in_args,
+        nodes,
+        node_args,
+        out_values,
+        out_args,
+        val_cursor,
+        arg_cursor,
+        remap_present,
+        remap_pos,
+        frame_slot,
+        frame_next_arg,
+        scalar_frame_node,
+        scalar_frame_next_arg,
+        scalar_frame_buf_base,
+        scalar_arg_buf
+    )
+}
+
+public machine build_law_over_values_slice(
+    contract: |idt|::LawContractSpec,
+    structural_params: @[u64],
+    scalar_params: @[u64],
+    nodes: @[|idt|::ScalarTermNode],
+    node_args: @[u64],
+    values: @mutable [|idt|::ClauseValue],
+    val_start: u64,
+    val_count: u64,
+    out_formals: @mutable [|idt|::ClauseCarrier],
+    formal_cursor: u64,
+    mentioned_flags: @mutable [bool],
+    named_scalars: @mutable [u64],
+    formal_present: @mutable [bool],
+    formal_carriers: @mutable [|idt|::ClauseCarrier],
+    mentions_stack: @mutable [u64],
+    mentions_visited: @mutable [bool]
+) -> |idt|::BuildLawOut {
+    |idt|::build_law_over_values_slice(
+        contract,
+        structural_params,
+        scalar_params,
+        nodes,
+        node_args,
+        values,
+        val_start,
+        val_count,
+        out_formals,
+        formal_cursor,
+        mentioned_flags,
+        named_scalars,
+        formal_present,
+        formal_carriers,
+        mentions_stack,
+        mentions_visited
+    )
+}
+
+public machine build_identity_table_of_form_slice(
+    form_decl: u64,
+    form_index: u64,
+    bindings: @[|idt|::StaticBindingSpec],
+    applied_ops: @[|idt|::IdentityOperation],
+    applied_domains: @[|idt|::ClauseCarrier],
+    binding_instances: @[u64],
+    forwards: @[|idt|::ForwardedBinderSpec],
+    contracts: @[|idt|::LawContractSpec],
+    structural_params: @[u64],
+    scalar_params: @[u64],
+    ensures: @[|idt|::PropositionRecord],
+    in_values: @[|idt|::ClauseValue],
+    in_args: @[u64],
+    nodes: @[|idt|::ScalarTermNode],
+    node_args: @[u64],
+    out_suppliers: @mutable [u64],
+    out_carriers: @mutable [|idt|::ClauseCarrier],
+    out_ops: @mutable [|idt|::IdentityOperation],
+    out_op_domains: @mutable [|idt|::ClauseCarrier],
+    out_laws: @mutable [|idt|::IdentityLaw],
+    out_law_formals: @mutable [|idt|::ClauseCarrier],
+    out_law_values: @mutable [|idt|::ClauseValue],
+    out_law_args: @mutable [u64],
+    pairs: @mutable [|idt|::InstanceSupplierPair],
+    remap_present: @mutable [bool],
+    remap_pos: @mutable [u64],
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    scalar_frame_node: @mutable [u64],
+    scalar_frame_next_arg: @mutable [u64],
+    scalar_frame_buf_base: @mutable [u64],
+    scalar_arg_buf: @mutable [u64],
+    mentioned_flags: @mutable [bool],
+    named_scalars: @mutable [u64],
+    formal_present: @mutable [bool],
+    formal_carriers: @mutable [|idt|::ClauseCarrier],
+    mentions_stack: @mutable [u64],
+    mentions_visited: @mutable [bool],
+    tmp_domains: @mutable [|idt|::ClauseCarrier],
+    scratch_values: @mutable [|idt|::ClauseValue]
+) -> |idt|::TableBuildResult {
+    |idt|::build_identity_table_of_form_slice(
+        form_decl,
+        form_index,
+        bindings,
+        applied_ops,
+        applied_domains,
+        binding_instances,
+        forwards,
+        contracts,
+        structural_params,
+        scalar_params,
+        ensures,
+        in_values,
+        in_args,
+        nodes,
+        node_args,
+        out_suppliers,
+        out_carriers,
+        out_ops,
+        out_op_domains,
+        out_laws,
+        out_law_formals,
+        out_law_values,
+        out_law_args,
+        pairs,
+        remap_present,
+        remap_pos,
+        frame_slot,
+        frame_next_arg,
+        scalar_frame_node,
+        scalar_frame_next_arg,
+        scalar_frame_buf_base,
+        scalar_arg_buf,
+        mentioned_flags,
+        named_scalars,
+        formal_present,
+        formal_carriers,
+        mentions_stack,
+        mentions_visited,
+        tmp_domains,
+        scratch_values
+    )
+}
+
 public machine compilation_mathematics_bit_mask(
     bit: u64
 ) -> u64 {
