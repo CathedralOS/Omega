@@ -20,3 +20,24 @@ public machine sync_component_is_owned_activation_step(
 ) -> bool {
     |forwarding|::is_owned_activation_step(action)
 }
+
+public machine sync_component_resolve_forwarded_wait(
+    nodes: @[|forwarding|::ForwardNode],
+    entry: u64
+) -> |forwarding|::WaitResolveResult {
+    |forwarding|::resolve_forwarded_wait(nodes, entry)
+}
+
+public machine sync_component_resolve_forwarded_wait_with_scratch(
+    nodes: @[|forwarding|::ForwardNode],
+    entry: u64,
+    visiting: @mutable [bool]
+) -> |forwarding|::WaitResolveResult {
+    |forwarding|::resolve_forwarded_wait_with_scratch(nodes, entry, visiting)
+}
+
+public machine sync_component_classify_owned_step_transfer(
+    spec: |forwarding|::OwnedTransferSpec
+) -> u64 {
+    |forwarding|::classify_owned_step_transfer(spec)
+}

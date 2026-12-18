@@ -658,3 +658,124 @@ public machine test_wired_all_sync_component_and_owned_steps_entrypoints()
     assert_true(|entrypoints|::sync_component_is_owned_activation_step(|sf|::ACT_STEP_FIXED));
     assert_true(!|entrypoints|::sync_component_is_owned_activation_step(|sf|::ACT_PREPARE));
 }
+
+data LargeForwardWaitScratch {
+    nodes: [|sf|::ForwardNode; 300];
+    visiting: [bool; 300];
+}
+
+public machine test_unbounded_300_node_forwarded_wait_chain_and_large_tags()
+    satisfies SyncComponentAndOwnedStepsTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeForwardWaitScratch;
+    fill_300_forward_nodes(@mutable scratch.nodes[..], @mutable scratch.visiting[..], 0u64);
+
+    // 1. 300-node forwarding chain (> old 64-node cap) with large wait_tag (> old 1M cap)
+    //    and dirty visiting scratch (pre-filled true) succeeds with exact tag sum.
+    let res: |sf|::WaitResolveResult = |entrypoints|::sync_component_resolve_forwarded_wait_with_scratch(
+        @scratch.nodes[..],
+        0u64,
+        @mutable scratch.visiting[..]
+    );
+    // 299 hops * 10000 delta + 5000000000 leaf tag = 5002990000.
+    assert_true(res.found && res.wait_tag == 5002990000u64 && res.hops == 299u64 && !res.cycle_detected);
+
+    // 2. Negative twin: cycle at node 299 -> node 10 detected cleanly.
+    scratch.nodes[299u64] = |sf|::ForwardNode {
+        kind: |sf|::NODE_FORWARD_LOCAL,
+        wait_tag: 0u64,
+        callee_id: 10u64,
+        remap_ok: true,
+        remap_delta: 1u64
+    };
+    let cyc: |sf|::WaitResolveResult = |entrypoints|::sync_component_resolve_forwarded_wait_with_scratch(
+        @scratch.nodes[..],
+        0u64,
+        @mutable scratch.visiting[..]
+    );
+    assert_true(!cyc.found && cyc.cycle_detected && cyc.hops == 300u64);
+
+    // 3. Negative twin: true u64 overflow in wait_tag + accum_delta fails closed.
+    scratch.nodes[299u64] = |sf|::ForwardNode {
+        kind: |sf|::NODE_LEAF_WAIT,
+        wait_tag: 18446744073709551610u64,
+        callee_id: 0u64,
+        remap_ok: true,
+        remap_delta: 0u64
+    };
+    let ovf: |sf|::WaitResolveResult = |entrypoints|::sync_component_resolve_forwarded_wait_with_scratch(
+        @scratch.nodes[..],
+        0u64,
+        @mutable scratch.visiting[..]
+    );
+    assert_true(!ovf.found && !ovf.cycle_detected);
+
+    // 4. Negative twin: undersized visiting scratch fails closed.
+    scratch.nodes[299u64].wait_tag = 5000000000u64;
+    let short_vis: |sf|::WaitResolveResult = |entrypoints|::sync_component_resolve_forwarded_wait_with_scratch(
+        @scratch.nodes[..],
+        0u64,
+        @mutable scratch.visiting[0u64..299u64]
+    );
+    assert_true(!short_vis.found && !short_vis.cycle_detected);
+
+    // 5. Wired facade wrappers for resolve_forwarded_wait and classify_owned_step_transfer.
+    let small_leaf: [|sf|::ForwardNode; 1] = [|sf|::ForwardNode { kind: |sf|::NODE_LEAF_WAIT, wait_tag: 2000000u64, callee_id: 0u64, remap_ok: true, remap_delta: 0u64 }];
+    let small_res: |sf|::WaitResolveResult = |entrypoints|::sync_component_resolve_forwarded_wait(@small_leaf[..], 0u64);
+    assert_true(small_res.found && small_res.wait_tag == 2000000u64 && small_res.hops == 0u64);
+
+    let other_spec: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_OTHER,
+        has_structural_result: true,
+        has_backing_arg: false,
+        scalar_arg_count: 0u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: false,
+        token_is_ready: false,
+        shape_matches_worker: false,
+        has_rejected_case: false,
+        selected_arm: |sf|::ARM_NONE,
+        worker_scalar_param_count: 0u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|entrypoints|::sync_component_classify_owned_step_transfer(other_spec) == |sf|::TRANSFER_NOT_ACTIVATION);
+
+    machine fill_300_forward_nodes(
+        nodes: @mutable [|sf|::ForwardNode],
+        visiting: @mutable [bool],
+        idx: u64
+    )
+        requires nodes.length == 300u64 && visiting.length == 300u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx < 300u64 {
+            false -> {},
+            true -> {
+                // Pre-dirty visiting scratch to verify upfront clearing.
+                visiting[idx] = true;
+                match idx == 299u64 {
+                    true -> {
+                        nodes[idx] = |sf|::ForwardNode {
+                            kind: |sf|::NODE_LEAF_WAIT,
+                            wait_tag: 5000000000u64,
+                            callee_id: 0u64,
+                            remap_ok: true,
+                            remap_delta: 0u64
+                        };
+                    },
+                    false -> {
+                        nodes[idx] = |sf|::ForwardNode {
+                            kind: |sf|::NODE_FORWARD_LOCAL,
+                            wait_tag: 0u64,
+                            callee_id: idx + 1u64,
+                            remap_ok: true,
+                            remap_delta: 10000u64
+                        };
+                    }
+                };
+                fill_300_forward_nodes(nodes, visiting, idx + 1u64)
+            }
+        }
+    }
+}
