@@ -1332,7 +1332,7 @@ public machine test_cpu_feature_policies(
 
     let empty_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_x86(|xf|::x86_set_empty());
     let available_tags: [u8; 2] = [|xf|::X86_FEAT_AVX512F, |xf|::X86_FEAT_PCLMULQDQ];
-    let available_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_x86(|xf|::x86_set_from_slice(@available_tags[..]));
+    let available_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_x86(|tgt_ep|::tgt_x86_set_from_slice(@available_tags[..]));
     let missing_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_none();
     let foreign_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_aarch64(|af|::aarch64_set_empty());
 
@@ -1593,4 +1593,15 @@ public machine test_wired_all_target_entrypoints(
     require_true(|tgt_ep|::tgt_bytes_eq(@b1[..], @b1[..]));
     require_true(!|tgt_ep|::tgt_bytes_eq(@b1[..], @b2[..]));
     require_true(|tgt_ep|::tgt_projection_name(|ts|::PROJECTION_GUARANTEED_ENTRY_STACK).length > 0u64);
+    let x86_tags: [u8; 2] = [|xf|::X86_FEAT_SSE2, |xf|::X86_FEAT_AVX2];
+    let x86_set: |xf|::X86FeatureSet = |tgt_ep|::tgt_x86_set_from_slice(@x86_tags[..]);
+    require_true(|xf|::x86_set_contains(x86_set, |xf|::X86_FEAT_SSE2) && |xf|::x86_set_contains(x86_set, |xf|::X86_FEAT_AVX2));
+    require_true(!|xf|::x86_set_contains(x86_set, |xf|::X86_FEAT_AVX512F));
+    let unknown_tags: [u8; 2] = [0u8, 255u8];
+    require_true(|xf|::x86_set_is_empty(|tgt_ep|::tgt_x86_set_from_slice(@unknown_tags[..])));
+    let arm_tags: [u8; 2] = [|af|::AARCH64_FEAT_NEON, |af|::AARCH64_FEAT_SHA3];
+    let arm_set: |af|::Aarch64FeatureSet = |tgt_ep|::tgt_aarch64_set_from_slice(@arm_tags[..]);
+    require_true(|af|::aarch64_set_contains(arm_set, |af|::AARCH64_FEAT_NEON) && |af|::aarch64_set_contains(arm_set, |af|::AARCH64_FEAT_SHA3));
+    require_true(!|af|::aarch64_set_contains(arm_set, |af|::AARCH64_FEAT_SVE));
+    require_true(|af|::aarch64_set_is_empty(|tgt_ep|::tgt_aarch64_set_from_slice(@unknown_tags[..])));
 }
