@@ -523,3 +523,123 @@ public machine test_declaration_scope_and_name_table_unbounded_slices(
     );
     require_true(label_result.ok && label_result.written == 85u64);
 }
+
+public machine test_package_name_table_bulk_finalize_slices(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies DeclarationScopeTests::run
+    crashes? Trap
+{
+    mutable input_keys: [|prov|::PackageKeyIdentity; 80];
+    fill_descending_package_keys(@mutable input_keys[..], 0u64, 80u64);
+
+    let pkg_first: |prov|::PackageKeyIdentity = fill_pkg(1u8);
+    let pkg_five: |prov|::PackageKeyIdentity = fill_pkg(5u8);
+    let pkg_seventy_five: |prov|::PackageKeyIdentity = fill_pkg(75u8);
+    let pkg_eighty: |prov|::PackageKeyIdentity = fill_pkg(80u8);
+
+    mutable header: |ds|::PackageNameTableHeader;
+    mutable entries: [|ds|::PackageNameEntry; 84];
+    mutable bytes: [u8; 1600];
+    |ds|::name_table_header_activate(@mutable header);
+
+    // Seed empty -> non-empty override for pkg_first before bulk append.
+    let empty_name: [u8; 0] = [];
+    require_true(|ds|::name_table_append_unsorted_slice(@mutable header, @mutable entries[..], @mutable bytes[..], pkg_first, @empty_name[..]));
+
+    // Append 80 descending keys unsorted.
+    append_bulk_names(@mutable header, @mutable entries[..], @mutable bytes[..], @input_keys[..], 0u64, 80u64);
+
+    // Append last-wins overrides: non-empty -> non-empty, empty -> non-empty, non-empty -> empty.
+    let override_five: [u8; 10] = "final_five";
+    let override_first: [u8; 5] = "alpha";
+    require_true(|ds|::name_table_append_unsorted_slice(@mutable header, @mutable entries[..], @mutable bytes[..], pkg_five, @override_five[..]));
+    require_true(|ds|::name_table_append_unsorted_slice(@mutable header, @mutable entries[..], @mutable bytes[..], pkg_first, @override_first[..]));
+    require_true(|ds|::name_table_append_unsorted_slice(@mutable header, @mutable entries[..], @mutable bytes[..], pkg_eighty, @empty_name[..]));
+    require_true(header.count == 84u64);
+
+    // Capacity overflow fails closed without mutating header.
+    let before_bytes: u64 = header.byte_len;
+    require_true(!|ds|::name_table_append_unsorted_slice(@mutable header, @mutable entries[..], @mutable bytes[..], pkg_five, @override_five[..]));
+    require_true(header.count == 84u64 && header.byte_len == before_bytes);
+
+    // Finalize via O(N log N) heapsort + last-wins deduplication.
+    require_true(|ds|::name_table_finalize_slices(@mutable header, @mutable entries[..]));
+    require_true(header.count == 80u64);
+    require_true(|ds|::name_table_find_slice(@entries[..], 80u64, pkg_first) == 0u64);
+    require_true(|ds|::name_table_find_slice(@entries[..], 80u64, pkg_five) == 4u64);
+    require_true(|ds|::name_table_find_slice(@entries[..], 80u64, pkg_seventy_five) == 74u64);
+    require_true(|ds|::name_table_find_slice(@entries[..], 80u64, pkg_eighty) == 79u64);
+
+    // Verify last-wins formatted labels.
+    let r_first: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @header,
+        @entries[..],
+        @bytes[..],
+        pkg_first,
+        @mutable bufs.label_buf[..]
+    );
+    let exp_first: [u8; 11] = "`alpha` (01";
+    require_true(r_first.ok && r_first.written == 74u64);
+    require_true(bytes_eq(@bufs.label_buf[..11u64], @exp_first[..]));
+
+    let r_five: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @header,
+        @entries[..],
+        @bytes[..],
+        pkg_five,
+        @mutable bufs.label_buf[..]
+    );
+    let exp_five: [u8; 16] = "`final_five` (05";
+    require_true(r_five.ok && r_five.written == 79u64);
+    require_true(bytes_eq(@bufs.label_buf[..16u64], @exp_five[..]));
+
+    let r_seventy_five: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @header,
+        @entries[..],
+        @bytes[..],
+        pkg_seventy_five,
+        @mutable bufs.label_buf[..]
+    );
+    let exp_seventy_five: [u8; 12] = "`bulk_pkg` (";
+    require_true(r_seventy_five.ok && r_seventy_five.written == 77u64);
+    require_true(bytes_eq(@bufs.label_buf[..12u64], @exp_seventy_five[..]));
+
+    // Empty override wins over earlier non-empty name (`""` -> `"" (50...)` = `` (50...)`, length 69).
+    let r_eighty: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @header,
+        @entries[..],
+        @bytes[..],
+        pkg_eighty,
+        @mutable bufs.label_buf[..]
+    );
+    let exp_eighty: [u8; 6] = "`` (50";
+    require_true(r_eighty.ok && r_eighty.written == 69u64);
+    require_true(bytes_eq(@bufs.label_buf[..6u64], @exp_eighty[..]));
+
+    // Invalid header.count > entries.length fails closed.
+    mutable bad_header: |ds|::PackageNameTableHeader = |ds|::PackageNameTableHeader { active: true, count: 85u64, byte_len: 0u64 };
+    require_true(!|ds|::name_table_finalize_slices(@mutable bad_header, @mutable entries[..]));
+
+    machine append_bulk_names(
+        header: @mutable |ds|::PackageNameTableHeader,
+        entries: @mutable [|ds|::PackageNameEntry],
+        bytes: @mutable [u8],
+        keys: @[|prov|::PackageKeyIdentity],
+        index: u64,
+        count: u64
+    )
+        requires count <= keys.length && index <= count
+        terminates by count - index
+        crashes? Trap
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let sample_name: [u8; 8] = "bulk_pkg";
+                require_true(|ds|::name_table_append_unsorted_slice(header, entries, bytes, keys[index], @sample_name[..]));
+                append_bulk_names(header, entries, bytes, keys, index + 1u64, count)
+            }
+        }
+    }
+}
