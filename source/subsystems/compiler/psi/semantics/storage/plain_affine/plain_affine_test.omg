@@ -298,3 +298,210 @@ public machine test_wired_plain_affine_subpackages()
     require_true(|pae|::pa_requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
     require_true(!|pae|::pa_requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
 }
+
+machine write_four_children(
+    children: @mutable [u64],
+    base_offset: u64,
+    value: u64
+) {
+    transition base_offset <= 4096u64 && base_offset + 3u64 < children.length {
+        false -> {},
+        true -> {
+            children[base_offset] = value;
+            children[base_offset + 1u64] = value;
+            children[base_offset + 2u64] = value;
+            children[base_offset + 3u64] = value;
+        }
+    }
+}
+
+machine init_callable_chain(
+    types: @mutable [|fn_|::CallableTypeDesc],
+    children: @mutable [u64],
+    node_count: u64,
+    node_index: u64,
+    leaf_kind: u32
+)
+    requires node_count > 0u64 && node_count <= 1024u64 && node_count <= types.length && node_count * 4u64 <= children.length && node_index <= node_count
+    terminates by node_count - node_index
+{
+    transition node_index < node_count {
+        false -> {},
+        true -> {
+            match node_index + 1u64 == node_count {
+                true -> {
+                    types[node_index] = |fn_|::CallableTypeDesc { kind: leaf_kind, child_start: 0u64, child_len: 0u64 };
+                },
+                false -> {
+                    // Fan out 4 duplicate child edges per node (total 316 > 256 legacy child cap)
+                    // to verify push-time deduplication and unbounded child slices.
+                    let base_offset: u64 = node_index * 4u64;
+                    let next_type_id: u64 = node_index + 2u64;
+                    write_four_children(children, base_offset, next_type_id);
+                    types[node_index] = |fn_|::CallableTypeDesc {
+                        kind: |fn_|::CTYPE_CHILDREN,
+                        child_start: base_offset,
+                        child_len: 4u64
+                    };
+                }
+            };
+            init_callable_chain(types, children, node_count, node_index + 1u64, leaf_kind)
+        }
+    }
+}
+
+machine init_reverse_chain_graph(
+    local_fences: @mutable [u32],
+    rev_offsets: @mutable [u64],
+    rev_callers: @mutable [u64],
+    machine_count: u64,
+    machine_index: u64
+)
+    requires machine_count > 1u64
+        && machine_count <= 1024u64
+        && machine_count <= local_fences.length
+        && machine_count + 1u64 <= rev_offsets.length
+        && machine_count <= rev_callers.length
+        && machine_index <= machine_count
+    terminates by machine_count - machine_index
+{
+    transition machine_index < machine_count {
+        false -> {
+            rev_offsets[machine_count] = machine_count - 1u64;
+        },
+        true -> {
+            local_fences[machine_index] = match machine_index + 1u64 == machine_count {
+                true -> |fn_|::FENCE_SERVICE_REACH,
+                false -> |fn_|::FENCE_NONE
+            };
+            // Forward call chain: 0 -> 1 -> 2 -> ... -> (machine_count - 1).
+            // Reverse edges: callee `k > 0` has caller `k - 1` at slot `k - 1`.
+            match machine_index == 0u64 {
+                true -> {
+                    rev_offsets[0u64] = 0u64;
+                },
+                false -> {
+                    rev_offsets[machine_index] = machine_index - 1u64;
+                    rev_callers[machine_index - 1u64] = machine_index - 1u64;
+                }
+            };
+            init_reverse_chain_graph(local_fences, rev_offsets, rev_callers, machine_count, machine_index + 1u64)
+        }
+    }
+}
+
+machine verify_all_fenced(
+    fences: @[u32],
+    machine_count: u64,
+    expected: u32,
+    machine_index: u64
+) -> bool
+    requires machine_count <= fences.length && machine_index <= machine_count
+    terminates by machine_count - machine_index
+{
+    transition machine_index < machine_count {
+        false -> true,
+        true ->
+            match fences[machine_index] == expected {
+                false -> false,
+                true -> verify_all_fenced(fences, machine_count, expected, machine_index + 1u64)
+            }
+    }
+}
+
+public machine test_unbounded_fences_over_64_nodes()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    // 1. 80-type callable DAG (> 64 legacy type cap) with 316 child entries (> 256 legacy child cap).
+    mutable types: [|fn_|::CallableTypeDesc; 80];
+    mutable children: [u64; 320];
+    mutable stack_scratch: [u64; 80];
+    mutable visited_scratch: [bool; 80];
+
+    // Plain leaf at node 80 -> root 1 must return false.
+    init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
+    require_true(!|pae|::pa_may_hold_callable_with_scratch(@types[..], 80u64, @children[..], 1u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
+    let root_param: [u64; 1] = [1u64];
+    require_true(|pae|::pa_bodyless_fence_with_scratch(
+        false,
+        false,
+        false,
+        @types[..],
+        80u64,
+        @children[..],
+        @root_param[..],
+        false,
+        false,
+        false,
+        false,
+        @mutable stack_scratch[..],
+        @mutable visited_scratch[..]
+    ) == |fn_|::FENCE_NONE);
+
+    // Flip node 80 to CTYPE_OPAQUE_OR_CALLABLE -> root 1 must detect callable and bodyless_fence returns FENCE_CALLBACK.
+    init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_OPAQUE_OR_CALLABLE);
+    require_true(|pae|::pa_may_hold_callable_with_scratch(@types[..], 80u64, @children[..], 1u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
+    require_true(|pae|::pa_bodyless_fence_with_scratch(
+        false,
+        false,
+        false,
+        @types[..],
+        80u64,
+        @children[..],
+        @root_param[..],
+        false,
+        false,
+        false,
+        false,
+        @mutable stack_scratch[..],
+        @mutable visited_scratch[..]
+    ) == |fn_|::FENCE_CALLBACK);
+
+    // Negative twins for undersized scratch slices -> conservatively returns true (fail closed).
+    init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
+    require_true(|pae|::pa_may_hold_callable_with_scratch(
+        @types[..],
+        80u64,
+        @children[..],
+        1u64,
+        @mutable stack_scratch[0u64..64u64],
+        @mutable visited_scratch[..]
+    ));
+    require_true(|pae|::pa_may_hold_callable_with_scratch(
+        @types[..],
+        80u64,
+        @children[..],
+        1u64,
+        @mutable stack_scratch[..],
+        @mutable visited_scratch[0u64..64u64]
+    ));
+
+    // 2. 80-machine reverse call chain (> 64 legacy machine cap) propagating FENCE_SERVICE_REACH from machine 79 to machine 0.
+    mutable local_fences: [u32; 80];
+    mutable rev_offsets: [u64; 81];
+    mutable rev_callers: [u64; 80];
+    mutable out_fences: [u32; 80];
+    mutable pending_scratch: [u64; 80];
+    init_reverse_chain_graph(@mutable local_fences[..], @mutable rev_offsets[..], @mutable rev_callers[..], 80u64, 0u64);
+    require_true(|pae|::pa_propagate_machine_fences_with_scratch(
+        80u64,
+        @local_fences[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable out_fences[..],
+        @mutable pending_scratch[..]
+    ));
+    require_true(verify_all_fenced(@out_fences[..], 80u64, |fn_|::FENCE_SERVICE_REACH, 0u64));
+
+    // Negative twin: undersized pending_scratch (< 80) fails closed and fills out_fences with FENCE_UNKNOWN_ACCESS.
+    require_true(!|pae|::pa_propagate_machine_fences_with_scratch(
+        80u64,
+        @local_fences[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable out_fences[..],
+        @mutable pending_scratch[0u64..64u64]
+    ));
+    require_true(verify_all_fenced(@out_fences[..], 80u64, |fn_|::FENCE_UNKNOWN_ACCESS, 0u64));
+}
