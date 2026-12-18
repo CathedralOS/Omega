@@ -198,6 +198,19 @@ public machine an_tied_contains(
     |tr|::tied_contains(regs, reg_len, register)
 }
 
+public machine an_reject_unsupported_constraints_with_scratch(
+    operands: @[|lf|::ConstraintOperand],
+    op_count: u64,
+    tied_edges_scratch: @mutable [|tr|::TiedEdge],
+    early_defs_scratch: @mutable [u32],
+    regs_scratch: @mutable [u32],
+    comps_scratch: @mutable [|tr|::TiedComponent]
+) -> u32
+    requires op_count <= operands.length
+{
+    |lf|::reject_unsupported_constraints_with_scratch(operands, op_count, tied_edges_scratch, early_defs_scratch, regs_scratch, comps_scratch)
+}
+
 public machine an_zero_work_usage(
 ) -> |wa|::WorkUsage {
     |wa|::zero_work_usage()
