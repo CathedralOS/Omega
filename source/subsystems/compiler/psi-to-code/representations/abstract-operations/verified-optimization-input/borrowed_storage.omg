@@ -547,18 +547,19 @@ public machine resolve_borrowed_storage(
     }
 }
 
-public machine admit_borrowed_storage_from_plan(
+public machine admit_borrowed_storage_from_plan_slice(
     types: @[StructuralTypeEntry],
     boundaries: @[PlanBoundaryEntry],
     boundary_params: @[BoundaryStructuralParam],
     functions: @[PlanFunctionStorageEntry],
     owned_param_types: @[u64],
     mat_result_types: @[u64],
-    scratch: @mutable BorrowedStorageScratch
+    result_types_buf: @mutable [u64],
+    roots_buf: @mutable [u64]
 ) -> AdmittedBorrowedStorageSummary {
     mutable result_count: u64 = 0u64;
-    let st_res: u8 = collect_boundary_results_loop(boundaries, 0u64, @mutable scratch.result_types[..], @mutable result_count);
-    transition st_res != BS_OK || result_count > scratch.result_types.length {
+    let st_res: u8 = collect_boundary_results_loop(boundaries, 0u64, result_types_buf, @mutable result_count);
+    transition st_res != BS_OK || result_count > result_types_buf.length {
         true -> AdmittedBorrowedStorageSummary {
                 status: BS_ERR_CAPACITY,
                 root_count: 0u64,
@@ -566,15 +567,9 @@ public machine admit_borrowed_storage_from_plan(
                 sealed_digest: 0u64
             },
         _ -> {
-            result_count = sort_dedup_u64(@mutable scratch.result_types[..], result_count);
+            result_count = sort_dedup_u64(result_types_buf, result_count);
             mutable root_count: u64 = 0u64;
-            let st_ref: u8 = maybe_collect_result_referents_and_results(
-                types,
-                @scratch.result_types[..],
-                result_count,
-                @mutable scratch.roots[..],
-                @mutable root_count
-            );
+            let st_ref: u8 = maybe_collect_result_referents_and_results(types, @result_types_buf[..], result_count, roots_buf, @mutable root_count);
             transition st_ref != BS_OK {
                 true -> AdmittedBorrowedStorageSummary {
                         status: st_ref,
@@ -584,14 +579,7 @@ public machine admit_borrowed_storage_from_plan(
                     },
                 _ -> {
                     mutable needs_backing: bool = false;
-                    let st_bp: u8 = collect_all_boundary_params_loop(
-                        boundaries,
-                        boundary_params,
-                        0u64,
-                        @mutable needs_backing,
-                        @mutable scratch.roots[..],
-                        @mutable root_count
-                    );
+                    let st_bp: u8 = collect_all_boundary_params_loop(boundaries, boundary_params, 0u64, @mutable needs_backing, roots_buf, @mutable root_count);
                     transition st_bp != BS_OK {
                         true -> AdmittedBorrowedStorageSummary {
                                 status: st_bp,
@@ -600,15 +588,8 @@ public machine admit_borrowed_storage_from_plan(
                                 sealed_digest: 0u64
                             },
                         _ -> {
-                            let st_bk: u8 = maybe_collect_backing(
-                                needs_backing,
-                                functions,
-                                owned_param_types,
-                                mat_result_types,
-                                @mutable scratch.roots[..],
-                                @mutable root_count
-                            );
-                            transition st_bk != BS_OK || root_count > scratch.roots.length {
+                            let st_bk: u8 = maybe_collect_backing(needs_backing, functions, owned_param_types, mat_result_types, roots_buf, @mutable root_count);
+                            transition st_bk != BS_OK || root_count > roots_buf.length {
                                 true ->
                                     AdmittedBorrowedStorageSummary {
                                         status: BS_ERR_CAPACITY,
@@ -617,8 +598,8 @@ public machine admit_borrowed_storage_from_plan(
                                         sealed_digest: 0u64
                                     },
                                 _ -> {
-                                    root_count = sort_dedup_u64(@mutable scratch.roots[..], root_count);
-                                    resolve_borrowed_storage(types, @scratch.roots[..], root_count)
+                                    root_count = sort_dedup_u64(roots_buf, root_count);
+                                    resolve_borrowed_storage(types, @roots_buf[..], root_count)
                                 }
                             }
                         }
@@ -627,6 +608,27 @@ public machine admit_borrowed_storage_from_plan(
             }
         }
     }
+}
+
+public machine admit_borrowed_storage_from_plan(
+    types: @[StructuralTypeEntry],
+    boundaries: @[PlanBoundaryEntry],
+    boundary_params: @[BoundaryStructuralParam],
+    functions: @[PlanFunctionStorageEntry],
+    owned_param_types: @[u64],
+    mat_result_types: @[u64],
+    scratch: @mutable BorrowedStorageScratch
+) -> AdmittedBorrowedStorageSummary {
+    admit_borrowed_storage_from_plan_slice(
+        types,
+        boundaries,
+        boundary_params,
+        functions,
+        owned_param_types,
+        mat_result_types,
+        @mutable scratch.result_types[..],
+        @mutable scratch.roots[..]
+    )
 }
 
 machine maybe_collect_result_referents_and_results(

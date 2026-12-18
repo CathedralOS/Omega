@@ -439,3 +439,286 @@ public machine test_verified_optimization_input_entrypoints(
     state.has_scope = true;
     require_true(|voiep|::require_native_scope(state, 1u64) == |voi|::VOI_ERR_SCOPE_MISMATCH);
 }
+
+public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapsort(
+    _bufs: @mutable VerifiedOptInputTestBufs
+)
+    satisfies VerifiedOptInputTests::run
+    crashes? Trap
+{
+    // 1. Borrowed storage: 140 structural types (> legacy 128 roots cap) and
+    //    80 boundary results (> legacy 64 result_types cap).
+    //    Types 1..=60 are non-ref targets; types 61..=140 are references to ((i-61) % 60) + 1.
+    mutable types: [|bs|::StructuralTypeEntry; 140];
+    mutable boundaries: [|bs|::PlanBoundaryEntry; 80];
+    fill_borrowed_140(@mutable types[..], @mutable boundaries[..], 0u64);
+    let empty_bp: [|bs|::BoundaryStructuralParam; 0] = [];
+    let empty_fn: [|bs|::PlanFunctionStorageEntry; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    mutable res_buf: [u64; 80];
+    mutable roots_buf: [u64; 140];
+
+    let bs_sum: |bs|::AdmittedBorrowedStorageSummary = |voiep|::admit_borrowed_storage_from_plan_slice(
+        @types[..],
+        @boundaries[..],
+        @empty_bp[..],
+        @empty_fn[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable res_buf[..],
+        @mutable roots_buf[..]
+    );
+    require_true(bs_sum.status == |bs|::BS_OK && bs_sum.root_count == 140u64 && bs_sum.sealed_layout_count == 140u64);
+    require_true(roots_buf[0u64] == 1u64 && roots_buf[139u64] == 140u64);
+
+    // Negative twin 1a: undersized result_types_buf (79 < 80) fails closed.
+    let bs_small_res: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan_slice(
+        @types[..],
+        @boundaries[..],
+        @empty_bp[..],
+        @empty_fn[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable res_buf[0u64..79u64],
+        @mutable roots_buf[..]
+    );
+    require_true(bs_small_res.status == |bs|::BS_ERR_CAPACITY);
+
+    // Negative twin 1b: undersized roots_buf (139 < 140) fails closed.
+    let bs_small_roots: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan_slice(
+        @types[..],
+        @boundaries[..],
+        @empty_bp[..],
+        @empty_fn[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable res_buf[..],
+        @mutable roots_buf[0u64..139u64]
+    );
+    require_true(bs_small_roots.status == |bs|::BS_ERR_CAPACITY);
+
+    // 2. Private entries: 80 machines (> legacy 64 selected_ids/selected_indices cap),
+    //    80 boundary calls in reverse order exercising O(N log N) heapsort of `out_roots`,
+    //    plus 72 distinct callback entries on machine 1 / op 1 (> legacy 64 op_entries cap).
+    mutable machines: [|pe|::ModuleMachineEntry; 80];
+    mutable bcalls: [|pe|::BoundaryCallOpSpec; 80];
+    mutable req_ids: [u64; 80];
+    mutable workers: [|pe|::PreparedWorkerSpec; 80];
+    mutable callbacks: [|pe|::AdmittedCallbackEntrySpec; 72];
+    fill_private_80(@mutable machines[..], @mutable bcalls[..], @mutable req_ids[..], @mutable workers[..], 0u64);
+    fill_callbacks_72(@mutable callbacks[..], 0u64);
+
+    let empty_helpers: [|pe|::AdmittedInterruptHelperSpec; 0] = [];
+    let empty_groups: [|pe|::InstalledHelperRootGroup; 0] = [];
+    let empty_ints: [|pe|::AdmittedInterruptEntrySpec; 0] = [];
+
+    mutable sel_ids: [u64; 80];
+    mutable sel_indices: [u64; 80];
+    mutable op_entries: [u64; 80];
+    mutable out_roots: [|pe|::CallableInvocationRootSlice; 80];
+    mutable out_flat: [u64; 200];
+    mutable root_count: u64 = 0u64;
+    mutable flat_count: u64 = 0u64;
+
+    let pe_st: u8 = |voiep|::private_entry_roots_for_machines_slice(
+        @machines[..],
+        @bcalls[..],
+        @req_ids[..],
+        @workers[..],
+        @empty_helpers[..],
+        @empty_groups[..],
+        @empty_u64[..],
+        @callbacks[..],
+        @empty_ints[..],
+        @mutable sel_ids[..],
+        @mutable sel_indices[..],
+        @mutable op_entries[..],
+        @mutable out_roots[..],
+        @mutable root_count,
+        @mutable out_flat[..],
+        @mutable flat_count
+    );
+    require_true(pe_st == |pe|::PE_OK && root_count == 80u64 && flat_count == 152u64);
+    verify_sorted_roots(@out_roots[..], 0u64);
+    // Machine 1 (root index 0) received 1 worker + 72 callbacks = 73 distinct entries (> 64 cap!).
+    require_true(out_roots[0u64].caller_machine_id == 1u64 && out_roots[0u64].entries_len == 73u64);
+
+    // Negative twin 2a: duplicate (caller_machine_id, operation_id) rejected post-heapsort.
+    mutable dup_bcalls: [|pe|::BoundaryCallOpSpec; 2] = [
+        |pe|::BoundaryCallOpSpec { operation_id: 42u64, boundary_id: 1001u64 },
+        |pe|::BoundaryCallOpSpec { operation_id: 42u64, boundary_id: 1002u64 }
+    ];
+    let dup_machines: [|pe|::ModuleMachineEntry; 1] = [|pe|::ModuleMachineEntry { machine_id: 1u64, boundary_calls_start: 0u64, boundary_calls_len: 2u64 }];
+    let dup_req: [u64; 1] = [1u64];
+    let dup_st: u8 = |pe|::private_entry_roots_for_machines_slice(
+        @dup_machines[..],
+        @dup_bcalls[..],
+        @dup_req[..],
+        @workers[..],
+        @empty_helpers[..],
+        @empty_groups[..],
+        @empty_u64[..],
+        @callbacks[0u64..0u64],
+        @empty_ints[..],
+        @mutable sel_ids[..],
+        @mutable sel_indices[..],
+        @mutable op_entries[..],
+        @mutable out_roots[..],
+        @mutable root_count,
+        @mutable out_flat[..],
+        @mutable flat_count
+    );
+    require_true(dup_st == |pe|::PE_ERR_AMBIGUOUS_REGISTRAR);
+
+    // Negative twin 2b: undersized selected_ids_buf (79 < 80) fails closed.
+    let small_sel: u8 = |pe|::private_entry_roots_for_machines_slice(
+        @machines[..],
+        @bcalls[..],
+        @req_ids[..],
+        @workers[..],
+        @empty_helpers[..],
+        @empty_groups[..],
+        @empty_u64[..],
+        @callbacks[..],
+        @empty_ints[..],
+        @mutable sel_ids[0u64..79u64],
+        @mutable sel_indices[..],
+        @mutable op_entries[..],
+        @mutable out_roots[..],
+        @mutable root_count,
+        @mutable out_flat[..],
+        @mutable flat_count
+    );
+    require_true(small_sel == |pe|::PE_ERR_CAPACITY);
+
+    // Negative twin 2c: undersized op_entries_buf (72 < 73) fails closed.
+    let small_ops: u8 = |pe|::private_entry_roots_for_machines_slice(
+        @machines[..],
+        @bcalls[..],
+        @req_ids[..],
+        @workers[..],
+        @empty_helpers[..],
+        @empty_groups[..],
+        @empty_u64[..],
+        @callbacks[..],
+        @empty_ints[..],
+        @mutable sel_ids[..],
+        @mutable sel_indices[..],
+        @mutable op_entries[0u64..72u64],
+        @mutable out_roots[..],
+        @mutable root_count,
+        @mutable out_flat[..],
+        @mutable flat_count
+    );
+    require_true(small_ops == |pe|::PE_ERR_CAPACITY);
+
+    machine fill_borrowed_140(
+        out_types: @mutable [|bs|::StructuralTypeEntry],
+        out_bounds: @mutable [|bs|::PlanBoundaryEntry],
+        i: u64
+    )
+        requires out_types.length == 140u64 && out_bounds.length == 80u64 && i <= 140u64
+        terminates by 140u64 - i
+    {
+        transition i < 140u64 {
+            false -> {},
+            true -> {
+                let id: u64 = i + 1u64;
+                match i < 60u64 {
+                    true -> {
+                        out_types[i] = |bs|::StructuralTypeEntry {
+                            id: id,
+                            shape_kind: |bs|::SHAPE_NON_REF,
+                            referent_type_id: 0u64,
+                            has_native_layout: true,
+                            layout_digest: id * 13u64
+                        };
+                    },
+                    false -> {
+                        let ref_idx: u64 = i - 60u64;
+                        out_types[i] = |bs|::StructuralTypeEntry {
+                            id: id,
+                            shape_kind: |bs|::SHAPE_REFERENCE,
+                            referent_type_id: (ref_idx % 60u64) + 1u64,
+                            has_native_layout: true,
+                            layout_digest: id * 17u64
+                        };
+                        out_bounds[ref_idx] = |bs|::PlanBoundaryEntry {
+                            has_structural_result: true,
+                            result_type_id: 140u64 - ref_idx,
+                            params_start: 0u64,
+                            params_len: 0u64
+                        };
+                    }
+                };
+                fill_borrowed_140(out_types, out_bounds, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_private_80(
+        out_m: @mutable [|pe|::ModuleMachineEntry],
+        out_bc: @mutable [|pe|::BoundaryCallOpSpec],
+        out_req: @mutable [u64],
+        out_w: @mutable [|pe|::PreparedWorkerSpec],
+        i: u64
+    )
+        requires out_m.length == 80u64 && out_bc.length == 80u64 && out_req.length == 80u64 && out_w.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            false -> {},
+            true -> {
+                // Reverse machine ordering in `machines` so `out_roots` arrives unsorted!
+                let mid: u64 = 80u64 - i;
+                out_m[i] = |pe|::ModuleMachineEntry {
+                    machine_id: mid,
+                    boundary_calls_start: i,
+                    boundary_calls_len: 1u64
+                };
+                out_bc[i] = |pe|::BoundaryCallOpSpec { operation_id: mid * 10u64, boundary_id: 1000u64 + mid };
+                out_req[i] = i + 1u64;
+                out_w[i] = |pe|::PreparedWorkerSpec { boundary_id: 1000u64 + mid, entry_machine_id: 2000u64 + mid };
+                fill_private_80(out_m, out_bc, out_req, out_w, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_callbacks_72(
+        out_cb: @mutable [|pe|::AdmittedCallbackEntrySpec],
+        i: u64
+    )
+        requires out_cb.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                out_cb[i] = |pe|::AdmittedCallbackEntrySpec {
+                    registrar_machine_id: 1u64,
+                    terminal_operation_id: 10u64,
+                    entry_machine_id: 5000u64 + (71u64 - i)
+                };
+                fill_callbacks_72(out_cb, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_roots(
+        roots: @[|pe|::CallableInvocationRootSlice],
+        i: u64
+    )
+        requires roots.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+        crashes? Trap
+    {
+        transition i < 80u64 {
+            false -> {},
+            true -> {
+                let expected_mid: u64 = i + 1u64;
+                require_true(roots[i].caller_machine_id == expected_mid && roots[i].operation_id == expected_mid * 10u64);
+                verify_sorted_roots(roots, i + 1u64)
+            }
+        }
+    }
+}

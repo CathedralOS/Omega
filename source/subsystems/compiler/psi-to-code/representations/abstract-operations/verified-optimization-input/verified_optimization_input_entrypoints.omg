@@ -16,6 +16,28 @@ public machine resolve_borrowed_storage(
     |bs|::resolve_borrowed_storage(types, roots, root_count)
 }
 
+public machine admit_borrowed_storage_from_plan_slice(
+    types: @[|bs|::StructuralTypeEntry],
+    boundaries: @[|bs|::PlanBoundaryEntry],
+    boundary_params: @[|bs|::BoundaryStructuralParam],
+    functions: @[|bs|::PlanFunctionStorageEntry],
+    owned_param_types: @[u64],
+    mat_result_types: @[u64],
+    result_types_buf: @mutable [u64],
+    roots_buf: @mutable [u64]
+) -> |bs|::AdmittedBorrowedStorageSummary {
+    |bs|::admit_borrowed_storage_from_plan_slice(
+        types,
+        boundaries,
+        boundary_params,
+        functions,
+        owned_param_types,
+        mat_result_types,
+        result_types_buf,
+        roots_buf
+    )
+}
+
 public machine build_emission_admission(
     owner: |ea|::EmissionOwnerInput
 ) -> |ea|::EmissionAdmissionFacts {
@@ -37,6 +59,44 @@ public machine select_root_machines(
     out_count: @mutable u64
 ) -> u8 {
     |pe|::select_root_machines(machines, requested_ids, out_ids, out_indices, out_count)
+}
+
+public machine private_entry_roots_for_machines_slice(
+    machines: @[|pe|::ModuleMachineEntry],
+    boundary_calls: @[|pe|::BoundaryCallOpSpec],
+    requested_machine_ids: @[u64],
+    workers: @[|pe|::PreparedWorkerSpec],
+    admitted_helpers: @[|pe|::AdmittedInterruptHelperSpec],
+    installed_helper_groups: @[|pe|::InstalledHelperRootGroup],
+    installed_helper_entries: @[u64],
+    callbacks: @[|pe|::AdmittedCallbackEntrySpec],
+    interrupt_entries: @[|pe|::AdmittedInterruptEntrySpec],
+    selected_ids_buf: @mutable [u64],
+    selected_indices_buf: @mutable [u64],
+    op_entries_buf: @mutable [u64],
+    out_roots: @mutable [|pe|::CallableInvocationRootSlice],
+    out_root_count: @mutable u64,
+    out_flat_entries: @mutable [u64],
+    out_flat_count: @mutable u64
+) -> u8 {
+    |pe|::private_entry_roots_for_machines_slice(
+        machines,
+        boundary_calls,
+        requested_machine_ids,
+        workers,
+        admitted_helpers,
+        installed_helper_groups,
+        installed_helper_entries,
+        callbacks,
+        interrupt_entries,
+        selected_ids_buf,
+        selected_indices_buf,
+        op_entries_buf,
+        out_roots,
+        out_root_count,
+        out_flat_entries,
+        out_flat_count
+    )
 }
 
 public machine require_native_scope(
