@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Hosted source builds and saved programs share target selection here.
 // All targets admit the same dense abstract operations. Wasm lowers
@@ -610,7 +611,7 @@ machine append_bindings(
             transition target.param_count == n && p <= table.params.length && n <= table.params.length - p {
                 false -> false,
                 true ->
-                    append(@table.params[p..p + n], @arguments[start..start + n], bindings, 0) && |record_fields|::edge_bindings(
+                    append_scalars(@table.params[p..p + n], @arguments[start..start + n], bindings, 0) && |record_fields|::edge_bindings(
                         locals,
                         @table.records,
                         records,
@@ -622,31 +623,178 @@ machine append_bindings(
             }
         }
     }
+}
 
-    machine append(
-        params: @[|scalar_body|::ScalarValue],
-        args: @[u64],
-        rows: @mutable |abstract_ir|::ScalarBindings,
-        index: u64
-    ) -> bool
-        requires index <= params.length && params.length == args.length
-        terminates by params.length - index
-    {
-        let at: u64 = rows.count;
-        transition {
-            index == params.length -> true,
-            at >= rows.rows.length -> false,
-            _ -> {
-                let param: |scalar_body|::ScalarValue = params[index];
-                rows.rows[at] = |abstract_ir|::ScalarBinding {
-                    argument: args[index],
-                    parameter: param.id,
-                    scalar_type: map_scalar_type(param.scalar_type)
-                };
-                rows.count = at + 1;
-                append(params, args, rows, index + 1)
+machine append_scalars(
+    params: @[|scalar_body|::ScalarValue],
+    args: @[u64],
+    rows: @mutable |abstract_ir|::ScalarBindings,
+    index: u64
+) -> bool
+    requires index <= params.length && params.length == args.length
+    terminates by params.length - index
+{
+    let at: u64 = rows.count;
+    transition {
+        index == params.length -> true,
+        at >= rows.rows.length -> false,
+        _ -> {
+            let param: |scalar_body|::ScalarValue = params[index];
+            rows.rows[at] = |abstract_ir|::ScalarBinding {
+                argument: args[index],
+                parameter: param.id,
+                scalar_type: map_scalar_type(param.scalar_type)
+            };
+            rows.count = at + 1;
+            append_scalars(params, args, rows, index + 1)
+        }
+    }
+}
+
+// The native input has Jump and Branch. Test all but the last case,
+// which is exhaustive by admission. Extra tests get fresh block IDs
+// above the machine's wire IDs. Only the first block owns the original
+// parameters and operations.
+machine case_blocks(
+    table: @|scalar_body|::ScalarBlocks,
+    first: u64,
+    count: u64,
+    source: u64,
+    arm: u64,
+    remaining: u64,
+    max_id: u64,
+    block: |abstract_ir|::AdmittedBlockInput,
+    at: u64,
+    next_op: u64,
+    locals: @mutable |record_fields|::LocalFields,
+    out: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> BlockTranslationStatus
+    requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
+    terminates by remaining
+{
+    let fail: BlockTranslationStatus = BlockTranslationStatus {
+        error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
+        error_site: block.block_id,
+        ..
+    };
+    transition {
+        at >= out.blocks.length || remaining == 0 || arm >= table.cases.count || arm >= table.cases.arms.length || remaining > table.cases.arms.length - arm ->
+            fail,
+        _ -> {
+            let current: |cases|::Arm = table.cases.arms[arm];
+            mutable row: |abstract_ir|::AdmittedBlockInput = block;
+            mutable cursor: u64 = next_op;
+            let start: u64 = out.bindings.count;
+            let ok: bool = payload_bindings(table, first, count, source, current, locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings);
+            let other: u64 = out.bindings.count;
+            row.true_target_block = current.target;
+            row.scalar_edges.taken = |abstract_ir|::ScalarEdge { start: start, count: other -| start };
+            row.terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+            let next_id: u64 = max_id +| at +| 1;
+            match remaining > 1 {
+                true -> {
+                    row.terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
+                    row.terminator_value_id = |record_fields|::case_test(locals, source, current.tag, @mutable out.operations[..], @mutable cursor);
+                    row.false_target_block = next_id;
+                },
+                false -> {}
+            };
+            transition {
+                !ok || (remaining > 1 && row.terminator_value_id == 0) -> fail,
+                remaining > 2 && next_id == 18446744073709551615u64 -> fail,
+                remaining == 2 && (arm + 1 >= table.cases.arms.length || !payload_bindings(table, first, count, source, table.cases.arms[arm + 1], locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings)) ->
+                    fail,
+                cursor < row.operations_start || cursor > OP_CAPACITY -> fail,
+                _ -> {
+                    match remaining == 2 && arm + 1 < table.cases.arms.length {
+                        true -> {
+                            row.false_target_block = table.cases.arms[arm + 1].target;
+                            row.scalar_edges.other = |abstract_ir|::ScalarEdge { start: other, count: out.bindings.count -| other };
+                        },
+                        false -> {}
+                    };
+                    row.operations_len = cursor - row.operations_start;
+                    out.blocks[at] = row;
+                    transition remaining > 2 {
+                        false -> BlockTranslationStatus { ok: true, total_blocks: at + 1, total_ops: cursor, .. },
+                        true ->
+                            case_blocks(
+                                table,
+                                first,
+                                count,
+                                source,
+                                arm + 1,
+                                remaining - 1,
+                                max_id,
+                                |abstract_ir|::AdmittedBlockInput { block_id: next_id, operations_start: cursor, .. },
+                                at + 1,
+                                cursor,
+                                locals,
+                                out
+                            )
+                    }
+                }
             }
         }
+    }
+}
+
+machine payload_bindings(
+    table: @|scalar_body|::ScalarBlocks,
+    first: u64,
+    count: u64,
+    source: u64,
+    arm: |cases|::Arm,
+    locals: @mutable |record_fields|::LocalFields,
+    operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    cursor: @mutable u64,
+    bindings: @mutable |abstract_ir|::ScalarBindings
+) -> bool
+    requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
+{
+    let slot: u64 = find_machine_block_slot(table, first, count, 0, arm.target);
+    transition {
+        slot >= table.rows.length || arm.first > table.cases.fields.length || arm.count > table.cases.fields.length - arm.first -> false,
+        _ -> {
+            let row: |scalar_body|::ScalarBlock = table.rows[slot];
+            let start: u64 = row.first_param;
+            mutable values: [u64; 64];
+            transition {
+                start > table.params.length || arm.count > table.params.length - start || row.param_count != arm.count || arm.count > values.length -> false,
+                _ ->
+                    |record_fields|::payload_values(
+                        locals,
+                        source,
+                        @table.cases.fields[arm.first..arm.first + arm.count],
+                        operations,
+                        cursor,
+                        @mutable values[..arm.count],
+                        0
+                    ) && append_scalars(@table.params[start..start + arm.count], @values[..arm.count], bindings, 0)
+            }
+        }
+    }
+}
+
+machine highest_block(
+    rows: @[|scalar_body|::ScalarBlock],
+    index: u64,
+    highest: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> highest,
+        false ->
+            highest_block(
+                rows,
+                index + 1,
+                match rows[index].id > highest {
+                    true -> rows[index].id,
+                    false -> highest
+                }
+            )
     }
 }
 
@@ -686,6 +834,7 @@ machine lower_block_exit(
     let start: u64 = bindings.count;
     let refused: |abstract_ir|::AdmittedBlockInput = |abstract_ir|::AdmittedBlockInput { .. };
     match exit {
+        |scalar_body|::ScalarExit::StructuralCase { .. } -> refused,
         |scalar_body|::ScalarExit::Return { value,.. } -> value_return(value, |abstract_calls|::RESULT_SCALAR),
         |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands, operations, cursor),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
@@ -817,35 +966,73 @@ machine translate_blocks(
                                 total_ops: op_cursor
                             },
                         false -> {
-                            mutable post_op_cursor: u64 = ops_out.next_dest;
-                            mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
-                                blocks_table,
-                                first_block,
-                                block_count,
-                                arguments,
-                                blk.exit,
-                                transfers,
-                                locals,
-                                @mutable out_input.bindings,
-                                @mutable out_input.arguments,
-                                @mutable out_input.operations[..],
-                                @mutable post_op_cursor
-                            );
-                            transition block.terminator_kind == 0 || post_op_cursor < op_cursor || post_op_cursor > OP_CAPACITY {
-                                true ->
-                                    BlockTranslationStatus {
-                                        ok: false,
-                                        error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                                        error_site: blk.id,
-                                        total_blocks: dest_block_cursor,
-                                        total_ops: op_cursor
-                                    },
+                            let arity: u64 = blk.param_count +| |dense_values|::arity(@blocks_table.records, transfers.parameters);
+                            let translated: BlockTranslationStatus = match blk.exit {
+                                |scalar_body|::ScalarExit::StructuralCase { dispatch } -> {
+                                    let maximum: u64 = match dispatch.count > 2 {
+                                        true -> highest_block(@blocks_table.rows[first_block..first_block + block_count], 0, 0),
+                                        false -> 0
+                                    };
+                                    case_blocks(
+                                        blocks_table,
+                                        first_block,
+                                        block_count,
+                                        dispatch.source,
+                                        dispatch.first,
+                                        dispatch.count,
+                                        maximum,
+                                        |abstract_ir|::AdmittedBlockInput {
+                                            block_id: blk.id,
+                                            scalar_param_count: arity,
+                                            operations_start: op_cursor,
+                                            ..
+                                        },
+                                        dest_block_cursor,
+                                        ops_out.next_dest,
+                                        locals,
+                                        out_input
+                                    )
+                                },
+                                _ -> {
+                                    mutable post_op_cursor: u64 = ops_out.next_dest;
+                                    mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
+                                        blocks_table,
+                                        first_block,
+                                        block_count,
+                                        arguments,
+                                        blk.exit,
+                                        transfers,
+                                        locals,
+                                        @mutable out_input.bindings,
+                                        @mutable out_input.arguments,
+                                        @mutable out_input.operations[..],
+                                        @mutable post_op_cursor
+                                    );
+                                    match block.terminator_kind == 0 || post_op_cursor < op_cursor || post_op_cursor > OP_CAPACITY {
+                                        true -> BlockTranslationStatus {
+                                                error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                                                error_site: blk.id,
+                                                ..
+                                            },
+                                        false -> {
+                                            block.block_id = blk.id;
+                                            block.scalar_param_count = arity;
+                                            block.operations_start = op_cursor;
+                                            block.operations_len = post_op_cursor -| op_cursor;
+                                            out_input.blocks[dest_block_cursor] = block;
+                                            BlockTranslationStatus {
+                                                ok: true,
+                                                total_blocks: dest_block_cursor + 1,
+                                                total_ops: post_op_cursor,
+                                                ..
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            transition !translated.ok || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS || translated.total_ops > OP_CAPACITY {
+                                true -> translated,
                                 false -> {
-                                    block.block_id = blk.id;
-                                    block.scalar_param_count = blk.param_count +| |dense_values|::arity(@blocks_table.records, transfers.parameters);
-                                    block.operations_start = op_cursor;
-                                    block.operations_len = post_op_cursor - op_cursor;
-                                    out_input.blocks[dest_block_cursor] = block;
                                     translate_blocks(
                                         types,
                                         blocks_table,
@@ -853,10 +1040,10 @@ machine translate_blocks(
                                         ops,
                                         arguments,
                                         first_block,
-                                        dest_block_cursor + 1,
+                                        translated.total_blocks,
                                         block_offset + 1u64,
                                         block_count,
-                                        post_op_cursor,
+                                        translated.total_ops,
                                         next_entry_block(record_entry, blk),
                                         locals,
                                         out_input

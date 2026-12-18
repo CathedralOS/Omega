@@ -2021,6 +2021,21 @@ machine find_member(
     }
 }
 
+// A case edge binds scalar payloads by declaration field ID. Slot zero
+// is the discriminant, so a failed lookup cannot select a payload.
+public machine payload_position(
+    locals: @Locals,
+    home: Place,
+    payload: CaseFields,
+    id: u64
+) -> u64 {
+    let field: Member = find_member(locals, member_start(locals, payload.place_start), payload.place_start +| payload.count, id, false);
+    transition field.id != 0 && field.storage == 0 && field.width == 1 && field.first > home.first && field.first - home.first < home.count {
+        true -> field.first - home.first,
+        false -> 0
+    }
+}
+
 public machine array_field_position(
     locals: @Locals,
     place: u64,

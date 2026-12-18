@@ -1,3 +1,4 @@
+use codecs/machines/structural_cases.omg as cases;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/machines/scalar_intervals.omg as ranges;
@@ -746,6 +747,73 @@ public machine test_field_copy_cannot_escape_the_selected_member()
     require_true(|homes|::copy_member(@locals, 1, @path).storage == 2);
     locals.slots[0].live = false;
     require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+}
+
+public machine test_structural_case_resolves_named_payloads_and_refines_each_edge()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Empty path and two arms. Edge 4 selects case 9 and forwards its
+    // two leaves in reverse declaration order. Edge 5 selects case 7.
+    mutable wire: [u8; 106];
+    wire[0] = 16;
+    wire[1] = 1;
+    wire[13] = 2;
+    wire[17] = 4;
+    wire[25] = 2;
+    wire[33] = 9;
+    wire[41] = 2;
+    wire[45] = 12;
+    wire[53] = 11;
+    wire[69] = 5;
+    wire[77] = 3;
+    wire[85] = 7;
+    mutable table: |cases|::Table;
+    require_true(read(@wire[..], @mutable table));
+    require_true(table.count == 2 && table.used == 2 && table.fields[0] == 2 && table.fields[1] == 1);
+    require_true(table.arms[0].tag == 9 && table.arms[0].target == 2 && table.arms[1].count == 0);
+    wire[53] = 12;
+    require_true(!read(@wire[..], @mutable table));
+    wire[53] = 17;
+    require_true(!read(@wire[..], @mutable table));
+    wire[53] = 11;
+    wire[69] = 4;
+    require_true(!read(@wire[..], @mutable table));
+    wire[69] = 5;
+    wire[85] = 9;
+    require_true(!read(@wire[..], @mutable table));
+    wire[85] = 7;
+    wire[13] = 1;
+    require_true(!read(@wire[..], @mutable table));
+
+    machine read(
+        bytes: @[u8],
+        table: @mutable |cases|::Table
+    ) -> bool {
+        mutable locals: |homes|::Locals;
+        locals.count = 1;
+        locals.case_count = 2;
+        locals.slots[0] = |homes|::Place {
+            live: true,
+            storage: 2,
+            count: 3,
+            case_count: 2,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+        locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 1, count: 2, .. };
+        locals.member_count = 2;
+        locals.members[0] = |homes|::Member { id: 11, first: 1, width: 1, next: 1, .. };
+        locals.members[1] = |homes|::Member { id: 12, first: 2, width: 1, next: 2, .. };
+        locals.copies = |sets|::single(1);
+        mutable pos: |cursor|::Cursor;
+        table.count = 0;
+        table.used = 0;
+        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable pos, @mutable locals, table);
+        dispatch.count == 2 && pos.offset == bytes.length && |cases|::has_target(table, dispatch, 3) && !|cases|::has_target(table, dispatch, 4)
+            && |homes|::enter_branch(@mutable locals, 2) && locals.excluded == 1 && |homes|::enter_branch(@mutable locals, 3) && locals.excluded == 2
+    }
 }
 
 public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()

@@ -1455,22 +1455,26 @@ machine constant(
 // Inactive payload slots keep the record's ordinary implicit zero.
 machine discriminant(
     locals: @mutable LocalFields,
-    op: @|body|::ScalarOperation,
+    place: u64,
+    tag: u64,
+    constructor: bool,
+    operation: u64,
+    result: u64,
     dest: u64,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
-    let field: LocalField = field_at(locals, op.left, 0);
+    let field: LocalField = field_at(locals, place, 0);
     let id: u64 = locals.next_register;
     transition {
-        field.place == 0 || op.right == 0 || id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || dest >= operations.length -> rejected,
+        field.place == 0 || tag == 0 || id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || dest >= operations.length -> rejected,
         _ -> {
-            operations[dest] = constant(id, op.right);
+            operations[dest] = constant(id, tag);
             locals.next_register = id + 1;
             let next: u64 = dest + 1;
             transition {
-                |body|::case_constructor(op.kind) -> FieldStep { ok: store_field(locals, field, id), next_dest: next },
-                next >= operations.length || op.result.id == 0 -> rejected,
+                constructor -> FieldStep { ok: store_field(locals, field, id), next_dest: next },
+                next >= operations.length || result == 0 -> rejected,
                 _ -> {
                     let subject: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
                     transition !subject.found || subject.value_register == 0 {
@@ -1478,8 +1482,8 @@ machine discriminant(
                         false -> {
                             operations[next] = |ir|::AdmittedOpInput {
                                 operation_kind: |ir|::ADMIT_OP_COMPARE,
-                                psi_operation: op.id,
-                                result_value_id: op.result.id,
+                                psi_operation: operation,
+                                result_value_id: result,
                                 result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
                                 comparison: |ir|::ScalarComparison {
                                     predicate: |ir|::COMPARE_EQUAL,
@@ -1495,6 +1499,55 @@ machine discriminant(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public machine case_test(
+    locals: @mutable LocalFields,
+    place: u64,
+    tag: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64 {
+    let result: u64 = locals.next_register;
+    transition {
+        result == 0 || result >= |ir|::MAX_ABSTRACT_VREGS -> 0,
+        _ -> {
+            locals.next_register = result + 1;
+            let step: FieldStep = discriminant(locals, place, tag, false, 0, result, $cursor, operations);
+            $cursor = step.next_dest;
+            match step.ok {
+                true -> result,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine payload_values(
+    locals: @mutable LocalFields,
+    place: u64,
+    fields: @[u8],
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
+    values: @mutable [u64],
+    index: u64
+) -> bool
+    requires index <= fields.length && fields.length == values.length
+    terminates by fields.length - index
+{
+    transition {
+        index == fields.length -> true,
+        fields[index] == 0 -> false,
+        _ -> {
+            let field: LocalField = field_at(locals, place, fields[index] as u64);
+            let value: u64 = operand(locals, field, operations, cursor);
+            values[index] = value;
+            transition value != 0 {
+                true -> payload_values(locals, place, fields, operations, cursor, values, index + 1),
+                false -> false
             }
         }
     }
@@ -1670,7 +1723,7 @@ public machine lower(
             }
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
-            discriminant(locals, @op, dest, @mutable out_input.operations[..]),
+            discriminant(locals, op.left, op.right, false, op.id, op.result.id, dest, @mutable out_input.operations[..]),
         !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
@@ -1742,7 +1795,7 @@ public machine lower(
                 !establish(locals, op.left, op.constant) -> rejected,
                 !initialize_record(locals, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) -> rejected,
                 !tagged -> FieldStep { ok: true, next_dest: dest },
-                _ -> discriminant(locals, @op, dest, @mutable out_input.operations[..])
+                _ -> discriminant(locals, op.left, op.right, true, op.id, op.result.id, dest, @mutable out_input.operations[..])
             }
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->

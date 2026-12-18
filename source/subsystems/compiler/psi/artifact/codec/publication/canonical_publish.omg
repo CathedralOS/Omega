@@ -14800,6 +14800,7 @@ machine encode_semantic_module(
                         },
                         // Structural publication requires the checked extension
                         // with its returned claims and cleanup span above.
+                        |scalar|::ScalarExit::StructuralCase { .. } -> fail,
                         |scalar|::ScalarExit::ReturnStructural { .. } -> fail,
                         |scalar|::ScalarExit::Crash { edge, cause } -> {
                             mutable head: |twire|::TerminatorHead = |twire|::empty_terminator_head();

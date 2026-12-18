@@ -1,0 +1,206 @@
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
+use codecs/layout/native_record_places.omg as homes;
+
+// StructuralCase binds named payload fields to target parameters. The
+// fields are resolved against the selected declaration here. They never
+// occupy the ValueId arena used by ordinary successor arguments.
+public data Dispatch [copy] {
+    source: u64;
+    first: u64;
+    count: u64;
+}
+
+public data Arm [copy] {
+    edge: u64;
+    target: u64;
+    tag: u64;
+    first: u64;
+    count: u64;
+}
+
+public data Table {
+    count: u64;
+    arms: [Arm; 1024];
+    used: u64;
+    fields: [u8; 1024];
+}
+
+public machine read(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |homes|::Locals,
+    table: @mutable Table
+) -> Dispatch {
+    mutable path: |places|::StructuralPathList;
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_structural_case_head(bytes, pos.offset, @mutable path);
+    pos.offset = decoded.offset;
+    let source: u64 = |homes|::local_id(locals, decoded.head.primary_id);
+    let count: u64 = decoded.head.list_count_a as u64;
+    let first: u64 = table.count;
+    let invalid: Dispatch = Dispatch { .. };
+    transition {
+        decoded.code != |terminator|::OK || path.len != 0 || count == 0 || first > table.arms.length || count > table.arms.length - first -> invalid,
+        locals.open_reference != 0 || locals.discard != 0 || source == 0 || source > locals.slots.length || !|homes|::live_sum(locals, source) -> invalid,
+        _ -> {
+            let home: |homes|::Place = locals.slots[source - 1];
+            let dispatch: Dispatch = Dispatch { source: source, first: first, count: count };
+            locals.closed = true;
+            transition home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && count == home.case_count && arms(
+                    bytes,
+                    pos,
+                    locals,
+                    table,
+                    home,
+                    dispatch,
+                    0,
+                    0
+                ) {
+                false -> invalid,
+                true -> {
+                    let tail: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                    match tail.ok && tail.value == 0 {
+                        true -> dispatch,
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The wire interleaves the three counted lists with their elements.
+// Each edge starts with the same incoming facts, refined by its tag.
+machine arms(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |homes|::Locals,
+    table: @mutable Table,
+    home: |homes|::Place,
+    dispatch: Dispatch,
+    seen: u64,
+    index: u64
+) -> bool
+    requires index <= dispatch.count
+    terminates by dispatch.count - index
+{
+    let at: u64 = table.count;
+    transition {
+        index == dispatch.count -> true,
+        at >= table.arms.length -> false,
+        _ -> {
+            let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let tag: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            let payload: |homes|::CaseFields = |homes|::case_fields(locals, home, tag.value, home.case_count);
+            let row: Arm = Arm {
+                edge: edge.value,
+                target: target.value,
+                tag: tag.value,
+                first: table.used,
+                count: n.value as u64
+            };
+            transition {
+                !edge.ok || !target.ok || !tag.ok || !n.ok || edge.value == 0 || target.value == 0 || tag.value == 0 -> false,
+                payload.bit == 0 || (payload.bit & seen) != 0 || row.count > payload.count || !fresh_edge(table, dispatch.first, index, edge.value) -> false,
+                !fields(bytes, pos, locals, table, home, payload, row.count, 0) -> false,
+                _ -> {
+                    let structural: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                    let actions: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                    let incoming: u64 = locals.excluded;
+                    |homes|::refine_cases(locals, dispatch.source, row.tag, true);
+                    let result: |homes|::RemainingRoots = |homes|::cleanup(bytes, pos, locals, actions.value as u64, false);
+                    let ok: bool = structural.ok && structural.value == 0 && actions.ok && result.ok && |homes|::record_arrival(
+                        locals,
+                        row.target,
+                        result.roots
+                    );
+                    locals.excluded = incoming;
+                    table.arms[at] = row;
+                    table.count = at + 1;
+                    transition ok {
+                        false -> false,
+                        true -> arms(bytes, pos, locals, table, home, dispatch, seen | payload.bit, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Include every case predecessor when establishing branch facts and
+// ranges at a join. Payloads carry no ordinary scalar argument IDs.
+public machine has_target(
+    table: @Table,
+    dispatch: Dispatch,
+    target: u64
+) -> bool {
+    walk(table, dispatch.first, dispatch.count, target)
+
+    machine walk(
+        table: @Table,
+        first: u64,
+        count: u64,
+        target: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> false,
+            first >= table.arms.length || count > table.arms.length - first -> false,
+            table.arms[first + count - 1].target == target -> true,
+            _ -> walk(table, first, count - 1, target)
+        }
+    }
+}
+
+public machine fresh_edge(
+    table: @Table,
+    first: u64,
+    count: u64,
+    edge: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        first >= table.arms.length || count > table.arms.length - first -> false,
+        table.arms[first + count - 1].edge == edge -> false,
+        _ -> fresh_edge(table, first, count - 1, edge)
+    }
+}
+
+machine fields(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|homes|::Locals,
+    table: @mutable Table,
+    home: |homes|::Place,
+    payload: |homes|::CaseFields,
+    remaining: u64,
+    seen: u64
+) -> bool
+    terminates by remaining
+{
+    let at: u64 = table.used;
+    transition {
+        remaining == 0 -> true,
+        at >= table.fields.length -> false,
+        _ -> {
+            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let slot: u64 = |homes|::payload_position(locals, home, payload, id.value);
+            let bit: u64 = 1u64 <<% slot;
+            transition {
+                !id.ok || slot == 0 || slot >= 64 || (bit & seen) != 0 -> false,
+                _ -> {
+                    table.fields[at] = slot as u8;
+                    table.used = at + 1;
+                    fields(bytes, pos, locals, table, home, payload, remaining - 1, seen | bit)
+                }
+            }
+        }
+    }
+}
