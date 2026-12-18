@@ -29,6 +29,14 @@ public data WorkAttributionLookup [copy] {
     row: |sch|::WorkAttribution;
 }
 
+public data WorkAttributionHeader [copy] {
+    op_len: u64;
+    edge_len: u64;
+    sparse_op_len: u64;
+    sparse_edge_len: u64;
+    populated: u64;
+}
+
 public data WorkAttributionMap {
     operations: [|sch|::WorkAttribution; 128];
     op_len: u64;
@@ -41,14 +49,44 @@ public data WorkAttributionMap {
     populated: u64;
 }
 
+public machine attr_header_empty(
+) -> WorkAttributionHeader {
+    WorkAttributionHeader {
+        op_len: 0u64,
+        edge_len: 0u64,
+        sparse_op_len: 0u64,
+        sparse_edge_len: 0u64,
+        populated: 0u64
+    }
+}
+
+machine header_from_map(
+    m: @WorkAttributionMap
+) -> WorkAttributionHeader {
+    WorkAttributionHeader {
+        op_len: m.op_len,
+        edge_len: m.edge_len,
+        sparse_op_len: m.sparse_op_len,
+        sparse_edge_len: m.sparse_edge_len,
+        populated: m.populated
+    }
+}
+
+machine apply_header_to_map(
+    m: @mutable WorkAttributionMap,
+    hdr: WorkAttributionHeader
+) {
+    m.op_len = hdr.op_len;
+    m.edge_len = hdr.edge_len;
+    m.sparse_op_len = hdr.sparse_op_len;
+    m.sparse_edge_len = hdr.sparse_edge_len;
+    m.populated = hdr.populated;
+}
+
 public machine attr_map_init(
     m: @mutable WorkAttributionMap
 ) {
-    m.op_len = 0u64;
-    m.edge_len = 0u64;
-    m.sparse_op_len = 0u64;
-    m.sparse_edge_len = 0u64;
-    m.populated = 0u64;
+    apply_header_to_map(m, attr_header_empty());
 }
 
 public machine attr_map_len(
@@ -61,18 +99,6 @@ public machine attr_map_is_empty(
     m: @WorkAttributionMap
 ) -> bool {
     m.populated == 0u64
-}
-
-machine min_u64(
-    left: u64,
-    right: u64
-) -> u64
-    ensures result <= left && result <= right
-{
-    match left <= right {
-        true -> left,
-        _ -> right
-    }
 }
 
 machine max_u64(
@@ -159,8 +185,12 @@ public machine sparse_lower_bound(
     }
 }
 
-public machine attr_map_get(
-    m: @WorkAttributionMap,
+public machine attr_map_get_slices(
+    hdr: WorkAttributionHeader,
+    operations: @[|sch|::WorkAttribution],
+    edges: @[|sch|::WorkAttribution],
+    sparse_ops: @[SparseAttributionEntry],
+    sparse_edges: @[SparseAttributionEntry],
     site: |sch|::WorkChargeSite
 ) -> WorkAttributionLookup {
     transition !|sch|::site_is_valid(site) || site.id == 0u64 {
@@ -168,8 +198,8 @@ public machine attr_map_get(
         _ -> {
             let raw: u64 = site.id - 1u64;
             transition site.kind == |sch|::SITE_OPERATION {
-                true -> lookup_kind(@m.operations[..], m.op_len, @m.sparse_ops[..], m.sparse_op_len, site.id, raw),
-                _ -> lookup_kind(@m.edges[..], m.edge_len, @m.sparse_edges[..], m.sparse_edge_len, site.id, raw)
+                true -> lookup_kind(operations, hdr.op_len, sparse_ops, hdr.sparse_op_len, site.id, raw),
+                _ -> lookup_kind(edges, hdr.edge_len, sparse_edges, hdr.sparse_edge_len, site.id, raw)
             }
         }
     }
@@ -182,9 +212,9 @@ public machine attr_map_get(
         id: u64,
         raw: u64
     ) -> WorkAttributionLookup {
-        transition raw < DENSE_SITE_CAP {
+        transition raw < dense.length {
             true -> {
-                transition raw < dense_len && raw < dense.length && dense[raw].executions > 0u64 {
+                transition raw < dense_len && dense[raw].executions > 0u64 {
                     true -> WorkAttributionLookup { found: true, row: dense[raw] },
                     _ -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
                 }
@@ -205,6 +235,13 @@ public machine attr_map_get(
     }
 }
 
+public machine attr_map_get(
+    m: @WorkAttributionMap,
+    site: |sch|::WorkChargeSite
+) -> WorkAttributionLookup {
+    attr_map_get_slices(header_from_map(m), @m.operations[..], @m.edges[..], @m.sparse_ops[..], @m.sparse_edges[..], site)
+}
+
 // Zero-initialize newly exposed dense slots `[old_len..new_len]`.
 public machine zero_dense_range(
     slots: @mutable [|sch|::WorkAttribution],
@@ -219,8 +256,7 @@ public machine zero_dense_range(
             slots[slot_index] = |sch|::attribution_zero();
             zero_dense_range(slots, slot_index + 1u64, end_index)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -238,7 +274,168 @@ public machine sparse_shift_right(
             sparse[current_index] = sparse[current_index - 1u64];
             sparse_shift_right(sparse, position, current_index - 1u64)
         },
+        _ -> {}
+    }
+}
+
+data KindInsertResult [copy] {
+    status: u8;
+    dense_len: u64;
+    sparse_len: u64;
+}
+
+machine insert_kind_slices(
+    dense: @mutable [|sch|::WorkAttribution],
+    dense_len: u64,
+    sparse: @mutable [SparseAttributionEntry],
+    sparse_len: u64,
+    id: u64,
+    raw: u64,
+    row: |sch|::WorkAttribution
+) -> KindInsertResult {
+    transition dense_len > dense.length || sparse_len > sparse.length {
+        true -> KindInsertResult {
+                status: ATTR_ERR_CAPACITY,
+                dense_len: dense_len,
+                sparse_len: sparse_len
+            },
         _ -> {
+            transition raw < dense.length {
+                true -> {
+                    transition raw < dense_len && dense[raw].executions > 0u64 {
+                        true -> KindInsertResult {
+                                status: ATTR_ERR_DUPLICATE,
+                                dense_len: dense_len,
+                                sparse_len: sparse_len
+                            },
+                        _ -> {
+                            let needed: u64 = raw + 1u64;
+                            let next_dense_len: u64 = match dense_len < needed {
+                                true -> {
+                                    zero_dense_range(dense, dense_len, needed);
+                                    needed
+                                },
+                                _ -> dense_len
+                            };
+                            dense[raw] = row;
+                            KindInsertResult {
+                                status: ATTR_OK,
+                                dense_len: next_dense_len,
+                                sparse_len: sparse_len
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    // O(1) initial/ascending append fast-path for canonical wire streams.
+                    let can_append: bool = match sparse_len == 0u64 {
+                        true -> true,
+                        _ -> sparse[sparse_len - 1u64].id < id
+                    };
+                    transition can_append {
+                        true -> {
+                            transition sparse_len >= sparse.length {
+                                true -> KindInsertResult {
+                                        status: ATTR_ERR_CAPACITY,
+                                        dense_len: dense_len,
+                                        sparse_len: sparse_len
+                                    },
+                                _ -> {
+                                    sparse[sparse_len] = SparseAttributionEntry { id: id, row: row };
+                                    KindInsertResult {
+                                        status: ATTR_OK,
+                                        dense_len: dense_len,
+                                        sparse_len: sparse_len + 1u64
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let slot: u64 = sparse_lower_bound(@sparse[..], sparse_len, id);
+                            transition slot < sparse_len && sparse[slot].id == id {
+                                true -> KindInsertResult {
+                                        status: ATTR_ERR_DUPLICATE,
+                                        dense_len: dense_len,
+                                        sparse_len: sparse_len
+                                    },
+                                _ -> {
+                                    transition sparse_len >= sparse.length {
+                                        true -> KindInsertResult {
+                                                status: ATTR_ERR_CAPACITY,
+                                                dense_len: dense_len,
+                                                sparse_len: sparse_len
+                                            },
+                                        _ -> {
+                                            sparse_shift_right(sparse, slot, sparse_len);
+                                            sparse[slot] = SparseAttributionEntry { id: id, row: row };
+                                            KindInsertResult {
+                                                status: ATTR_OK,
+                                                dense_len: dense_len,
+                                                sparse_len: sparse_len + 1u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insert a unique `(site, row)` entry (`row.executions > 0`) into caller-owned
+// dense/sparse slices, using an O(1) tail-append fast path for canonical ascending IDs.
+public machine attr_map_insert_unique_slices(
+    hdr: @mutable WorkAttributionHeader,
+    operations: @mutable [|sch|::WorkAttribution],
+    edges: @mutable [|sch|::WorkAttribution],
+    sparse_ops: @mutable [SparseAttributionEntry],
+    sparse_edges: @mutable [SparseAttributionEntry],
+    site: |sch|::WorkChargeSite,
+    row: |sch|::WorkAttribution
+) -> u8 {
+    transition row.executions == 0u64 {
+        true -> ATTR_ERR_ZERO_EXECUTIONS,
+        _ -> {
+            transition !|sch|::site_is_valid(site) || site.id == 0u64 {
+                true -> ATTR_ERR_INVALID_SITE,
+                _ -> {
+                    transition hdr.populated == 18446744073709551615u64 {
+                        true -> ATTR_ERR_CAPACITY,
+                        _ -> {
+                            let raw: u64 = site.id - 1u64;
+                            transition site.kind == |sch|::SITE_OPERATION {
+                                true -> {
+                                    let res: KindInsertResult = insert_kind_slices(operations, hdr.op_len, sparse_ops, hdr.sparse_op_len, site.id, raw, row);
+                                    match res.status == ATTR_OK {
+                                        true -> {
+                                            hdr.op_len = res.dense_len;
+                                            hdr.sparse_op_len = res.sparse_len;
+                                            hdr.populated = hdr.populated + 1u64;
+                                            ATTR_OK
+                                        },
+                                        _ -> res.status
+                                    }
+                                },
+                                _ -> {
+                                    let res: KindInsertResult = insert_kind_slices(edges, hdr.edge_len, sparse_edges, hdr.sparse_edge_len, site.id, raw, row);
+                                    match res.status == ATTR_OK {
+                                        true -> {
+                                            hdr.edge_len = res.dense_len;
+                                            hdr.sparse_edge_len = res.sparse_len;
+                                            hdr.populated = hdr.populated + 1u64;
+                                            ATTR_OK
+                                        },
+                                        _ -> res.status
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -250,228 +447,55 @@ public machine attr_map_insert_unique(
     site: |sch|::WorkChargeSite,
     row: |sch|::WorkAttribution
 ) -> u8 {
-    transition row.executions == 0u64 {
-        true -> ATTR_ERR_ZERO_EXECUTIONS,
-        _ -> {
-            transition !|sch|::site_is_valid(site) || site.id == 0u64 {
-                true -> ATTR_ERR_INVALID_SITE,
-                _ -> {
-                    transition m.populated >= 1000000u64 {
-                        true -> ATTR_ERR_CAPACITY,
-                        _ -> {
-                            let raw: u64 = site.id - 1u64;
-                            transition site.kind == |sch|::SITE_OPERATION {
-                                true -> insert_op(m, site.id, raw, row),
-                                _ -> insert_edge(m, site.id, raw, row)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine insert_op(
-        m: @mutable WorkAttributionMap,
-        id: u64,
-        raw: u64,
-        row: |sch|::WorkAttribution
-    ) -> u8
-        requires m.populated < 1000000u64
-    {
-        transition raw < DENSE_SITE_CAP {
-            true -> {
-                transition raw < m.op_len && m.operations[raw].executions > 0u64 {
-                    true -> ATTR_ERR_DUPLICATE,
-                    _ -> {
-                        let next_pop: u64 = m.populated + 1u64;
-                        _ = ensure_op_len(m, raw + 1u64);
-                        m.operations[raw] = row;
-                        m.populated = next_pop;
-                        ATTR_OK
-                    }
-                }
-            },
-            _ -> insert_sparse_op(m, id, row)
-        }
-    }
-
-    machine ensure_op_len(
-        m: @mutable WorkAttributionMap,
-        needed: u64
-    ) -> u8
-        requires needed <= DENSE_SITE_CAP
-    {
-        transition m.op_len < needed {
-            true -> {
-                zero_dense_range(@mutable m.operations[..], m.op_len, needed);
-                m.op_len = needed;
-                0u8
-            },
-            _ -> 0u8
-        }
-    }
-
-    machine insert_sparse_op(
-        m: @mutable WorkAttributionMap,
-        id: u64,
-        row: |sch|::WorkAttribution
-    ) -> u8
-        requires m.populated < 1000000u64
-    {
-        let len: u64 = m.sparse_op_len;
-        transition len > SPARSE_SITE_CAP {
-            true -> ATTR_ERR_CAPACITY,
-            _ -> {
-                // O(1) initial/ascending append fast-path for canonical wire streams.
-                let can_append: bool = match len == 0u64 {
-                    true -> true,
-                    _ -> m.sparse_ops[len - 1u64].id < id
-                };
-                transition can_append {
-                    true -> {
-                        transition len >= SPARSE_SITE_CAP {
-                            true -> ATTR_ERR_CAPACITY,
-                            _ -> {
-                                m.sparse_ops[len] = SparseAttributionEntry { id: id, row: row };
-                                m.sparse_op_len = len + 1u64;
-                                m.populated = m.populated + 1u64;
-                                ATTR_OK
-                            }
-                        }
-                    },
-                    _ -> {
-                        let slot: u64 = sparse_lower_bound(@m.sparse_ops[..], len, id);
-                        transition slot < len && m.sparse_ops[slot].id == id {
-                            true -> ATTR_ERR_DUPLICATE,
-                            _ -> {
-                                transition len >= SPARSE_SITE_CAP {
-                                    true -> ATTR_ERR_CAPACITY,
-                                    _ -> {
-                                        sparse_shift_right(@mutable m.sparse_ops[..], slot, len);
-                                        m.sparse_ops[slot] = SparseAttributionEntry { id: id, row: row };
-                                        m.sparse_op_len = len + 1u64;
-                                        m.populated = m.populated + 1u64;
-                                        ATTR_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine insert_edge(
-        m: @mutable WorkAttributionMap,
-        id: u64,
-        raw: u64,
-        row: |sch|::WorkAttribution
-    ) -> u8
-        requires m.populated < 1000000u64
-    {
-        transition raw < DENSE_SITE_CAP {
-            true -> {
-                transition raw < m.edge_len && m.edges[raw].executions > 0u64 {
-                    true -> ATTR_ERR_DUPLICATE,
-                    _ -> {
-                        let next_pop: u64 = m.populated + 1u64;
-                        _ = ensure_edge_len(m, raw + 1u64);
-                        m.edges[raw] = row;
-                        m.populated = next_pop;
-                        ATTR_OK
-                    }
-                }
-            },
-            _ -> insert_sparse_edge(m, id, row)
-        }
-    }
-
-    machine ensure_edge_len(
-        m: @mutable WorkAttributionMap,
-        needed: u64
-    ) -> u8
-        requires needed <= DENSE_SITE_CAP
-    {
-        transition m.edge_len < needed {
-            true -> {
-                zero_dense_range(@mutable m.edges[..], m.edge_len, needed);
-                m.edge_len = needed;
-                0u8
-            },
-            _ -> 0u8
-        }
-    }
-
-    machine insert_sparse_edge(
-        m: @mutable WorkAttributionMap,
-        id: u64,
-        row: |sch|::WorkAttribution
-    ) -> u8
-        requires m.populated < 1000000u64
-    {
-        let len: u64 = m.sparse_edge_len;
-        transition len > SPARSE_SITE_CAP {
-            true -> ATTR_ERR_CAPACITY,
-            _ -> {
-                let can_append: bool = match len == 0u64 {
-                    true -> true,
-                    _ -> m.sparse_edges[len - 1u64].id < id
-                };
-                transition can_append {
-                    true -> {
-                        transition len >= SPARSE_SITE_CAP {
-                            true -> ATTR_ERR_CAPACITY,
-                            _ -> {
-                                m.sparse_edges[len] = SparseAttributionEntry { id: id, row: row };
-                                m.sparse_edge_len = len + 1u64;
-                                m.populated = m.populated + 1u64;
-                                ATTR_OK
-                            }
-                        }
-                    },
-                    _ -> {
-                        let slot: u64 = sparse_lower_bound(@m.sparse_edges[..], len, id);
-                        transition slot < len && m.sparse_edges[slot].id == id {
-                            true -> ATTR_ERR_DUPLICATE,
-                            _ -> {
-                                transition len >= SPARSE_SITE_CAP {
-                                    true -> ATTR_ERR_CAPACITY,
-                                    _ -> {
-                                        sparse_shift_right(@mutable m.sparse_edges[..], slot, len);
-                                        m.sparse_edges[slot] = SparseAttributionEntry { id: id, row: row };
-                                        m.sparse_edge_len = len + 1u64;
-                                        m.populated = m.populated + 1u64;
-                                        ATTR_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    mutable hdr: WorkAttributionHeader = header_from_map(m);
+    let st: u8 = attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable m.operations[..],
+        @mutable m.edges[..],
+        @mutable m.sparse_ops[..],
+        @mutable m.sparse_edges[..],
+        site,
+        row
+    );
+    match st == ATTR_OK {
+        true -> {
+            apply_header_to_map(m, hdr);
+            ATTR_OK
+        },
+        _ -> st
     }
 }
 
-// Structural equality matching `PartialEq for WorkAttributionMap`.
-public machine attr_map_eq(
-    a: @WorkAttributionMap,
-    b: @WorkAttributionMap
+// Structural equality matching `PartialEq for WorkAttributionMap` over caller-owned slices.
+public machine attr_map_eq_slices(
+    a_hdr: WorkAttributionHeader,
+    a_ops: @[|sch|::WorkAttribution],
+    a_edges: @[|sch|::WorkAttribution],
+    a_sparse_ops: @[SparseAttributionEntry],
+    a_sparse_edges: @[SparseAttributionEntry],
+    b_hdr: WorkAttributionHeader,
+    b_ops: @[|sch|::WorkAttribution],
+    b_edges: @[|sch|::WorkAttribution],
+    b_sparse_ops: @[SparseAttributionEntry],
+    b_sparse_edges: @[SparseAttributionEntry]
 ) -> bool {
-    transition a.populated != b.populated || a.sparse_op_len != b.sparse_op_len || a.sparse_edge_len != b.sparse_edge_len {
+    transition a_hdr.populated != b_hdr.populated || a_hdr.sparse_op_len != b_hdr.sparse_op_len || a_hdr.sparse_edge_len != b_hdr.sparse_edge_len {
         true -> false,
         _ -> {
-            let op_limit: u64 = min_u64(max_u64(a.op_len, b.op_len), min_u64(a.operations.length, b.operations.length));
-            let edge_limit: u64 = min_u64(max_u64(a.edge_len, b.edge_len), min_u64(a.edges.length, b.edges.length));
-            let sparse_op_limit: u64 = min_u64(a.sparse_op_len, min_u64(a.sparse_ops.length, b.sparse_ops.length));
-            let sparse_edge_limit: u64 = min_u64(a.sparse_edge_len, min_u64(a.sparse_edges.length, b.sparse_edges.length));
-            let d1: bool = dense_eq(@a.operations[..], a.op_len, @b.operations[..], b.op_len, op_limit, 0u64);
-            let d2: bool = dense_eq(@a.edges[..], a.edge_len, @b.edges[..], b.edge_len, edge_limit, 0u64);
-            let s1: bool = sparse_eq(@a.sparse_ops[..], @b.sparse_ops[..], sparse_op_limit, 0u64);
-            let s2: bool = sparse_eq(@a.sparse_edges[..], @b.sparse_edges[..], sparse_edge_limit, 0u64);
-            d1 && d2 && s1 && s2
+            transition a_hdr.op_len > a_ops.length || b_hdr.op_len > b_ops.length || a_hdr.edge_len > a_edges.length || b_hdr.edge_len > b_edges.length
+                    || a_hdr.sparse_op_len > a_sparse_ops.length || b_hdr.sparse_op_len > b_sparse_ops.length || a_hdr.sparse_edge_len > a_sparse_edges.length
+                    || b_hdr.sparse_edge_len > b_sparse_edges.length {
+                true -> false,
+                _ -> {
+                    let op_limit: u64 = max_u64(a_hdr.op_len, b_hdr.op_len);
+                    let edge_limit: u64 = max_u64(a_hdr.edge_len, b_hdr.edge_len);
+                    let d1: bool = dense_eq(a_ops, a_hdr.op_len, b_ops, b_hdr.op_len, op_limit, 0u64);
+                    let d2: bool = dense_eq(a_edges, a_hdr.edge_len, b_edges, b_hdr.edge_len, edge_limit, 0u64);
+                    let s1: bool = sparse_eq(a_sparse_ops, b_sparse_ops, a_hdr.sparse_op_len, 0u64);
+                    let s2: bool = sparse_eq(a_sparse_edges, b_sparse_edges, a_hdr.sparse_edge_len, 0u64);
+                    d1 && d2 && s1 && s2
+                }
+            }
         }
     }
 
@@ -483,7 +507,7 @@ public machine attr_map_eq(
         limit_len: u64,
         slot_index: u64
     ) -> bool
-        requires slot_index <= limit_len && limit_len <= xs.length && limit_len <= ys.length
+        requires x_len <= xs.length && y_len <= ys.length && slot_index <= limit_len
         terminates by limit_len - slot_index
     {
         transition slot_index < limit_len {
@@ -526,6 +550,25 @@ public machine attr_map_eq(
     }
 }
 
+// Structural equality matching `PartialEq for WorkAttributionMap`.
+public machine attr_map_eq(
+    a: @WorkAttributionMap,
+    b: @WorkAttributionMap
+) -> bool {
+    attr_map_eq_slices(
+        header_from_map(a),
+        @a.operations[..],
+        @a.edges[..],
+        @a.sparse_ops[..],
+        @a.sparse_edges[..],
+        header_from_map(b),
+        @b.operations[..],
+        @b.edges[..],
+        @b.sparse_ops[..],
+        @b.sparse_edges[..]
+    )
+}
+
 // Write one `(WorkChargeSite, WorkAttribution)` entry in canonical `record_storage` format.
 machine write_site_and_row(
     w: @mutable |rw|::RecordWriter,
@@ -552,34 +595,37 @@ machine write_site_and_row(
     }
 }
 
-// Serialize `WorkAttributionMap` in exact canonical `WorkChargeSite` order:
+// Serialize caller-owned attribution slices in exact canonical `WorkChargeSite` order:
 // `Operation(1..)` (dense then sparse), followed by `Edge(1..)` (dense then sparse).
-public machine attr_map_write(
-    m: @WorkAttributionMap,
+public machine attr_map_write_slices(
+    hdr: WorkAttributionHeader,
+    operations: @[|sch|::WorkAttribution],
+    edges: @[|sch|::WorkAttribution],
+    sparse_ops: @[SparseAttributionEntry],
+    sparse_edges: @[SparseAttributionEntry],
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> |lim|::RecordStatus {
-    let sr: |lim|::RecordStatus = |rw|::rw_sequence(w, out, m.populated);
-    transition sr.code != |lim|::REC_OK {
-        true -> sr,
+    transition hdr.op_len > operations.length || hdr.edge_len > edges.length || hdr.sparse_op_len > sparse_ops.length || hdr.sparse_edge_len > sparse_edges.length {
+        true -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos),
         _ -> {
-            let op_limit: u64 = min_u64(m.op_len, m.operations.length);
-            let s1: |lim|::RecordStatus = write_dense(@m.operations[..], op_limit, |sch|::SITE_OPERATION, w, out, 0u64);
-            transition s1.code != |lim|::REC_OK {
-                true -> s1,
+            let sr: |lim|::RecordStatus = |rw|::rw_sequence(w, out, hdr.populated);
+            transition sr.code != |lim|::REC_OK {
+                true -> sr,
                 _ -> {
-                    let sparse_op_limit: u64 = min_u64(m.sparse_op_len, m.sparse_ops.length);
-                    let s2: |lim|::RecordStatus = write_sparse(@m.sparse_ops[..], sparse_op_limit, |sch|::SITE_OPERATION, w, out, 0u64);
-                    transition s2.code != |lim|::REC_OK {
-                        true -> s2,
+                    let s1: |lim|::RecordStatus = write_dense(operations, hdr.op_len, |sch|::SITE_OPERATION, w, out, 0u64);
+                    transition s1.code != |lim|::REC_OK {
+                        true -> s1,
                         _ -> {
-                            let edge_limit: u64 = min_u64(m.edge_len, m.edges.length);
-                            let s3: |lim|::RecordStatus = write_dense(@m.edges[..], edge_limit, |sch|::SITE_EDGE, w, out, 0u64);
-                            transition s3.code != |lim|::REC_OK {
-                                true -> s3,
+                            let s2: |lim|::RecordStatus = write_sparse(sparse_ops, hdr.sparse_op_len, |sch|::SITE_OPERATION, w, out, 0u64);
+                            transition s2.code != |lim|::REC_OK {
+                                true -> s2,
                                 _ -> {
-                                    let sparse_edge_limit: u64 = min_u64(m.sparse_edge_len, m.sparse_edges.length);
-                                    write_sparse(@m.sparse_edges[..], sparse_edge_limit, |sch|::SITE_EDGE, w, out, 0u64)
+                                    let s3: |lim|::RecordStatus = write_dense(edges, hdr.edge_len, |sch|::SITE_EDGE, w, out, 0u64);
+                                    transition s3.code != |lim|::REC_OK {
+                                        true -> s3,
+                                        _ -> write_sparse(sparse_edges, hdr.sparse_edge_len, |sch|::SITE_EDGE, w, out, 0u64)
+                                    }
                                 }
                             }
                         }
@@ -646,22 +692,44 @@ public machine attr_map_write(
     }
 }
 
-// Deserialize `WorkAttributionMap` from `record_storage`, rejecting zero executions,
-// duplicate keys, unknown site tags, and zero site IDs.
-public machine attr_map_read(
-    m: @mutable WorkAttributionMap,
+// Serialize `WorkAttributionMap` in exact canonical `WorkChargeSite` order:
+// `Operation(1..)` (dense then sparse), followed by `Edge(1..)` (dense then sparse).
+public machine attr_map_write(
+    m: @WorkAttributionMap,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> |lim|::RecordStatus {
+    attr_map_write_slices(header_from_map(m), @m.operations[..], @m.edges[..], @m.sparse_ops[..], @m.sparse_edges[..], w, out)
+}
+
+// Deserialize caller-owned attribution slices from `record_storage`, rejecting
+// zero executions, duplicate keys, unknown site tags, and zero site IDs.
+public machine attr_map_read_slices(
+    hdr: @mutable WorkAttributionHeader,
+    operations: @mutable [|sch|::WorkAttribution],
+    edges: @mutable [|sch|::WorkAttribution],
+    sparse_ops: @mutable [SparseAttributionEntry],
+    sparse_edges: @mutable [SparseAttributionEntry],
     r: @mutable |rr|::RecordReader,
     bytes: @[u8]
 ) -> u8 {
-    attr_map_init(m);
+    hdr.op_len = 0u64;
+    hdr.edge_len = 0u64;
+    hdr.sparse_op_len = 0u64;
+    hdr.sparse_edge_len = 0u64;
+    hdr.populated = 0u64;
     let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 32u64);
     transition seq.status.code != |lim|::REC_OK {
         true -> ATTR_ERR_RECORD,
-        _ -> read_entries(m, r, bytes, 0u64, seq.value)
+        _ -> read_entries(hdr, operations, edges, sparse_ops, sparse_edges, r, bytes, 0u64, seq.value)
     }
 
     machine read_entries(
-        m: @mutable WorkAttributionMap,
+        hdr: @mutable WorkAttributionHeader,
+        operations: @mutable [|sch|::WorkAttribution],
+        edges: @mutable [|sch|::WorkAttribution],
+        sparse_ops: @mutable [SparseAttributionEntry],
+        sparse_edges: @mutable [SparseAttributionEntry],
         r: @mutable |rr|::RecordReader,
         bytes: @[u8],
         entry_index: u64,
@@ -688,14 +756,18 @@ public machine attr_map_read(
                                         transition units_r.status.code != |lim|::REC_OK {
                                             true -> ATTR_ERR_RECORD,
                                             _ -> {
-                                                let st: u8 = attr_map_insert_unique(
-                                                    m,
+                                                let st: u8 = attr_map_insert_unique_slices(
+                                                    hdr,
+                                                    operations,
+                                                    edges,
+                                                    sparse_ops,
+                                                    sparse_edges,
                                                     |sch|::WorkChargeSite { kind: kind_r.value, id: id_r.value },
                                                     |sch|::WorkAttribution { executions: exec_r.value, units: units_r.value }
                                                 );
                                                 transition st != ATTR_OK {
                                                     true -> st,
-                                                    _ -> read_entries(m, r, bytes, entry_index + 1u64, total)
+                                                    _ -> read_entries(hdr, operations, edges, sparse_ops, sparse_edges, r, bytes, entry_index + 1u64, total)
                                                 }
                                             }
                                         }
@@ -709,4 +781,25 @@ public machine attr_map_read(
             _ -> ATTR_OK
         }
     }
+}
+
+// Deserialize `WorkAttributionMap` from `record_storage`, rejecting zero executions,
+// duplicate keys, unknown site tags, and zero site IDs.
+public machine attr_map_read(
+    m: @mutable WorkAttributionMap,
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8]
+) -> u8 {
+    mutable hdr: WorkAttributionHeader = attr_header_empty();
+    let st: u8 = attr_map_read_slices(
+        @mutable hdr,
+        @mutable m.operations[..],
+        @mutable m.edges[..],
+        @mutable m.sparse_ops[..],
+        @mutable m.sparse_edges[..],
+        r,
+        bytes
+    );
+    apply_header_to_map(m, hdr);
+    st
 }
