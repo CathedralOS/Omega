@@ -2066,3 +2066,26 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         }
     }
 }
+
+public machine test_prepare_homes_stable_sort_with_scratch()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    mutable homes: [|pl|::VirtualRegisterHome; 5];
+    homes[0u64] = |pl|::VirtualRegisterHome { virtual_register: 30u32, class_id: 1u16, view_id: 10u16 };
+    homes[1u64] = |pl|::VirtualRegisterHome { virtual_register: 10u32, class_id: 2u16, view_id: 20u16 };
+    homes[2u64] = |pl|::VirtualRegisterHome { virtual_register: 30u32, class_id: 3u16, view_id: 30u16 };
+    homes[3u64] = |pl|::VirtualRegisterHome { virtual_register: 20u32, class_id: 4u16, view_id: 40u16 };
+    homes[4u64] = |pl|::VirtualRegisterHome { virtual_register: 30u32, class_id: 5u16, view_id: 50u16 };
+
+    mutable small_order: [u64; 3];
+    mutable copy_buf: [|pl|::VirtualRegisterHome; 5];
+    require_ok(!|pl|::prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable small_order[..], @mutable copy_buf[..]));
+
+    mutable order_buf: [u64; 5];
+    require_ok(|pl|::prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable order_buf[..], @mutable copy_buf[..]));
+    require_ok(|pl|::is_homes_sorted(@homes[..]));
+    require_ok(homes[0u64].virtual_register == 10u32 && homes[1u64].virtual_register == 20u32);
+    // Relative order of duplicate virtual_register=30 preserved: view_id 10, 30, 50.
+    require_ok(homes[2u64].view_id == 10u16 && homes[3u64].view_id == 30u16 && homes[4u64].view_id == 50u16);
+}
