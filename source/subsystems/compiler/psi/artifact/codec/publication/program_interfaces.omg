@@ -10,6 +10,10 @@ use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/codec_bytes.omg as bytes;
 use publication/calling_policy_requests.omg as policies;
 use publication/entry_signatures.omg;
+use publication/provider_selections.omg as providers;
+
+// Matches the provider rows in the portable module reader.
+const PROVIDER_CAPACITY: u64 = 256;
 
 // Machine IDs are one-based. Stage 07 appends the entire checked
 // program after base, including helpers on either side of its entry.
@@ -50,6 +54,8 @@ public data ProgramInterfaces {
     schemas: [ServiceSchema; 128];
     entry_count: u64;
     entries: [EntryContract; 64];
+    provider_count: u64;
+    providers: [|providers|::Selection; PROVIDER_CAPACITY];
 }
 
 public data SchemaKey [copy] {
@@ -59,6 +65,7 @@ public data SchemaKey [copy] {
 
 public data SchemaKeys {
     rows: [SchemaKey; 128];
+    providers: [|wire|::ProviderSelectionCore; PROVIDER_CAPACITY];
 }
 
 machine valid_span(
@@ -243,8 +250,10 @@ public machine write(
 ) -> |bytes|::WriteResult {
     let schemas: u64 = interfaces.schema_count;
     let entries: u64 = interfaces.entry_count;
+    let selected: u64 = interfaces.provider_count;
     let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
     transition {
+        selected > interfaces.providers.length || selected > keys.providers.length -> bad,
         schemas > interfaces.schemas.length || schemas > keys.rows.length || entries > interfaces.entries.length -> bad,
         _ -> {
             let ids: @[SchemaKey] = @keys.rows[..schemas];
@@ -265,7 +274,14 @@ public machine write(
                 false -> bad,
                 true -> {
                     let n: |bytes|::WriteResult = |bytes|::write_u32(output, rows.next_pos, entries as u32);
-                    write_entries(output, n, text, @interfaces.entries[..entries], ids, machines, 0)
+                    let end: |bytes|::WriteResult = write_entries(output, n, text, @interfaces.entries[..entries], ids, machines, 0);
+                    transition end.ok {
+                        false -> bad,
+                        true -> {
+                            let count_providers: |bytes|::WriteResult = |bytes|::write_u32(output, end.next_pos, selected as u32);
+                            |providers|::write(output, count_providers, text, @interfaces.providers[..selected], @keys.providers[..selected], 0)
+                        }
+                    }
                 }
             }
         }
