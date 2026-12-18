@@ -46,13 +46,15 @@ machine identifier_boundaries() -> u8 {
 }
 
 // Check every raw byte against all four source-language numeric bases.
-machine main()->u8 {
+machine main()->u8 crashes? Trap {
     let identifiers:u8=identifier_boundaries();
-    transition identifiers==42 { true -> scan(0 as +Trapping), _ -> failed() }
-    machine scan(byte:u32 in Trapping)->u8 {
-        transition byte < 256 { true -> compare(byte), _ -> done() }
+    transition identifiers==42 { true -> scan(0 as +Trapping, 256u32), _ -> failed() }
+    machine scan(byte:u32 in Trapping, remaining:u32)->u8 crashes? Trap terminates by remaining {
+        transition byte < 256 && remaining > 0u32 { true -> compare(byte, remaining), _ -> done() }
     }
-    machine compare(byte:u32 in Trapping)->u8 {
+    machine compare(byte:u32 in Trapping, remaining:u32)->u8 crashes? Trap
+    requires byte < 256, remaining > 0u32
+    terminates by remaining {
         let binary:bool=byte>=48 && byte<=49;
         let octal:bool=byte>=48 && byte<=55;
         let decimal:bool=byte>=48 && byte<=57;
@@ -62,7 +64,7 @@ machine main()->u8 {
             && lexer_digit_in_base(byte,NumericBase::Octal)==octal
             && lexer_digit_in_base(byte,NumericBase::Decimal)==decimal
             && lexer_digit_in_base(byte,NumericBase::Hexadecimal)==hexadecimal {
-            true -> scan(next),
+            true -> scan(next, remaining - 1u32),
             _ -> failed()
         }
     }

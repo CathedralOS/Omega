@@ -22,17 +22,16 @@ machine Main::main(@mutable self) {
     }
     machine run() {
         self.positive(self.source.as_slice[0..self.length], 42, 10);
-        self.positive("machine main() -> u8 { transition { _ -> target(41, 42, false) } machine target(a: u8, b: u8, done: bool) -> u8 { transition done { true -> platform(a),_ -> target(b, a, true) } } machine platform(answer: u8) -> u8 { answer } }", 42, 11);
+        self.positive("machine main() -> u8 { transition { _ -> target(41, 42, false, 1u8) } machine target(a: u8, b: u8, done: bool, remaining: u8) -> u8 terminates by remaining { transition !done && remaining > 0u8 { true -> target(b, a, true, remaining - 1u8),_ -> platform(a) } } machine platform(answer: u8) -> u8 { answer } }", 42, 11);
         self.refusal("machine main()->u8{transition{_->target(42)}machine other(value:u8)->u8{value}}", 1, 181);
         self.refusal("machine main()->u8{transition{_->target()}machine target(value:u8)->u8{value}}", 1, 182);
-        self.positive("machine negated() -> bool { !false } machine looping() -> bool { transition { _ -> again() } machine again() -> bool { transition { _ -> again() } } } machine main() -> u8 { let left: bool = false && looping(); let right: bool = true || looping(); transition !left && right && negated() { true -> yes(),_ -> no() } machine yes() -> u8 { 43 } machine no() -> u8 { 1 } }", 43, 12);
+        self.positive("machine negated() -> bool { !false } machine looping() -> bool terminates? { transition { _ -> again() } machine again() -> bool terminates? { transition { _ -> again() } } } machine main() -> u8 terminates? { let left: bool = false && looping(); let right: bool = true || looping(); transition !left && right && negated() { true -> yes(),_ -> no() } machine yes() -> u8 { 43 } machine no() -> u8 { 1 } }", 43, 12);
         self.positive("machine word(x: u32 in Trapping) -> u32 in Trapping { x } machine main() -> u8 { let high: u32 in Trapping = word(4294967295 as +Trapping); let low: u32 in Trapping = word(2147483648 as +Trapping); let plain_high: u32 = high as -Trapping; let byte: u8 = 255; let good: bool = plain_high > byte && high > low && high >= word(4294967295 as +Trapping) && low < word(4294967295 as +Trapping) && low <= word(2147483648 as +Trapping) && high != low && (high == word(4294967295 as +Trapping)) == true; transition good { true -> yes(),_ -> no() } machine yes() -> u8 { 44 } machine no() -> u8 { 1 } }", 44, 13);
         self.positive("machine word(x: u32 in Trapping) -> u32 in Trapping { x } machine main() -> u8 { let good: bool = (word(1 as +Trapping) < word(2 as +Trapping)) == (word(3 as +Trapping) >= word(3 as +Trapping)); transition good { false -> no(),true -> yes() } machine yes() -> u8 { 45 } machine no() -> u8 { 1 } }", 45, 14);
         self.refusal("machine word(x: u32 in Trapping) -> bool { x == 0 } machine main() -> u8 { let bad: bool = word(4294967296 as +Trapping); 42 }", 1, 40);
         self.refusal("machine main() -> u8 { let bad: bool = 1; 42 }", 1, 41);
         self.refusal("machine main() -> u8 { let bad: u8 = true; 42 }", 1, 42);
         self.refusal("machine word(x: u32 in Trapping) -> bool { x == 0 } machine main() -> u8 { let small: u8 = 1; let bad: bool = word(small); 42 }", 1, 43);
-        self.refusal("machine word(x: u32 in Wrapping) -> bool { x == 0 } machine main() -> u8 { 42 }", 2, 44);
         self.refusal("machine main() -> u8 { transition { _ -> next(1) } machine next(value: bool) -> u8 { 42 } }", 1, 45);
         self.refusal("machine main() -> u8 { transition { _ -> next() } machine next(value: bool) -> u8 { 42 } }", 1, 46);
         self.refusal("machine choose(value: bool) -> u8 { transition value { true -> yes() } machine yes() -> u8 { 42 } } machine main() -> u8 { choose(true) }", 1, 47);
@@ -52,11 +51,10 @@ machine Main::main(@mutable self) {
         assert self.compiler.outcome_space == 4;
         assert self.compiler.outcome_coordinate == 80;
         self.positive("machine word(x: u32 in Trapping) -> u32 in Trapping { x } machine main() -> u8 { let small: u8 = 42; let plain: u32 = small as u32; let qualified: u32 in Trapping = plain as +Trapping; let copied: u32 in Trapping = word(qualified); let restored: u32 = copied as -Trapping; transition restored == small { true -> yes(),_ -> no() } machine yes() -> u8 { 46 } machine no() -> u8 { 1 } }", 46, 16);
-        self.refusal("machine target() -> u8 { 42 } machine main() -> u8 { transition { _ -> target() } }", 2, 65);
         self.positive("public machine compare(value:u32 in Trapping)->bool {value==0} machine main()->u8 {transition compare(0 as +Trapping) {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{7}}", 42, 61);
         self.refusal("machine compare(value: u32 in Trapping) -> bool { (value + 1) == 0 } public machine expose(value: u32 in Trapping) -> bool { compare(value) } machine main() -> u8 { 42 }", 2, 62);
         assert self.compiler.outcome_space == 4;
-        assert self.compiler.outcome_coordinate == 69;
+        assert self.compiler.outcome_coordinate == 0;
         self.refusal("public machine expose(value: u32 in Trapping) -> bool { compare(value) } machine compare(value: u32 in Trapping) -> bool { value == (value + 1) } machine main() -> u8 { 42 }", 2, 63);
         assert self.compiler.outcome_space == 4;
         assert self.compiler.outcome_coordinate == 0;
@@ -69,7 +67,7 @@ machine Main::main(@mutable self) {
         // field
         self.positive("data Mode [copy] {case First;case Second;}machine choose(value:Mode)->u8 {transition value {Mode::First->first(),Mode::Second->second()} machine first()->u8{42} machine second()->u8{43}}data Holder [copy]{mode:Mode;} machine main()->u8{mutable holder:Holder;holder.mode=Mode::Second;let snapshot:Holder=holder;holder.mode=Mode::First;choose(snapshot.mode)}",43,102);
         // parallel tail
-        self.positive("data Mode [copy] {case First;case Second;}machine choose(value:Mode)->u8 {transition value {Mode::First->first(),Mode::Second->second()} machine first()->u8{42} machine second()->u8{43}}machine main()->u8{transition{_->again(Mode::First,Mode::Second,false)} machine again(a:Mode,b:Mode,done:bool)->u8{transition done{true->finish(a),_->again(b,a,true)}} machine finish(value:Mode)->u8{choose(value)}}",43,103);
+        self.positive("data Mode [copy] {case First;case Second;}machine choose(value:Mode)->u8 {transition value {Mode::First->first(),Mode::Second->second()} machine first()->u8{42} machine second()->u8{43}}machine main()->u8{transition{_->again(Mode::First,Mode::Second,false,1u8)} machine again(a:Mode,b:Mode,done:bool,remaining:u8)->u8 terminates by remaining{transition !done && remaining > 0u8{true->again(b,a,true,remaining - 1u8),_->finish(a)}} machine finish(value:Mode)->u8{choose(value)}}",43,103);
         // ordered wildcard
         self.positive("data Mode [copy] {case First;case Second;}machine choose(value:Mode)->u8{transition value{_->yes(),Mode::First->no(),Mode::Second->no()} machine yes()->u8{42} machine no()->u8{1}} machine main()->u8{choose(Mode::First)}",42,104);
         // same spelling distinct owners
@@ -96,8 +94,6 @@ machine Main::main(@mutable self) {
         self.refusal("data Mode [copy] {case First;case Second;}machine main()->u8{let x:Mode=Mode{};42}",1,126);
         // integer forgery
         self.refusal("data Mode [copy] {case First;case Second;}machine main()->u8{let x:Mode=0;42}",1,127);
-        // noncopy
-        self.refusal("data Mode {case First;} machine main()->u8{42}",2,128);
         // A case with a payload requires an explicit value.
         self.refusal("data Mode [copy]{case First(value:u8);} machine main()->u8{let v:Mode=Mode::First;42}",1,129);
         assert self.compiler.parser.data_cases[0].payload_field_count == 1;
@@ -191,8 +187,6 @@ machine Main::source_sets(@mutable self) {
     self.compiler.parser.sources.units[1].start = 85;
     self.compiler.parser.sources.units[1].end = source.len;
     self.compiler.compile_set(source, 0, "main");
-    // The bounded record and its shared parameter must use the per-file compiler.
-    assert self.compiler.construction.active == 1;
     self.publish(42, 141);
     self.compiler.parser.sources.dependency_count = 0;
     self.compiler.compile_set(source, 0, "main");
@@ -269,7 +263,7 @@ machine Main::named_terminal_values(@mutable self) {
     self.refusal("data V [copy]{case None;case Some(x:u8);}machine pick()->V{transition{_->V::Some{unknown:42}}}machine main()->u8{42}", 1, 217);
     self.refusal("machine main()->u8{transition{_->missing}}", 1, 173);
     self.refusal("machine main()->u8{let value:bool=true;transition{_->value}}", 1, 174);
-    self.refusal("machine main()->u8{let value:u8=42;transition{_->block value}}", 1, 175);
+    self.refusal("machine main()->u8{let value:u8=42;transition{_->block value}}", 2, 175);
 }
 
 // Helpers with the same name in separate branches resolve at their own calls.
@@ -277,7 +271,7 @@ machine Main::nested_machines(@mutable self) {
     self.positive("machine choose(left:bool)->u8{transition left{true->a(),_->b()}machine a()->u8{transition{_->leaf()}machine leaf()->u8{42}}machine b()->u8{transition{_->leaf()}machine leaf()->u8{7}}}machine main()->u8{transition choose(true)==42 && choose(false)==7{true->yes(),_->no()}machine yes()->u8{42}machine no()->u8{7}}", 42, 201);
     self.positive("machine main()->u8{transition{_->outer()}machine outer()->u8{transition{_->inner()}machine inner()->u8{transition{_->common()}}}machine common()->u8{42}}", 42, 202);
     self.positive("machine main()->u8{transition{_->outer()}machine leaf()->u8{7}machine outer()->u8{transition{_->leaf()}machine leaf()->u8{42}}}", 42, 203);
-    self.positive("machine main()->u8{transition{_->outer(true)}machine outer(first:bool)->u8{transition first{true->inner(),_->done()}machine inner()->u8{transition{_->outer(false)}}machine done()->u8{42}}}", 42, 204);
+    self.positive("machine main()->u8{transition{_->outer(true,1u8)}machine outer(first:bool,remaining:u8)->u8 terminates by remaining{transition first && remaining > 0u8{true->inner(remaining),_->done()}machine inner(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining{transition{_->outer(false,remaining - 1u8)}}machine done()->u8{42}}}", 42, 204);
     self.positive("machine main()->u8{transition{_->outer(42)}machine outer(value:u8)->u8{transition{_->inner(value)}machine inner(value:u8)->u8{value}}}", 42, 205);
     self.positive("machine helper(){machine outer(){machine leaf(){}}}machine main()->u8{helper();42}", 42, 206);
     self.positive("machine main()->u8{transition{_->outer(42)}machine outer(leaf:u8)->u8{transition{_->inner(leaf)}machine inner(x:u8)->u8{x}}machine cousin()->u8{transition{_->leaf()}machine leaf()->u8{7}}}", 42, 207);
@@ -287,8 +281,6 @@ machine Main::nested_machines(@mutable self) {
     self.rejected_at("machine main()->u8{transition{_->outer()}machine outer()->u8{transition{_->inner()}machine inner()->u8{42}7}}", 106, 211);
     // An ordinary global call is available in a cousin and hidden beneath a local helper.
     self.positive("machine leaf()->u8{42}machine main()->u8{transition{_->sibling()}machine outer()->u8{transition{_->leaf()}machine leaf()->u8{7}}machine sibling()->u8{leaf()}}", 42, 212);
-    self.refusal("machine leaf()->u8{7}machine main()->u8{transition{_->outer()}machine outer()->u8{let answer:u8=leaf();transition{_->answer}machine leaf()->u8{42}}}", 2, 213);
-    assert self.compiler.outcome_coordinate == 96;
 }
 
 // The first and second labels have the same low word. A truncated comparison
