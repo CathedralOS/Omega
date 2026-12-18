@@ -374,9 +374,37 @@ struct MethodEffects {
     suspends: OperationalModality,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RefinedAxis {
+    Blocking,
+    Suspension,
+}
+
 impl MethodEffects {
-    fn satisfies(self, limit: Self) -> bool {
-        self.blocks.satisfies(limit.blocks) && self.suspends.satisfies(limit.suspends)
+    // A missing axis imposes no ceiling. If both fail, diagnose the
+    // first written keyword, as the hosted clause walk does.
+    fn violation(self, limit: &StateSignature) -> Option<RefinedAxis> {
+        [
+            (
+                limit.blocks_keyword_source_spans.first(),
+                self.blocks,
+                limit.block_modality,
+                RefinedAxis::Blocking,
+            ),
+            (
+                limit.suspends_keyword_source_spans.first(),
+                self.suspends,
+                limit.suspend_modality,
+                RefinedAxis::Suspension,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(keyword, actual, ceiling, axis)| {
+            let start = keyword?.span.start;
+            (!actual.satisfies(ceiling)).then_some((start, axis))
+        })
+        .min_by_key(|&(start, _)| start)
+        .map(|(_, axis)| axis)
     }
 }
 
@@ -402,7 +430,7 @@ struct TraitSchemaEntry {
     name: String,
     type_param_count: u32,
     lifetime_param_count: u32,
-    operational_refinements: Vec<(Option<String>, MethodEffects)>,
+    declaration: ItemHandle,
     is_refinement: bool,
     parent_traits: Vec<SymbolId>,
     parent_applications: Vec<TypeId>,
@@ -1907,30 +1935,95 @@ impl<'input> SideTableTyper<'input> {
             })
     }
 
-    fn satisfies_operational_refinements(&self, alias: SymbolId, required: SymbolId) -> bool {
+    fn check_operational_refinements(
+        &mut self,
+        alias: SymbolId,
+        required: SymbolId,
+        fallback: SourceSpan,
+    ) {
         let Some(schema) = self
             .trait_schemas
             .iter()
             .rev()
             .find(|schema| schema.symbol_id == required.raw())
         else {
-            return true;
+            return;
         };
+        let Item::Trait(bound) = self.ast.items.item(schema.declaration) else {
+            return;
+        };
+        if bound.refinement_clauses.is_empty() {
+            return;
+        }
         let methods = self
             .conformance_member_types
             .iter()
             .filter(|method| method.conformance_symbol == alias.raw());
-        schema
-            .operational_refinements
-            .iter()
-            .all(|(selector, limit)| match selector {
-                Some(name) => methods
+        for clause in &bound.refinement_clauses {
+            if let Some(name) = &clause.requirement
+                && !methods
                     .clone()
-                    .any(|method| method.name == *name && method.effects.satisfies(*limit)),
-                None => methods
-                    .clone()
-                    .all(|method| method.effects.satisfies(*limit)),
+                    .any(|method| method.name == name.as_str(self.ast))
+            {
+                self.record_refusal(TypeRefusalKind::ContractMismatch, fallback, None, None);
+                return;
+            }
+        }
+        let base = bound
+            .refines
+            .and_then(|base| self.resolved.type_symbol(self.dense_index, base));
+        // Check the same supplied methods as before, including inherited
+        // defaults. Rank failures by declaration order even if the alias
+        // implements the operations in another order.
+        let failure = methods
+            .filter_map(|method| {
+                let (axis, limit) = bound.refinement_clauses.iter().find_map(|clause| {
+                    if clause
+                        .requirement
+                        .as_ref()
+                        .is_some_and(|name| name.as_str(self.ast) != method.name)
+                    {
+                        return None;
+                    }
+                    let limit = &clause.signature;
+                    method.effects.violation(limit).map(|axis| (axis, limit))
+                })?;
+                let operation = base
+                    .and_then(|base| self.lookup_trait_method_by_symbol(base.raw(), &method.name));
+                Some((operation, &method.name, axis, limit))
             })
+            .min_by_key(|(operation, ..)| operation.map_or(u32::MAX, |op| op.id.signature_index));
+        let Some((operation, name, axis, limit)) = failure else {
+            return;
+        };
+        let span = operation
+            .map(|op| {
+                self.ast
+                    .items
+                    .state_signature(op.signature_handle)
+                    .name
+                    .source_span()
+            })
+            .unwrap_or(fallback);
+        let message = match axis {
+            RefinedAxis::Blocking if limit.block_modality == OperationalModality::Never => {
+                format!(
+                    "call may block but its caller's blocks ceiling is false in machine `{name}` (blocking)"
+                )
+            }
+            RefinedAxis::Suspension if limit.suspend_modality == OperationalModality::Never => {
+                format!(
+                    "call may suspend but its caller's suspends ceiling is false in machine `{name}` (suspension)"
+                )
+            }
+            RefinedAxis::Blocking => {
+                format!("machine `{name}` does not guarantee blocking")
+            }
+            RefinedAxis::Suspension => {
+                format!("machine `{name}` does not guarantee suspension")
+            }
+        };
+        self.record_diagnostic(TypeRefusalKind::ContractMismatch, span, None, None, message);
     }
 
     fn trait_inherits_or_equals(&self, concrete: SymbolId, required: SymbolId) -> bool {
@@ -2420,7 +2513,9 @@ impl<'input> SideTableTyper<'input> {
                 Item::TypeAlias(_) => {}
                 Item::Data(data) => self.type_data_declaration(data, symbol),
                 Item::Const(constant) => self.type_const_declaration(constant, symbol, item_slot),
-                Item::Trait(trait_def) => self.type_trait_declaration(trait_def, symbol),
+                Item::Trait(trait_def) => {
+                    self.type_trait_declaration(item_handle, trait_def, symbol)
+                }
                 Item::Capability(capability) => self.type_capability_declaration(capability),
                 Item::Domain(domain) => self.type_domain_declaration(domain, symbol),
                 Item::Proposition(proposition) => {
@@ -2793,7 +2888,12 @@ impl<'input> SideTableTyper<'input> {
         self.active_lifetimes.truncate(saved_lifetimes);
     }
 
-    fn type_trait_declaration(&mut self, trait_def: &TraitDefinition, symbol: Option<SymbolId>) {
+    fn type_trait_declaration(
+        &mut self,
+        declaration: ItemHandle,
+        trait_def: &TraitDefinition,
+        symbol: Option<SymbolId>,
+    ) {
         let owner_sym = symbol.map_or(0, SymbolId::raw);
         let saved_lifetimes = self.push_lifetimes(&trait_def.lifetime_parameters);
         let saved_generics = self.push_generic_parameters(owner_sym, trait_def.type_parameters);
@@ -2853,34 +2953,6 @@ impl<'input> SideTableTyper<'input> {
                 },
             });
         }
-        // A refinement restricts only explicitly written axes. An absent
-        // clause admits either behavior, unlike an explicit false clause.
-        let operational_refinements = trait_def
-            .refinement_clauses
-            .iter()
-            .map(|clause| {
-                let sig = &clause.signature;
-                let limit = MethodEffects {
-                    blocks: if sig.blocks_keyword_source_spans.is_empty() {
-                        OperationalModality::May
-                    } else {
-                        sig.block_modality
-                    },
-                    suspends: if sig.suspends_keyword_source_spans.is_empty() {
-                        OperationalModality::May
-                    } else {
-                        sig.suspend_modality
-                    },
-                };
-                (
-                    clause
-                        .requirement
-                        .as_ref()
-                        .map(|name| name.as_str(self.ast).to_owned()),
-                    limit,
-                )
-            })
-            .collect();
         let mut const_param_trait_requirements = Vec::new();
         for (index, param) in self
             .ast
@@ -2905,7 +2977,7 @@ impl<'input> SideTableTyper<'input> {
                 .type_parameters(trait_def.type_parameters)
                 .len() as u32,
             lifetime_param_count: trait_def.lifetime_parameters.len() as u32,
-            operational_refinements,
+            declaration,
             is_refinement: trait_def.refines.is_some() || !trait_def.refinement_clauses.is_empty(),
             parent_traits,
             parent_applications,
@@ -3165,12 +3237,11 @@ impl<'input> SideTableTyper<'input> {
                             "`{supplied_leaf}` implements `{implemented_name}<>`, which neither is nor inherits `{required_name}`"
                         ),
                     );
-                } else if !self.satisfies_operational_refinements(supplied, required) {
-                    self.record_refusal(
-                        TypeRefusalKind::ContractMismatch,
+                } else {
+                    self.check_operational_refinements(
+                        supplied,
+                        required,
                         conformance.trait_name.source_span(),
-                        None,
-                        None,
                     );
                 }
             }

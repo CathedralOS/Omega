@@ -1787,6 +1787,69 @@ fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_le
 }
 
 #[test]
+fn refined_effects_locate_the_base_operation_and_first_violated_axis() {
+    for (clause, axis) in [
+        ("* blocks false", "blocking"),
+        ("flush suspends false", "suspension"),
+        ("* suspends false blocks false", "suspension"),
+        ("flush blocks false suspends false", "blocking"),
+    ] {
+        let source = format!(
+            "trait Logger {{ machine flush() reaches none blocks? suspends?; }}
+             trait LocalLogger = Logger {{ machine {clause}; }}
+             Selected satisfies Logger {{ machine flush() reaches none blocks? suspends? {{}} }}
+             trait RequiresLocal<const Log: LocalLogger> {{}}
+             ApplicationLog satisfies RequiresLocal<Selected> {{}}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        let diagnostics = typed.typing_diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{clause}: {diagnostics:?}");
+        let diagnostic = &diagnostics[0];
+        assert!(
+            diagnostic
+                .message
+                .ends_with(&format!("in machine `flush` ({axis})")),
+            "{clause}: {diagnostics:?}"
+        );
+        let span = diagnostic.source_span.unwrap().span;
+        assert_eq!(span.start, source.find("flush").unwrap());
+        assert_eq!(&source[span.start..span.end], "flush");
+    }
+}
+
+#[test]
+fn refined_effects_follow_declarations_even_if_implementations_and_clauses_are_reversed() {
+    let source = "
+        trait Logger {
+            machine read() reaches none blocks?;
+            machine flush() reaches none suspends?;
+        }
+        trait LocalLogger = Logger {
+            machine flush suspends false;
+            machine read blocks false;
+        }
+        Selected satisfies Logger {
+            machine flush() reaches none suspends? {}
+            machine read() reaches none blocks? {}
+        }
+        trait RequiresLocal<const Log: LocalLogger> {}
+        ApplicationLog satisfies RequiresLocal<Selected> {}
+    ";
+    let typed = parse_resolve_and_type(source);
+    let diagnostics = typed.typing_diagnostics();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(
+        diagnostics[0]
+            .message
+            .ends_with("in machine `read` (blocking)")
+    );
+    assert_eq!(
+        diagnostics[0].source_span.unwrap().span.start,
+        source.find("read").unwrap()
+    );
+}
+
+#[test]
 fn refined_effects_check_only_the_written_axis_and_selected_method() {
     for (clause, accepted) in [
         ("* suspends false", false),
