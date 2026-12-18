@@ -19,8 +19,8 @@ use {stage01_machines_and_math_bindings}/effects.omg as services;
 use {stage01_contracts}/effects_and_clauses.omg as checks;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_statements_and_transitions}/assembly.omg;
-use {stage01_statements_and_transitions}/transition_blocks.omg as blocks;
-use {stage01_statements_and_transitions}/pattern_fields.omg as fields;
+use {stage01_statements_and_transitions}/transitions/transition_blocks.omg as blocks;
+use {stage01_statements_and_transitions}/patterns/pattern_fields.omg as fields;
 use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;

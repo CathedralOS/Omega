@@ -2,12 +2,12 @@
 // and leave nested machine declarations to the declaration parser.
 use statements.omg as dispatch;
 use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
-use transition_blocks.omg as blocks;
-use transitions.omg as construction;
-use proof_outputs.omg;
+use transitions/transition_blocks.omg as blocks;
+use transitions/transitions.omg as construction;
+use transitions/proof_outputs.omg;
 use assembly.omg;
-use pattern_fields.omg;
-use pattern_let.omg;
+use patterns/pattern_fields.omg;
+use patterns/pattern_let.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
 use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/types/types.omg;
