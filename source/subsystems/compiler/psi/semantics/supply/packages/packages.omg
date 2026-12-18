@@ -331,50 +331,23 @@ public machine validate_package_catalog(
     }
 }
 
-/// 1:1 port of the flat witness-substitution binding consistency check in
-/// `opened_callable_admits`.
-public machine bind_witness_substitution(
+/// Unbounded caller-scratch variant of `bind_witness_substitution`: validates
+/// witness-substitution consistency for `opened_callable_admits` using
+/// caller-owned `bound_public` and `bound_actual` scratch slices without a
+/// fixed 16-witness cap. Fails closed (`false`) if distinct opened witnesses
+/// exceed `min(bound_public.length, bound_actual.length)`.
+public machine bind_witness_substitution_with_scratch(
     types: @[TypeMeta],
     opened_witnesses: @[u64],
-    pairs: @[TypePair]
+    pairs: @[TypePair],
+    bound_public: @mutable [u64],
+    bound_actual: @mutable [u64]
 ) -> bool {
-    mutable bound_public: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable bound_actual: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    check_pairs(types, opened_witnesses, pairs, @mutable bound_public[..], @mutable bound_actual[..], 0u64, 0u64)
+    let cap: u64 = match bound_public.length < bound_actual.length {
+        true -> bound_public.length,
+        false -> bound_actual.length
+    };
+    check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, cap, 0u64, 0u64)
 
     machine contains_id(
         list: @[u64],
@@ -400,8 +373,7 @@ public machine bind_witness_substitution(
         formal: u64,
         idx: u64
     ) -> LookupIdx
-        requires count <= MAX_WITNESSES
-        requires bound_public.length == MAX_WITNESSES
+        requires count <= bound_public.length
         requires idx <= count
         terminates by count - idx
     {
@@ -421,13 +393,12 @@ public machine bind_witness_substitution(
         pairs: @[TypePair],
         bound_public: @mutable [u64],
         bound_actual: @mutable [u64],
+        cap: u64,
         idx: u64,
         count: u64
     ) -> bool
-        requires bound_public.length == MAX_WITNESSES
-        requires bound_actual.length == MAX_WITNESSES
-        requires idx <= pairs.length
-        requires count <= MAX_WITNESSES
+        requires cap <= bound_public.length && cap <= bound_actual.length
+        requires idx <= pairs.length && count <= cap
         terminates by pairs.length - idx
     {
         transition idx < pairs.length {
@@ -435,25 +406,25 @@ public machine bind_witness_substitution(
             true -> {
                 let pair: TypePair = pairs[idx];
                 match !contains_id(opened_witnesses, pair.formal, 0u64) {
-                    true -> check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, idx + 1u64, count),
+                    true -> check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, cap, idx + 1u64, count),
                     _ -> {
                         let t: LookupIdx = find_type(types, pair.actual, 0u64);
                         match !t.found {
                             true -> false,
                             _ -> {
                                 let prev: LookupIdx = find_bound(bound_public, count, pair.formal, 0u64);
-                                match prev.found && prev.index < MAX_WITNESSES {
+                                match prev.found && prev.index < count {
                                     true ->
                                         match bound_actual[prev.index] == pair.actual {
-                                            true -> check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, idx + 1u64, count),
+                                            true -> check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, cap, idx + 1u64, count),
                                             _ -> false
                                         },
                                     _ ->
-                                        match count < MAX_WITNESSES {
+                                        match count < cap {
                                             true -> {
                                                 bound_public[count] = pair.formal;
                                                 bound_actual[count] = pair.actual;
-                                                check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, idx + 1u64, count + 1u64)
+                                                check_pairs(types, opened_witnesses, pairs, bound_public, bound_actual, cap, idx + 1u64, count + 1u64)
                                             },
                                             _ -> false
                                         }
@@ -467,137 +438,48 @@ public machine bind_witness_substitution(
     }
 }
 
-/// 1:1 port of the site ownership, projected-origin uniqueness, and
-/// Construct/Invoke/terminator admission checks in `check_package_sites_indexed`.
-public machine validate_package_sites(
+/// 1:1 port of the flat witness-substitution binding consistency check in
+/// `opened_callable_admits` (fixed 16-witness compatibility wrapper).
+public machine bind_witness_substitution(
+    types: @[TypeMeta],
+    opened_witnesses: @[u64],
+    pairs: @[TypePair]
+) -> bool {
+    mutable bound_public: [u64; 16];
+    mutable bound_actual: [u64; 16];
+    bind_witness_substitution_with_scratch(types, opened_witnesses, pairs, @mutable bound_public[..], @mutable bound_actual[..])
+}
+
+/// Unbounded caller-scratch variant of `validate_package_sites`: validates
+/// site ownership, unique projected-origin claims, and Construct/Invoke/
+/// terminator admission using caller-owned projected-origin scratch slices
+/// without a fixed 32-origin cap. Fails closed (`SITE_DUPLICATE_PROJECTED_CLAIM`)
+/// if projected origins exceed `min(proj_machine.length, proj_kind.length, proj_id.length)`.
+public machine validate_package_sites_with_scratch(
     schemas: @[PackageSchemaRow],
     openings: @[PackageOpeningRow],
     sites: @[PackageSiteRow],
-    ops: @[OperationCheckRow]
+    ops: @[OperationCheckRow],
+    proj_machine: @mutable [u64],
+    proj_kind: @mutable [u8],
+    proj_id: @mutable [u64]
 ) -> u8 {
-    match sites.length > MAX_ORIGINS {
-        true -> SITE_DUPLICATE_PROJECTED_CLAIM,
-        _ -> {
-            mutable proj_machine: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable proj_kind: [u8; 32] = [
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8
-            ];
-            mutable proj_id: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let site_res: SiteCollectResult = collect_sites(
-                openings,
-                sites,
-                @mutable proj_machine[..],
-                @mutable proj_kind[..],
-                @mutable proj_id[..],
-                0u64,
-                0u64
-            );
-            match site_res.err != SITE_OK {
-                true -> site_res.err,
-                _ ->
-                    match site_res.count <= MAX_ORIGINS {
-                        true -> check_ops(schemas, sites, @proj_machine[..], @proj_kind[..], @proj_id[..], site_res.count, ops, 0u64),
-                        _ -> SITE_DUPLICATE_PROJECTED_CLAIM
-                    }
+    let cap01: u64 = match proj_machine.length < proj_kind.length {
+        true -> proj_machine.length,
+        false -> proj_kind.length
+    };
+    let cap: u64 = match cap01 < proj_id.length {
+        true -> cap01,
+        false -> proj_id.length
+    };
+    let site_res: SiteCollectResult = collect_sites(openings, sites, proj_machine, proj_kind, proj_id, cap, 0u64, 0u64);
+    match site_res.err != SITE_OK {
+        true -> site_res.err,
+        _ ->
+            match site_res.count <= cap {
+                true -> check_ops(schemas, sites, @proj_machine[..], @proj_kind[..], @proj_id[..], site_res.count, ops, 0u64),
+                _ -> SITE_DUPLICATE_PROJECTED_CLAIM
             }
-        }
     }
 
     machine has_projected(
@@ -610,10 +492,7 @@ public machine validate_package_sites(
         id: u64,
         idx: u64
     ) -> bool
-        requires count <= MAX_ORIGINS
-        requires proj_machine.length == MAX_ORIGINS
-        requires proj_kind.length == MAX_ORIGINS
-        requires proj_id.length == MAX_ORIGINS
+        requires count <= proj_machine.length && count <= proj_kind.length && count <= proj_id.length
         requires idx <= count
         terminates by count - idx
     {
@@ -633,14 +512,12 @@ public machine validate_package_sites(
         proj_machine: @mutable [u64],
         proj_kind: @mutable [u8],
         proj_id: @mutable [u64],
+        cap: u64,
         idx: u64,
         proj_count: u64
     ) -> SiteCollectResult
-        requires proj_machine.length == MAX_ORIGINS
-        requires proj_kind.length == MAX_ORIGINS
-        requires proj_id.length == MAX_ORIGINS
-        requires idx <= sites.length
-        requires proj_count <= MAX_ORIGINS
+        requires cap <= proj_machine.length && cap <= proj_kind.length && cap <= proj_id.length
+        requires idx <= sites.length && proj_count <= cap
         terminates by sites.length - idx
     {
         transition idx < sites.length {
@@ -655,16 +532,16 @@ public machine validate_package_sites(
                         match s.projected_kind != PROJ_NONE {
                             true ->
                                 match has_projected(proj_machine, proj_kind, proj_id, proj_count, s.machine_id, s.projected_kind, s.projected_id, 0u64)
-                                        || proj_count >= MAX_ORIGINS {
+                                        || proj_count >= cap {
                                     true -> SiteCollectResult { err: SITE_DUPLICATE_PROJECTED_CLAIM, count: proj_count },
                                     _ -> {
                                         proj_machine[proj_count] = s.machine_id;
                                         proj_kind[proj_count] = s.projected_kind;
                                         proj_id[proj_count] = s.projected_id;
-                                        collect_sites(openings, sites, proj_machine, proj_kind, proj_id, idx + 1u64, proj_count + 1u64)
+                                        collect_sites(openings, sites, proj_machine, proj_kind, proj_id, cap, idx + 1u64, proj_count + 1u64)
                                     }
                                 },
-                            _ -> collect_sites(openings, sites, proj_machine, proj_kind, proj_id, idx + 1u64, proj_count)
+                            _ -> collect_sites(openings, sites, proj_machine, proj_kind, proj_id, cap, idx + 1u64, proj_count)
                         }
                 }
             }
@@ -702,10 +579,7 @@ public machine validate_package_sites(
         ops: @[OperationCheckRow],
         idx: u64
     ) -> u8
-        requires proj_count <= MAX_ORIGINS
-        requires proj_machine.length == MAX_ORIGINS
-        requires proj_kind.length == MAX_ORIGINS
-        requires proj_id.length == MAX_ORIGINS
+        requires proj_count <= proj_machine.length && proj_count <= proj_kind.length && proj_count <= proj_id.length
         requires idx <= ops.length
         terminates by ops.length - idx
     {
@@ -740,6 +614,26 @@ public machine validate_package_sites(
                     }
                 }
             }
+        }
+    }
+}
+
+/// 1:1 port of the site ownership, projected-origin uniqueness, and
+/// Construct/Invoke/terminator admission checks in `check_package_sites_indexed`
+/// (fixed 32-origin compatibility wrapper).
+public machine validate_package_sites(
+    schemas: @[PackageSchemaRow],
+    openings: @[PackageOpeningRow],
+    sites: @[PackageSiteRow],
+    ops: @[OperationCheckRow]
+) -> u8 {
+    match sites.length > MAX_ORIGINS {
+        true -> SITE_DUPLICATE_PROJECTED_CLAIM,
+        _ -> {
+            mutable proj_machine: [u64; 32];
+            mutable proj_kind: [u8; 32];
+            mutable proj_id: [u64; 32];
+            validate_package_sites_with_scratch(schemas, openings, sites, ops, @mutable proj_machine[..], @mutable proj_kind[..], @mutable proj_id[..])
         }
     }
 }

@@ -142,3 +142,34 @@ public machine pkg_bind_witness_substitution(
 ) -> bool {
     |pkg|::bind_witness_substitution(types, opened_witnesses, pairs)
 }
+
+public machine pkg_bind_witness_substitution_with_scratch(
+    types: @[|pkg|::TypeMeta],
+    opened_witnesses: @[u64],
+    pairs: @[|pkg|::TypePair],
+    bound_public: @mutable [u64],
+    bound_actual: @mutable [u64]
+) -> bool {
+    |pkg|::bind_witness_substitution_with_scratch(types, opened_witnesses, pairs, bound_public, bound_actual)
+}
+
+public machine pkg_validate_package_sites(
+    schemas: @[|pkg|::PackageSchemaRow],
+    openings: @[|pkg|::PackageOpeningRow],
+    sites: @[|pkg|::PackageSiteRow],
+    ops: @[|pkg|::OperationCheckRow]
+) -> u8 {
+    |pkg|::validate_package_sites(schemas, openings, sites, ops)
+}
+
+public machine pkg_validate_package_sites_with_scratch(
+    schemas: @[|pkg|::PackageSchemaRow],
+    openings: @[|pkg|::PackageOpeningRow],
+    sites: @[|pkg|::PackageSiteRow],
+    ops: @[|pkg|::OperationCheckRow],
+    proj_machine: @mutable [u64],
+    proj_kind: @mutable [u8],
+    proj_id: @mutable [u64]
+) -> u8 {
+    |pkg|::validate_package_sites_with_scratch(schemas, openings, sites, ops, proj_machine, proj_kind, proj_id)
+}
