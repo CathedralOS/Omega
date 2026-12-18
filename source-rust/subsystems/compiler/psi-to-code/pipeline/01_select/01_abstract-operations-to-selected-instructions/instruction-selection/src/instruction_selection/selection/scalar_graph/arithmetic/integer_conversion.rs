@@ -84,6 +84,7 @@ impl ConversionAliasPlan {
             instruction_count.saturating_mul(8).min(DENSE_ALIAS_LIMIT) / VALUES_PER_BYTE;
         let mut plan = Self::default();
         let mut remaining_aliasable: usize = 0;
+        let mut field_read_candidates: Vec<ValueId> = Vec::new();
         for block in &source.blocks {
             for row in &block.instructions {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
@@ -98,12 +99,7 @@ impl ConversionAliasPlan {
                 let Some(result) = row.result else {
                     continue;
                 };
-                let is_direct_alias_candidate = matches!(
-                    &row.kind,
-                    LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
-                        | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
-                        if source.path.is_empty()
-                ) || matches!(
+                let is_field_read_candidate = matches!(
                     &row.kind,
                     LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                         source,
@@ -115,6 +111,13 @@ impl ConversionAliasPlan {
                     LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
                         if indices.is_empty()
                 );
+                let is_direct_alias_candidate = is_field_read_candidate
+                    || matches!(
+                        &row.kind,
+                        LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                            | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+                            if source.path.is_empty()
+                    );
                 if !is_direct_alias_candidate {
                     if !matches!(
                         row.kind,
@@ -129,6 +132,9 @@ impl ConversionAliasPlan {
                         continue;
                     }
                 }
+                if is_field_read_candidate {
+                    field_read_candidates.push(result.value);
+                }
                 if let Some((byte, shift)) = dense_position(result.value, byte_limit) {
                     if byte >= plan.states.len() {
                         plan.states.resize(byte + 1, 0);
@@ -142,6 +148,12 @@ impl ConversionAliasPlan {
                     plan.overflow.push((result.value, ALIAS_BOTH_BITS));
                 }
             }
+        }
+        if !field_read_candidates.is_empty() {
+            if !field_read_candidates.is_sorted() {
+                field_read_candidates.sort_unstable();
+            }
+            field_read_candidates.dedup();
         }
         if !plan.overflow.is_empty() {
             if !plan.overflow.is_sorted_by_key(|(value, _)| *value) {
@@ -171,6 +183,29 @@ impl ConversionAliasPlan {
                     continue;
                 }
                 match &instruction.kind {
+                    // Exact arithmetic and backed-fact wrapping div/rem require
+                    // operand ValueId identity in fact_transport verification.
+                    // Widenings and view lengths are verified separately, but
+                    // direct fragment field reads must retain their own register
+                    // identity when feeding exact operations.
+                    LegalizedScalarInstructionKind::ExactBinary { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftRight { .. }
+                    | LegalizedScalarInstructionKind::WrappingDivide { .. }
+                    | LegalizedScalarInstructionKind::WrappingRemainder { .. } => {
+                        if !field_read_candidates.is_empty() {
+                            instruction.visit_scalar_operands(&mut |value| {
+                                if field_read_candidates.binary_search(&value).is_ok()
+                                    && plan.reject_both(value)
+                                {
+                                    remaining_aliasable -= 1;
+                                }
+                            });
+                            if remaining_aliasable == 0 {
+                                return plan;
+                            }
+                        }
+                    }
                     // Pure scalar ALU, bitwise, shift, compare, and widen/cast
                     // consumers read the normalized 64-bit carrier without
                     // requiring `VirtualRegister::scalar_type` equality.
@@ -180,16 +215,11 @@ impl ConversionAliasPlan {
                     | LegalizedScalarInstructionKind::BitOp { .. }
                     | LegalizedScalarInstructionKind::BitwiseOr { .. }
                     | LegalizedScalarInstructionKind::BitwiseXor { .. }
-                    | LegalizedScalarInstructionKind::ExactBinary { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftRight { .. }
                     | LegalizedScalarInstructionKind::SaturatingBinary { .. }
                     | LegalizedScalarInstructionKind::TrappingBinary { .. }
                     | LegalizedScalarInstructionKind::WrappingAdd { .. }
                     | LegalizedScalarInstructionKind::WrappingSubtract { .. }
                     | LegalizedScalarInstructionKind::WrappingMultiply { .. }
-                    | LegalizedScalarInstructionKind::WrappingDivide { .. }
-                    | LegalizedScalarInstructionKind::WrappingRemainder { .. }
                     | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
                     | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
                     | LegalizedScalarInstructionKind::IntegerWiden { .. }
@@ -727,5 +757,162 @@ mod tests {
         assert!(!plan.can_alias(v_len));
         assert!(!plan.can_alias_same_type(v_pinned));
         assert!(!plan.can_alias_same_type(v_returned));
+    }
+
+    #[test]
+    fn conversion_alias_plan_rejects_field_read_into_exact_arithmetic_and_allows_non_exact_or_widen()
+     {
+        use legalized_operations::LegalizedExactIntegerOperator;
+        use optimization_core::AcceptedObligationFactIdentity;
+        use semantic_vocabulary::{ObligationId, PlaceId, StructuralFieldId};
+        use terminal_psi::{StructuralAccess, StructuralArgument};
+
+        let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let u32_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let block_id = BlockId::new(1).unwrap();
+        let src_place = PlaceId::new(1).unwrap();
+        let v_exact_field = ValueId::new(1).unwrap();
+        let v_wrap_field = ValueId::new(2).unwrap();
+        let v_param = ValueId::new(3).unwrap();
+        let v_widened = ValueId::new(4).unwrap();
+        let v_exact_sum = ValueId::new(5).unwrap();
+        let v_wrap_sum = ValueId::new(6).unwrap();
+        let v_final = ValueId::new(7).unwrap();
+
+        let def = |value, scalar_type, node| LegalizedValueDefinition {
+            value,
+            scalar_type: ClosedScalarType::Integer(scalar_type),
+            definition_site: ValueDefinitionSite::Node {
+                block: block_id,
+                node,
+            },
+        };
+        let row = |op, result, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            result,
+            kind,
+            effect,
+            ownership: Vec::new(),
+            work: Vec::new(),
+        };
+        let arg = |place| StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: StructuralAccess::Owned,
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature {
+                parameters: vec![ValueShape::integer(8, 8)],
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        )
+        .unwrap();
+        let param_placement = call_plan.parameters[0].clone();
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            structural: None,
+            entry_block: block_id,
+            parameters: vec![legalized_operations::LegalizedScalarParameter {
+                value: v_param,
+                scalar_type: ClosedScalarType::Integer(u32_ty),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: param_placement,
+            }],
+            blocks: vec![LegalizedScalarBlock {
+                id: block_id,
+                parameters: Vec::new(),
+                structural_parameters: Default::default(),
+                instructions: vec![
+                    row(
+                        2,
+                        Some(def(v_exact_field, u64_ty, 2)),
+                        Kind::StructuralScalarFieldRead {
+                            source: arg(src_place),
+                            case: None,
+                            field: StructuralFieldId::new(1).unwrap(),
+                        },
+                    ),
+                    row(
+                        3,
+                        Some(def(v_wrap_field, u64_ty, 3)),
+                        Kind::StructuralScalarFieldRead {
+                            source: arg(src_place),
+                            case: None,
+                            field: StructuralFieldId::new(2).unwrap(),
+                        },
+                    ),
+                    row(
+                        4,
+                        Some(def(v_widened, u64_ty, 4)),
+                        Kind::IntegerWiden {
+                            operand: v_param,
+                            source_type: u32_ty,
+                        },
+                    ),
+                    row(
+                        5,
+                        Some(def(v_exact_sum, u64_ty, 5)),
+                        Kind::ExactBinary {
+                            operator: LegalizedExactIntegerOperator::Add,
+                            left: v_exact_field,
+                            right: v_widened,
+                            obligation: ObligationId::new(1).unwrap(),
+                            accepted_fact: AcceptedObligationFactIdentity::from_bytes([1u8; 32]),
+                        },
+                    ),
+                    row(
+                        6,
+                        Some(def(v_wrap_sum, u64_ty, 6)),
+                        Kind::WrappingAdd {
+                            left: v_wrap_field,
+                            right: v_exact_sum,
+                        },
+                    ),
+                    row(
+                        7,
+                        Some(def(v_final, u64_ty, 7)),
+                        Kind::BitwiseXor {
+                            left: v_wrap_sum,
+                            right: v_exact_sum,
+                        },
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    effect,
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_final,
+                        scalar_type: ClosedScalarType::Integer(u64_ty),
+                    },
+                    ownership: Vec::new(),
+                    work: Vec::new(),
+                }),
+            }],
+        };
+        let required = crate::instruction_selection::selection::value_transport::required_values(
+            &function,
+            &[],
+        );
+        let plan = ConversionAliasPlan::analyze(&function, &[], &required);
+        assert!(
+            !plan.can_alias_same_type(v_exact_field) && !plan.can_alias(v_exact_field),
+            "field read feeding ExactBinary must not alias away its ValueId"
+        );
+        assert!(
+            plan.can_alias_same_type(v_wrap_field) && plan.can_alias(v_wrap_field),
+            "field read feeding only non-exact arithmetic remains aliasable"
+        );
+        assert!(
+            plan.can_alias(v_widened),
+            "IntegerWiden feeding ExactBinary remains aliasable"
+        );
     }
 }

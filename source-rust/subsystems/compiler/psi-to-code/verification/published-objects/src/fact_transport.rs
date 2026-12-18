@@ -12,6 +12,7 @@
 mod entry_lengths;
 mod inlined_operands;
 mod lengths;
+mod register_fields;
 mod widening;
 
 use abstract_operations::AbstractOperationPlan;
@@ -2170,6 +2171,7 @@ fn collect_legalized_exact_tokens(
         definitions.forwarded.extend(widened);
         collect_parameter_lengths(module, function, &mut definitions.forwarded);
         entry_lengths::collect_hoisted(module, function, selected_plan, &mut definitions);
+        register_fields::collect_register_fields(module, function, selected_plan, &mut definitions);
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
