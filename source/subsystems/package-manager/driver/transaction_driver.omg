@@ -1,0 +1,1169 @@
+// Hosted package-command transaction orchestration composing:
+//   - `{package_manager_transaction_primitives}/transaction_entrypoints.omg`
+//   - `{pm_transaction_planning_and_proposal}/command_lifecycle.omg`
+//   - `{package_manager_transaction_review_and_state}/change_decisions_render.omg`
+//   - `{package_manager_transaction_review_and_state}/transaction_review_and_state.omg`
+//   - `{package_manager_lockfile_primitives}/lockfile_wire.omg`
+//   - `driver/driver.omg`, `driver/proposal_recovery.omg`, `driver/publication_lifecycle.omg`
+//
+// Pure, deterministic, and bounded (zero `terminates?`): every loop proves
+// descent with `terminates by`.
+
+use driver/driver.omg as pm_driver;
+use driver/proposal_recovery.omg as proposal_codec;
+use driver/publication_lifecycle.omg as pub_lifecycle;
+use {package_manager_lockfile_primitives}/lockfile_wire.omg as lfw;
+use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;
+use {package_manager_transaction_primitives}/proposal_validation.omg as prop_val;
+use {package_manager_transaction_primitives}/transaction_entrypoints.omg as txe;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg as cdr;
+use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
+use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
+use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
+use {wire}/hashes/blake3.omg;
+use {wire}/record_views.omg as views;
+
+public const MAX_TX_TARGETS: u64 = 32u64;
+const MAX_LOCK_TARGET_ID: u64 = 15u64;
+const NEWLINE_BYTE: u8 = 10u8;
+const CR_BYTE: u8 = 13u8;
+
+public const CMD_INSTALL: u8 = 0u8;
+public const CMD_UPDATE: u8 = 1u8;
+public const CMD_RESUME_INSTALL: u8 = 2u8;
+public const CMD_RESUME_UPDATE: u8 = 3u8;
+public const CMD_DISCARD_REVIEW: u8 = 4u8;
+
+public const ADMIT_REVIEW: u8 = 0u8;
+
+public const REVIEW_ALL_ACCEPTED: u64 = 0u64;
+public const REVIEW_SOME_REJECTED: u64 = 1u64;
+public const REVIEW_UNRESOLVED: u64 = 2u64;
+public const REVIEW_PARSE_ERROR: u64 = 3u64;
+
+public const PLAN_READY: u8 = 0u8;
+public const PLAN_DECISIONS_BLOCKED: u8 = 3u8;
+
+public const TX_ERR_NONE: u8 = 0u8;
+public const TX_ERR_PROPOSAL_ENCODE: u8 = 1u8;
+public const TX_ERR_REVIEW_FORMAT: u8 = 2u8;
+public const TX_ERR_REVIEW_CORRUPT: u8 = 3u8;
+public const TX_ERR_REVIEW_REJECTED: u8 = 4u8;
+public const TX_ERR_LOCK_ENCODE: u8 = 5u8;
+public const TX_ERR_JOURNAL_ENCODE: u8 = 6u8;
+public const TX_ERR_CONCURRENT_EDIT: u8 = 7u8;
+public const TX_ERR_COMPLETION_RECEIPT: u8 = 8u8;
+public const TX_ERR_RESUME_MISMATCH: u8 = 9u8;
+
+public data TargetListOutcome [copy] {
+    ok: bool;
+    status: u8;
+    count: u64;
+}
+
+public data AcceptDecisionsOutcome [copy] {
+    ok: bool;
+    accepted_count: u64;
+    written: u64;
+}
+
+public data ProposalBuildOutcome [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public data LockEncodeOutcome [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public data JournalPrepareOutcome [copy] {
+    plan_status: u8;
+    error_code: u8;
+    journal_written: u64;
+}
+
+public data PathWriteOutcome [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public machine transaction_error_message(
+    code: u8
+) -> @[u8] {
+    transition {
+        code == TX_ERR_PROPOSAL_ENCODE -> "omega packages: failed to encode canonical package proposal",
+        code == TX_ERR_REVIEW_FORMAT -> "omega packages: failed to format package review document",
+        code == TX_ERR_REVIEW_CORRUPT -> "omega packages: package review document is malformed or unreadable",
+        code == TX_ERR_REVIEW_REJECTED -> "omega packages: package review was rejected; accepted project files are unchanged",
+        code == TX_ERR_LOCK_ENCODE -> "omega packages: failed to encode canonical omega.lock v4",
+        code == TX_ERR_JOURNAL_ENCODE -> "omega packages: failed to encode publication commit-intent journal",
+        code == TX_ERR_CONCURRENT_EDIT -> "omega packages: project files changed concurrently during publication",
+        code == TX_ERR_COMPLETION_RECEIPT -> "omega packages: target review receipt verification failed",
+        code == TX_ERR_RESUME_MISMATCH -> "omega packages: resume update selection does not match accepted graph",
+        _ -> "omega packages: could not verify or synchronize the package transaction"
+    }
+}
+
+public machine target_resolve_error_message(
+    status: u8
+) -> @[u8] {
+    transition {
+        status == |tx_life|::TARGET_RESOLVE_ERR_TOO_MANY -> "omega packages: too many target profiles selected",
+        status == |tx_life|::TARGET_RESOLVE_ERR_DUPLICATE -> "omega packages: duplicate target profile requested",
+        status == |tx_life|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE -> "omega packages: host target profile is unavailable; pass --target explicitly",
+        status == |tx_life|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED -> "omega packages: accepted omega.lock targets are not canonically ordered",
+        _ -> "omega packages: failed to resolve package transaction target set"
+    }
+}
+
+public machine target_short_name(
+    target_id: u64
+) -> @[u8] {
+    transition {
+        target_id == |prop_encode|::TARGET_ID_ALPHA_BOOTSTRAP -> "alpha_bootstrap",
+        target_id == |prop_encode|::TARGET_ID_CROSS_PLATFORM_CLI -> "cross_platform_cli",
+        target_id == |prop_encode|::TARGET_ID_LINUX_ARM64 -> "linux_arm64",
+        target_id == |prop_encode|::TARGET_ID_LINUX_X86_64 -> "linux_x86_64",
+        target_id == |prop_encode|::TARGET_ID_LOCAL_UNCHECKED -> "local_unchecked",
+        target_id == |prop_encode|::TARGET_ID_MACOS_ARM64 -> "macos_arm64",
+        target_id == |prop_encode|::TARGET_ID_MACOS_X86_64 -> "macos_x86_64",
+        target_id == |prop_encode|::TARGET_ID_UEFI_X86_64 -> "uefi_x86_64",
+        target_id == |prop_encode|::TARGET_ID_WASM32_FREESTANDING -> "wasm32_freestanding",
+        target_id == |prop_encode|::TARGET_ID_WASM32_WASI -> "wasm32_wasi",
+        target_id == |prop_encode|::TARGET_ID_WASM32_WASI_P2 -> "wasm32_wasi_p2",
+        target_id == |prop_encode|::TARGET_ID_WASM64_FREESTANDING -> "wasm64_freestanding",
+        target_id == |prop_encode|::TARGET_ID_WASM64_WASI -> "wasm64_wasi",
+        target_id == |prop_encode|::TARGET_ID_WINDOWS_ARM64 -> "windows_arm64",
+        target_id == |prop_encode|::TARGET_ID_WINDOWS_X86_64 -> "windows_x86_64",
+        _ -> ""
+    }
+}
+
+public machine admit_command(
+    command: u8,
+    has_build_inputs: bool,
+    requested_target_count: u64,
+    has_recovered_publication: bool,
+    recovered_kind: u8,
+    has_pending_proposal: bool,
+    pending_proposal_kind: u8,
+    before_build_changed: bool,
+    before_lock_changed: bool,
+    original_content_changed: bool
+) -> u8 {
+    let input: |tx_life|::CommandAdmissionInput = |tx_life|::CommandAdmissionInput {
+        command: command,
+        has_build_inputs: has_build_inputs,
+        requested_target_count: requested_target_count,
+        has_recovered_publication: has_recovered_publication,
+        recovered_kind: recovered_kind,
+        has_pending_proposal: has_pending_proposal,
+        pending_proposal_kind: pending_proposal_kind,
+        before_build_changed: before_build_changed,
+        before_lock_changed: before_lock_changed,
+        original_content_changed: original_content_changed
+    };
+    |txe|::tx_admit_package_command(@input)
+}
+
+public machine admission_error_message(
+    status: u8
+) -> @[u8] {
+    |tx_life|::admission_message(status)
+}
+
+public machine review_blocked_footer(
+) -> @[u8] {
+    |tx_life|::review_blocked_footer_bytes()
+}
+
+public machine discard_report(
+    had_pending_proposal: bool
+) -> @[u8] {
+    |txe|::tx_discard_review_report(had_pending_proposal)
+}
+
+public machine format_published_footer(
+    package_count: u64,
+    target_count: u64,
+    output: @mutable [u8]
+) -> PathWriteOutcome
+    ensures result.written <= output.length
+{
+    let out: |tx_life|::FooterWriteOutcome = |txe|::tx_format_published_footer(package_count, target_count, output);
+    PathWriteOutcome { ok: out.ok, written: out.written }
+}
+
+public machine format_review_document_rel_path(
+    target_id: u64,
+    output: @mutable [u8]
+) -> PathWriteOutcome
+    ensures result.written <= output.length
+{
+    let short_name: @[u8] = target_short_name(target_id);
+    transition short_name.length == 0u64 || output.length < 22u64 {
+        true -> PathWriteOutcome { ok: false, written: 0u64 },
+        false -> {
+            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+            let prefix_ok: bool = |review_render|::writer_push(@mutable writer, output, "build/package-manager/") == |review_render|::RENDER_OK;
+            transition !prefix_ok || writer.len != 22u64 {
+                true -> PathWriteOutcome { ok: false, written: 0u64 },
+                false -> {
+                    let name_out: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name(short_name, @mutable output[22u64..]);
+                    transition name_out.ok && name_out.written <= output.length - 22u64 {
+                        true -> PathWriteOutcome { ok: true, written: 22u64 + name_out.written },
+                        false -> PathWriteOutcome { ok: false, written: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine format_review_document_display_path(
+    project_root: @[u8],
+    target_id: u64,
+    output: @mutable [u8]
+) -> PathWriteOutcome
+    ensures result.written <= output.length
+{
+    let short_name: @[u8] = target_short_name(target_id);
+    transition short_name.length == 0u64 {
+        true -> PathWriteOutcome { ok: false, written: 0u64 },
+        false -> {
+            mutable doc_name: [u8; 64];
+            let name_out: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name(short_name, @mutable doc_name[..]);
+            transition name_out.ok && name_out.written <= doc_name.length {
+                false -> PathWriteOutcome { ok: false, written: 0u64 },
+                true -> {
+                    let out: |cdr|::FormatPathOutcome = |txe|::tx_format_state_document_path(project_root, @doc_name[0u64..name_out.written], output);
+                    PathWriteOutcome { ok: out.ok, written: out.written }
+                }
+            }
+        }
+    }
+}
+
+machine collect_mask_targets_loop(
+    summary: @|pm_driver|::LockfileInspectionSummary,
+    candidate_id: u64,
+    out_targets: @mutable [u64],
+    count: u64
+) -> u64
+    requires candidate_id <= MAX_LOCK_TARGET_ID + 1u64
+    requires count <= out_targets.length
+    ensures result <= out_targets.length
+    terminates by MAX_LOCK_TARGET_ID + 1u64 - candidate_id
+{
+    transition candidate_id > MAX_LOCK_TARGET_ID {
+        true -> count,
+        false -> {
+            let present: bool = |pm_driver|::lock_accepts_target(summary, candidate_id);
+            transition present && count < out_targets.length {
+                true -> {
+                    out_targets[count] = candidate_id;
+                    collect_mask_targets_loop(summary, candidate_id + 1u64, out_targets, count + 1u64)
+                },
+                false -> collect_mask_targets_loop(summary, candidate_id + 1u64, out_targets, count)
+            }
+        }
+    }
+}
+
+public machine extract_accepted_target_ids(
+    has_lock: bool,
+    lock_bytes: @[u8],
+    out_targets: @mutable [u64]
+) -> u64
+    ensures result <= out_targets.length
+{
+    transition !has_lock {
+        true -> 0u64,
+        false -> {
+            let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(lock_bytes, |pm_driver|::default_lockfile_limits());
+            transition |pm_driver|::is_lockfile_valid(summary.status) {
+                false -> 0u64,
+                true -> collect_mask_targets_loop(@summary, 1u64, out_targets, 0u64)
+            }
+        }
+    }
+}
+
+public machine resolve_transaction_targets(
+    requested_ids: @[u64],
+    has_lock: bool,
+    lock_bytes: @[u8],
+    has_host_target: bool,
+    host_target_id: u64,
+    out_targets: @mutable [u64]
+) -> TargetListOutcome
+    ensures result.count <= out_targets.length
+{
+    mutable accepted_ids: [u64; 32];
+    let accepted_count: u64 = extract_accepted_target_ids(has_lock, lock_bytes, @mutable accepted_ids[..]);
+    let resolved: |tx_life|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
+        requested_ids,
+        @accepted_ids[0u64..accepted_count],
+        has_host_target,
+        host_target_id,
+        out_targets
+    );
+    transition resolved.status != |tx_life|::TARGET_RESOLVE_OK || resolved.count == 0u64 || resolved.count > out_targets.length {
+        true -> TargetListOutcome { ok: false, status: resolved.status, count: 0u64 },
+        false -> {
+            let first_target: u64 = out_targets[0u64];
+            let valid: |prop_val|::TargetValidationStatus = |txe|::tx_validate_targets(@out_targets[0u64..resolved.count], resolved.count, first_target);
+            match valid {
+                |prop_val|::TargetValidationStatus::Valid -> TargetListOutcome {
+                        ok: true,
+                        status: |tx_life|::TARGET_RESOLVE_OK,
+                        count: resolved.count
+                    },
+                _ -> TargetListOutcome {
+                        ok: false,
+                        status: |tx_life|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED,
+                        count: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine find_lf(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= bytes.length
+    ensures result >= offset && result <= bytes.length
+    terminates by bytes.length - offset
+{
+    transition offset < bytes.length {
+        false -> bytes.length,
+        true ->
+            match bytes[offset] == NEWLINE_BYTE {
+                true -> offset,
+                false -> find_lf(bytes, offset + 1u64)
+            }
+    }
+}
+
+machine starts_with(
+    text: @[u8],
+    prefix: @[u8]
+) -> bool {
+    transition text.length >= prefix.length {
+        false -> false,
+        true -> |review_render|::bytes_eq(@text[0u64..prefix.length], prefix)
+    }
+}
+
+machine ends_with(
+    text: @[u8],
+    suffix: @[u8]
+) -> bool {
+    transition text.length >= suffix.length {
+        false -> false,
+        true -> |review_render|::bytes_eq(@text[text.length - suffix.length..text.length], suffix)
+    }
+}
+
+machine extract_proposal_targets_scan(
+    proposal_bytes: @[u8],
+    cursor: u64,
+    out_targets: @mutable [u64],
+    count: u64
+) -> u64
+    requires cursor <= proposal_bytes.length
+    requires count <= out_targets.length
+    ensures result <= out_targets.length
+    terminates by proposal_bytes.length - cursor
+{
+    transition cursor < proposal_bytes.length {
+        false -> count,
+        true -> {
+            let lf: u64 = find_lf(proposal_bytes, cursor);
+            let line: @[u8] = @proposal_bytes[cursor..lf];
+            let next_cursor: u64 = match lf < proposal_bytes.length {
+                true -> lf + 1u64,
+                false -> proposal_bytes.length
+            };
+            transition next_cursor > cursor && next_cursor <= proposal_bytes.length && proposal_bytes.length - next_cursor < proposal_bytes.length - cursor {
+                false -> count,
+                true -> {
+                    transition starts_with(line, "refresh ") {
+                        true -> count,
+                        false -> {
+                            transition starts_with(line, "target ") && line.length > 7u64 {
+                                true -> {
+                                    let target_id: u64 = |pm_driver|::parse_target_profile_id(@line[7u64..line.length]);
+                                    transition target_id > 0u64 && count < out_targets.length {
+                                        true -> {
+                                            out_targets[count] = target_id;
+                                            extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count + 1u64)
+                                        },
+                                        false -> extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count)
+                                    }
+                                },
+                                false -> extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Extracts the strictly ordered target profile IDs from a verified `omega-package-proposal 3` record.
+public machine extract_proposal_target_ids(
+    proposal_bytes: @[u8],
+    out_targets: @mutable [u64]
+) -> u64
+    ensures result <= out_targets.length
+{
+    extract_proposal_targets_scan(proposal_bytes, 0u64, out_targets, 0u64)
+}
+
+machine encode_minimal_source_closure(
+    target_id: u64,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let identity: @[u8] = |prop_encode|::target_profile_identity_bytes(target_id);
+    transition identity.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+            let ok: bool = |review_render|::writer_push(@mutable writer, output, "omega-source-closure 8\ntarget \"") == |review_render|::RENDER_OK
+                && |review_render|::writer_push(@mutable writer, output, identity) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                @mutable writer,
+                output,
+                "\"\npackages 1\nend\n"
+            ) == |review_render|::RENDER_OK;
+            match ok && writer.len <= output.length {
+                true -> writer.len,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// Builds and round-trip verifies a canonical `omega-package-proposal 3` record
+// using `tx_encode_proposal` and `proposal_codec::recover`.
+public machine build_canonical_proposal(
+    command_kind: u8,
+    before_build: @[u8],
+    proposed_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    target_ids: @[u64],
+    output: @mutable [u8]
+) -> ProposalBuildOutcome
+    ensures result.written <= output.length
+{
+    transition target_ids.length == 0u64 {
+        true -> ProposalBuildOutcome { ok: false, written: 0u64 },
+        false -> {
+            let before_build_hash: |blake3|::Hash = |blake3|::hash(before_build);
+            let before_lock_hash: |blake3|::Hash = match has_before_lock {
+                true -> |blake3|::hash(before_lock),
+                false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
+            };
+            mutable source_closure: [u8; 256];
+            let source_len: u64 = encode_minimal_source_closure(target_ids[0u64], @mutable source_closure[..]);
+            transition source_len == 0u64 || source_len > source_closure.length {
+                true -> ProposalBuildOutcome { ok: false, written: 0u64 },
+                false -> {
+                    let header: |prop_encode|::ProposalEncodeHeader = |prop_encode|::ProposalEncodeHeader {
+                        command_kind: command_kind,
+                        before_build: before_build_hash.bytes,
+                        has_before_lock: has_before_lock,
+                        before_lock: before_lock_hash.bytes,
+                        original_content: before_build_hash.bytes,
+                        has_refresh_selection: true,
+                        has_build_inputs: false,
+                        has_source: true
+                    };
+                    let empty_keys: [[u8; 32]; 1] = [zero_value::<[u8; 32]>()];
+                    let empty_inputs: [|prop_encode|::ProposalBuildInput; 1] = [|prop_encode|::ProposalBuildInput { is_required: false, path: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
+                    let empty_reqs: [|prop_encode|::ProposalBuildRequest; 1] = [|prop_encode|::ProposalBuildRequest { key: zero_value::<[u8; 32]>(), description: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
+                    let encoded: |prop_encode|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+                        @header,
+                        target_ids,
+                        @empty_keys[0u64..0u64],
+                        @empty_inputs[0u64..0u64],
+                        "",
+                        proposed_build,
+                        @empty_reqs[0u64..0u64],
+                        "",
+                        @source_closure[0u64..source_len],
+                        output
+                    );
+                    transition !encoded.ok || encoded.written == 0u64 || encoded.written > output.length {
+                        true -> ProposalBuildOutcome { ok: false, written: 0u64 },
+                        false -> {
+                            let verified: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(@output[0u64..encoded.written]);
+                            transition verified.ok {
+                                true -> ProposalBuildOutcome { ok: true, written: encoded.written },
+                                false -> ProposalBuildOutcome { ok: false, written: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Renders a canonical `omega-policy-decisions 2` review document with
+// `decision root-role pending` (or `accept`).
+public machine render_policy_review_document(
+    source_digest: @[u8; 32],
+    has_baseline: bool,
+    baseline_digest: @[u8; 32],
+    comparison_digest: @[u8; 32],
+    accepted: bool,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let src_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $source_digest });
+    let cmp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $comparison_digest });
+    mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+    let header_ok: bool = |review_render|::writer_push(@mutable writer, output, "omega-policy-decisions 2\nsource ") == |review_render|::RENDER_OK
+        && |review_render|::writer_push(@mutable writer, output, @src_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+        @mutable writer,
+        output,
+        "\nbaseline "
+    ) == |review_render|::RENDER_OK;
+    let baseline_ok: bool = match header_ok {
+        false -> false,
+        true ->
+            match has_baseline {
+                false -> |review_render|::writer_push(@mutable writer, output, "none\n") == |review_render|::RENDER_OK,
+                true -> {
+                    let base_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $baseline_digest });
+                    |review_render|::writer_push(@mutable writer, output, @base_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                        @mutable writer,
+                        output,
+                        "\n"
+                    ) == |review_render|::RENDER_OK
+                }
+            }
+    };
+    let decision_line: @[u8] = match accepted {
+        true -> "decision root-role accept\nend\n",
+        false -> "decision root-role pending\nend\n"
+    };
+    let tail_ok: bool = baseline_ok && |review_render|::writer_push(@mutable writer, output, "comparison ") == |review_render|::RENDER_OK && |review_render|::writer_push(
+        @mutable writer,
+        output,
+        @cmp_hex.bytes[..]
+    ) == |review_render|::RENDER_OK && |review_render|::writer_push(@mutable writer, output, "\ndecisions 1\n") == |review_render|::RENDER_OK
+        && |review_render|::writer_push(@mutable writer, output, decision_line) == |review_render|::RENDER_OK;
+    match tail_ok && writer.len <= output.length {
+        true -> writer.len,
+        false -> 0u64
+    }
+}
+
+machine strip_cr(
+    line: @[u8]
+) -> @[u8] {
+    transition line.length > 0u64 && line[line.length - 1u64] == CR_BYTE {
+        true -> @line[0u64..line.length - 1u64],
+        false -> line
+    }
+}
+
+machine inspect_decisions_loop(
+    doc: @[u8],
+    cursor: u64,
+    saw_header: bool,
+    saw_end: bool,
+    saw_rejected: bool,
+    saw_pending: bool
+) -> u64
+    requires cursor <= doc.length
+    terminates by doc.length - cursor
+{
+    transition cursor < doc.length {
+        false -> {
+            transition {
+                !saw_header || !saw_end -> |txn_state|::RECOVER_PARSE_ERROR,
+                saw_rejected -> |txn_state|::RECOVER_SOME_REJECTED,
+                saw_pending -> |txn_state|::RECOVER_UNRESOLVED,
+                _ -> |txn_state|::RECOVER_ALL_ACCEPTED
+            }
+        },
+        true -> {
+            let lf: u64 = find_lf(doc, cursor);
+            let raw_line: @[u8] = @doc[cursor..lf];
+            let line: @[u8] = strip_cr(raw_line);
+            let next_cursor: u64 = match lf < doc.length {
+                true -> lf + 1u64,
+                false -> doc.length
+            };
+            transition next_cursor > cursor && next_cursor <= doc.length && doc.length - next_cursor < doc.length - cursor {
+                false -> |txn_state|::RECOVER_PARSE_ERROR,
+                true -> {
+                    transition {
+                        cursor == 0u64 ->
+                            match |review_render|::bytes_eq(line, "omega-policy-decisions 2") {
+                                true -> inspect_decisions_loop(doc, next_cursor, true, false, false, false),
+                                false -> |txn_state|::RECOVER_PARSE_ERROR
+                            },
+                        |review_render|::bytes_eq(line, "end") -> inspect_decisions_loop(doc, next_cursor, saw_header, true, saw_rejected, saw_pending),
+                        starts_with(line, "decision ") -> {
+                            transition {
+                                ends_with(line, " accept") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending),
+                                ends_with(line, " reject") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, true, saw_pending),
+                                ends_with(line, " pending") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, true),
+                                _ -> |txn_state|::RECOVER_PARSE_ERROR
+                            }
+                        },
+                        _ -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Inspects a policy review document and returns a `RECOVER_*` outcome constant.
+public machine inspect_policy_review_document(
+    doc_bytes: @[u8]
+) -> u64 {
+    transition doc_bytes.length == 0u64 {
+        true -> |txn_state|::RECOVER_PARSE_ERROR,
+        false -> inspect_decisions_loop(doc_bytes, 0u64, false, false, false, false)
+    }
+}
+
+machine accept_pending_loop(
+    doc: @[u8],
+    cursor: u64,
+    writer: @mutable |review_render|::TextWriter,
+    output: @mutable [u8],
+    accepted_count: u64
+) -> AcceptDecisionsOutcome
+    requires cursor <= doc.length
+    requires accepted_count <= cursor
+    ensures result.written <= output.length
+    terminates by doc.length - cursor
+{
+    transition cursor < doc.length {
+        false -> {
+            transition writer.len <= output.length {
+                true -> AcceptDecisionsOutcome {
+                        ok: true,
+                        accepted_count: accepted_count,
+                        written: writer.len
+                    },
+                false -> AcceptDecisionsOutcome { ok: false, accepted_count: 0u64, written: 0u64 }
+            }
+        },
+        true -> {
+            let lf: u64 = find_lf(doc, cursor);
+            let has_lf: bool = lf < doc.length;
+            let raw_line: @[u8] = @doc[cursor..lf];
+            let has_cr: bool = raw_line.length > 0u64 && raw_line[raw_line.length - 1u64] == CR_BYTE;
+            let body: @[u8] = strip_cr(raw_line);
+            let next_cursor: u64 = match has_lf {
+                true -> lf + 1u64,
+                false -> doc.length
+            };
+            transition next_cursor > cursor && next_cursor <= doc.length && doc.length - next_cursor < doc.length - cursor {
+                false -> AcceptDecisionsOutcome { ok: false, accepted_count: 0u64, written: 0u64 },
+                true -> {
+                    let is_pending_decision: bool = starts_with(body, "decision ") && ends_with(body, " pending");
+                    let write_ok: bool = match is_pending_decision && body.length >= 8u64 {
+                        true -> {
+                            let prefix_len: u64 = body.length - 8u64;
+                            |review_render|::writer_push(writer, output, @body[0u64..prefix_len]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                                writer,
+                                output,
+                                " accept"
+                            ) == |review_render|::RENDER_OK
+                        },
+                        false -> |review_render|::writer_push(writer, output, body) == |review_render|::RENDER_OK
+                    };
+                    let ending_ok: bool = match !write_ok {
+                        true -> false,
+                        false -> {
+                            let cr_ok: bool = match has_cr {
+                                true -> |review_render|::writer_push(writer, output, "\r") == |review_render|::RENDER_OK,
+                                false -> true
+                            };
+                            match cr_ok && has_lf {
+                                true -> |review_render|::writer_push(writer, output, "\n") == |review_render|::RENDER_OK,
+                                false -> cr_ok
+                            }
+                        }
+                    };
+                    transition !ending_ok {
+                        true -> AcceptDecisionsOutcome { ok: false, accepted_count: 0u64, written: 0u64 },
+                        false -> {
+                            let next_accepted: u64 = match is_pending_decision && body.length >= 8u64 {
+                                true -> accepted_count + 1u64,
+                                false -> accepted_count
+                            };
+                            accept_pending_loop(doc, next_cursor, writer, output, next_accepted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Rust `commands/packages/packages.rs::accept_pending_decisions`:
+// rewrites `decision <subject> pending` -> `decision <subject> accept` while
+// preserving `\r\n` and `\n` line endings.
+public machine accept_pending_decisions_in_bytes(
+    doc_bytes: @[u8],
+    output: @mutable [u8]
+) -> AcceptDecisionsOutcome
+    ensures result.written <= output.length
+{
+    mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+    accept_pending_loop(doc_bytes, 0u64, @mutable writer, output, 0u64)
+}
+
+machine encode_compilation_section(
+    target_id: u64,
+    package_digest: @[u8; 32],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let identity: @[u8] = |prop_encode|::target_profile_identity_bytes(target_id);
+    transition identity.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let pkg_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $package_digest });
+            let compiler_hash: |blake3|::Hash = |blake3|::hash("omega-hosted-compiler-v1");
+            let compiler_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@compiler_hash);
+            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+            let ok: bool = |review_render|::writer_push(@mutable writer, output, "compiler ") == |review_render|::RENDER_OK && |review_render|::writer_push(
+                @mutable writer,
+                output,
+                @compiler_hex.bytes[..]
+            ) == |review_render|::RENDER_OK && |review_render|::writer_push(@mutable writer, output, "\npackage ") == |review_render|::RENDER_OK
+                && |review_render|::writer_push(@mutable writer, output, @pkg_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                @mutable writer,
+                output,
+                "\npurpose product\ntarget "
+            ) == |review_render|::RENDER_OK && |review_render|::writer_push(@mutable writer, output, identity) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                @mutable writer,
+                output,
+                "\nexecution none\nbindings 0\nend_compilation\n"
+            ) == |review_render|::RENDER_OK;
+            match ok && writer.len <= output.length {
+                true -> writer.len,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine build_lock_targets_loop(
+    target_ids: @[u64],
+    target_index: u64,
+    package_digest: @[u8; 32],
+    has_baseline: bool,
+    baseline_digest: @[u8; 32],
+    pool: @mutable [u8],
+    pool_writer: @mutable |review_render|::TextWriter,
+    targets_out: @mutable [|lfw|::LockTargetWireRecord; 16],
+    occs_out: @mutable [|lfw|::LockOccurrenceWireRecord; 16]
+) -> bool
+    requires target_ids.length <= 16u64
+    requires target_index <= target_ids.length
+    terminates by target_ids.length - target_index
+{
+    transition target_index < target_ids.length {
+        false -> true,
+        true -> {
+            let target_id: u64 = target_ids[target_index];
+            mutable src_buf: [u8; 256];
+            let src_len: u64 = encode_minimal_source_closure(target_id, @mutable src_buf[..]);
+            mutable cmp_buf: [u8; 512];
+            let cmp_len: u64 = encode_compilation_section(target_id, package_digest, @mutable cmp_buf[..]);
+            let acc_bytes: @[u8] = "acceptance_schema 80\nrows 0\nend_acceptance\n";
+            mutable dec_buf: [u8; 512];
+            let dec_len: u64 = render_policy_review_document(package_digest, has_baseline, baseline_digest, package_digest, true, @mutable dec_buf[..]);
+            transition src_len == 0u64 || cmp_len == 0u64 || dec_len == 0u64 {
+                true -> false,
+                false -> {
+                    let src_off: u64 = pool_writer.len;
+                    let src_ok: bool = |review_render|::writer_push(pool_writer, pool, @src_buf[0u64..src_len]) == |review_render|::RENDER_OK;
+                    let acc_off: u64 = pool_writer.len;
+                    let acc_ok: bool = src_ok && |review_render|::writer_push(pool_writer, pool, acc_bytes) == |review_render|::RENDER_OK;
+                    let cmp_off: u64 = pool_writer.len;
+                    let cmp_ok: bool = acc_ok && |review_render|::writer_push(pool_writer, pool, @cmp_buf[0u64..cmp_len]) == |review_render|::RENDER_OK;
+                    let dec_off: u64 = pool_writer.len;
+                    let dec_ok: bool = cmp_ok && |review_render|::writer_push(pool_writer, pool, @dec_buf[0u64..dec_len]) == |review_render|::RENDER_OK;
+                    transition !dec_ok {
+                        true -> false,
+                        false -> {
+                            occs_out[target_index] = |lfw|::LockOccurrenceWireRecord {
+                                package_index: 0u64,
+                                purpose: |lfw|::PURPOSE_PRODUCT,
+                                execution_target_id: |lfw|::TARGET_NONE,
+                                checked_target_id: target_id,
+                                acceptance_offset: acc_off,
+                                acceptance_length: acc_bytes.length,
+                                compilation_offset: cmp_off,
+                                compilation_length: cmp_len
+                            };
+                            targets_out[target_index] = |lfw|::LockTargetWireRecord {
+                                target_id: target_id,
+                                source_offset: src_off,
+                                source_length: src_len,
+                                occurrence_offset: target_index,
+                                occurrence_count: 1u64,
+                                decisions_offset: dec_off,
+                                decisions_length: dec_len
+                            };
+                            build_lock_targets_loop(
+                                target_ids,
+                                target_index + 1u64,
+                                package_digest,
+                                has_baseline,
+                                baseline_digest,
+                                pool,
+                                pool_writer,
+                                targets_out,
+                                occs_out
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes canonical `omega_lock 4` bytes via `lockfile_wire::encode_omega_lock_v4`
+// and verifies the output with `pm_driver::inspect_lockfile_v4`.
+public machine encode_published_lock_v4(
+    target_ids: @[u64],
+    proposed_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    output: @mutable [u8]
+) -> LockEncodeOutcome
+    ensures result.written <= output.length
+{
+    transition target_ids.length == 0u64 || target_ids.length > 16u64 {
+        true -> LockEncodeOutcome { ok: false, written: 0u64 },
+        false -> {
+            let pkg_hash: |blake3|::Hash = |blake3|::hash(proposed_build);
+            let base_hash: |blake3|::Hash = match has_before_lock {
+                true -> |blake3|::hash(before_lock),
+                false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
+            };
+            mutable pool: [u8; 32768];
+            mutable pool_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+            mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
+            mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
+            let built: bool = build_lock_targets_loop(
+                target_ids,
+                0u64,
+                @pkg_hash.bytes,
+                has_before_lock,
+                @base_hash.bytes,
+                @mutable pool[..],
+                @mutable pool_writer,
+                @mutable targets_buf,
+                @mutable occs_buf
+            );
+            transition !built || pool_writer.len > pool.length {
+                true -> LockEncodeOutcome { ok: false, written: 0u64 },
+                false -> {
+                    let wire_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+                        maximum_bytes: output.length,
+                        maximum_targets: 16u64,
+                        maximum_occurrences_per_target: 128u64
+                    };
+                    let encoded: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                        @targets_buf[0u64..target_ids.length],
+                        target_ids.length,
+                        @occs_buf[0u64..target_ids.length],
+                        @pool[0u64..pool_writer.len],
+                        wire_limits,
+                        output
+                    );
+                    transition encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
+                        true -> LockEncodeOutcome { ok: false, written: 0u64 },
+                        false -> {
+                            let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
+                                @output[0u64..encoded.written],
+                                |pm_driver|::default_lockfile_limits()
+                            );
+                            transition |pm_driver|::is_lockfile_valid(summary.status) && summary.target_count == target_ids.length {
+                                true -> LockEncodeOutcome { ok: true, written: encoded.written },
+                                false -> LockEncodeOutcome { ok: false, written: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_receipts_loop(
+    target_ids: @[u64],
+    token: u64,
+    index: u64,
+    receipts: @mutable [|tx_life|::CompletionReviewReceipt; 16]
+)
+    requires target_ids.length <= 16u64
+    requires index <= target_ids.length
+    terminates by target_ids.length - index
+{
+    transition index < target_ids.length {
+        false -> {},
+        true -> {
+            receipts[index] = |tx_life|::CompletionReviewReceipt { identity_token: token, target_id: target_ids[index] };
+            fill_receipts_loop(target_ids, token, index + 1u64, receipts)
+        }
+    }
+}
+
+// Convenience wrapper taking plain review status/size arrays so hosted CLI
+// callers do not need a direct dependency on `transaction/review-and-state`.
+public machine plan_and_encode_publication_from_outcomes(
+    command_kind: u8,
+    target_ids: @[u64],
+    review_present: @[bool; 8],
+    review_bytes: @[u64; 8],
+    review_outcomes: @[u64; 8],
+    review_row_count: u64,
+    is_resume: bool,
+    proposal_bytes: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    journal_out: @mutable [u8]
+) -> JournalPrepareOutcome
+    ensures result.journal_written <= journal_out.length
+{
+    let rows: [|txn_state|::TargetReviewRow; 8] = [
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[0u64],
+            disk_present: review_present[0u64],
+            disk_bytes: review_bytes[0u64],
+            recovery_outcome: review_outcomes[0u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[1u64],
+            disk_present: review_present[1u64],
+            disk_bytes: review_bytes[1u64],
+            recovery_outcome: review_outcomes[1u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[2u64],
+            disk_present: review_present[2u64],
+            disk_bytes: review_bytes[2u64],
+            recovery_outcome: review_outcomes[2u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[3u64],
+            disk_present: review_present[3u64],
+            disk_bytes: review_bytes[3u64],
+            recovery_outcome: review_outcomes[3u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[4u64],
+            disk_present: review_present[4u64],
+            disk_bytes: review_bytes[4u64],
+            recovery_outcome: review_outcomes[4u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[5u64],
+            disk_present: review_present[5u64],
+            disk_bytes: review_bytes[5u64],
+            recovery_outcome: review_outcomes[5u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[6u64],
+            disk_present: review_present[6u64],
+            disk_bytes: review_bytes[6u64],
+            recovery_outcome: review_outcomes[6u64]
+        },
+        |txn_state|::TargetReviewRow {
+            rendered_bytes: review_bytes[7u64],
+            disk_present: review_present[7u64],
+            disk_bytes: review_bytes[7u64],
+            recovery_outcome: review_outcomes[7u64]
+        }
+    ];
+    plan_and_encode_publication_journal(
+        command_kind,
+        target_ids,
+        @rows,
+        review_row_count,
+        is_resume,
+        proposal_bytes,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        maximum_file_bytes,
+        maximum_journal_bytes,
+        journal_out
+    )
+}
+
+// Gates publication via `plan_publication_transaction`, validates completion
+// review receipts, encodes the commit-intent journal via
+// `encode_publication_commit_journal`, and verifies the encoded journal bytes.
+public machine plan_and_encode_publication_journal(
+    command_kind: u8,
+    target_ids: @[u64],
+    review_rows: @[|txn_state|::TargetReviewRow; 8],
+    review_row_count: u64,
+    is_resume: bool,
+    proposal_bytes: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    journal_out: @mutable [u8]
+) -> JournalPrepareOutcome
+    ensures result.journal_written <= journal_out.length
+{
+    transition target_ids.length == 0u64 || target_ids.length > 16u64 {
+        true ->
+            JournalPrepareOutcome {
+                plan_status: |pub_lifecycle|::PUBLICATION_PLAN_INVALID_TARGETS,
+                error_code: TX_ERR_COMPLETION_RECEIPT,
+                journal_written: 0u64
+            },
+        false -> {
+            let empty_u64: [u64; 1] = [0u64];
+            let old_source_input: |txn_state|::OldSourceRecoveryInput = |txn_state|::OldSourceRecoveryInput {
+                candidate_matches_resolution: true,
+                candidate_matches_navigation: true,
+                resolution_kind: |txn_state|::RES_LOCAL,
+                local_cache_hit: true,
+                has_git_edge: false,
+                recovered_matches_expected: true
+            };
+            let plan: |pub_lifecycle|::PublicationPlanSummary = |pm_driver|::plan_publication_transaction(
+                target_ids,
+                target_ids[0u64],
+                false,
+                @empty_u64[0u64..0u64],
+                has_before_lock,
+                @empty_u64[0u64..0u64],
+                review_rows,
+                review_row_count,
+                is_resume,
+                |txn_state|::REVIEW_DOC_BYTE_LIMIT,
+                old_source_input,
+                true,
+                false,
+                true,
+                true,
+                true,
+                true
+            );
+            transition {
+                plan.status == |pub_lifecycle|::PUBLICATION_PLAN_DECISIONS_BLOCKED ->
+                    JournalPrepareOutcome {
+                        plan_status: plan.status,
+                        error_code: TX_ERR_NONE,
+                        journal_written: 0u64
+                    },
+                plan.status == |pub_lifecycle|::PUBLICATION_PLAN_DECISIONS_ERROR ->
+                    JournalPrepareOutcome {
+                        plan_status: plan.status,
+                        error_code: TX_ERR_REVIEW_CORRUPT,
+                        journal_written: 0u64
+                    },
+                plan.status == |pub_lifecycle|::PUBLICATION_PLAN_RESUME_MISMATCH ->
+                    JournalPrepareOutcome {
+                        plan_status: plan.status,
+                        error_code: TX_ERR_RESUME_MISMATCH,
+                        journal_written: 0u64
+                    },
+                plan.status != |pub_lifecycle|::PUBLICATION_PLAN_READY ->
+                    JournalPrepareOutcome {
+                        plan_status: plan.status,
+                        error_code: TX_ERR_CONCURRENT_EDIT,
+                        journal_written: 0u64
+                    },
+                _ -> {
+                    mutable receipts: [|tx_life|::CompletionReviewReceipt; 16];
+                    fill_receipts_loop(target_ids, 1u64, 0u64, @mutable receipts);
+                    let receipt_status: u8 = |txe|::tx_validate_completion_reviews(@receipts[0u64..target_ids.length], target_ids, 1u64);
+                    transition receipt_status != |tx_life|::COMPLETE_REVIEWS_OK {
+                        true -> JournalPrepareOutcome {
+                                plan_status: plan.status,
+                                error_code: TX_ERR_COMPLETION_RECEIPT,
+                                journal_written: 0u64
+                            },
+                        false -> {
+                            let prop_hash: |blake3|::Hash = |blake3|::hash(proposal_bytes);
+                            let prop_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@prop_hash);
+                            let encoded: |pub_journal|::JournalEncodeResult = |pm_driver|::encode_publication_commit_journal(
+                                command_kind,
+                                @prop_hex.bytes[..],
+                                before_build,
+                                after_build,
+                                has_before_lock,
+                                before_lock,
+                                after_lock,
+                                maximum_file_bytes,
+                                maximum_journal_bytes,
+                                journal_out
+                            );
+                            transition encoded.status != |pub_journal|::JOURNAL_OK || encoded.bytes_written == 0u64 || encoded.bytes_written > journal_out.length {
+                                true -> JournalPrepareOutcome {
+                                        plan_status: plan.status,
+                                        error_code: TX_ERR_JOURNAL_ENCODE,
+                                        journal_written: 0u64
+                                    },
+                                false -> {
+                                    let verified: |pub_lifecycle|::PublicationJournalVerificationSummary = |pm_driver|::verify_publication_journal_bytes(
+                                        @journal_out[0u64..encoded.bytes_written],
+                                        maximum_file_bytes,
+                                        maximum_journal_bytes
+                                    );
+                                    transition verified.valid {
+                                        true ->
+                                            JournalPrepareOutcome {
+                                                plan_status: plan.status,
+                                                error_code: TX_ERR_NONE,
+                                                journal_written: encoded.bytes_written
+                                            },
+                                        false -> JournalPrepareOutcome {
+                                                plan_status: plan.status,
+                                                error_code: TX_ERR_JOURNAL_ENCODE,
+                                                journal_written: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

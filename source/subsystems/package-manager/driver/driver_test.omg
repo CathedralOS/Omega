@@ -14,6 +14,7 @@ use driver/driver.omg as pm_driver;
 use driver/publication_lifecycle.omg;
 use driver/source_policy.omg;
 use driver/staged_entry.omg as staged;
+use driver/transaction_driver.omg as tx_driver;
 use driver/upgrade_compare.omg;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
@@ -2548,4 +2549,173 @@ public machine test_build_edit_planning_and_root_git_edges()
     verify_build_edit_addition_cases();
     verify_build_edit_git_revision_cases();
     verify_extract_root_git_edges_cases();
+}
+
+public machine test_transaction_driver_end_to_end_and_refusals()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    // 1. Command admission: fresh install admitted; --resume with explicit targets rejected.
+    let admit_fresh: u8 = |tx_driver|::admit_command(|tx_driver|::CMD_INSTALL, false, 1u64, false, 0u8, false, 0u8, false, false, false);
+    require_condition(admit_fresh == |tx_driver|::ADMIT_REVIEW);
+    let admit_resume_targets: u8 = |tx_driver|::admit_command(|tx_driver|::CMD_RESUME_INSTALL, false, 1u64, false, 0u8, true, 0u8, false, false, false);
+    require_condition(admit_resume_targets != |tx_driver|::ADMIT_REVIEW);
+    require_condition(|review_render|::bytes_eq(|tx_driver|::admission_error_message(admit_resume_targets), "--resume uses the pending proposal's targets"));
+
+    // 2. Target resolution: merges requested target with accepted lock targets in strict ascending order,
+    //    and falls back to host target when both are empty.
+    let linux_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:linux_x86_64");
+    let windows_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
+    let req_win: [u64; 1] = [windows_id];
+    mutable resolved_targets: [u64; 32];
+    let merged: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets(
+        @req_win[..],
+        true,
+        valid_single_target_lock_text(),
+        true,
+        windows_id,
+        @mutable resolved_targets[..]
+    );
+    require_condition(merged.ok && merged.count == 2u64);
+    require_condition(resolved_targets[0u64] == linux_id && resolved_targets[1u64] == windows_id);
+
+    let empty_req: [u64; 1] = [0u64];
+    let fallback: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets(
+        @empty_req[0u64..0u64],
+        false,
+        "",
+        true,
+        windows_id,
+        @mutable resolved_targets[..]
+    );
+    require_condition(fallback.ok && fallback.count == 1u64 && resolved_targets[0u64] == windows_id);
+
+    // 3. Canonical proposal encode + round-trip recovery + target extraction.
+    let before_build: @[u8] = "machine build(builder: @mutable BuildPlan) {}\n";
+    let after_build: @[u8] = "machine build(builder: @mutable BuildPlan) { /* added dep */ }\n";
+    let two_targets: [u64; 2] = [linux_id, windows_id];
+    mutable proposal_buf: [u8; 4096];
+    let built_prop: |tx_driver|::ProposalBuildOutcome = |tx_driver|::build_canonical_proposal(
+        |proposal_codec|::COMMAND_INSTALL,
+        before_build,
+        after_build,
+        false,
+        "",
+        @two_targets[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(built_prop.ok && built_prop.written > 0u64);
+    let recovered_prop: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(@proposal_buf[0u64..built_prop.written]);
+    require_condition(recovered_prop.ok && recovered_prop.command_kind == |proposal_codec|::COMMAND_INSTALL);
+    require_condition(recovered_prop.target_count == 2u64 && recovered_prop.first_target_id == linux_id);
+    mutable extracted_targets: [u64; 32];
+    let extracted_count: u64 = |tx_driver|::extract_proposal_target_ids(@proposal_buf[0u64..built_prop.written], @mutable extracted_targets[..]);
+    require_condition(extracted_count == 2u64 && extracted_targets[0u64] == linux_id && extracted_targets[1u64] == windows_id);
+
+    // 4. Policy review document render -> inspect (unresolved) -> accept_pending_decisions_in_bytes (LF & CRLF) -> inspect (all accepted).
+    let src_digest: |blake3|::Hash = |blake3|::hash(after_build);
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable doc_buf: [u8; 1024];
+    let doc_len: u64 = |tx_driver|::render_policy_review_document(@src_digest.bytes, false, @zero_digest, @src_digest.bytes, false, @mutable doc_buf[..]);
+    require_condition(doc_len > 0u64);
+    require_condition(|tx_driver|::inspect_policy_review_document(@doc_buf[0u64..doc_len]) == |tx_driver|::REVIEW_UNRESOLVED);
+
+    mutable accepted_doc_buf: [u8; 1024];
+    let acc_out: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(@doc_buf[0u64..doc_len], @mutable accepted_doc_buf[..]);
+    require_condition(acc_out.ok && acc_out.accepted_count == 1u64 && acc_out.written > 0u64);
+    require_condition(|tx_driver|::inspect_policy_review_document(@accepted_doc_buf[0u64..acc_out.written]) == |tx_driver|::REVIEW_ALL_ACCEPTED);
+
+    // CRLF preservation twin (matches Rust packages.rs::tests::accept_pending_decisions_preserves_review_line_endings).
+    let crlf_doc: @[u8] = "omega-policy-decisions 2\r\ndecision root-role pending\r\nend\r\n";
+    let crlf_acc: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(crlf_doc, @mutable accepted_doc_buf[..]);
+    require_condition(crlf_acc.ok && crlf_acc.accepted_count == 1u64);
+    require_condition(|review_render|::bytes_eq(@accepted_doc_buf[0u64..crlf_acc.written], "omega-policy-decisions 2\r\ndecision root-role accept\r\nend\r\n"));
+
+    // Negative twin: rejected decision and malformed document.
+    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision root-role reject\nend\n") == |tx_driver|::REVIEW_SOME_REJECTED);
+    require_condition(|tx_driver|::inspect_policy_review_document("not a review doc\n") == |tx_driver|::REVIEW_PARSE_ERROR);
+
+    // 5. Canonical omega.lock v4 encoding + inspect_lockfile_v4 verification.
+    mutable lock_buf: [u8; 16384];
+    let lock_enc: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4(@two_targets[..], after_build, false, "", @mutable lock_buf[..]);
+    require_condition(lock_enc.ok && lock_enc.written > 0u64);
+    let lock_summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
+        @lock_buf[0u64..lock_enc.written],
+        |pm_driver|::default_lockfile_limits()
+    );
+    require_condition(|pm_driver|::is_lockfile_valid(lock_summary.status) && lock_summary.target_count == 2u64);
+
+    // 6. Publication plan + commit-intent journal encoding: blocked when unresolved, ready + valid journal when accepted.
+    mutable present_flags: [bool; 8] = [true, true, false, false, false, false, false, false];
+    mutable doc_sizes: [u64; 8] = [doc_len, doc_len, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pending_outcomes: [u64; 8] = [
+        |tx_driver|::REVIEW_UNRESOLVED,
+        |tx_driver|::REVIEW_ALL_ACCEPTED,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable journal_buf: [u8; 32768];
+    let blocked_plan: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes(
+        |proposal_codec|::COMMAND_INSTALL,
+        @two_targets[..],
+        @present_flags,
+        @doc_sizes,
+        @pending_outcomes,
+        2u64,
+        true,
+        @proposal_buf[0u64..built_prop.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_buf[0u64..lock_enc.written],
+        65536u64,
+        32768u64,
+        @mutable journal_buf[..]
+    );
+    require_condition(blocked_plan.plan_status == |tx_driver|::PLAN_DECISIONS_BLOCKED && blocked_plan.journal_written == 0u64);
+
+    mutable accepted_outcomes: [u64; 8] = [
+        |tx_driver|::REVIEW_ALL_ACCEPTED,
+        |tx_driver|::REVIEW_ALL_ACCEPTED,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let ready_plan: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes(
+        |proposal_codec|::COMMAND_INSTALL,
+        @two_targets[..],
+        @present_flags,
+        @doc_sizes,
+        @accepted_outcomes,
+        2u64,
+        true,
+        @proposal_buf[0u64..built_prop.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_buf[0u64..lock_enc.written],
+        65536u64,
+        32768u64,
+        @mutable journal_buf[..]
+    );
+    require_condition(ready_plan.plan_status == |tx_driver|::PLAN_READY && ready_plan.journal_written > 0u64);
+    require_condition(|pm_driver|::is_pending_publication_journal_valid(@journal_buf[0u64..ready_plan.journal_written], 65536u64, 32768u64));
+
+    // 7. Canonical review path & published footer formatting.
+    mutable rel_path: [u8; 128];
+    let rel_out: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_document_rel_path(windows_id, @mutable rel_path[..]);
+    require_condition(rel_out.ok && rel_out.written > 22u64);
+    mutable footer_buf: [u8; 128];
+    let foot_out: |tx_driver|::PathWriteOutcome = |tx_driver|::format_published_footer(1u64, 2u64, @mutable footer_buf[..]);
+    require_condition(foot_out.ok);
+    require_condition(|review_render|::bytes_eq(@footer_buf[0u64..foot_out.written], "\nPublished build.omg and omega.lock for 1 packages across 2 targets."));
 }

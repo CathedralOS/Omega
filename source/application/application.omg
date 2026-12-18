@@ -532,7 +532,7 @@ machine execute(
                         false -> "."
                     };
                     let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
-                    transition targets.ok {
+                    transition targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             match selection.update {
                                 true -> |usage|::packages_update(true),
@@ -541,7 +541,15 @@ machine execute(
                             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
                         },
                         true ->
-                            blocks? |packages_cmd|::run_package_command(selection, @work.inputs.arguments, resume, discard_review, has_project, project_slice)
+                            blocks? |packages_cmd|::run_package_command(
+                                @targets.profiles[..targets.count],
+                                selection,
+                                @work.inputs.arguments,
+                                resume,
+                                discard_review,
+                                has_project,
+                                project_slice
+                            )
                     }
                 }
             }

@@ -1416,7 +1416,8 @@ machine plan_install_in_workspace(
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
     work: @mutable EditWorkspace,
-    manual_proposal_out: @mutable [u8]
+    manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8]
 ) -> BuildEditResult
     crashes? Trap
 {
@@ -1495,12 +1496,19 @@ machine plan_install_in_workspace(
                                         manual_proposal_out
                                     );
                                     transition outcome.status {
-                                        |edit|::EditPlanStatus::Unchanged ->
-                                            BuildEditResult::Ready {
-                                                changed: false,
-                                                expected_sha256: outcome.expected_sha256,
-                                                replacement_length: source.length
-                                            },
+                                        |edit|::EditPlanStatus::Unchanged -> {
+                                            transition source.length <= replacement_out.length {
+                                                false -> BuildEditResult::Unavailable,
+                                                true -> {
+                                                    copy_bytes_loop(replacement_out, 0u64, source, 0u64);
+                                                    BuildEditResult::Ready {
+                                                        changed: false,
+                                                        expected_sha256: outcome.expected_sha256,
+                                                        replacement_length: source.length
+                                                    }
+                                                }
+                                            }
+                                        },
                                         |edit|::EditPlanStatus::Manual { reason } ->
                                             BuildEditResult::Manual {
                                                 reason: reason,
@@ -1526,12 +1534,24 @@ machine plan_install_in_workspace(
                                                         work.after.projected_count
                                                     );
                                                     match roundtrip_ok {
-                                                        true ->
-                                                            BuildEditResult::Ready {
-                                                                changed: true,
-                                                                expected_sha256: outcome.expected_sha256,
-                                                                replacement_length: outcome.replacement_length
-                                                            },
+                                                        true -> {
+                                                            transition outcome.replacement_length <= replacement_out.length {
+                                                                false -> BuildEditResult::Unavailable,
+                                                                true -> {
+                                                                    copy_bytes_loop(
+                                                                        replacement_out,
+                                                                        0u64,
+                                                                        @work.replacement_buf[0u64..outcome.replacement_length],
+                                                                        0u64
+                                                                    );
+                                                                    BuildEditResult::Ready {
+                                                                        changed: true,
+                                                                        expected_sha256: outcome.expected_sha256,
+                                                                        replacement_length: outcome.replacement_length
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
                                                         false ->
                                                             BuildEditResult::Manual {
                                                                 reason: |edit|::ManualReason::GeneratedEditRejected,
@@ -1561,7 +1581,8 @@ machine apply_root_git_edges_loop(
     any_changed: bool,
     initial_sha256: [u8; 32],
     next_revision: @[u8],
-    manual_proposal_out: @mutable [u8]
+    manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8]
 ) -> BuildEditResult
     requires edge_count <= work.edges.length
     requires edge_index <= edge_count
@@ -1570,11 +1591,19 @@ machine apply_root_git_edges_loop(
     crashes? Trap
 {
     transition edge_index < edge_count {
-        false -> BuildEditResult::Ready {
-                changed: any_changed,
-                expected_sha256: initial_sha256,
-                replacement_length: current_source_len
-            },
+        false -> {
+            transition current_source_len <= replacement_out.length {
+                false -> BuildEditResult::Unavailable,
+                true -> {
+                    copy_bytes_loop(replacement_out, 0u64, @work.working_source[0u64..current_source_len], 0u64);
+                    BuildEditResult::Ready {
+                        changed: any_changed,
+                        expected_sha256: initial_sha256,
+                        replacement_length: current_source_len
+                    }
+                }
+            }
+        },
         true -> {
             let edge: |accepted_graph|::RootGitEdge = work.edges[edge_index];
             let accepted_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
@@ -1621,7 +1650,8 @@ machine apply_root_git_edges_loop(
                                 any_changed,
                                 initial_sha256,
                                 next_revision,
-                                manual_proposal_out
+                                manual_proposal_out,
+                                replacement_out
                             ),
                         |edit|::EditPlanStatus::Manual { reason } -> BuildEditResult::Manual {
                                 reason: reason,
@@ -1670,7 +1700,8 @@ machine apply_root_git_edges_loop(
                                                 true,
                                                 initial_sha256,
                                                 next_revision,
-                                                manual_proposal_out
+                                                manual_proposal_out,
+                                                replacement_out
                                             )
                                         }
                                     }
@@ -1692,7 +1723,8 @@ machine plan_update_revision_in_workspace(
     argument_bytes: @[u8],
     next_revision: @[u8],
     work: @mutable EditWorkspace,
-    manual_proposal_out: @mutable [u8]
+    manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8]
 ) -> BuildEditResult
     crashes? Trap
 {
@@ -1715,7 +1747,17 @@ machine plan_update_revision_in_workspace(
                 _ -> {
                     let initial_digest: [u8; 32] = |rendering|::source_digest(source);
                     copy_bytes_loop(@mutable work.working_source[..], 0u64, source, 0u64);
-                    apply_root_git_edges_loop(work, extracted.edge_count, 0u64, source.length, false, initial_digest, next_revision, manual_proposal_out)
+                    apply_root_git_edges_loop(
+                        work,
+                        extracted.edge_count,
+                        0u64,
+                        source.length,
+                        false,
+                        initial_digest,
+                        next_revision,
+                        manual_proposal_out,
+                        replacement_out
+                    )
                 }
             }
         }
@@ -1727,13 +1769,14 @@ machine run_install_in_slots(
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
     manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8],
     slots: @mutable [EditWorkspace]
 ) -> BuildEditResult
     crashes? Trap
 {
     transition slots.length > 0u64 {
         false -> BuildEditResult::Unavailable,
-        true -> plan_install_in_workspace(source, request_bytes, request, @mutable slots[0u64], manual_proposal_out)
+        true -> plan_install_in_workspace(source, request_bytes, request, @mutable slots[0u64], manual_proposal_out, replacement_out)
     }
 }
 
@@ -1744,13 +1787,24 @@ machine run_update_revision_in_slots(
     argument_bytes: @[u8],
     next_revision: @[u8],
     manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8],
     slots: @mutable [EditWorkspace]
 ) -> BuildEditResult
     crashes? Trap
 {
     transition slots.length > 0u64 {
         false -> BuildEditResult::Unavailable,
-        true -> plan_update_revision_in_workspace(source, lock_bytes, selection_span, argument_bytes, next_revision, @mutable slots[0u64], manual_proposal_out)
+        true ->
+            plan_update_revision_in_workspace(
+                source,
+                lock_bytes,
+                selection_span,
+                argument_bytes,
+                next_revision,
+                @mutable slots[0u64],
+                manual_proposal_out,
+                replacement_out
+            )
     }
 }
 
@@ -1758,7 +1812,8 @@ public machine plan_install_build_edit(
     source: @[u8],
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
-    manual_proposal_out: @mutable [u8]
+    manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8]
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1778,6 +1833,7 @@ public machine plan_install_build_edit(
                         request_bytes,
                         request,
                         manual_proposal_out,
+                        replacement_out,
                         |run|::Run::as_mut_slice::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(@mutable storage)
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move storage);
@@ -1795,7 +1851,8 @@ public machine plan_update_revision_build_edit(
     selection_span: |views|::FieldSpan,
     argument_bytes: @[u8],
     next_revision: @[u8],
-    manual_proposal_out: @mutable [u8]
+    manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8]
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1817,6 +1874,7 @@ public machine plan_update_revision_build_edit(
                         argument_bytes,
                         next_revision,
                         manual_proposal_out,
+                        replacement_out,
                         |run|::Run::as_mut_slice::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(@mutable storage)
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move storage);
