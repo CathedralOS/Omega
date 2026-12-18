@@ -375,6 +375,10 @@ name = "saved_slice_element_store"
 path = "tests/language/ownership/views/saved_slice_element_store.rs"
 
 [[test]]
+name = "slice_subrange_torture"
+path = "tests/language/ownership/views/slice_subrange_torture.rs"
+
+[[test]]
 name = "active_case_visitation"
 path = "tests/language/reflection/active_case_visitation.rs"
 

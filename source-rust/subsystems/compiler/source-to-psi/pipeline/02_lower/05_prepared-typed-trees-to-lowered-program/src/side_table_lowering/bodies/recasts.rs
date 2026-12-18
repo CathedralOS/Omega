@@ -28,7 +28,14 @@ impl BodyLowerer<'_, '_> {
                                     StorageShape::ElementView {
                                         access: Some(StructuralAccess::MutableBorrow),
                                         ..
-                                    } | StorageShape::Reference {
+                                    } | StorageShape::ByteSequence(
+                                        ByteSequenceCarrier::BorrowedView {
+                                            access: Some(StructuralAccess::MutableBorrow),
+                                        } | ByteSequenceCarrier::BoundedView {
+                                            access: Some(StructuralAccess::MutableBorrow),
+                                            ..
+                                        },
+                                    ) | StorageShape::Reference {
                                         access: StructuralAccess::MutableBorrow,
                                         ..
                                     }
