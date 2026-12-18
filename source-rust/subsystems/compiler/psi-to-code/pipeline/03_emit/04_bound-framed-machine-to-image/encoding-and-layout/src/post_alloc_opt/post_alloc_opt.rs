@@ -21,10 +21,17 @@
 
 mod aarch64_arguments;
 mod aarch64_arithmetic;
+mod aarch64_borrow;
 mod aarch64_bounds;
 mod aarch64_control;
 mod aarch64_decode;
+mod aarch64_lanes;
 mod aarch64_ldpstp;
+mod aarch64_neon;
+mod aarch64_pairwise;
+mod aarch64_ramp;
+mod aarch64_records;
+mod aarch64_unroll;
 pub(crate) mod cost;
 mod scheduler;
 mod spill_reload;
@@ -92,6 +99,10 @@ pub(crate) fn optimize_function_fragment(
         spill_reload::forward_reloads(fragment, architecture, frame_layout, &successors);
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "forwarded");
+    if architecture == Architecture::Aarch64 {
+        let contracts = placement.as_ref().and_then(|context| context.contracts);
+        changed |= aarch64_neon::fold_shift_add(fragment, &successors, contracts);
+    }
     let live_out = if architecture == Architecture::X86_64 {
         compute_x86_64_live_out(fragment)
     } else {
@@ -116,6 +127,14 @@ pub(crate) fn optimize_function_fragment(
     }
     changed |= elide_fallthrough_jumps(fragment);
     if architecture == Architecture::Aarch64 {
+        let contracts = placement.as_ref().and_then(|context| context.contracts);
+        let vectors = aarch64_neon::return_scratch(fragment, contracts);
+        if let (Some(c), Some(ctx)) = (contracts, placement.as_mut()) {
+            changed |= aarch64_pairwise::fold(fragment, c);
+            changed |= aarch64_borrow::promote(fragment, &successors, c, ctx.controls).is_some();
+        }
+        changed |= aarch64_ramp::fold(fragment, &successors, contracts, vectors, frame_layout);
+
         changed |= aarch64_control::fold_tests(fragment, &successors);
         if let Some(context) = placement.as_mut() {
             if let Some(abi) = context
