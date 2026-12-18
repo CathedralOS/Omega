@@ -1,10 +1,12 @@
 // Unified public facade for the `backend_isa_riscv64` package wiring
-// `encoding.omg`, `binding.omg`, `program.omg`, and `float_selection.omg`.
+// `encoding.omg`, `binding.omg`, `program.omg`, `float_selection.omg`, and
+// `call_selection.omg`.
 
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
 use float_selection.omg as fsel;
+use call_selection.omg as csel;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -271,4 +273,86 @@ public machine riscv64_select_float_nearest_op_into(
     ensures result <= out.length
 {
     |fsel|::rv_select_float_nearest_op_into(out, count, arith_op, precision, rounding, dest, arg0, arg1, arg2)
+}
+
+public machine riscv64_scalar_location(
+    loc_kind: u8,
+    reg_num: u8,
+    stack_byte_offset: u32,
+    value_byte_offset: u32
+) -> |csel|::RvScalarLocation {
+    |csel|::rv_scalar_location(loc_kind, reg_num, stack_byte_offset, value_byte_offset)
+}
+
+public machine riscv64_outgoing_stack_area_bytes(
+    locations: @[|csel|::RvAbiLocation],
+    count: u64
+) -> i64
+    requires count <= locations.length
+{
+    |csel|::rv_outgoing_stack_area_bytes(locations, count)
+}
+
+public machine riscv64_syscall_expected_arguments(
+    number: i64
+) -> u8 {
+    |csel|::rv_syscall_expected_arguments(number)
+}
+
+public machine riscv64_select_outgoing_scalar_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    bits: u8,
+    is_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_outgoing_scalar_into(out, count, dest, src, bits, is_signed)
+}
+
+public machine riscv64_select_store_chunk_from_int_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    base: |bnd|::RvRegSpec,
+    offset: i64,
+    source: |bnd|::RvRegSpec,
+    byte_size: u32
+) -> u64
+    requires count <= out.length && byte_size <= 8u32 && offset >= -1073741824i64 && offset <= 1073741824i64
+    ensures result <= out.length
+{
+    |csel|::rv_select_store_chunk_from_int_into(out, count, base, offset, source, byte_size)
+}
+
+public machine riscv64_select_load_chunk_to_int_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    base: |bnd|::RvRegSpec,
+    offset: i64,
+    byte_size: u32
+) -> u64
+    requires count <= out.length && byte_size <= 8u32 && offset >= -1073741824i64 && offset <= 1073741824i64
+    ensures result <= out.length
+{
+    |csel|::rv_select_load_chunk_to_int_into(out, count, dest, base, offset, byte_size)
+}
+
+public machine riscv64_select_scalar_parameter_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest_value_id: u64,
+    is_float: bool,
+    precision: u8,
+    int_bits: u8,
+    is_signed: bool,
+    loc: |csel|::RvScalarLocation
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_scalar_parameter_into(out, count, dest_value_id, is_float, precision, int_bits, is_signed, loc)
 }
