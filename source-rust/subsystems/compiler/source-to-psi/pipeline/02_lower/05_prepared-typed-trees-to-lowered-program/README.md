@@ -4,6 +4,8 @@ All machine states receive executable plans. Only authored state names
 participate in sibling-state lookup, so a call to an outer declaration
 named `entry` keeps the target selected by resolution.
 
+For a symbolic array length, [lowering](src/side_table_lowering/context.rs) reads the prepared value for that symbol or the argument at the matching parameter position. Boundary method arguments follow the receiver arguments. An unbound extent stops lowering.
+
 When a reachable machine uses a constant whose value still needs lowering,
 the reachability walk follows that initializer's resolved dependencies.
 Each call in the initializer uses its own Stage 04 specialization. The walk

@@ -1633,6 +1633,20 @@ fn types_const_generic_array_extents_and_cross_width_integer_comparisons() {
         typed.resolved.refusals(),
         typed.refusals()
     );
+    let signed = parse_resolve_and_type(
+        "
+        boundary trait CText {
+            machine length<const Count: i64>(text: @[u8; Count]) -> u64 reaches none;
+        }
+    ",
+    );
+    assert!(signed.resolved.is_ok(), "{:?}", signed.resolved.refusals());
+    assert!(
+        signed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidArrayExtent)
+    );
 }
 
 #[test]
@@ -3270,7 +3284,7 @@ fn derived_const_extent_respects_package_bindings() {
             .unwrap();
         crate::frontend_fixture::parse(&mut syntax, provider, &tokens).unwrap();
 
-        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
             syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
                 syntax,
                 sources: Some(std::sync::Arc::new(sources)),
@@ -3281,8 +3295,7 @@ fn derived_const_extent_respects_package_bindings() {
                         .from_dependency(Some(("wire", wire_key))),
                 ],
             },
-        );
-        resolved
+        )
     };
 
     // Even on a refused input, partial typing must not manufacture a length

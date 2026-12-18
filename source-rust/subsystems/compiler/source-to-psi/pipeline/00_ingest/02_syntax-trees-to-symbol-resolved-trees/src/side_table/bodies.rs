@@ -1093,7 +1093,10 @@ fn resolve_state_signature(
         } else {
             SideTableSymbolKind::GenericParam
         };
-        symbols.insert_symbol(kind, Some(sig_scope), name_id, source_id, false, None);
+        let symbol = symbols.insert_symbol(kind, Some(sig_scope), name_id, source_id, false, None);
+        sink.side_table
+            .parameter_symbols
+            .push((param.name.source_span(), symbol));
     }
     resolve_type_parameter_types(
         ast,

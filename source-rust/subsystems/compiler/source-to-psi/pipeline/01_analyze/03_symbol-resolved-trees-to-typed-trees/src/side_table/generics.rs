@@ -21,6 +21,7 @@ pub(super) struct GenericParamEntry {
 
 #[derive(Debug, Clone)]
 pub(super) struct ActiveGenericParam {
+    pub(super) param_symbol: Option<SymbolId>,
     pub(super) owner_symbol: u32,
     pub(super) param_index: u32,
     pub(super) param_name: String,

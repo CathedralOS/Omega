@@ -6311,6 +6311,9 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let count_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
     let buf_sym = SymbolId::new(4).unwrap();
+    resolved
+        .parameter_symbols
+        .push((make_ident("Count", 5).source_span(), count_sym));
     resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
     let length = SymbolId::new(5).unwrap();
@@ -6540,6 +6543,9 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
         let kernel_sym = SymbolId::new(1).unwrap();
         let count_sym = SymbolId::new(2).unwrap();
+        resolved
+            .parameter_symbols
+            .push((make_ident("Count", 1).source_span(), count_sym));
         resolved.bind_item_symbol(&dense_index, kernel_item, kernel_sym);
         let arr_ty = typed
             .type_pool
@@ -6566,6 +6572,10 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
         );
         typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::I64);
 
+        // An unrelated declaration next to Count must never override its argument
+        // or mask either refusal below.
+        let unrelated = prepared.push_const_value(PreparedConstValue::Uint(32));
+        assert!(prepared.record_symbol_const(count_sym.raw() + 1, unrelated));
         let spec_args: Vec<u32> = match const_value {
             Some(val) => {
                 let const_id = prepared.push_const_value(val);
@@ -6970,6 +6980,11 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
     let gate_sym = SymbolId::new(2).unwrap();
     let read_sym = SymbolId::new(3).unwrap();
     let main_sym = SymbolId::new(4).unwrap();
+    let selected = SymbolId::new(5).unwrap();
+    resolved
+        .parameter_symbols
+        .push((make_ident("Selected", 10).source_span(), selected));
+    assert!(resolved.bind_type_symbol(&dense_index, selected_ref, selected));
     resolved.bind_item_symbol(&dense_index, gate_item, gate_sym);
     resolved.bind_item_symbol(&dense_index, read_item, read_sym);
     resolved.bind_item_symbol(&dense_index, main_item, main_sym);
