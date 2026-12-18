@@ -1465,3 +1465,225 @@ public machine test_unbounded_shortest_path_bfs_and_in_place_extraction(
     );
     require_true(over_steps.status == |pth|::PATH_ERR_LIMIT_STEPS && over_steps.steps_len == 0u64);
 }
+
+machine fill_unbounded_subjects_and_decisions(
+    specs: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    decs: @mutable [|dec|::PackagePolicyDecision],
+    idx: u64,
+    count: u64
+)
+    requires count <= specs.length && count <= decs.length && count <= 200u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            // Insert in descending digest order so sorting + binary-search shifting is exercised.
+            let tag: u8 = (count - idx) as u8;
+            let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(tag) };
+            specs[idx] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: true };
+            decs[idx] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
+            fill_unbounded_subjects_and_decisions(specs, decs, idx + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_acceptance_rows(
+    baseline: @mutable [|cmp|::AcceptanceRowSummary],
+    candidate: @mutable [|cmp|::AcceptanceRowSummary],
+    idx: u64,
+    count: u64
+)
+    requires count <= baseline.length && count <= candidate.length && count <= 200u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            baseline[idx] = |cmp|::AcceptanceRowSummary {
+                kind: 1u8,
+                key_hi: 0u64,
+                key_lo: idx * 2u64,
+                content_hash: 100u64 + idx,
+                owned_bytes: 16u64,
+                update_requires_decision: true,
+                initial_requires_decision: true,
+                audit_recommended_on_change: false
+            };
+            // Even indices modified (different hash), odd indices added (key_lo = idx * 2 + 1).
+            candidate[idx] = |cmp|::AcceptanceRowSummary {
+                kind: 1u8,
+                key_hi: 0u64,
+                key_lo: idx * 2u64 + (idx % 2u64),
+                content_hash: 500u64 + idx,
+                owned_bytes: 24u64,
+                update_requires_decision: true,
+                initial_requires_decision: false,
+                audit_recommended_on_change: true
+            };
+            fill_unbounded_acceptance_rows(baseline, candidate, idx + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_bindings(
+    old_b: @mutable [|cmp|::BindingSelection],
+    new_b: @mutable [|cmp|::BindingSelection],
+    idx: u64,
+    count: u64
+)
+    requires count <= old_b.length && count <= new_b.length && count <= 200u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            old_b[idx] = |cmp|::BindingSelection {
+                requester: 1u64,
+                purpose: 0u8,
+                alias_id: idx,
+                selected_key: 1000u64 + idx
+            };
+            new_b[idx] = |cmp|::BindingSelection {
+                requester: 1u64,
+                purpose: 0u8,
+                alias_id: idx,
+                selected_key: 2000u64 + idx
+            };
+            fill_unbounded_bindings(old_b, new_b, idx + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_decision_and_compare_solvers(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    bufs.pad = 2u64;
+    let fp: [u8; 32] = make_digest(7u8);
+
+    // 1. Policy decision resolution with 48 subjects/decisions (> MAX_DECISION_SUBJECTS = 32).
+    mutable specs: [|dec|::PackagePolicyChangeSubjectSpec; 48];
+    mutable decs: [|dec|::PackagePolicyDecision; 48];
+    fill_unbounded_subjects_and_decisions(@mutable specs[..], @mutable decs[..], 0u64, 48u64);
+
+    mutable sorted_subjects: [|dec|::PackagePolicyChangeSubjectSpec; 48];
+    mutable out_decs: [|dec|::PackagePolicyDecision; 48];
+    let ok_res: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decs[..]
+    );
+    require_true(ok_res.error == |dec|::DECISION_OK && ok_res.decisions_len == 48u64);
+    require_true(out_decs[0u64].subject.digest[0u64] == 1u8 && out_decs[47u64].subject.digest[0u64] == 48u8);
+    require_true(|de|::dec_all_decisions_accepted(ok_res.error, @out_decs[..], ok_res.decisions_len));
+
+    // Negative twin 1a: one rejected decision -> resolved ok, all_decisions_accepted == false.
+    decs[20u64].disposition = |dec|::DISPOSITION_REJECT;
+    let rej_res: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decs[..]
+    );
+    require_true(rej_res.error == |dec|::DECISION_OK && rej_res.decisions_len == 48u64);
+    require_true(!|de|::dec_all_decisions_accepted(rej_res.error, @out_decs[..], rej_res.decisions_len));
+    decs[20u64].disposition = |dec|::DISPOSITION_ACCEPT;
+
+    // Negative twin 1b: undersized output slice fails closed with ALLOCATION_FAILED.
+    mutable short_out_decs: [|dec|::PackagePolicyDecision; 16];
+    let short_dec_res: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @decs[..],
+        @mutable sorted_subjects[..],
+        @mutable short_out_decs[..]
+    );
+    require_true(short_dec_res.error == |dec|::DECISION_ERR_ALLOCATION_FAILED && short_dec_res.decisions_len == 0u64);
+
+    // 2. Acceptance row merge with 48 baseline + 48 candidate rows (> MAX_MERGE_ROWS = 32):
+    // 24 even keys modified + 24 odd baseline keys removed + 24 odd candidate keys added = 72 changes.
+    mutable base_rows: [|cmp|::AcceptanceRowSummary; 48];
+    mutable cand_rows: [|cmp|::AcceptanceRowSummary; 48];
+    fill_unbounded_acceptance_rows(@mutable base_rows[..], @mutable cand_rows[..], 0u64, 48u64);
+
+    let limits: |cmp|::PackagePolicyChangeLimits = |de|::dec_default_change_limits();
+    mutable budget: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
+    mutable merged_out: [|cmp|::PackagePolicyRowChange; 80];
+    let merge_ok: |cmp|::MergeRowsSliceResult = |de|::dec_merge_acceptance_rows_into(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        true,
+        1u64,
+        true,
+        1u64,
+        @mutable budget,
+        @mutable merged_out[..]
+    );
+    require_true(merge_ok.status == |cmp|::COMPARE_OK && merge_ok.len == 72u64);
+    require_true(merged_out[0u64].change_kind == |cmp|::CHANGE_MODIFIED && merged_out[0u64].key_lo == 0u64);
+    require_true(merged_out[1u64].change_kind == |cmp|::CHANGE_REMOVED && merged_out[1u64].key_lo == 2u64);
+    require_true(merged_out[2u64].change_kind == |cmp|::CHANGE_ADDED && merged_out[2u64].key_lo == 3u64);
+
+    // Negative twin 2: undersized merge output slice fails closed with ALLOCATION_FAILED.
+    mutable short_merged: [|cmp|::PackagePolicyRowChange; 40];
+    mutable budget2: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
+    let merge_short: |cmp|::MergeRowsSliceResult = |de|::dec_merge_acceptance_rows_into(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        true,
+        1u64,
+        true,
+        1u64,
+        @mutable budget2,
+        @mutable short_merged[..]
+    );
+    require_true(merge_short.status == |cmp|::COMPARE_ERR_ALLOCATION_FAILED && merge_short.len == 0u64);
+
+    // 3. Source replacement comparison with root change + 48 binding changes (> MAX_BINDINGS = 32) = 49 items.
+    mutable old_b: [|cmp|::BindingSelection; 48];
+    mutable new_b: [|cmp|::BindingSelection; 48];
+    fill_unbounded_bindings(@mutable old_b[..], @mutable new_b[..], 0u64, 48u64);
+
+    mutable repl_out: [|cmp|::SourceReplacement; 50];
+    mutable budget3: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
+    let repl_ok: |cmp|::ReplacementsSliceResult = |de|::dec_compare_source_replacements_into(
+        true,
+        10u64,
+        20u64,
+        @old_b[..],
+        @new_b[..],
+        @mutable budget3,
+        @mutable repl_out[..]
+    );
+    require_true(repl_ok.status == |cmp|::COMPARE_OK && repl_ok.len == 49u64);
+    require_true(repl_out[0u64].is_root && repl_out[0u64].baseline_key == 10u64 && repl_out[0u64].candidate_key == 20u64);
+    require_true(!repl_out[48u64].is_root && repl_out[48u64].alias_id == 47u64 && repl_out[48u64].candidate_key == 2047u64);
+
+    // Negative twin 3: undersized replacements slice fails closed with ALLOCATION_FAILED.
+    mutable short_repl: [|cmp|::SourceReplacement; 32];
+    mutable budget4: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
+    let repl_short: |cmp|::ReplacementsSliceResult = |de|::dec_compare_source_replacements_into(
+        true,
+        10u64,
+        20u64,
+        @old_b[..],
+        @new_b[..],
+        @mutable budget4,
+        @mutable short_repl[..]
+    );
+    require_true(repl_short.status == |cmp|::COMPARE_ERR_ALLOCATION_FAILED && repl_short.len == 0u64);
+}

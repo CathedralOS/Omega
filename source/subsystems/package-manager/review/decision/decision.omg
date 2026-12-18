@@ -43,6 +43,13 @@ public data PackagePolicyChangeSubjectSpec [copy] {
     requires_decision: bool;
 }
 
+public data PackagePolicySliceResolution [copy] {
+    comparison: [u8; 32];
+    decisions_len: u64;
+    error: u8;
+    error_subject: PackagePolicyDecisionSubject;
+}
+
 public data PackagePolicyResolution [copy] {
     comparison: [u8; 32];
     decisions: [PackagePolicyDecision; 32];
@@ -218,17 +225,20 @@ data SubjectOut [copy] {
     value: PackagePolicyDecisionSubject;
 }
 
+data CollectSubjectsResult [copy] {
+    written: u64;
+    error: u8;
+}
+
 // Inserts unique subjects into sorted `out[0..written]`.
-// Returns `written` on success, or `MAX_DECISION_SUBJECTS + 1` on duplicate (writing `dup_out`),
-// or `MAX_DECISION_SUBJECTS + 2` on overflow.
 machine collect_sorted_subjects(
     specs: @[PackagePolicyChangeSubjectSpec],
     i: u64,
-    out: @mutable [PackagePolicyChangeSubjectSpec; 32],
+    out: @mutable [PackagePolicyChangeSubjectSpec],
     written: u64,
     dup_out: @mutable SubjectOut
-) -> u64
-    requires i <= specs.length && written <= MAX_DECISION_SUBJECTS
+) -> CollectSubjectsResult
+    requires i <= specs.length && written <= out.length
     reaches none
     terminates by specs.length - i
 {
@@ -238,17 +248,18 @@ machine collect_sorted_subjects(
             transition item.subject.kind > SUBJECT_ROW {
                 true -> {
                     dup_out.value = item.subject;
-                    MAX_DECISION_SUBJECTS + 3u64
+                    CollectSubjectsResult { written: 0u64, error: DECISION_ERR_UNKNOWN_SUBJECT }
                 },
                 false -> {
-                    transition written == 0u64 {
+                    transition written < out.length {
+                        false -> CollectSubjectsResult { written: 0u64, error: DECISION_ERR_ALLOCATION_FAILED },
                         true -> {
-                            out[0u64] = item;
-                            collect_sorted_subjects(specs, i + 1u64, out, 1u64, dup_out)
-                        },
-                        _ -> {
-                            transition written < MAX_DECISION_SUBJECTS {
+                            transition written == 0u64 {
                                 true -> {
+                                    out[0u64] = item;
+                                    collect_sorted_subjects(specs, i + 1u64, out, 1u64, dup_out)
+                                },
+                                _ -> {
                                     let cmp_last: i8 = subject_cmp(out[written - 1u64].subject, item.subject);
                                     transition cmp_last < 0i8 {
                                         true -> {
@@ -259,7 +270,10 @@ machine collect_sorted_subjects(
                                             transition cmp_last == 0i8 {
                                                 true -> {
                                                     dup_out.value = item.subject;
-                                                    MAX_DECISION_SUBJECTS + 1u64
+                                                    CollectSubjectsResult {
+                                                        written: 0u64,
+                                                        error: DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT
+                                                    }
                                                 },
                                                 _ -> {
                                                     let pos: u64 = lookup_subject_lb(@out[..], written, item.subject);
@@ -268,10 +282,13 @@ machine collect_sorted_subjects(
                                                             transition subject_eq(out[pos].subject, item.subject) {
                                                                 true -> {
                                                                     dup_out.value = item.subject;
-                                                                    MAX_DECISION_SUBJECTS + 1u64
+                                                                    CollectSubjectsResult {
+                                                                        written: 0u64,
+                                                                        error: DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT
+                                                                    }
                                                                 },
                                                                 _ -> {
-                                                                    subject_shift(@mutable out[..], pos, written);
+                                                                    subject_shift(out, pos, written);
                                                                     out[pos] = item;
                                                                     collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
                                                                 }
@@ -280,13 +297,11 @@ machine collect_sorted_subjects(
                                                         _ -> {
                                                             transition pos <= written {
                                                                 true -> {
-                                                                    subject_shift(@mutable out[..], pos, written);
+                                                                    subject_shift(out, pos, written);
                                                                     out[pos] = item;
                                                                     collect_sorted_subjects(specs, i + 1u64, out, written + 1u64, dup_out)
                                                                 },
-                                                                _ -> {
-                                                                    MAX_DECISION_SUBJECTS + 2u64
-                                                                }
+                                                                _ -> CollectSubjectsResult { written: 0u64, error: DECISION_ERR_ALLOCATION_FAILED }
                                                             }
                                                         }
                                                     }
@@ -294,9 +309,6 @@ machine collect_sorted_subjects(
                                             }
                                         }
                                     }
-                                },
-                                _ -> {
-                                    MAX_DECISION_SUBJECTS + 2u64
                                 }
                             }
                         }
@@ -304,7 +316,7 @@ machine collect_sorted_subjects(
                 }
             }
         },
-        _ -> written
+        _ -> CollectSubjectsResult { written: written, error: DECISION_OK }
     }
 }
 
@@ -314,7 +326,7 @@ machine count_required_subjects(
     n: u64,
     acc: u64
 ) -> u64
-    requires n <= subjects.length && n <= MAX_DECISION_SUBJECTS && i <= n && acc <= i
+    requires n <= subjects.length && i <= n && acc <= i
     reaches none
     terminates by n - i
 {
@@ -417,11 +429,11 @@ machine validate_and_sort_decisions(
     subject_count: u64,
     decisions: @[PackagePolicyDecision],
     i: u64,
-    out: @mutable [PackagePolicyDecision; 32],
+    out: @mutable [PackagePolicyDecision],
     written: u64,
     err_subject: @mutable SubjectOut
 ) -> u8
-    requires subject_count <= subjects.length && i <= decisions.length && written <= MAX_DECISION_SUBJECTS
+    requires subject_count <= subjects.length && i <= decisions.length && written <= out.length
     reaches none
     terminates by decisions.length - i
 {
@@ -460,14 +472,23 @@ machine validate_and_sort_decisions(
                                                     DECISION_ERR_NON_BLOCKING_CHANGE
                                                 },
                                                 _ -> {
-                                                    transition written == 0u64 {
+                                                    transition written < out.length {
+                                                        false -> DECISION_ERR_ALLOCATION_FAILED,
                                                         true -> {
-                                                            out[0u64] = d;
-                                                            validate_and_sort_decisions(subjects, subject_count, decisions, i + 1u64, out, 1u64, err_subject)
-                                                        },
-                                                        _ -> {
-                                                            transition written < MAX_DECISION_SUBJECTS {
+                                                            transition written == 0u64 {
                                                                 true -> {
+                                                                    out[0u64] = d;
+                                                                    validate_and_sort_decisions(
+                                                                        subjects,
+                                                                        subject_count,
+                                                                        decisions,
+                                                                        i + 1u64,
+                                                                        out,
+                                                                        1u64,
+                                                                        err_subject
+                                                                    )
+                                                                },
+                                                                _ -> {
                                                                     let cmp_last: i8 = subject_cmp(out[written - 1u64].subject, d.subject);
                                                                     transition cmp_last < 0i8 {
                                                                         true -> {
@@ -498,7 +519,7 @@ machine validate_and_sort_decisions(
                                                                                                     DECISION_ERR_DUPLICATE_DECISION
                                                                                                 },
                                                                                                 _ -> {
-                                                                                                    decision_shift(@mutable out[..], d_pos, written);
+                                                                                                    decision_shift(out, d_pos, written);
                                                                                                     out[d_pos] = d;
                                                                                                     validate_and_sort_decisions(
                                                                                                         subjects,
@@ -515,7 +536,7 @@ machine validate_and_sort_decisions(
                                                                                         _ -> {
                                                                                             transition d_pos <= written {
                                                                                                 true -> {
-                                                                                                    decision_shift(@mutable out[..], d_pos, written);
+                                                                                                    decision_shift(out, d_pos, written);
                                                                                                     out[d_pos] = d;
                                                                                                     validate_and_sort_decisions(
                                                                                                         subjects,
@@ -535,8 +556,7 @@ machine validate_and_sort_decisions(
                                                                             }
                                                                         }
                                                                     }
-                                                                },
-                                                                _ -> DECISION_ERR_ALLOCATION_FAILED
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -596,53 +616,49 @@ machine verify_all_required_present(
     }
 }
 
-public machine resolve_package_policy_decisions(
+// Unbounded slice-backed policy decision resolution. Caller supplies `sorted_subjects`
+// (at least `subjects_in.length` entries) and `out_decisions` (at least `decisions_in.length`
+// entries); fails closed with `DECISION_ERR_ALLOCATION_FAILED` if either slice is too small.
+public machine resolve_package_policy_decisions_into(
     changes_fingerprint: [u8; 32],
     subjects_in: @[PackagePolicyChangeSubjectSpec],
     comparison: [u8; 32],
-    decisions_in: @[PackagePolicyDecision]
-) -> PackagePolicyResolution
+    decisions_in: @[PackagePolicyDecision],
+    sorted_subjects: @mutable [PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [PackagePolicyDecision]
+) -> PackagePolicySliceResolution
     reaches none
 {
-    mutable out_decisions: [PackagePolicyDecision; 32];
     mutable err_subj: SubjectOut = SubjectOut { value: zero_subject() };
     transition !digest32_eq(comparison, changes_fingerprint) {
         true ->
-            PackagePolicyResolution {
+            PackagePolicySliceResolution {
                 comparison: changes_fingerprint,
-                decisions: out_decisions,
                 decisions_len: 0u64,
                 error: DECISION_ERR_WRONG_COMPARISON,
                 error_subject: err_subj.value
             },
         _ -> {
-            mutable sorted_subjects: [PackagePolicyChangeSubjectSpec; 32];
-            let s_res: u64 = collect_sorted_subjects(subjects_in, 0u64, @mutable sorted_subjects, 0u64, @mutable err_subj);
-            transition s_res > MAX_DECISION_SUBJECTS {
+            let s_res: CollectSubjectsResult = collect_sorted_subjects(subjects_in, 0u64, sorted_subjects, 0u64, @mutable err_subj);
+            transition s_res.error != DECISION_OK || s_res.written > sorted_subjects.length {
                 true -> {
-                    let err_code: u8 = match s_res == MAX_DECISION_SUBJECTS + 1u64 {
-                        true -> DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT,
-                        _ ->
-                            match s_res == MAX_DECISION_SUBJECTS + 3u64 {
-                                true -> DECISION_ERR_UNKNOWN_SUBJECT,
-                                _ -> DECISION_ERR_ALLOCATION_FAILED
-                            }
+                    let err_code: u8 = match s_res.error != DECISION_OK {
+                        true -> s_res.error,
+                        false -> DECISION_ERR_ALLOCATION_FAILED
                     };
-                    PackagePolicyResolution {
+                    PackagePolicySliceResolution {
                         comparison: changes_fingerprint,
-                        decisions: out_decisions,
                         decisions_len: 0u64,
                         error: err_code,
                         error_subject: err_subj.value
                     }
                 },
                 _ -> {
-                    let req_count: u64 = count_required_subjects(@sorted_subjects[..], 0u64, s_res, 0u64);
+                    let req_count: u64 = count_required_subjects(@sorted_subjects[..], 0u64, s_res.written, 0u64);
                     transition decisions_in.length > req_count {
                         true ->
-                            PackagePolicyResolution {
+                            PackagePolicySliceResolution {
                                 comparison: changes_fingerprint,
-                                decisions: out_decisions,
                                 decisions_len: 0u64,
                                 error: DECISION_ERR_TOO_MANY_DECISIONS,
                                 error_subject: err_subj.value
@@ -650,28 +666,26 @@ public machine resolve_package_policy_decisions(
                         _ -> {
                             let v_err: u8 = validate_and_sort_decisions(
                                 @sorted_subjects[..],
-                                s_res,
+                                s_res.written,
                                 decisions_in,
                                 0u64,
-                                @mutable out_decisions,
+                                out_decisions,
                                 0u64,
                                 @mutable err_subj
                             );
                             transition v_err != DECISION_OK {
                                 true ->
-                                    PackagePolicyResolution {
+                                    PackagePolicySliceResolution {
                                         comparison: changes_fingerprint,
-                                        decisions: out_decisions,
                                         decisions_len: 0u64,
                                         error: v_err,
                                         error_subject: err_subj.value
                                     },
                                 _ -> {
-                                    transition decisions_in.length <= MAX_DECISION_SUBJECTS {
+                                    transition decisions_in.length <= out_decisions.length {
                                         false ->
-                                            PackagePolicyResolution {
+                                            PackagePolicySliceResolution {
                                                 comparison: changes_fingerprint,
-                                                decisions: out_decisions,
                                                 decisions_len: 0u64,
                                                 error: DECISION_ERR_ALLOCATION_FAILED,
                                                 error_subject: err_subj.value
@@ -679,7 +693,7 @@ public machine resolve_package_policy_decisions(
                                         true -> {
                                             let m_err: u8 = verify_all_required_present(
                                                 @sorted_subjects[..],
-                                                s_res,
+                                                s_res.written,
                                                 @out_decisions[..],
                                                 decisions_in.length,
                                                 0u64,
@@ -688,17 +702,15 @@ public machine resolve_package_policy_decisions(
                                             );
                                             transition m_err != DECISION_OK {
                                                 true ->
-                                                    PackagePolicyResolution {
+                                                    PackagePolicySliceResolution {
                                                         comparison: changes_fingerprint,
-                                                        decisions: out_decisions,
                                                         decisions_len: 0u64,
                                                         error: m_err,
                                                         error_subject: err_subj.value
                                                     },
                                                 _ ->
-                                                    PackagePolicyResolution {
+                                                    PackagePolicySliceResolution {
                                                         comparison: changes_fingerprint,
-                                                        decisions: out_decisions,
                                                         decisions_len: decisions_in.length,
                                                         error: DECISION_OK,
                                                         error_subject: err_subj.value
@@ -716,34 +728,70 @@ public machine resolve_package_policy_decisions(
     }
 }
 
-public machine all_required_changes_accepted(
-    res: @PackagePolicyResolution
+public machine resolve_package_policy_decisions(
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[PackagePolicyChangeSubjectSpec],
+    comparison: [u8; 32],
+    decisions_in: @[PackagePolicyDecision]
+) -> PackagePolicyResolution
+    reaches none
+{
+    mutable sorted_subjects: [PackagePolicyChangeSubjectSpec; 32];
+    mutable out_decisions: [PackagePolicyDecision; 32];
+    let slice_res: PackagePolicySliceResolution = resolve_package_policy_decisions_into(
+        changes_fingerprint,
+        subjects_in,
+        comparison,
+        decisions_in,
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
+    PackagePolicyResolution {
+        comparison: slice_res.comparison,
+        decisions: out_decisions,
+        decisions_len: slice_res.decisions_len,
+        error: slice_res.error,
+        error_subject: slice_res.error_subject
+    }
+}
+
+public machine all_decisions_accepted(
+    error: u8,
+    decisions: @[PackagePolicyDecision],
+    decisions_len: u64
 ) -> bool
     reaches none
 {
-    let n: u64 = res.decisions_len;
-    transition res.error != DECISION_OK || n > MAX_DECISION_SUBJECTS {
+    transition error != DECISION_OK || decisions_len > decisions.length {
         true -> false,
-        _ -> check(res, 0u64, n)
+        _ -> check(decisions, 0u64, decisions_len)
     }
 
     machine check(
-        res: @PackagePolicyResolution,
+        decisions: @[PackagePolicyDecision],
         i: u64,
         n: u64
     ) -> bool
-        requires n <= MAX_DECISION_SUBJECTS && i <= n
+        requires n <= decisions.length && i <= n
         reaches none
         terminates by n - i
     {
         transition i < n {
             true -> {
-                transition res.decisions[i].disposition == DISPOSITION_ACCEPT {
-                    true -> check(res, i + 1u64, n),
+                transition decisions[i].disposition == DISPOSITION_ACCEPT {
+                    true -> check(decisions, i + 1u64, n),
                     _ -> false
                 }
             },
             _ -> true
         }
     }
+}
+
+public machine all_required_changes_accepted(
+    res: @PackagePolicyResolution
+) -> bool
+    reaches none
+{
+    all_decisions_accepted(res.error, @res.decisions[..], res.decisions_len)
 }
