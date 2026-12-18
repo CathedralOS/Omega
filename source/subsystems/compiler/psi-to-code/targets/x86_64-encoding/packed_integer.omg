@@ -3,10 +3,10 @@
 
 use packed_types.omg as pt;
 use crypto.omg as cr;
-use evex.omg;
-use sse.omg;
-use vex_encode.omg as ve;
-use vex_decode.omg as vd;
+use packed_integer/evex.omg;
+use packed_integer/sse.omg;
+use packed_integer/vex_encode.omg as ve;
+use packed_integer/vex_decode.omg as vd;
 
 public machine encode_instruction(
     insn: |pt|::PackedInstruction

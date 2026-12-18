@@ -3,7 +3,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use packed_types.omg as pt;
-use vex_encode.omg as ve;
+use packed_integer/vex_encode.omg as ve;
 
 machine u8_to_i32_signed(
     b: u8

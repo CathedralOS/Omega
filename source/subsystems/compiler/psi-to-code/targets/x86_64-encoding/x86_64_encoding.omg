@@ -1,15 +1,22 @@
-// Unified entrypoints for all 8 `backend_x86_64_encoding` modules:
-// `crypto`, `evex`, `packed_integer`, `packed_types`, `port_write`,
-// `sse`, `vex_decode`, and `vex_encode`.
+// Entry point and directory map for `backend_x86_64_encoding` (mirroring `x86_64-encoding/src/`):
+//
+// Root encoders & types:
+//   - `crypto.omg`         : AES-NI / PCLMULQDQ / SHA instruction encoding & decoding
+//   - `port_write.omg`     : immediate x86 I/O port write encoding
+//   - `packed_types.omg`   : shared packed-vector operand and opcode types
+//   - `packed_integer.omg` : packed-integer instruction encoding/decoding dispatch
+//
+// Sub-rooms:
+//   - `packed_integer/`    : SSE, VEX encode/decode, and EVEX prefix encoders
 
 use crypto.omg as cr;
-use evex.omg as ev;
+use packed_integer/evex.omg as ev;
 use packed_integer.omg as pi;
 use packed_types.omg as pt;
 use port_write.omg as pw;
-use sse.omg;
-use vex_decode.omg as vd;
-use vex_encode.omg as ve;
+use packed_integer/sse.omg;
+use packed_integer/vex_decode.omg as vd;
+use packed_integer/vex_encode.omg as ve;
 
 // 1. crypto.omg
 public machine x86_decode_crypto_instruction(
