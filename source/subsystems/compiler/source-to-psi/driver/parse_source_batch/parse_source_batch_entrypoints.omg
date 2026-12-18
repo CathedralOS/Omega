@@ -5,6 +5,7 @@
 
 use {compiler_driver_advisories}/advisories.omg;
 use {compiler_driver_parsed_files}/parsed_files.omg as pf;
+use {source_files}/source_files.omg as files;
 use batch_paging.omg as psb_bp;
 use import_advisories.omg as psb_ia;
 use parsed_unit_table.omg as psb_put;
@@ -87,4 +88,32 @@ public machine psb_insert_retained_parse_sorted_into(
     ensures result <= entries.length
 {
     |psb_ts|::insert_retained_parse_sorted_into(entries, count, slot)
+}
+
+public machine psb_load_retained_parses_in_slice(
+    entries: @[|psb_ts|::RetainedParseSlot],
+    identity_bytes: @[u8],
+    identities: |psb_ts|::ParseIdentities,
+    sources: @[u8],
+    requests: @[|files|::LoadedSourceRecord],
+    units: @mutable [u64]
+)
+    requires requests.length == units.length
+{
+    |psb_ts|::load_retained_parses_in_slice(entries, identity_bytes, identities, sources, requests, units);
+}
+
+public machine psb_store_retained_parses_into(
+    entries: @mutable [|psb_ts|::RetainedParseSlot],
+    count: u64,
+    identity_bytes: @[u8],
+    identities: |psb_ts|::ParseIdentities,
+    sources: @[u8],
+    requests: @[|files|::LoadedSourceRecord],
+    units: @[u64]
+) -> u64
+    requires requests.length == units.length, count <= entries.length
+    ensures result <= entries.length
+{
+    |psb_ts|::store_retained_parses_into(entries, count, identity_bytes, identities, sources, requests, units)
 }

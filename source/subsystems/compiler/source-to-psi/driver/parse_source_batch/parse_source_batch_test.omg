@@ -844,11 +844,18 @@ public machine test_slice_backed_retained_parse_store_above_512_units()
     let bytes: @[u8] = @loaded.text_bytes[0..24];
     let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..2];
     mutable small_slice: [|toolchain_store|::RetainedParseSlot; 4];
-    let stored_count: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    let stored_count: u64 = |psbe|::psb_store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, requests, @original[..]);
     require_true(stored_count == 2u64);
     mutable found: [u64; 2] = [0, 0];
-    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, requests, @mutable found[..]);
+    |psbe|::psb_load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, requests, @mutable found[..]);
     require_true(found[0] == 77u64 && found[1] == 88u64);
+
+    // Negative twin: zero-capacity store slice fails closed at 0, and loading from an empty slice leaves units unresolved.
+    let stored_empty: u64 = |psbe|::psb_store_retained_parses_into(@mutable small_slice[0..0], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    require_true(stored_empty == 0u64);
+    mutable missing: [u64; 2] = [0, 0];
+    |psbe|::psb_load_retained_parses_in_slice(@small_slice[0..0], "cclib", ids, bytes, requests, @mutable missing[..]);
+    require_true(missing[0] == 0u64 && missing[1] == 0u64);
 
     machine fill_slice(
         entries: @mutable [|toolchain_store|::RetainedParseSlot],
