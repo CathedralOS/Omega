@@ -70,7 +70,9 @@ public machine shape_contains_borrowed_storage(
     shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BYTE_SEQ_BORROWED || shape_kind == SHAPE_AGGREGATE_WITH_BORROWED_CHILD
 }
 
-const MAX_ORIGIN_DEPENDENCIES: u64 = 1048576u64;
+public const MAX_ORIGIN_NODES: u64 = 1048576u64;
+public const MAX_ORIGIN_DEPENDENCIES: u64 = 1048576u64;
+const MAX_TOTAL_SCALAR_WIDTH_BYTES: u64 = 18446744073709551551u64;
 
 machine origin_deps_valid(
     deps: @[OriginDependency],
@@ -99,7 +101,7 @@ public machine validate_origin_inventory(
     dependencies: @[OriginDependency],
     reached: @mutable [bool]
 ) -> bool
-    requires nodes.length <= 256u64
+    requires nodes.length <= MAX_ORIGIN_NODES
     requires nodes.length == reached.length
 {
     let node_count: u64 = nodes.length;
@@ -244,7 +246,7 @@ public machine resolve_scalar_storage_origins(
     seen: @mutable [bool],
     frontier: @mutable [bool]
 ) -> ScalarOriginResolution
-    requires nodes.length <= 256u64
+    requires nodes.length <= MAX_ORIGIN_NODES
     requires nodes.length == seen.length
     requires nodes.length == frontier.length
 {
@@ -417,7 +419,7 @@ public machine resolve_scalar_storage_origins(
                     true -> summarize_seen(node_list, seen_flags, node_index + 1u64, widths, sources, total_bytes),
                     false -> {
                         let node: OriginNodeFacts = node_list[node_index];
-                        let bad_width: bool = node.has_scalar_width && (node.scalar_width_bytes > 64u64 || total_bytes > 1000000u64);
+                        let bad_width: bool = node.has_scalar_width && (node.scalar_width_bytes > 64u64 || total_bytes > MAX_TOTAL_SCALAR_WIDTH_BYTES);
                         transition node.has_unknown_storage || bad_width {
                             true ->
                                 ScalarOriginResolution {
@@ -464,7 +466,7 @@ public machine validate_origin_inventory_csr_bfs(
     reached: @mutable [bool],
     worklist: @mutable [u64]
 ) -> bool
-    requires nodes.length <= 256u64
+    requires nodes.length <= MAX_ORIGIN_NODES
     requires rev_offsets.length >= nodes.length + 1u64
     requires rev_parents.length >= dependencies.length
     requires reached.length >= nodes.length
@@ -559,7 +561,7 @@ public machine validate_origin_inventory_csr_bfs(
         offsets: @mutable [u64],
         edge_index: u64
     ) -> bool
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index
     {
         transition edge_index < deps.length {
@@ -590,7 +592,7 @@ public machine validate_origin_inventory_csr_bfs(
         node_index: u64,
         running_sum: u64
     ) -> bool
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
         terminates by n_count - node_index
     {
         transition node_index < n_count {
@@ -619,7 +621,7 @@ public machine validate_origin_inventory_csr_bfs(
         parents: @mutable [u64],
         edge_index: u64
     ) -> bool
-        requires n_count <= 256u64 && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
+        requires n_count <= MAX_ORIGIN_NODES && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index
     {
         transition edge_index < deps.length {
@@ -648,7 +650,7 @@ public machine validate_origin_inventory_csr_bfs(
         offsets: @mutable [u64],
         n_count: u64
     )
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
     {
         shift_back(offsets, n_count)
 
@@ -718,7 +720,7 @@ public machine validate_origin_inventory_csr_bfs(
         stack_len: u64,
         budget: u64
     ) -> bool
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
         requires flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
         terminates by budget
     {
@@ -777,7 +779,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
     seen: @mutable [bool],
     worklist: @mutable [u64]
 ) -> ScalarOriginResolution
-    requires nodes.length <= 256u64
+    requires nodes.length <= MAX_ORIGIN_NODES
     requires fwd_offsets.length >= nodes.length + 1u64
     requires fwd_children.length >= dependencies.length
     requires seen.length >= nodes.length
@@ -866,7 +868,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         offsets: @mutable [u64],
         edge_index: u64
     ) -> bool
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index
     {
         transition edge_index < deps.length {
@@ -901,7 +903,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         node_index: u64,
         running_sum: u64
     ) -> bool
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
         terminates by n_count - node_index
     {
         transition node_index < n_count {
@@ -930,7 +932,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         children: @mutable [u64],
         edge_index: u64
     ) -> bool
-        requires n_count <= 256u64 && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
+        requires n_count <= MAX_ORIGIN_NODES && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index
     {
         transition edge_index < deps.length {
@@ -963,7 +965,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         offsets: @mutable [u64],
         n_count: u64
     )
-        requires n_count <= 256u64 && offsets.length >= n_count + 1u64
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
     {
         shift_back(offsets, n_count)
 
@@ -1037,7 +1039,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         total_bytes: u64,
         budget: u64
     ) -> ScalarOriginResolution
-        requires n_count <= 256u64 && node_list.length >= n_count && offsets.length >= n_count + 1u64
+        requires n_count <= MAX_ORIGIN_NODES && node_list.length >= n_count && offsets.length >= n_count + 1u64
         requires seen_flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
         requires widths <= n_count && sources <= n_count
         terminates by budget
@@ -1069,7 +1071,8 @@ public machine resolve_scalar_storage_origins_csr_dfs(
                         match node.has_unknown_storage {
                             true -> fail_unknown,
                             false ->
-                                match node.has_scalar_width && (node.scalar_width_bytes > 64u64 || total_bytes > 1000000u64 || widths >= n_count) {
+                                match node.has_scalar_width && (node.scalar_width_bytes > 64u64 || total_bytes > MAX_TOTAL_SCALAR_WIDTH_BYTES
+                                        || widths >= n_count) {
                                     true -> fail_unknown,
                                     false ->
                                         match node.is_storage_origin && sources >= n_count {
@@ -1083,7 +1086,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
                                                     true -> sources + 1u64,
                                                     false -> sources
                                                 };
-                                                let next_bytes: u64 = match node.has_scalar_width && node.scalar_width_bytes <= 64u64 && total_bytes <= 1000000u64 {
+                                                let next_bytes: u64 = match node.has_scalar_width && node.scalar_width_bytes <= 64u64 && total_bytes <= MAX_TOTAL_SCALAR_WIDTH_BYTES {
                                                     true -> total_bytes + node.scalar_width_bytes,
                                                     false -> total_bytes
                                                 };
