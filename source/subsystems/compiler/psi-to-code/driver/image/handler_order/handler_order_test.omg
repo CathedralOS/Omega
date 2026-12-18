@@ -5,6 +5,14 @@ public trait HandlerOrderTests {
         crashes? Trap;
 }
 
+public data HandlerOrderTestFn = machine() crashes? Trap;
+
+public machine run_handler_order_test<const Test: HandlerOrderTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

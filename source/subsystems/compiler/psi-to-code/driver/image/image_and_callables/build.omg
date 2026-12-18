@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_driver_image_and_callables" };
-    _ = builder.tests.group::<|image_tests|::NativeDriverImageAndCallablesTests::run>();
+    _ = builder.tests.group::<|image_tests|::NativeDriverImageAndCallablesTests::run, |image_tests|::run_image_and_callables_test>();
 }

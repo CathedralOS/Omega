@@ -19,26 +19,65 @@ pub(crate) struct Export<'a> {
     permissions: provider_admission::TerminalAuthorityPermissionPolicy,
 }
 
+enum PlanDigestIndex<'a> {
+    Linear(&'a [build_providers::plans::ProviderPlan]),
+    Sorted {
+        plans: &'a [build_providers::plans::ProviderPlan],
+        digests: Vec<([u8; 32], usize)>,
+    },
+}
+
+impl<'a> PlanDigestIndex<'a> {
+    fn new(plans: &'a [build_providers::plans::ProviderPlan], import_count: usize) -> Self {
+        if import_count <= 1 || plans.len() <= 2 {
+            return Self::Linear(plans);
+        }
+        let mut digests: Vec<([u8; 32], usize)> = plans
+            .iter()
+            .enumerate()
+            .map(|(idx, plan)| (*plan.identity_digest().as_bytes(), idx))
+            .collect();
+        if !digests.is_sorted_by_key(|(digest, _)| *digest) {
+            // Stable sort preserves first-match semantics if equal digests ever appear.
+            digests.sort_by_key(|(digest, _)| *digest);
+        }
+        Self::Sorted { plans, digests }
+    }
+
+    fn find(
+        &self,
+        target: build_providers::plans::ProviderPlanDigest,
+    ) -> Option<&'a build_providers::plans::ProviderPlan> {
+        match self {
+            Self::Linear(plans) => plans.iter().find(|plan| plan.identity_digest() == target),
+            Self::Sorted { plans, digests } => {
+                let target_bytes = *target.as_bytes();
+                let pos = digests.partition_point(|(digest, _)| *digest < target_bytes);
+                digests
+                    .get(pos)
+                    .filter(|(digest, _)| *digest == target_bytes)
+                    .map(|&(_, idx)| &plans[idx])
+            }
+        }
+    }
+}
+
 pub(crate) fn bind<'a>(
     receiver: &'a TerminalNativeRealizationProposal,
     receiver_module: &terminal_psi::TerminalModule,
     execution: &target_bound_program::PreparedNativeExecution,
     suppliers: &VerifiedSuppliers,
 ) -> Result<Vec<Export<'a>>, Vec<Diagnostic>> {
+    let imports = receiver.component_imports();
+    let plan_index = PlanDigestIndex::new(receiver.providers().selection.plans(), imports.len());
     let mut exports = Vec::new();
-    for import in receiver.component_imports() {
-        let plan = receiver
-            .providers()
-            .selection
-            .plans()
-            .iter()
-            .find(|plan| plan.identity_digest() == import.plan())
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error("component import lost its selected provider plan")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
-                ]
-            })?;
+    for import in imports {
+        let plan = plan_index.find(import.plan()).ok_or_else(|| {
+            vec![
+                Diagnostic::error("component import lost its selected provider plan")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+            ]
+        })?;
         let supplier = plan
             .provider_type_package_identity
             .and_then(|package| crate::driver::inputs::components::supplier(suppliers, package))
@@ -115,6 +154,13 @@ pub(crate) struct Emission<'request> {
         [u8; 32],
         Box<published_object_verification::RetainedPhysicalInputs>,
     )>,
+    pub(crate) slot_index: Vec<([u8; 32], usize)>,
+}
+
+fn slot_index_lookup(slot_index: &[([u8; 32], usize)], slot: &[u8; 32]) -> Result<usize, usize> {
+    slot_index
+        .binary_search_by(|(existing, _)| existing.cmp(slot))
+        .map(|pos| slot_index[pos].1)
 }
 
 impl Emission<'_> {
@@ -125,23 +171,30 @@ impl Emission<'_> {
         originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
     ) -> Result<(), Vec<Diagnostic>> {
         let slot = *product.locator().slot_commitment();
-        let previous = self
-            .products
-            .iter()
-            .find(|other| *other.locator().slot_commitment() == slot);
-        if previous.is_some_and(|other| {
-            other.locator() != product.locator() || other.description() != product.description()
-        }) {
-            return Err(realization_error(
-                "component emission",
-                "a shared export has inconsistent physical products",
-            ));
-        }
+        let insert_pos = match slot_index_lookup(&self.slot_index, &slot) {
+            Ok(previous_idx) => {
+                let other = &self.products[previous_idx];
+                if other.locator() != product.locator()
+                    || other.description() != product.description()
+                {
+                    return Err(realization_error(
+                        "component emission",
+                        "a shared export has inconsistent physical products",
+                    ));
+                }
+                None
+            }
+            Err(pos) => Some(pos),
+        };
         if let Some(originals) = originals {
             self.originals.push((slot, originals));
         }
+        let product_idx = self.products.len();
         self.products.push(Arc::clone(product));
         self.exclusion_receipts.push(Arc::clone(receipt));
+        if let Some(pos) = insert_pos {
+            self.slot_index.insert(pos, (slot, product_idx));
+        }
         Ok(())
     }
 }
@@ -416,4 +469,29 @@ fn export_ordinals(
                 })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slot_index_lookup;
+
+    #[test]
+    fn slot_index_lookup_tracks_first_product_per_commitment() {
+        let mut slot_index: Vec<([u8; 32], usize)> = Vec::new();
+        let slot_b = [0x22u8; 32];
+        let slot_a = [0x11u8; 32];
+        let slot_c = [0x33u8; 32];
+
+        for (product_idx, slot) in [(0usize, slot_b), (1usize, slot_a), (2usize, slot_c)] {
+            let Err(pos) = slot_index_lookup(&slot_index, &slot) else {
+                panic!("fresh slot should not collide");
+            };
+            slot_index.insert(pos, (slot, product_idx));
+        }
+
+        assert_eq!(slot_index_lookup(&slot_index, &slot_a), Ok(1));
+        assert_eq!(slot_index_lookup(&slot_index, &slot_b), Ok(0));
+        assert_eq!(slot_index_lookup(&slot_index, &slot_c), Ok(2));
+        assert!(slot_index_lookup(&slot_index, &[0x44u8; 32]).is_err());
+    }
 }
