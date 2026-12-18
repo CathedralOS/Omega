@@ -1399,6 +1399,27 @@ fn runtime_callable_keeps_its_binding_beside_a_same_named_machine() {
 }
 
 #[test]
+fn selected_call_reports_authored_requires_after_splitting_conjunctions() {
+    let source =
+        include_str!("../../tests/fixtures/runtime_callable/run/contract_clauses/main.omg");
+    assert_main_returns_true(source);
+    for (arguments, clause) in [
+        ("61u64, 40u64", 1),
+        ("60u64, 39u64", 2),
+        ("60u64, 41u64", 2),
+    ] {
+        let invalid = source.replace("60u64, 40u64", arguments);
+        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+            .expect_err("both bounds on each operand must be checked");
+        let message = format!("cannot prove requires clause {clause} of the called machine");
+        assert!(
+            errors.iter().any(|error| error.message.contains(&message)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn public_forwarder_infers_only_the_invoked_callback() {
     let source = include_str!("../../tests/fixtures/runtime_callable/run/public_forward/main.omg");
     assert_main_returns_true(source);

@@ -2267,16 +2267,25 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         identity: String,
         signature: Signature,
+        requires_origins: Vec<Option<usize>>,
     ) -> CallableContractId {
-        if let Some((existing_id, _)) =
-            self.callables.contracts.iter().find(|(_, contract)| {
+        if let Some((existing_id, existing)) =
+            self.callables.contracts.iter_mut().find(|(_, contract)| {
                 contract.requirement.is_none() && contract.signature == signature
             })
         {
+            // Equivalent signatures may group their authored clauses differently.
+            // Only report source positions shared by every spelling of this contract.
+            for (prior, incoming) in existing.requires_origins.iter_mut().zip(requires_origins) {
+                if *prior != incoming {
+                    *prior = None;
+                }
+            }
             return existing_id;
         }
         self.callables.contracts.push(CallableContract {
             identity,
+            requires_origins,
             requirement: None,
             signature,
             envelope: SourceEnvelope {
@@ -4596,6 +4605,7 @@ impl<'a> SideTableContext<'a> {
             termination: Termination::Promised,
             ranking: None,
         };
+        let mut requires_origins = Vec::new();
         if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
             let state_sig = self.syntax.items.state_signature(sig_handle);
             let reaches_span = state_sig.service_reaches;
@@ -4606,7 +4616,7 @@ impl<'a> SideTableContext<'a> {
             if !invokes_span.is_empty() {
                 contract_sig.invokes = Ceiling::Authored(self.lower_service_invokes(invokes_span));
             }
-            super::contracts::lower_state_signature_contracts(
+            requires_origins = super::contracts::lower_state_signature_contracts(
                 self,
                 machine_id,
                 spec_type_args,
@@ -4651,8 +4661,11 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        let contract_id =
-            self.intern_callable_contract(format!("callable#{}", type_id.raw()), contract_sig);
+        let contract_id = self.intern_callable_contract(
+            format!("callable#{}", type_id.raw()),
+            contract_sig,
+            requires_origins,
+        );
         if !lifetime_inputs.is_empty() {
             self.callables
                 .stored_result_sources
@@ -6122,15 +6135,18 @@ impl<'a> SideTableContext<'a> {
                 termination: Termination::Promised,
                 ranking: None,
             };
-            super::contracts::lower_state_signature_contracts(
+            let requires_origins = super::contracts::lower_state_signature_contracts(
                 self,
                 machine_id,
                 &[],
                 sig_handle,
                 &mut contract_sig,
             )?;
-            let contract_id =
-                self.intern_callable_contract(format!("{trait_name}::{method_name}"), contract_sig);
+            let contract_id = self.intern_callable_contract(
+                format!("{trait_name}::{method_name}"),
+                contract_sig,
+                requires_origins,
+            );
             let field_id = self.allocate_field_id();
             fields.push(RecordField {
                 id: field_id,

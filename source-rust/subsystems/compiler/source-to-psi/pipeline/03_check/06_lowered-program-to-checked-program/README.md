@@ -1653,7 +1653,10 @@ decision from. It discharges an elaborated closure and returns:
   division in machine `divide` state `entry` local `quotient`: the divisor
   must be proven nonzero`. Without names (bodies lowered by `lower_bodies`)
   it names identities only: `cannot prove requires clause 1 of the called
-  machine`. A clause not proved again where an open invariant window is
+  machine`. For a call through a machine value, the report uses the authored
+  clause number when lowering supplies an unambiguous mapping. Otherwise it
+  uses the canonical requirement number. The proof checks every canonical
+  requirement independently. A clause not proved again where an open invariant window is
   consumed is one such entry with `consumed` set: `<statement> inside an
   open default-domain invariant window: a prior write left the clause unproved and this use
   consumes the value before it is proved again (<cause>: <detail>)`, placed

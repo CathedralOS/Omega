@@ -722,6 +722,13 @@ source preparation does not prove that judgment. Open static bounds remain
 explicit in static schema questions and never become an empty runtime promise.
 See [effects](../../../../../../../wiki/spec/language/effects.md).
 
+A boundary method that declares `invokes callback` records the position of
+`callback` among runtime parameters. Erased parameters occupy no slot. The
+provider schema and conformance check consume the same callable envelope.
+When a callable's `requires` clause splits into several proof obligations,
+lowering keeps the source clause number alongside each canonical requirement
+for diagnostics.
+
 When a generic machine calls a boundary such as `Sensor::<K>::read()`, the
 requirement header records which enclosing const parameters it takes, in
 formal order. The call passes each value from the caller slot for that

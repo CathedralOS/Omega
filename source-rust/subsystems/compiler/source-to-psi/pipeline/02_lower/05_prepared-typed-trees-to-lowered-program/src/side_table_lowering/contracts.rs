@@ -1337,13 +1337,15 @@ fn write_clause_text_from_syntax(
 }
 
 /// Lowers `requires` and `ensures` clauses on a callable `StateSignature` into `signature`.
+/// Returns each canonical requirement's zero-based authored clause, if any.
+/// A single requires clause can contribute multiple independent proof obligations.
 pub(crate) fn lower_state_signature_contracts(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
     spec_type_args: &[u32],
     state_sig_handle: StateSignatureHandle,
     signature: &mut Signature,
-) -> Checked<()> {
+) -> Checked<Vec<Option<usize>>> {
     let state_sig = context.syntax.items.state_signature(state_sig_handle);
     let contracts: Vec<CapabilityContract> = context
         .syntax
@@ -1361,7 +1363,7 @@ pub(crate) fn lower_state_signature_contracts(
     }) || (state_sig.return_type.is_valid()
         && type_reference_has_non_policy_domain(context, state_sig.return_type));
     if contracts.is_empty() && !indexed_signature(context, signature) && !has_domain_predicates {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let requires_scope = ClauseScope::from_state_signature(
         context,
@@ -1417,6 +1419,8 @@ pub(crate) fn lower_state_signature_contracts(
             &mut ensures_clauses,
         )?;
     }
+    let mut origins = vec![None; requires_clauses.len()];
+    let mut authored = 0;
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
@@ -1431,6 +1435,8 @@ pub(crate) fn lower_state_signature_contracts(
                         &mut requires_clauses,
                     )?;
                 }
+                origins.resize(requires_clauses.len(), Some(authored));
+                authored += 1;
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
@@ -1482,11 +1488,13 @@ pub(crate) fn lower_state_signature_contracts(
         signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
     if !requires_clauses.is_empty() {
-        signature.requires = crate::canonical::clauses(
-            requires_clauses,
+        (signature.requires, origins) = crate::canonical::associated_clauses(
+            requires_clauses.into_iter().zip(origins).collect(),
             crate::canonical::Repeated::Merge,
             machine_id,
-        )?;
+        )?
+        .into_iter()
+        .unzip();
     }
     if !ensures_clauses.is_empty() {
         signature.ensures = crate::canonical::clauses(
@@ -1495,7 +1503,7 @@ pub(crate) fn lower_state_signature_contracts(
             machine_id,
         )?;
     }
-    Ok(())
+    Ok(origins)
 }
 
 /// Lowers `domain ... requires ...` predicates for an `as +Domain` domain-entry cast

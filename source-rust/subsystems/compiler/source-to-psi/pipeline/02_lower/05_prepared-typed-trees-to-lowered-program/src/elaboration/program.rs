@@ -757,6 +757,9 @@ pub(super) fn lower_program_with_parallel(
         build_record_names: Vec::new(),
         build_protocol_boundaries: Vec::new(),
         names: Default::default(),
+        callable_requires_origins: callables
+            .contracts
+            .map(|_, contract| contract.requires_origins.clone()),
         domain_sources: qualifications.domain_sources,
         calling_relationship_spans: Vec::new(),
         machines: IdTable::default(),
