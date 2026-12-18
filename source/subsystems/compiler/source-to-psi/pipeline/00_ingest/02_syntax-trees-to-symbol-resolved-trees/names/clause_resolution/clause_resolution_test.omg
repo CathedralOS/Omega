@@ -1331,7 +1331,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
     mutable value_stack: [|domain_zero_gates|::ZeroFoldValue; 128];
 
     // Positive twin 1: scratch-backed zero-fold evaluates the 40-deep sum to 40.
-    let folded_ok: |domain_zero_gates|::ZeroFoldValue = |domain_zero_gates|::zero_fold_expression_with_scratch(
+    let folded_ok: |domain_zero_gates|::ZeroFoldValue = |cre|::cr_zero_fold_expression_with_scratch(
         @nodes[..],
         @fields[..],
         41u32,
@@ -1347,7 +1347,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
     assert_equal_bool(folded_capped.is_known, false);
 
     // Negative twin 2: empty scratch buffer fails closed.
-    let folded_empty: |domain_zero_gates|::ZeroFoldValue = |domain_zero_gates|::zero_fold_expression_with_scratch(
+    let folded_empty: |domain_zero_gates|::ZeroFoldValue = |cre|::cr_zero_fold_expression_with_scratch(
         @nodes[..],
         @fields[..],
         41u32,
@@ -1368,7 +1368,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
         first_variant_fact_count: 0u32
     };
     assert_equal_bool(
-        |domain_zero_gates|::evaluate_data_zero_gate_with_scratch(
+        |cre|::cr_evaluate_data_zero_gate_with_scratch(
             summary,
             @nodes[..],
             @fields[..],
@@ -1380,6 +1380,20 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
         false
     );
 
-    // Negative twin 3: legacy 32-frame/32-step zero-gate wrapper fails closed (`true`).
-    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(summary, @nodes[..], @fields[..], @fact_indices[..]), true);
+    // Negative twin 3: empty scratch buffer on zero-gate fails closed (`true`).
+    assert_equal_bool(
+        |cre|::cr_evaluate_data_zero_gate_with_scratch(
+            summary,
+            @nodes[..],
+            @fields[..],
+            @fact_indices[..],
+            @mutable work_stack[0u64..0u64],
+            @mutable value_stack[..],
+            256u32
+        ),
+        true
+    );
+
+    // Negative twin 4: legacy 32-frame/32-step zero-gate wrapper fails closed (`true`).
+    assert_equal_bool(|cre|::cr_evaluate_data_zero_gate(summary, @nodes[..], @fields[..], @fact_indices[..]), true);
 }
