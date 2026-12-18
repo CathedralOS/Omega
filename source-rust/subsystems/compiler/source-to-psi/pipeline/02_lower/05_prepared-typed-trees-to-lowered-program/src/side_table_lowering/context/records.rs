@@ -1115,7 +1115,7 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(super) fn stored_field_type(
+    pub(crate) fn stored_field_type(
         &mut self,
         machine: MachineId,
         reference: TypeReferenceHandle,

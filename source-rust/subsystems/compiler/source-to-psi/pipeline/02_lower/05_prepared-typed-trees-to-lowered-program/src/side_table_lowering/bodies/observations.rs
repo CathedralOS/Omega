@@ -230,12 +230,28 @@ impl BodyLowerer<'_, '_> {
                         Unserved::Type("layout query type operand missing TypeId"),
                     )
                 })?;
-            self.context.lower_type_for_reference(
+            let lowered = self.context.lower_type_for_reference(
                 self.machine_id,
                 operand.type_reference,
                 type_id,
                 &spec_type_args,
-            )?
+            )?;
+            if let Some(value) = lowered {
+                let concrete_type =
+                    crate::side_table_lowering::declarations::substitute_generic_param_type(
+                        self.context,
+                        type_id,
+                        &spec_type_args,
+                    );
+                Some(self.context.stored_field_type(
+                    self.machine_id,
+                    operand.type_reference,
+                    concrete_type,
+                    value,
+                )?)
+            } else {
+                None
+            }
         } else if !operand.path.is_empty() && operand.application.is_none() {
             let last_ident = operand.path.last().expect("non-empty path");
             // A transparent alias is a declaration, not a data symbol. Use
@@ -328,8 +344,29 @@ impl BodyLowerer<'_, '_> {
             .expression_slot(call.callee)
             .and_then(|slot| self.context.typed.expression_type(slot))
         {
-            self.context
-                .lower_type(self.machine_id, type_id, &spec_type_args)?
+            let lowered = self
+                .context
+                .lower_type(self.machine_id, type_id, &spec_type_args)?;
+            if let Some(value) = lowered {
+                let concrete_type =
+                    crate::side_table_lowering::declarations::substitute_generic_param_type(
+                        self.context,
+                        type_id,
+                        &spec_type_args,
+                    );
+                if let Some(access) = self.context.reference_access(concrete_type) {
+                    let descriptor = self.context.intern_reference_record(
+                        self.machine_id,
+                        value,
+                        crate::lower::places::borrowed_access(access),
+                    )?;
+                    Some(ValueType::record(descriptor))
+                } else {
+                    Some(value)
+                }
+            } else {
+                None
+            }
         } else {
             return Err(refuse(
                 self.machine_id,

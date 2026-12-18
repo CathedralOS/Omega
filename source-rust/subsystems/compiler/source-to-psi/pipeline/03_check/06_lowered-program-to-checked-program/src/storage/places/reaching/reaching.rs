@@ -99,6 +99,13 @@ impl Reached {
             _ => Self::Unknown,
         }
     }
+
+    pub(super) fn established_without_identity(self, depth: usize) -> Self {
+        match self {
+            Self::Cycle | Self::Unestablished => self,
+            _ => Self::Established(depth),
+        }
+    }
 }
 
 /// A block entry has one fallback value per backing place. Later reads are
@@ -294,8 +301,15 @@ pub(super) enum Supply {
     Transfer {
         source: usize,
         depth: usize,
-        loses_identity: bool,
+        identity_loss: IdentityLoss,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum IdentityLoss {
+    None,
+    Unknown,
+    Established(usize),
 }
 
 impl Supply {
@@ -303,7 +317,7 @@ impl Supply {
         Self::Transfer {
             source,
             depth: usize::MAX,
-            loses_identity: false,
+            identity_loss: IdentityLoss::None,
         }
     }
 
@@ -317,11 +331,16 @@ impl Supply {
             Self::Transfer {
                 source,
                 depth,
-                loses_identity,
+                identity_loss,
             } => Self::Transfer {
                 source,
                 depth: depth.min(limit),
-                loses_identity,
+                identity_loss: match identity_loss {
+                    IdentityLoss::Established(established) => {
+                        IdentityLoss::Established(established.min(limit))
+                    }
+                    other => other,
+                },
             },
         }
     }
@@ -333,7 +352,21 @@ impl Supply {
             Self::Transfer { source, depth, .. } => Self::Transfer {
                 source,
                 depth,
-                loses_identity: true,
+                identity_loss: IdentityLoss::Unknown,
+            },
+        }
+    }
+
+    pub(super) fn established_without_identity(self, established_depth: usize) -> Self {
+        match self {
+            Self::Direct(reached) => {
+                Self::Direct(reached.established_without_identity(established_depth))
+            }
+            Self::Boundary { .. } => Self::Direct(Reached::Established(established_depth)),
+            Self::Transfer { source, depth, .. } => Self::Transfer {
+                source,
+                depth,
+                identity_loss: IdentityLoss::Established(established_depth),
             },
         }
     }
@@ -345,7 +378,7 @@ const NO_TRANSFER: u32 = u32::MAX;
 pub(super) struct Transfer {
     pub(super) destination: usize,
     pub(super) depth: usize,
-    pub(super) loses_identity: bool,
+    pub(super) identity_loss: IdentityLoss,
 }
 
 #[derive(Clone, Copy)]
@@ -930,7 +963,7 @@ impl Reaching {
             Supply::Transfer {
                 source,
                 depth,
-                loses_identity,
+                identity_loss,
             } => {
                 let node_index = u32::try_from(self.transfer_nodes.len())
                     .ok()
@@ -941,7 +974,7 @@ impl Reaching {
                     transfer: Transfer {
                         destination,
                         depth,
-                        loses_identity,
+                        identity_loss,
                     },
                     next,
                 });
@@ -973,13 +1006,21 @@ impl Reaching {
                 let node = self.transfer_nodes[cursor as usize];
                 let transfer = node.transfer;
                 cursor = node.next;
-                let (reached, boundary) = if transfer.loses_identity {
-                    (previous.without_identity(), BoundaryDepth::Local)
-                } else {
-                    (
+                let (reached, boundary) = match transfer.identity_loss {
+                    IdentityLoss::Unknown => (previous.without_identity(), BoundaryDepth::Local),
+                    IdentityLoss::Established(established_depth) => {
+                        let reached = previous.established_without_identity(established_depth);
+                        let boundary = if matches!(reached, Reached::Established(_)) {
+                            BoundaryDepth::Established(established_depth)
+                        } else {
+                            BoundaryDepth::Local
+                        };
+                        (reached, boundary)
+                    }
+                    IdentityLoss::None => (
                         previous.within(transfer.depth),
                         previous_boundary.within(transfer.depth),
-                    )
+                    ),
                 };
                 let destination = &mut self.equations[transfer.destination];
                 let merged = destination.direct.merge(reached);
@@ -1430,5 +1471,37 @@ mod block_observations_csr_tests {
         assert_eq!(reaching.pop_pending(outer_mark), None);
         reaching.restore_pending(outer_mark);
         assert!(reaching.pending_stack.is_empty());
+    }
+
+    #[test]
+    fn established_without_identity_establishes_initialized_and_preserves_unestablished() {
+        let mut reaching = Reaching::new(4, 16);
+        let value = ValueId::new(1).expect("value id");
+
+        let initialized_src = reaching.add_equation();
+        let initialized_dst = reaching.add_equation();
+        reaching.add_supply(initialized_src, Supply::Direct(Reached::Value(value)));
+        reaching.add_supply(
+            initialized_dst,
+            Supply::transfer(initialized_src).established_without_identity(3),
+        );
+        assert_eq!(reaching.solve(initialized_dst), Reached::Established(3));
+        assert!(matches!(
+            reaching.equations[initialized_dst].boundary,
+            super::BoundaryDepth::Established(3)
+        ));
+
+        let uninit_src = reaching.add_equation();
+        let uninit_dst = reaching.add_equation();
+        reaching.add_supply(uninit_src, Supply::Direct(Reached::Unestablished));
+        reaching.add_supply(
+            uninit_dst,
+            Supply::transfer(uninit_src).established_without_identity(3),
+        );
+        assert_eq!(reaching.solve(uninit_dst), Reached::Unestablished);
+        assert!(matches!(
+            reaching.equations[uninit_dst].boundary,
+            super::BoundaryDepth::Local
+        ));
     }
 }

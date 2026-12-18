@@ -7699,3 +7699,92 @@ fn result_domain_overload_requires_the_declared_marker() {
     let mismatch = source.replace("in Duration { measure", "in Distance { measure");
     assert!(check_additive_pipeline(&mismatch).is_err());
 }
+
+#[test]
+fn layout_query_on_reference_to_nominal_record_uses_reference_descriptor() {
+    let source = "
+        data string [copy] requires self.value >= 7 {
+            before: u64;
+            value: u64;
+            after: u64;
+        }
+        machine main() -> u64 {
+            size_of::<@string>()
+        }
+    ";
+    let checked = check_additive_pipeline(source).expect("layout query on @string must check");
+    let has_reference_layout_subject = checked
+        .checked
+        .program()
+        .elaboration()
+        .module
+        .scalars
+        .scalar_applications
+        .declarations()
+        .iter()
+        .any(|app| {
+            if let terminal_psi::ScalarApplication::LayoutObservation { subject, .. } = app {
+                checked
+                    .checked
+                    .program()
+                    .elaboration()
+                    .module
+                    .types
+                    .structural_types
+                    .iter()
+                    .find(|decl| decl.id == *subject)
+                    .is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            terminal_psi::StructuralTypeShape::Reference { .. }
+                        )
+                    })
+            } else {
+                false
+            }
+        });
+    assert!(
+        has_reference_layout_subject,
+        "size_of::<@string>() must observe a Reference descriptor rather than unwrapping to the referent record"
+    );
+}
+
+#[test]
+fn retained_mutable_loan_restores_nested_array_field_domain_invariants() {
+    let valid = "
+        domain u64::ResidentValue requires self >= 0 && self <= 2147483647 && self != 42;
+        domain u64::MarkerValue requires self >= 0 && self <= 100;
+        data Cell [copy] { value: u64 in ResidentValue; }
+        data Buffer [copy] { marker: u64 in MarkerValue; cells: [Cell; 3]; }
+        data Pending<'source> [linear] { slot: u64; }
+        boundary trait Writer {
+            machine register<'source>(buffer: @'source mutable Buffer) -> Pending<'source> reaches none;
+            machine complete<'source>(pending: Pending<'source>) reaches none;
+        }
+        machine main() reaches Writer {
+            mutable buffer: Buffer = Buffer {
+                marker: 91u64 as +MarkerValue,
+                cells: [
+                    Cell { value: 1u64 as +ResidentValue },
+                    Cell { value: 37u64 as +ResidentValue },
+                    Cell { value: 2u64 as +ResidentValue }
+                ]
+            };
+            let pending: Pending = Writer::register(@mutable buffer);
+            Writer::complete(pending);
+            let remaining: u64 = 2147483647u64 - (buffer.cells[1].value as -ResidentValue);
+            let marker_remaining: u64 = 100u64 - (buffer.marker as -MarkerValue);
+            let _sum: u64 = remaining +% marker_remaining;
+        }
+    ";
+    check_additive_pipeline(valid)
+        .expect("restored Buffer invariants must discharge exact subtraction");
+    let invalid = valid.replace(
+        "Writer::complete(pending);",
+        "let _forbidden: u64 = buffer.cells[1].value as -ResidentValue;\nWriter::complete(pending);",
+    );
+    assert!(
+        check_additive_pipeline(&invalid).is_err(),
+        "reading buffer while retained mutable loan is still live must fail closed"
+    );
+}

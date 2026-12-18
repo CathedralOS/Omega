@@ -120,7 +120,7 @@ impl<'a> Storage<'a> {
         let mut weakened = false;
         loop {
             let row = &self.log[row_index];
-            if matches!(row.stored, Stored::MayChange(_)) {
+            if let Stored::MayChange(source) = &row.stored {
                 let prior = self.reaching_backing_supply_with_solved(
                     references,
                     tables,
@@ -132,6 +132,14 @@ impl<'a> Storage<'a> {
                     solved_init,
                     concerns,
                 )?;
+                if matches!(source, MutationSource::RetainedMutableLoan)
+                    && matches!(asked, Asked::Contents(_))
+                    && let Some(beneath) = row
+                        .backing
+                        .relative_suffix(watched, &budget.crossed_entries)
+                {
+                    return Ok(prior.established_without_identity(beneath.len()));
+                }
                 return Ok(prior.without_identity());
             }
             if budget.initialization == Initialization::WholeArray {

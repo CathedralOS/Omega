@@ -1197,6 +1197,23 @@ pub(super) fn resolve_contract_place(
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
             resolve_contract_place(context, scope, unary.operand)
         }
+        ExpressionNode::Call(call) => {
+            let InlineBody {
+                parameters,
+                expression: body_expr,
+                ..
+            } = resolve_inline_callable_body(context, scope, expr_handle, call)?;
+            let args = context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments);
+            if parameters.len() != args.len() {
+                return None;
+            }
+            let bindings = parameters.into_iter().zip(args.iter().copied()).collect();
+            let inlined_scope = scope.push_arg_substitutions(bindings)?;
+            resolve_contract_place(context, &inlined_scope, body_expr)
+        }
         _ => None,
     }
 }
