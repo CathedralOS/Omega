@@ -1,0 +1,33 @@
+data Item {
+    value: u32;
+}
+data Outcome {
+    case Kept(item: Item);
+    case Changed(item: Item);
+}
+machine attempt(
+    item: Item,
+    keep: bool
+) -> Outcome {
+    transition keep {
+        true -> Outcome::Kept { item: item },
+        false -> Outcome::Changed { item: item }
+    }
+}
+machine restore(
+    slot: @mutable Item,
+    keep: bool
+) {
+    let outcome: Outcome = attempt($slot, keep);
+    $slot = match outcome {
+        Outcome::Kept { item } -> item,
+        Outcome::Changed { item } -> item
+    };
+}
+machine main(
+) -> bool {
+    mutable slot: Item = Item { value: 7 };
+    restore(@mutable slot, true);
+    restore(@mutable slot, false);
+    slot.value == 7
+}

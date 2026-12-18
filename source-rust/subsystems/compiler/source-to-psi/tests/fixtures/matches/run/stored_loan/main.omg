@@ -1,0 +1,27 @@
+data Cell {
+    value: u32;
+}
+data Message<'view> {
+    body: @'view mutable Cell;
+}
+data Envelope<'view> {
+    case Active(message: @'view mutable Message<'view>);
+    case Empty;
+}
+machine store(
+    cell: @mutable Cell
+) -> bool {
+    cell.value = 41;
+    true
+}
+machine main(
+) -> bool {
+    mutable backing: Cell = Cell { value: 17 };
+    mutable message: Message = Message { body: @mutable backing };
+    let envelope: Envelope = Envelope::Active { message: @mutable message };
+    let written: bool = match envelope {
+        Envelope::Active { message as active } -> store(active.body),
+        Envelope::Empty -> false
+    };
+    written && backing.value == 41
+}
