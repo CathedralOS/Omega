@@ -728,3 +728,113 @@ public machine riscv64_select_rvv_loop_into(
 {
     |vsel|::rv_select_rvv_loop_into(out, count, plan, places, place_count, broadcasts, broadcast_count, exprs, expr_count)
 }
+
+public machine riscv64_select_add_scaled_index_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    index: |bnd|::RvRegSpec,
+    stride: u32
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_add_scaled_index_into(out, count, dest, index, stride)
+}
+
+public machine riscv64_select_div_unsigned_stride_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    reg: |bnd|::RvRegSpec,
+    stride: u32
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_div_unsigned_stride_into(out, count, reg, stride)
+}
+
+public machine riscv64_select_address_of_place_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slot_index: u64,
+    is_indirect_pointer: bool,
+    dest: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_address_of_place_into(out, count, slot_index, is_indirect_pointer, dest)
+}
+
+public machine riscv64_select_path_steps_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    steps: @[|ssel|::RvPathStep],
+    step_count: u64
+) -> u64
+    requires count <= out.length && step_count <= steps.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_path_steps_into(out, count, dest, steps, step_count)
+}
+
+public machine riscv64_select_load_scalar_from_addr_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    base: |bnd|::RvRegSpec,
+    offset: i64,
+    scalar_kind: u8,
+    bits: u16,
+    is_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_load_scalar_from_addr_into(out, count, dest, base, offset, scalar_kind, bits, is_signed)
+}
+
+public machine riscv64_select_store_scalar_to_addr_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    base: |bnd|::RvRegSpec,
+    offset: i64,
+    source: |bnd|::RvRegSpec,
+    scalar_kind: u8,
+    bits: u16
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_store_scalar_to_addr_into(out, count, base, offset, source, scalar_kind, bits)
+}
+
+public machine riscv64_select_element_view_subslice_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst_slot: u64,
+    start_reg: |bnd|::RvRegSpec,
+    end_reg: |bnd|::RvRegSpec,
+    stride: u32
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_element_view_subslice_into(out, count, dst_slot, start_reg, end_reg, stride)
+}
+
+public machine riscv64_select_byte_sequence_equal_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    left_len: |bnd|::RvRegSpec,
+    right_len: |bnd|::RvRegSpec,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |ssel|::rv_select_byte_sequence_equal_into(out, count, dest, left_len, right_len, label_base)
+}

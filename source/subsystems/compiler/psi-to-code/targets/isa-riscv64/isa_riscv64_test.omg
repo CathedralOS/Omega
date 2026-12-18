@@ -862,10 +862,11 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
     require_true(cp15 == 8u64 && sel[0u64].aux0 == |enc|::ACCESS_DOUBLE && sel[2u64].aux0 == |enc|::ACCESS_WORD);
     require_true(sel[4u64].aux0 == |enc|::ACCESS_HALF && sel[6u64].aux0 == |enc|::ACCESS_BYTE && sel[6u64].imm == 14i64);
 
-    // 3. Large zero_bytes for 75 bytes: 9-inst word loop (72 bytes) + 2-byte + 1-byte inline tail = 11 insts.
+    // 3. Large zero_bytes for 75 bytes: 7-inst bottom-tested word loop (72 bytes) + 2-byte + 1-byte inline tail = 9 insts.
     let zr75: u64 = |entry|::riscv64_select_zero_bytes_into(@mutable sel[..], 0u64, a0, 75u32, 20u64);
-    require_true(zr75 == 11u64 && sel[1u64].imm == 72i64 && sel[4u64].aux0 == |enc|::ACCESS_DOUBLE);
-    require_true(sel[9u64].aux0 == |enc|::ACCESS_HALF && sel[10u64].aux0 == |enc|::ACCESS_BYTE && sel[10u64].imm == 2i64);
+    require_true(zr75 == 9u64 && sel[1u64].imm == 72i64 && sel[3u64].aux0 == |enc|::ACCESS_DOUBLE);
+    require_true(sel[6u64].op == |fsel|::OP_BRANCH && sel[6u64].aux0 == |enc|::COND_NE && sel[6u64].slot_index == 20u64);
+    require_true(sel[7u64].aux0 == |enc|::ACCESS_HALF && sel[8u64].aux0 == |enc|::ACCESS_BYTE && sel[8u64].imm == 2i64);
 
     // 4. Single-branch case membership: tag 0 compares directly against ZERO (6 insts, 0 jumps).
     let cm0: u64 = |entry|::riscv64_select_case_membership_into(@mutable sel[..], 0u64, v2, second, 0i64, 1u32, false, 0i64, 55u64);
@@ -1236,4 +1237,124 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
     require_true(out[14u64].op == |vsel|::OP_VEC_BINARY && out[14u64].aux0 == |enc|::VEC_BIN_MACC && out[14u64].dest.reg_num == 0u8);
     require_true(out[22u64].op == |vsel|::OP_VEC_BINARY && out[22u64].aux0 == |enc|::VEC_BIN_REDSUM);
     require_true(out[24u64].op == |prog|::OP_SHIFT_LEFT && out[24u64].aux0 == 32u8);
+}
+
+public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let second: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |csel|::RV_SELECT_SECOND
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable out: [|bnd|::RvSelectedInst; 24] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // 1. Strength-reduced stride scaling: 0 -> 0 ops, 1 -> 1 add, 8 -> slli 3 + add, 12 -> const+mul+add.
+    require_true(|entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 0u32) == 0u64);
+    let s1: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 1u32);
+    require_true(s1 == 1u64 && out[0u64].op == |isel|::OP_BINARY && out[0u64].aux0 == |enc|::ALU_ADD);
+    let s8: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 8u32);
+    require_true(s8 == 2u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 3u8 && out[1u64].aux0 == |enc|::ALU_ADD);
+    let s12: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 12u32);
+    require_true(s12 == 3u64 && out[0u64].op == |bnd|::OP_CONSTANT && out[0u64].imm == 12i64 && out[1u64].aux0 == |enc|::ALU_MUL);
+
+    // 2. Strength-reduced unsigned stride division: 1 -> 0 ops, 8 -> srli 3, 12 -> const+divu.
+    require_true(|entry|::riscv64_select_div_unsigned_stride_into(@mutable out[..], 0u64, second, 1u32) == 0u64);
+    let d8: u64 = |entry|::riscv64_select_div_unsigned_stride_into(@mutable out[..], 0u64, second, 8u32);
+    require_true(d8 == 1u64 && out[0u64].op == |prog|::OP_SHIFT_RIGHT && out[0u64].aux0 == 3u8 && out[0u64].aux1 == 0u8);
+    let d12: u64 = |entry|::riscv64_select_div_unsigned_stride_into(@mutable out[..], 0u64, second, 12u32);
+    require_true(d12 == 2u64 && out[1u64].op == |isel|::OP_BINARY && out[1u64].aux0 == |enc|::ALU_DIVU);
+
+    // 3. Coalesced path projection: Field(+8) + FixedIndex(+16) -> single AddImm(24), then Deref, then RuntimeIndex(stride=4 -> slli 2 + add).
+    let steps: [|ssel|::RvPathStep; 4] = [
+        |ssel|::RvPathStep {
+            offset: 8i64,
+            index_reg: zero,
+            stride: 0u32,
+            kind: |ssel|::PATH_STATIC_OFFSET,
+            deref_before: false
+        },
+        |ssel|::RvPathStep {
+            offset: 16i64,
+            index_reg: zero,
+            stride: 0u32,
+            kind: |ssel|::PATH_STATIC_OFFSET,
+            deref_before: false
+        },
+        |ssel|::RvPathStep {
+            offset: 0i64,
+            index_reg: zero,
+            stride: 0u32,
+            kind: |ssel|::PATH_DEREF_PTR,
+            deref_before: false
+        },
+        |ssel|::RvPathStep {
+            offset: 0i64,
+            index_reg: v1,
+            stride: 4u32,
+            kind: |ssel|::PATH_RUNTIME_INDEX,
+            deref_before: false
+        }
+    ];
+    let p_len: u64 = |entry|::riscv64_select_path_steps_into(@mutable out[..], 0u64, second, @steps[..], 4u64);
+    require_true(p_len == 4u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].imm == 24i64);
+    require_true(out[1u64].op == |bnd|::OP_LOAD && out[2u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].aux0 == 2u8 && out[3u64].aux0 == |enc|::ALU_ADD);
+
+    // 4. Scalar load/store (sub-word 12-bit signed normalize = 3 insts; f64 store = 1 inst).
+    let l12: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(@mutable out[..], 0u64, v1, second, 4i64, |ssel|::SCALAR_INT, 12u16, true);
+    require_true(l12 == 3u64 && out[0u64].op == |bnd|::OP_LOAD && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 52u8 && out[2u64].aux1 == 1u8);
+    let sf64: u64 = |entry|::riscv64_select_store_scalar_to_addr_into(@mutable out[..], 0u64, second, 8i64, v2, |ssel|::SCALAR_FLOAT64, 64u16);
+    require_true(sf64 == 1u64 && out[0u64].op == |bnd|::OP_FLOAT_STORE && out[0u64].aux0 == |enc|::FP_DOUBLE);
+
+    // 5. ElementViewSubslice (stride=4 -> 7 insts with shift) and ByteSequenceEqual (18 insts).
+    let sub4: u64 = |entry|::riscv64_select_element_view_subslice_into(@mutable out[..], 0u64, 3u64, v1, v2, 4u32);
+    require_true(sub4 == 7u64 && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 2u8 && out[6u64].imm == 8i64);
+    let eq_len: u64 = |entry|::riscv64_select_byte_sequence_equal_into(@mutable out[..], 0u64, v3, v1, v2, 90u64);
+    require_true(eq_len == 18u64 && out[0u64].op == |fsel|::OP_BRANCH && out[0u64].aux0 == |enc|::COND_NE && out[17u64].op == |bnd|::OP_ADD_IMM);
 }
