@@ -1,7 +1,7 @@
 // Source assembly owns the admitted files and their immutable byte pool.
 // Bind the Build declarations and namespace sources by their virtual paths.
 // A matching path alone never grants toolchain origin.
-use installed_prelude.omg as installed;
+use installed/installed_prelude.omg as installed;
 use build_imports.omg as imports;
 use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {source_admission}/custody.omg;

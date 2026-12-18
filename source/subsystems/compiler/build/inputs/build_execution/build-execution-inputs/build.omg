@@ -1,8 +1,8 @@
 use {omega}/build/dependency.omg;
-use build_execution_inputs_test.omg as test;
-use checked_units_test.omg as checked_units;
-use successor_sources_test.omg as successors;
-use local_sources_test.omg as locals;
+use tests/build_execution_inputs_test.omg as test;
+use tests/checked_units_test.omg as checked_units;
+use tests/successor_sources_test.omg as successors;
+use tests/local_sources_test.omg as locals;
 
 machine build(
     builder: @mutable BuildPlan
