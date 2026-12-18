@@ -1,0 +1,438 @@
+// Binary buddy allocator over 8 base pages (orders 0..3).
+// The 15-node complete binary tree uses:
+//   0 = free, 1 = split, 2 = allocated.
+public data Buddy {
+    nodes: [u64; 15];
+    free_pages: u64;
+    split_count: u64;
+    coalesce_count: u64;
+    alloc_count: u64;
+}
+
+public machine init(
+) -> Buddy {
+    Buddy {
+        nodes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        free_pages: 8,
+        split_count: 0,
+        coalesce_count: 0,
+        alloc_count: 0
+    }
+}
+
+machine order_size(
+    order: u64
+) -> u64
+    requires order <= 3
+{
+    transition order == 0 {
+        true -> 1,
+        false -> check_one(order)
+    }
+    machine check_one(
+        order: u64
+    ) -> u64
+        requires order <= 3
+    {
+        transition order == 1 {
+            true -> 2,
+            false -> check_two(order)
+        }
+    }
+    machine check_two(
+        order: u64
+    ) -> u64
+        requires order <= 3
+    {
+        transition order == 2 {
+            true -> 4,
+            false -> 8
+        }
+    }
+}
+
+machine level_start(
+    order: u64
+) -> u64
+    requires order <= 3
+{
+    transition order == 3 {
+        true -> 0,
+        false -> check_two(order)
+    }
+    machine check_two(
+        order: u64
+    ) -> u64
+        requires order <= 3
+    {
+        transition order == 2 {
+            true -> 1,
+            false -> check_one(order)
+        }
+    }
+    machine check_one(
+        order: u64
+    ) -> u64
+        requires order <= 3
+    {
+        transition order == 1 {
+            true -> 3,
+            false -> 7
+        }
+    }
+}
+
+machine level_end(
+    order: u64
+) -> u64
+    requires order <= 3
+{
+    transition order == 3 {
+        true -> 1,
+        false -> check_two(order)
+    }
+    machine check_two(
+        order: u64
+    ) -> u64
+        requires order <= 3
+    {
+        transition order == 2 {
+            true -> 3,
+            false -> check_one(order)
+        }
+    }
+    machine check_one(
+        order: u64
+    ) -> u64
+        requires order <= 3
+    {
+        transition order == 1 {
+            true -> 7,
+            false -> 15
+        }
+    }
+}
+
+machine node_for_block(
+    page: u64,
+    order: u64
+) -> u64 {
+    transition order == 3 {
+        true -> order_three(page),
+        false -> check_order_two(page, order)
+    }
+    machine order_three(
+        page: u64
+    ) -> u64 {
+        transition page == 0 {
+            true -> 0,
+            false -> 15
+        }
+    }
+    machine check_order_two(
+        page: u64,
+        order: u64
+    ) -> u64 {
+        transition order == 2 {
+            true -> order_two(page),
+            false -> check_order_one(page, order)
+        }
+    }
+    machine order_two(
+        page: u64
+    ) -> u64 {
+        transition page == 0 || page == 4 {
+            true -> 1 + page / 4,
+            false -> 15
+        }
+    }
+    machine check_order_one(
+        page: u64,
+        order: u64
+    ) -> u64 {
+        transition order == 1 {
+            true -> order_one(page),
+            false -> check_order_zero(page, order)
+        }
+    }
+    machine order_one(
+        page: u64
+    ) -> u64 {
+        transition page < 8 && page % 2 == 0 {
+            true -> 3 + page / 2,
+            false -> 15
+        }
+    }
+    machine check_order_zero(
+        page: u64,
+        order: u64
+    ) -> u64 {
+        transition order == 0 && page < 8 {
+            true -> 7 + page,
+            false -> 15
+        }
+    }
+}
+
+machine ancestors_clear(
+    pool: @Buddy,
+    node_index: u64
+) -> bool
+    terminates?
+    requires node_index < 15
+{
+    transition node_index > 0 {
+        true -> check_parent(pool, node_index),
+        false -> true
+    }
+    machine check_parent(
+        pool: @Buddy,
+        node_index: u64
+    ) -> bool
+        terminates?
+        requires node_index > 0 && node_index < 15
+    {
+        let parent_index: u64 = (node_index - 1) / 2;
+        transition parent_index < 7 && pool.nodes[parent_index] != 2 {
+            true -> ancestors_clear(pool, parent_index),
+            false -> false
+        }
+    }
+}
+
+machine split_ancestors(
+    pool: @mutable Buddy,
+    node_index: u64
+)
+    terminates?
+    requires node_index < 15
+{
+    transition node_index > 0 {
+        true -> step_parent(pool, node_index),
+        false -> done()
+    }
+    machine step_parent(
+        pool: @mutable Buddy,
+        node_index: u64
+    )
+        terminates?
+        requires node_index > 0 && node_index < 15
+    {
+        let parent_index: u64 = (node_index - 1) / 2;
+        transition parent_index < 7 {
+            true -> maybe_split(pool, parent_index),
+            false -> done()
+        }
+    }
+    machine maybe_split(
+        pool: @mutable Buddy,
+        parent_index: u64
+    )
+        terminates?
+        requires parent_index < 7
+    {
+        transition pool.nodes[parent_index] == 0 && pool.split_count < 1000000 {
+            true -> mark_split(pool, parent_index),
+            false -> split_ancestors(pool, parent_index)
+        }
+    }
+    machine mark_split(
+        pool: @mutable Buddy,
+        parent_index: u64
+    )
+        terminates?
+        requires parent_index < 7 && pool.split_count < 1000000
+    {
+        pool.nodes[parent_index] = 1;
+        pool.split_count = pool.split_count + 1;
+        transition {
+            _ -> split_ancestors(pool, parent_index)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine find_free_node(
+    pool: @Buddy,
+    node_index: u64,
+    end_index: u64
+) -> u64
+    terminates?
+    requires end_index <= 15
+{
+    transition node_index < end_index {
+        true -> inspect_node(pool, node_index, end_index),
+        false -> 15
+    }
+    machine inspect_node(
+        pool: @Buddy,
+        node_index: u64,
+        end_index: u64
+    ) -> u64
+        terminates?
+        requires node_index < end_index && end_index <= 15
+    {
+        transition pool.nodes[node_index] == 0 && ancestors_clear(pool, node_index) {
+            true -> node_index,
+            false -> find_free_node(pool, node_index + 1, end_index)
+        }
+    }
+}
+
+public machine allocate(
+    pool: @mutable Buddy,
+    order: u64
+) -> u64
+    terminates?
+{
+    transition order <= 3 {
+        true -> try_allocate(pool, order),
+        false -> 8
+    }
+    machine try_allocate(
+        pool: @mutable Buddy,
+        order: u64
+    ) -> u64
+        terminates?
+        requires order <= 3
+    {
+        let start_node: u64 = level_start(order);
+        let end_node: u64 = level_end(order);
+        let block_size: u64 = order_size(order);
+        transition end_node <= 15 {
+            true -> scan_level(pool, start_node, end_node, block_size),
+            false -> 8
+        }
+    }
+    machine scan_level(
+        pool: @mutable Buddy,
+        start_node: u64,
+        end_node: u64,
+        block_size: u64
+    ) -> u64
+        terminates?
+        requires end_node <= 15
+    {
+        let found_node: u64 = find_free_node(pool, start_node, end_node);
+        transition found_node < 15 && found_node >= start_node && block_size <= 8 && pool.free_pages >= block_size && pool.alloc_count < 1000000 {
+            true -> commit_allocation(pool, found_node, start_node, block_size),
+            false -> 8
+        }
+    }
+    machine commit_allocation(
+        pool: @mutable Buddy,
+        found_node: u64,
+        start_node: u64,
+        block_size: u64
+    ) -> u64
+        terminates?
+        requires found_node < 15 && found_node >= start_node && block_size <= 8 && pool.free_pages >= block_size && pool.alloc_count < 1000000
+    {
+        let start_page: u64 = (found_node - start_node) * block_size;
+        transition start_page < 8 {
+            true -> write_allocation(pool, found_node, block_size, start_page),
+            false -> 8
+        }
+    }
+    machine write_allocation(
+        pool: @mutable Buddy,
+        found_node: u64,
+        block_size: u64,
+        start_page: u64
+    ) -> u64
+        terminates?
+        requires found_node < 15 && pool.free_pages >= block_size && pool.alloc_count < 1000000 && start_page < 8
+    {
+        split_ancestors(pool, found_node);
+        pool.nodes[found_node] = 2;
+        pool.free_pages = pool.free_pages - block_size;
+        pool.alloc_count = pool.alloc_count + 1;
+        start_page
+    }
+}
+
+machine coalesce(
+    pool: @mutable Buddy,
+    node_index: u64
+)
+    terminates?
+    requires node_index < 15
+{
+    transition node_index > 0 {
+        true -> check_parent(pool, node_index),
+        false -> done()
+    }
+    machine check_parent(
+        pool: @mutable Buddy,
+        node_index: u64
+    )
+        terminates?
+        requires node_index > 0 && node_index < 15
+    {
+        let parent_index: u64 = (node_index - 1) / 2;
+        let left_child: u64 = parent_index * 2 + 1;
+        let right_child: u64 = parent_index * 2 + 2;
+        transition parent_index < 7 && left_child < 15 && right_child < 15 && pool.nodes[parent_index] == 1 && pool.nodes[left_child] == 0 && pool.nodes[right_child] == 0
+                && pool.coalesce_count < 1000000 {
+            true -> merge(pool, parent_index),
+            false -> done()
+        }
+    }
+    machine merge(
+        pool: @mutable Buddy,
+        parent_index: u64
+    )
+        terminates?
+        requires parent_index < 7 && pool.coalesce_count < 1000000
+    {
+        pool.nodes[parent_index] = 0;
+        pool.coalesce_count = pool.coalesce_count + 1;
+        transition {
+            _ -> coalesce(pool, parent_index)
+        }
+    }
+    machine done() {
+    }
+}
+
+public machine free(
+    pool: @mutable Buddy,
+    page: u64,
+    order: u64
+) -> bool
+    terminates?
+{
+    let node_index: u64 = node_for_block(page, order);
+    transition order <= 3 && node_index < 15 {
+        true -> release_node(pool, node_index, order),
+        false -> false
+    }
+    machine release_node(
+        pool: @mutable Buddy,
+        node_index: u64,
+        order: u64
+    ) -> bool
+        terminates?
+        requires order <= 3 && node_index < 15
+    {
+        let block_size: u64 = order_size(order);
+        transition pool.nodes[node_index] == 2 && block_size <= 8 && pool.free_pages <= 8 && pool.free_pages + block_size <= 8 {
+            true -> mark_free(pool, node_index, block_size),
+            false -> false
+        }
+    }
+    machine mark_free(
+        pool: @mutable Buddy,
+        node_index: u64,
+        block_size: u64
+    ) -> bool
+        terminates?
+        requires node_index < 15 && block_size <= 8 && pool.free_pages <= 8 && pool.free_pages + block_size <= 8
+    {
+        pool.nodes[node_index] = 0;
+        pool.free_pages = pool.free_pages + block_size;
+        coalesce(pool, node_index);
+        true
+    }
+}
