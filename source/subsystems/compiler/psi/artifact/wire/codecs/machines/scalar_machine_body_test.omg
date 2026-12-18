@@ -1,3 +1,4 @@
+use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use codecs/machines/structural_cases.omg as cases;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
@@ -3227,7 +3228,7 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
 {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
-    let literal: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 10, hi: 10 };
+    let literal: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 10, hi: 10, .. };
     let ops: [|body|::ScalarOperation; 2] = [
         |body|::ScalarOperation {
             id: 1,
@@ -3428,7 +3429,7 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
         kind: |body|::INTEGER_CONSTANT,
         constant: 52,
         result: |body|::ScalarValue { id: 1, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 52, hi: 52 },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 52, hi: 52, .. },
         ..
     };
     ops[1] = |body|::ScalarOperation {
@@ -3482,7 +3483,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         kind: |body|::INTEGER_CONSTANT,
         constant: 40,
         result: |body|::ScalarValue { id: 3, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 40 },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 40, .. },
         ..
     };
     ops[1] = |body|::ScalarOperation {
@@ -3490,7 +3491,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         kind: |body|::INTEGER_CONSTANT,
         constant: 63,
         result: |body|::ScalarValue { id: 4, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 63, hi: 63 },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 63, hi: 63, .. },
         ..
     };
     mutable table: |body|::ScalarBlocks;
@@ -3527,7 +3528,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         result_bound: |body|::ResultBound {
             present: true,
             count: 2,
-            range: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 63 }
+            range: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 63, .. }
         },
         ..
     };
@@ -3667,4 +3668,58 @@ public machine test_rust_case_guarantee_follows_each_return()
         mutable pos: |cursor|::Cursor;
         |guarantees|::proves(bytes, @mutable pos, locals, edge, 1) && pos.offset == bytes.length
     }
+}
+
+// Rust declaration tails from integer_multiple_remainder/local and
+// data_where_standing/predicate_helper/controls/literal.
+public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable fields: [|record_rules|::Field; 1];
+    mutable even: [u8; 96];
+    require_true(|bytes|::write_bytes(
+        @mutable even[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x03\x02\x10\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x10\0\x03\x02\x10\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1d\x02\x10\0\0\0\0\0\x01\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::unsigned_type(16);
+    fields[0] = |record_rules|::Field {
+        id: 1,
+        value: |ranges|::ScalarInterval { valid: true, lo: 2, hi: 8190, ty: word, divisor: 2 }
+    };
+    require_true(|record_rules|::proves(@even[..], @fields[..]));
+    fields[0].value.divisor = 0;
+    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    fields[0].value = |body|::literal_range(15, word);
+    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    fields[0].value = |body|::literal_range(14, word);
+    require_true(|record_rules|::proves(@even[..], @fields[..]));
+    even[68] = 0;
+    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    even[68] = 2;
+    even[92] = 0;
+    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+
+    mutable bound: [u8; 63];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    fields[0] = |record_rules|::Field {
+        id: 2,
+        value: |body|::literal_range(60, |body|::signed_type(32))
+    };
+    require_true(|record_rules|::proves(@bound[..], @fields[..]));
+    fields[0].value = |body|::literal_range(61, |body|::signed_type(32));
+    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    fields[0].value = |body|::literal_range(60, |body|::unsigned_type(32));
+    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    fields[0].value = |body|::literal_range(60, |body|::signed_type(32));
+    bound[27] = 1;
+    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    bound[27] = 2;
+    bound[14] = 2;
+    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
 }

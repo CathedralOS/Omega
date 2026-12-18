@@ -10,6 +10,62 @@ public data ScalarInterval [copy] {
     lo: i128;
     hi: i128;
     ty: |scalar|::ScalarType;
+    // Nonzero means every value is a multiple of this divisor. Zero is
+    // unspecified. Singleton ranges supply their own exact magnitude.
+    divisor: u64;
+}
+
+public machine factor(
+    value: ScalarInterval
+) -> u64 {
+    transition {
+        !value.valid || value.lo > value.hi -> 1,
+        value.lo == value.hi && value.lo >= -18446744073709551615i128 && value.hi <= 18446744073709551615i128 -> {
+            let magnitude: i128 = match value.lo < 0 {
+                true -> 0i128 -% value.lo,
+                false -> value.lo
+            };
+            word(magnitude)
+        },
+        value.divisor != 0 -> value.divisor,
+        _ -> 1
+    }
+}
+
+// Addition, subtraction and joins preserve the greatest common divisor.
+// gcd(0, n) = n keeps the information on the nonzero side of a zero edge.
+public machine common_factor(
+    left: ScalarInterval,
+    right: ScalarInterval
+) -> u64 {
+    gcd(factor(left), factor(right), 128)
+
+    machine gcd(
+        a: u64,
+        b: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            b == 0 -> a,
+            remaining == 0 -> 1,
+            _ -> gcd(b, a % b, remaining - 1)
+        }
+    }
+}
+
+machine product_factor(
+    left: ScalarInterval,
+    right: ScalarInterval
+) -> u64 {
+    let a: u64 = factor(left);
+    let b: u64 = factor(right);
+    transition {
+        a == 0 || b == 0 -> 0,
+        a > 18446744073709551615u64 / b -> a,
+        _ -> a *% b
+    }
 }
 
 const SAFE_ADD_BOUND: i128 = 20000000000000000000i128;
@@ -46,8 +102,8 @@ public machine full_range(
             let mask: u64 = 18446744073709551615u64 >>(64u64 - (ty.width as u64));
             let highest: i128 = (mask >> 1) as i128;
             match ty.signed {
-                true -> ScalarInterval { valid: true, lo: -1i128 -% highest, hi: highest, ty: ty },
-                false -> ScalarInterval { valid: true, lo: 0, hi: mask as i128, ty: ty }
+                true -> ScalarInterval { valid: true, lo: -1i128 -% highest, hi: highest, ty: ty, .. },
+                false -> ScalarInterval { valid: true, lo: 0, hi: mask as i128, ty: ty, .. }
             }
         }
     }
@@ -66,7 +122,8 @@ public machine constrain(
                 valid: true,
                 lo: interval_max(current.lo, literal),
                 hi: interval_min(current.hi, literal),
-                ty: current.ty
+                ty: current.ty,
+                divisor: current.divisor
             },
         relation != |proposition|::LESS && relation != |proposition|::LESS_OR_EQUAL -> current,
         _ -> {
@@ -80,13 +137,15 @@ public machine constrain(
                         valid: true,
                         lo: current.lo,
                         hi: interval_min(current.hi, literal - delta),
-                        ty: current.ty
+                        ty: current.ty,
+                        divisor: current.divisor
                     },
                 false -> ScalarInterval {
                         valid: true,
                         lo: interval_max(current.lo, literal + delta),
                         hi: current.hi,
-                        ty: current.ty
+                        ty: current.ty,
+                        divisor: current.divisor
                     }
             }
         }
@@ -129,7 +188,13 @@ public machine leaf(
         op.kind == |scalar|::INTEGER_BITWISE_NOT || (op.kind >= |scalar|::INTEGER_BITWISE_AND && op.kind <= |scalar|::INTEGER_BITWISE_XOR) ->
             bitwise(op.kind, left_iv, right_iv, full),
         op.kind == |scalar|::INTEGER_WIDEN && left_iv.valid && left_iv.lo >= full.lo && left_iv.hi <= full.hi ->
-            ScalarInterval { valid: true, lo: left_iv.lo, hi: left_iv.hi, ty: res_ty },
+            ScalarInterval {
+                valid: true,
+                lo: left_iv.lo,
+                hi: left_iv.hi,
+                ty: res_ty,
+                divisor: left_iv.divisor
+            },
         _ -> full
     }
 }
@@ -189,7 +254,8 @@ machine bitwise(
                 valid: true,
                 lo: sum -% left.hi,
                 hi: sum -% left.lo,
-                ty: full.ty
+                ty: full.ty,
+                ..
             }
         },
         !in_carrier(right, full) -> full,
@@ -223,7 +289,7 @@ machine bitwise(
                 true -> interval_min(hi, interval_min(left.hi, right.hi)),
                 false -> hi
             };
-            ScalarInterval { valid: true, lo: lower, hi: upper, ty: full.ty }
+            ScalarInterval { valid: true, lo: lower, hi: upper, ty: full.ty, .. }
         }
     }
 }
@@ -284,7 +350,13 @@ public machine structural(
                 StructuralRule::Trapping -> eval_trapping_interval(sub_tag, a_iv, b_iv, res_ty),
                 StructuralRule::Cast ->
                     match a_iv.valid && a_iv.lo >= full.lo && a_iv.hi <= full.hi {
-                        true -> ScalarInterval { valid: true, lo: a_iv.lo, hi: a_iv.hi, ty: res_ty },
+                        true -> ScalarInterval {
+                                valid: true,
+                                lo: a_iv.lo,
+                                hi: a_iv.hi,
+                                ty: res_ty,
+                                divisor: a_iv.divisor
+                            },
                         false -> full
                     },
                 StructuralRule::Unsupported -> full
@@ -304,7 +376,7 @@ machine decode_int_constant_interval(
             transition op.constant_high == 0u64 && (ty.width == 64u16 || (op.constant >>((ty.width as u64) & 63u64)) == 0u64) {
                 true -> {
                     let val: i128 = op.constant as i128;
-                    ScalarInterval { valid: true, lo: val, hi: val, ty: ty }
+                    ScalarInterval { valid: true, lo: val, hi: val, ty: ty, .. }
                 },
                 false -> invalid
             }
@@ -318,9 +390,10 @@ machine decode_int_constant_interval(
                         valid: true,
                         lo: op.constant as i128,
                         hi: op.constant as i128,
-                        ty: ty
+                        ty: ty,
+                        ..
                     },
-                neg_ok -> ScalarInterval { valid: true, lo: neg_val, hi: neg_val, ty: ty },
+                neg_ok -> ScalarInterval { valid: true, lo: neg_val, hi: neg_val, ty: ty, .. },
                 _ -> invalid
             }
         }
@@ -347,9 +420,16 @@ machine eval_add_interval(
                         valid: true,
                         lo: interval_min(range.hi, interval_max(range.lo, lo)),
                         hi: interval_min(range.hi, interval_max(range.lo, hi)),
-                        ty: ty
+                        ty: ty,
+                        ..
                     },
-                lo >= range.lo && hi <= range.hi -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                lo >= range.lo && hi <= range.hi -> ScalarInterval {
+                        valid: true,
+                        lo: lo,
+                        hi: hi,
+                        ty: ty,
+                        divisor: common_factor(left, right)
+                    },
                 _ -> range
             }
         }
@@ -376,9 +456,16 @@ machine eval_sub_interval(
                         valid: true,
                         lo: interval_min(range.hi, interval_max(range.lo, lo)),
                         hi: interval_min(range.hi, interval_max(range.lo, hi)),
-                        ty: ty
+                        ty: ty,
+                        ..
                     },
-                lo >= range.lo && hi <= range.hi -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                lo >= range.lo && hi <= range.hi -> ScalarInterval {
+                        valid: true,
+                        lo: lo,
+                        hi: hi,
+                        ty: ty,
+                        divisor: common_factor(left, right)
+                    },
                 _ -> range
             }
         }
@@ -409,9 +496,16 @@ machine eval_mul_interval(
                         valid: true,
                         lo: interval_min(range.hi, interval_max(range.lo, lo)),
                         hi: interval_min(range.hi, interval_max(range.lo, hi)),
-                        ty: ty
+                        ty: ty,
+                        ..
                     },
-                lo >= range.lo && hi <= range.hi -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                lo >= range.lo && hi <= range.hi -> ScalarInterval {
+                        valid: true,
+                        lo: lo,
+                        hi: hi,
+                        ty: ty,
+                        divisor: product_factor(left, right)
+                    },
                 _ -> range
             }
         }
@@ -452,7 +546,7 @@ machine shift(
                 false -> left.hi >> upper_count
             };
             transition lo >= range.lo && hi <= range.hi {
-                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty, .. },
                 false -> range
             }
         }
@@ -478,7 +572,8 @@ machine eval_div_interval(
                 valid: true,
                 lo: (lo_u / d_hi) as i128,
                 hi: (hi_u / d_lo) as i128,
-                ty: ty
+                ty: ty,
+                ..
             }
         }
     }
@@ -490,15 +585,18 @@ machine eval_rem_interval(
     ty: |scalar|::ScalarType
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
+    let divisor: u64 = word(right.lo);
     transition {
         !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
         left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi -> range,
         right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > SAFE_ADD_BOUND -> range,
+        right.lo == right.hi && divisor != 0 && factor(left) % divisor == 0 -> ScalarInterval { valid: true, lo: 0, hi: 0, ty: ty, .. },
         _ -> ScalarInterval {
                 valid: true,
                 lo: 0i128,
                 hi: interval_min(left.hi, right.hi - 1i128),
-                ty: ty
+                ty: ty,
+                ..
             }
     }
 }
@@ -523,7 +621,7 @@ machine eval_trapping_interval(
             let lo: i128 = interval_max(left.lo, range.lo);
             let hi: i128 = interval_min(left.hi, range.hi);
             transition lo <= hi {
-                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty, .. },
                 false -> range
             }
         },
