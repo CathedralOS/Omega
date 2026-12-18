@@ -7,6 +7,7 @@
 
 use binary_numerals.omg as bn;
 use binary_and_div_laws.omg as badl;
+use binary_arithmetic_and_whnf_entrypoints.omg as entry;
 
 public data BinaryAndDivTestBufs {
     terms: [|badl|::ProofTermNode; 16384];
@@ -461,4 +462,239 @@ public machine test_emit_wrap_and_floor_div_laws_closed(
         decl_count_bad,
         @mutable bufs.free_bounds[..]
     ));
+}
+
+public machine test_unbounded_wide_binpos_and_deep_proof_shift_into(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    // 1. Construct a 140-bit positive numeral `n = 2^140 - 1` (all 1-bits, > 128 bits!).
+    mutable wide_nodes: [|bn|::BinPosNode; 2048];
+    wide_nodes[0u64] = |bn|::BinPosNode { tag: |badl|::BIN_POS_ONE, inner: 0u32 };
+    let one_root: u32 = 0u32;
+    wide_nodes[1u64] = |bn|::BinPosNode { tag: |badl|::BIN_POS_X1, inner: one_root };
+    let three_root: u32 = 1u32;
+    let built_all_ones: |badl|::BinPosOpResult = build_all_ones_pos(@mutable wide_nodes[..], one_root, 2u64, 139u64);
+    require_true(built_all_ones.succeeded);
+    let all_ones_140: u32 = built_all_ones.root;
+    mutable next_slot: u64 = built_all_ones.next_slot;
+
+    // Legacy 128-bit wrappers refuse 140-bit inputs fail-closed.
+    require_true(!|badl|::pos_succ(@mutable wide_nodes[..], all_ones_140, next_slot).succeeded);
+    require_true(!|badl|::pos_add(@mutable wide_nodes[..], all_ones_140, one_root, next_slot).succeeded);
+    require_true(!|badl|::pos_mul(@mutable wide_nodes[..], three_root, all_ones_140, next_slot).succeeded);
+
+    // Caller-owned 256-bit scratch succeeds for `succ(2^140 - 1) = 2^140` (141 bits).
+    mutable b0: [u8; 256];
+    mutable b1: [u8; 256];
+    mutable b2: [u8; 256];
+    mutable b3: [u8; 256];
+    let succ_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_succ_into(
+        @mutable wide_nodes[..],
+        all_ones_140,
+        next_slot,
+        @mutable b0[..],
+        @mutable b1[..]
+    );
+    require_true(succ_res.succeeded);
+    let pow2_140: u32 = succ_res.root;
+    next_slot = succ_res.next_slot;
+    require_true(count_pos_bits(@wide_nodes[..], pow2_140, 0u64, 256u64) == 141u64);
+
+    // `pos_add_into((2^140 - 1), 1) == 2^140` (agrees with `succ_res`).
+    let add_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_add_into(
+        @mutable wide_nodes[..],
+        all_ones_140,
+        one_root,
+        next_slot,
+        @mutable b0[..],
+        @mutable b1[..],
+        @mutable b2[..]
+    );
+    require_true(add_res.succeeded);
+    require_true(|bn|::pos_cmp(@wide_nodes[..], add_res.root, pow2_140) == |badl|::CMP3_EQ);
+    next_slot = add_res.next_slot;
+
+    // `pos_sub_nonneg_into(2^140, 1) == 2^140 - 1`.
+    let sub_res: |badl|::BinIntOpResult = |entry|::binary_arithmetic_pos_sub_nonneg_into(
+        @mutable wide_nodes[..],
+        pow2_140,
+        one_root,
+        0u8,
+        next_slot,
+        @mutable b0[..],
+        @mutable b1[..],
+        @mutable b2[..]
+    );
+    require_true(sub_res.succeeded && sub_res.value.tag == |badl|::BIN_INT_POS);
+    require_true(|bn|::pos_cmp(@wide_nodes[..], sub_res.value.pos_root, all_ones_140) == |badl|::CMP3_EQ);
+    next_slot = sub_res.next_slot;
+
+    // `pos_mul_into(3, 2^140) == 2^141 + 2^140` (142 bits > 128!).
+    let mul_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_mul_into(
+        @mutable wide_nodes[..],
+        three_root,
+        pow2_140,
+        next_slot,
+        @mutable b0[..],
+        @mutable b1[..],
+        @mutable b2[..],
+        @mutable b3[..]
+    );
+    require_true(mul_res.succeeded && count_pos_bits(@wide_nodes[..], mul_res.root, 0u64, 256u64) == 142u64);
+    next_slot = mul_res.next_slot;
+
+    // Negative twin: undersized 64-bit scratch fails closed on 140-bit inputs.
+    mutable tiny_bits: [u8; 64];
+    require_true(!|entry|::binary_arithmetic_pos_succ_into(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable tiny_bits[..], @mutable b1[..]).succeeded);
+    require_true(!|entry|::binary_arithmetic_pos_add_into(
+        @mutable wide_nodes[..],
+        all_ones_140,
+        one_root,
+        next_slot,
+        @mutable b0[..],
+        @mutable b1[..],
+        @mutable tiny_bits[..]
+    ).succeeded);
+    require_true(!|entry|::binary_arithmetic_pos_mul_into(
+        @mutable wide_nodes[..],
+        three_root,
+        pow2_140,
+        next_slot,
+        @mutable b0[..],
+        @mutable b1[..],
+        @mutable b2[..],
+        @mutable tiny_bits[..]
+    ).succeeded);
+
+    // 2. Build a 150-deep right-nested Apply chain ending in `Var(0)` (requires work_stack > 128!).
+    mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
+    let type0: u32 = |badl|::proof_type_n(@mutable bufs.terms[..], @mutable state, 0u32);
+    let var0: u32 = |badl|::proof_var(@mutable bufs.terms[..], @mutable state, 0u32);
+    let deep_term: u32 = build_deep_apply(@mutable bufs.terms[..], @mutable state, type0, var0, 150u64);
+    require_true(state.succeeded);
+
+    // Legacy 128-slot `proof_shift` overflows its work stack and sets `state.succeeded = false`.
+    mutable legacy_state: |badl|::ProofArenaState = state;
+    _ = |badl|::proof_shift(@mutable bufs.terms[..], @mutable legacy_state, deep_term, 0u32, 3u32);
+    require_true(!legacy_state.succeeded);
+
+    // Caller-owned 512-slot scratch shifts the 150-deep tree cleanly (`Var(0)` -> `Var(3)`).
+    mutable work_stack: [|badl|::ShiftWorkFrame; 512];
+    mutable result_stack: [u32; 512];
+    let shifted_root: u32 = |entry|::binary_arithmetic_proof_shift_into(
+        @mutable bufs.terms[..],
+        @mutable state,
+        deep_term,
+        0u32,
+        3u32,
+        @mutable work_stack[..],
+        @mutable result_stack[..],
+        4096u64
+    );
+    require_true(state.succeeded && shifted_root != deep_term);
+    let deepest_var: u32 = walk_apply_right(@bufs.terms[..], shifted_root, 150u64);
+    require_true((deepest_var as u64) < state.term_count && (deepest_var as u64) < 16384u64);
+    require_true(bufs.terms[deepest_var as u64].tag == |badl|::PROOF_TERM_VARIABLE && bufs.terms[deepest_var as u64].payload == 3u32);
+
+    // Negative twin: undersized work_stack fails closed (`state.succeeded = false`).
+    mutable tiny_work: [|badl|::ShiftWorkFrame; 16];
+    mutable fail_state: |badl|::ProofArenaState = state;
+    _ = |entry|::binary_arithmetic_proof_shift_into(
+        @mutable bufs.terms[..],
+        @mutable fail_state,
+        deep_term,
+        0u32,
+        3u32,
+        @mutable tiny_work[..],
+        @mutable result_stack[..],
+        4096u64
+    );
+    require_true(!fail_state.succeeded);
+
+    machine count_pos_bits(
+        nodes: @[|bn|::BinPosNode],
+        cur: u32,
+        acc: u64,
+        rem: u64
+    ) -> u64
+        requires acc <= 1024u64 && rem <= 1024u64
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> acc,
+            false -> {
+                let idx: u64 = cur as u64;
+                match idx < nodes.length && acc < 1024u64 {
+                    false -> acc,
+                    true ->
+                        match nodes[idx].tag == |badl|::BIN_POS_ONE {
+                            true -> acc + 1u64,
+                            false -> count_pos_bits(nodes, nodes[idx].inner, acc + 1u64, rem - 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_all_ones_pos(
+        nodes: @mutable [|bn|::BinPosNode],
+        cur: u32,
+        slot: u64,
+        rem: u64
+    ) -> |badl|::BinPosOpResult
+        requires slot <= nodes.length
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> |badl|::BinPosOpResult { succeeded: true, root: cur, next_slot: slot },
+            false ->
+                match slot < nodes.length && slot <= |badl|::MAX_BIN_POS_NODE_INDEX {
+                    false -> |badl|::BinPosOpResult { succeeded: false, root: 0u32, next_slot: slot },
+                    true -> {
+                        nodes[slot] = |bn|::BinPosNode { tag: |badl|::BIN_POS_X1, inner: cur };
+                        build_all_ones_pos(nodes, slot as u32, slot + 1u64, rem - 1u64)
+                    }
+                }
+        }
+    }
+
+    machine build_deep_apply(
+        terms: @mutable [|badl|::ProofTermNode],
+        st: @mutable |badl|::ProofArenaState,
+        fn_term: u32,
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> cur,
+            false -> {
+                let next: u32 = |badl|::proof_apply(terms, st, fn_term, cur);
+                build_deep_apply(terms, st, fn_term, next, rem - 1u64)
+            }
+        }
+    }
+
+    machine walk_apply_right(
+        terms: @[|badl|::ProofTermNode],
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> cur,
+            false -> {
+                let idx: u64 = cur as u64;
+                match idx < terms.length {
+                    false -> cur,
+                    true -> walk_apply_right(terms, terms[idx].child_one, rem - 1u64)
+                }
+            }
+        }
+    }
 }

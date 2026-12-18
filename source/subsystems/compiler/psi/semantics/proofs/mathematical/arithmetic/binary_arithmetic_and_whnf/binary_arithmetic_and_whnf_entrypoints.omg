@@ -23,3 +23,64 @@ public machine binary_arithmetic_weak_head_focus(
 ) -> |whnf|::FocusResult {
     |whnf|::weak_head_focus(node)
 }
+
+public machine binary_arithmetic_pos_succ_into(
+    nodes: @mutable [|bn|::BinPosNode],
+    input_root: u32,
+    next_slot: u64,
+    input_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> |badl|::BinPosOpResult {
+    |badl|::pos_succ_into(nodes, input_root, next_slot, input_bits, output_bits)
+}
+
+public machine binary_arithmetic_pos_add_into(
+    nodes: @mutable [|bn|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    right_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> |badl|::BinPosOpResult {
+    |badl|::pos_add_into(nodes, left_root, right_root, next_slot, left_bits, right_bits, output_bits)
+}
+
+public machine binary_arithmetic_pos_sub_nonneg_into(
+    nodes: @mutable [|bn|::BinPosNode],
+    greater_root: u32,
+    lesser_root: u32,
+    borrow_in: u8,
+    next_slot: u64,
+    greater_bits: @mutable [u8],
+    lesser_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> |badl|::BinIntOpResult {
+    |badl|::pos_sub_nonneg_into(nodes, greater_root, lesser_root, borrow_in, next_slot, greater_bits, lesser_bits, output_bits)
+}
+
+public machine binary_arithmetic_pos_mul_into(
+    nodes: @mutable [|bn|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    add_left_bits: @mutable [u8],
+    add_right_bits: @mutable [u8],
+    add_output_bits: @mutable [u8]
+) -> |badl|::BinPosOpResult {
+    |badl|::pos_mul_into(nodes, left_root, right_root, next_slot, left_bits, add_left_bits, add_right_bits, add_output_bits)
+}
+
+public machine binary_arithmetic_proof_shift_into(
+    terms: @mutable [|badl|::ProofTermNode],
+    state: @mutable |badl|::ProofArenaState,
+    root_handle: u32,
+    cutoff: u32,
+    shift_amount: u32,
+    work_stack: @mutable [|badl|::ShiftWorkFrame],
+    result_stack: @mutable [u32],
+    step_budget: u64
+) -> u32 {
+    |badl|::proof_shift_into(terms, state, root_handle, cutoff, shift_amount, work_stack, result_stack, step_budget)
+}
