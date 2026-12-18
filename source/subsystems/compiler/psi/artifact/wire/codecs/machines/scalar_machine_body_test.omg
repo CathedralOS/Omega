@@ -3011,3 +3011,65 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
     rows.rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 3,.. } };
     require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
 }
+
+public machine test_field_interval_tracks_the_current_scalar_in_this_block()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(32);
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 2;
+    table.rows[1] = |body|::ScalarBlock { id: 1, op_count: 4, .. };
+    table.records.count = 1;
+    table.records.rows[0] = |inputs|::Input { destination_field: 0, count: 2, .. };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { first_block: 1, block_count: 1, .. };
+    mutable params: [|body|::ScalarValue; 0];
+    let args: [u64; 2] = [0, 1];
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 52,
+        result: |body|::ScalarValue { id: 1, scalar_type: word },
+        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 52, hi: 52 },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 1,
+        constant: 3,
+        record_arguments: |inputs|::Span { count: 1, fields: 2, .. },
+        argument_start: 1,
+        argument_count: 1,
+        ..
+    };
+    mutable read: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1,
+        constant: 2,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        ..
+    };
+    let known: |ranges|::ScalarInterval = |body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..2], read);
+    require_true(known.valid && known.lo == 52 && known.hi == 52);
+    read.constant = 0;
+    require_true(|body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..2], read).lo == 0);
+    read.constant = 2;
+    ops[2] = |body|::ScalarOperation { id: 3, kind: |body|::UNIT_CALL, .. };
+    require_true(|body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..], read).lo == 0);
+    ops[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        constant: 2,
+        right: 1,
+        ..
+    };
+    table.rows[1].first_op = 2;
+    require_true(|body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..], read).lo == 52);
+    table.rows[1].first_op = 3;
+    require_true(|body|::result_interval("", @caller, @table, @args[..], @params[..], @ops[..], read).lo == 0);
+}
