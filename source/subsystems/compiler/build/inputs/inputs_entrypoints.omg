@@ -110,3 +110,41 @@ public machine inputs_validate_package_construction_with_scratch(
 {
     |pc|::validate_package_construction_with_scratch(root_package, root_role, packages, dependencies, string_pool, capture_entries, capture_paths, scratch)
 }
+
+public machine inputs_validate_package_construction_indexed(
+    root_package: @|dg|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|pc|::PackageSourceRow],
+    dependencies: @[|dg|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[|pc|::CaptureEntryRow],
+    capture_paths: @[u8],
+    scratch: @mutable [bool],
+    digest_slots: @mutable [u64],
+    edge_req_indices: @mutable [u64],
+    edge_tgt_indices: @mutable [u64],
+    adj_head: @mutable [u64],
+    adj_next: @mutable [u64],
+    bfs_queue: @mutable [u64],
+    out_degree: @mutable [u64]
+) -> |pc|::ConstructionValidationResult
+    reaches none
+{
+    |pc|::validate_package_construction_indexed(
+        root_package,
+        root_role,
+        packages,
+        dependencies,
+        string_pool,
+        capture_entries,
+        capture_paths,
+        scratch,
+        digest_slots,
+        edge_req_indices,
+        edge_tgt_indices,
+        adj_head,
+        adj_next,
+        bfs_queue,
+        out_degree
+    )
+}

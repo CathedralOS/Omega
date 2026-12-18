@@ -524,6 +524,154 @@ machine find_package_index(
     }
 }
 
+const MAX_U64: u64 = 18446744073709551615u64;
+
+machine clear_u64_slice(
+    dst: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires count <= dst.length && index <= count
+    reaches none
+    terminates by count - index
+{
+    transition index < count {
+        true -> {
+            dst[index] = 0u64;
+            clear_u64_slice(dst, index + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine hash_package_digest(
+    digest: @|graph|::PackageKeyDigest
+) -> u64
+    reaches none
+{
+    let w0: u64 = (digest.bytes[0u64] as u64) | ((digest.bytes[1u64] as u64) << 8u64) | ((digest.bytes[2u64] as u64) << 16u64) | ((digest.bytes[3u64] as u64) << 24u64) | ((digest.bytes[4u64] as u64) << 32u64) | ((digest.bytes[5u64] as u64) << 40u64) | ((digest.bytes[6u64] as u64) << 48u64) | ((digest.bytes[7u64] as u64) << 56u64);
+    let w1: u64 = (digest.bytes[8u64] as u64) | ((digest.bytes[9u64] as u64) << 8u64) | ((digest.bytes[10u64] as u64) << 16u64) | ((digest.bytes[11u64] as u64) << 24u64) | ((digest.bytes[12u64] as u64) << 32u64) | ((digest.bytes[13u64] as u64) << 40u64) | ((digest.bytes[14u64] as u64) << 48u64) | ((digest.bytes[15u64] as u64) << 56u64);
+    let combined: u64 = w0 ^ w1;
+    let low_half: u64 = combined & 4294967295u64;
+    let high_half: u64 = (combined >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+// Returns 0 = inserted, 1 = duplicate digest found, 2 = table full/corrupt.
+machine insert_digest_indexed(
+    packages: @[PackageSourceRow],
+    digest_slots: @mutable [u64],
+    package_index: u64
+) -> u8
+    requires package_index < packages.length && package_index < MAX_U64
+    requires digest_slots.length > 0u64
+    reaches none
+{
+    let start: u64 = hash_package_digest(@packages[package_index].package_digest) % digest_slots.length;
+    probe_insert(packages, digest_slots, package_index, start, digest_slots.length)
+
+    machine probe_insert(
+        packages: @[PackageSourceRow],
+        digest_slots: @mutable [u64],
+        package_index: u64,
+        pos: u64,
+        probes_left: u64
+    ) -> u8
+        requires package_index < packages.length && package_index < MAX_U64
+        requires digest_slots.length > 0u64 && pos < digest_slots.length
+        reaches none
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> 2u8,
+            false -> {
+                let raw: u64 = digest_slots[pos];
+                match raw == 0u64 {
+                    true -> {
+                        digest_slots[pos] = package_index + 1u64;
+                        0u8
+                    },
+                    false -> {
+                        let existing: u64 = raw - 1u64;
+                        match existing >= packages.length {
+                            true -> 2u8,
+                            false ->
+                                match |handoffs|::compare_digest_bytes(@packages[existing].package_digest, @packages[package_index].package_digest) == 0i8 {
+                                    true -> 1u8,
+                                    false -> {
+                                        let next_pos: u64 = match pos + 1u64 == digest_slots.length {
+                                            true -> 0u64,
+                                            false -> pos + 1u64
+                                        };
+                                        probe_insert(packages, digest_slots, package_index, next_pos, probes_left - 1u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_digest_indexed(
+    packages: @[PackageSourceRow],
+    digest_slots: @[u64],
+    target: @|graph|::PackageKeyDigest
+) -> u64
+    ensures result <= packages.length
+    reaches none
+{
+    transition packages.length == 0u64 || digest_slots.length == 0u64 {
+        true -> packages.length,
+        false -> {
+            let start: u64 = hash_package_digest(target) % digest_slots.length;
+            probe_lookup(packages, digest_slots, target, start, digest_slots.length)
+        }
+    }
+
+    machine probe_lookup(
+        packages: @[PackageSourceRow],
+        digest_slots: @[u64],
+        target: @|graph|::PackageKeyDigest,
+        pos: u64,
+        probes_left: u64
+    ) -> u64
+        requires digest_slots.length > 0u64 && pos < digest_slots.length
+        ensures result <= packages.length
+        reaches none
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> packages.length,
+            false -> {
+                let raw: u64 = digest_slots[pos];
+                match raw == 0u64 {
+                    true -> packages.length,
+                    false -> {
+                        let existing: u64 = raw - 1u64;
+                        match existing >= packages.length {
+                            true -> packages.length,
+                            false ->
+                                match |handoffs|::compare_digest_bytes(@packages[existing].package_digest, target) == 0i8 {
+                                    true -> existing,
+                                    false -> {
+                                        let next_pos: u64 = match pos + 1u64 == digest_slots.length {
+                                            true -> 0u64,
+                                            false -> pos + 1u64
+                                        };
+                                        probe_lookup(packages, digest_slots, target, next_pos, probes_left - 1u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 1:1 port of toolchain root disjointness in `validate_for_compilation`.
 public machine validate_toolchain_disjoint(
     packages: @[PackageSourceRow],
@@ -578,7 +726,7 @@ public machine validate_toolchain_disjoint(
 /// dependency edge validity, root reachability (Product + root Build edges), and DAG cycle check.
 /// Accepts a caller-owned `scratch` slice of at least `packages.length` booleans,
 /// lifting the fixed 32-package limit.
-public machine validate_package_construction_with_scratch(
+machine validate_package_construction_core(
     root_package: @|graph|::PackageKeyDigest,
     root_role: u8,
     packages: @[PackageSourceRow],
@@ -586,17 +734,42 @@ public machine validate_package_construction_with_scratch(
     string_pool: @[u8],
     capture_entries: @[CaptureEntryRow],
     capture_paths: @[u8],
-    scratch: @mutable [bool]
+    scratch: @mutable [bool],
+    use_index: bool,
+    digest_slots: @mutable [u64],
+    edge_req_indices: @mutable [u64],
+    edge_tgt_indices: @mutable [u64],
+    adj_head: @mutable [u64],
+    adj_next: @mutable [u64],
+    bfs_queue: @mutable [u64],
+    out_degree: @mutable [u64]
 ) -> ConstructionValidationResult
     reaches none
 {
     transition root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
         true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_ROOT_ROLE, failing_index: 0u64 },
         _ -> {
-            transition packages.length > scratch.length {
+            let indexed_caps_ok: bool = (!use_index) || (packages.length < MAX_U64 && dependencies.length < MAX_U64 && packages.length <= digest_slots.length
+                && packages.length <= adj_head.length && packages.length <= bfs_queue.length && packages.length <= out_degree.length && dependencies.length <= edge_req_indices.length
+                && dependencies.length <= edge_tgt_indices.length && dependencies.length <= adj_next.length);
+            transition packages.length > scratch.length || !indexed_caps_ok {
                 true -> ConstructionValidationResult { status: CONSTRUCT_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
                 _ -> {
-                    let package_check: ConstructionValidationResult = validate_packages(root_package, packages, string_pool, 0u64);
+                    match use_index {
+                        true -> {
+                            clear_u64_slice(digest_slots, 0u64, digest_slots.length);
+                        },
+                        false -> {}
+                    };
+                    let package_check: ConstructionValidationResult = validate_packages(
+                        root_package,
+                        packages,
+                        string_pool,
+                        0u64,
+                        use_index,
+                        digest_slots,
+                        true
+                    );
                     transition package_check.status != CONSTRUCT_OK {
                         true -> package_check,
                         _ -> {
@@ -611,7 +784,10 @@ public machine validate_package_construction_with_scratch(
                             transition overlap_check.status != CONSTRUCT_OK {
                                 true -> overlap_check,
                                 _ -> {
-                                    let root_index: u64 = find_package_index(packages, root_package, 0u64);
+                                    let root_index: u64 = match use_index {
+                                        true -> lookup_digest_indexed(packages, @digest_slots[..], root_package),
+                                        false -> find_package_index(packages, root_package, 0u64)
+                                    };
                                     transition root_index == packages.length {
                                         true -> ConstructionValidationResult {
                                                 status: CONSTRUCT_ERR_MISSING_ROOT_PACKAGE,
@@ -624,21 +800,48 @@ public machine validate_package_construction_with_scratch(
                                                 dependencies,
                                                 string_pool,
                                                 0u64,
-                                                true
+                                                true,
+                                                use_index,
+                                                @digest_slots[..],
+                                                edge_req_indices,
+                                                edge_tgt_indices
                                             );
                                             transition dep_check.status != CONSTRUCT_OK {
                                                 true -> dep_check,
                                                 _ -> {
-                                                    let reach_check: ConstructionValidationResult = validate_reachability(
-                                                        root_package,
-                                                        root_index,
-                                                        packages,
-                                                        dependencies,
-                                                        scratch
-                                                    );
+                                                    let reach_check: ConstructionValidationResult = match use_index {
+                                                        true ->
+                                                            validate_reachability_indexed(
+                                                                root_index,
+                                                                packages.length,
+                                                                dependencies,
+                                                                @edge_req_indices[..],
+                                                                @edge_tgt_indices[..],
+                                                                scratch,
+                                                                adj_head,
+                                                                adj_next,
+                                                                bfs_queue
+                                                            ),
+                                                        false -> validate_reachability(root_package, root_index, packages, dependencies, scratch)
+                                                    };
                                                     transition reach_check.status != CONSTRUCT_OK {
                                                         true -> reach_check,
-                                                        _ -> validate_acyclic(packages, dependencies, scratch)
+                                                        _ ->
+                                                            match use_index {
+                                                                true ->
+                                                                    validate_acyclic_indexed(
+                                                                        packages.length,
+                                                                        dependencies.length,
+                                                                        @edge_req_indices[..],
+                                                                        @edge_tgt_indices[..],
+                                                                        scratch,
+                                                                        adj_head,
+                                                                        adj_next,
+                                                                        bfs_queue,
+                                                                        out_degree
+                                                                    ),
+                                                                false -> validate_acyclic(packages, dependencies, scratch)
+                                                            }
                                                     }
                                                 }
                                             }
@@ -675,9 +878,13 @@ public machine validate_package_construction_with_scratch(
         root_package: @|graph|::PackageKeyDigest,
         packages: @[PackageSourceRow],
         string_pool: @[u8],
-        package_index: u64
+        package_index: u64,
+        use_index: bool,
+        digest_slots: @mutable [u64],
+        roots_sorted_so_far: bool
     ) -> ConstructionValidationResult
         requires package_index <= packages.length
+        requires !use_index || (packages.length < MAX_U64 && packages.length <= digest_slots.length)
         reaches none
         terminates by packages.length - package_index
     {
@@ -728,18 +935,93 @@ public machine validate_package_construction_with_scratch(
                                                 transition preparing_check != CONSTRUCT_OK {
                                                     true -> ConstructionValidationResult { status: preparing_check, failing_index: package_index },
                                                     _ -> {
-                                                        let dup_check: u8 = check_prior_duplicates(
-                                                            packages,
-                                                            string_pool,
-                                                            @row.package_digest,
-                                                            source_root,
-                                                            acquired_root,
-                                                            package_index,
-                                                            0u64
-                                                        );
-                                                        transition dup_check != CONSTRUCT_OK {
-                                                            true -> ConstructionValidationResult { status: dup_check, failing_index: package_index },
-                                                            _ -> validate_packages(root_package, packages, string_pool, package_index + 1u64)
+                                                        let roots_strictly_ascending: bool = match package_index == 0u64 {
+                                                            true -> true,
+                                                            false ->
+                                                                match roots_sorted_so_far {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let prev_row: PackageSourceRow = packages[package_index - 1u64];
+                                                                        let pr_start: u64 = prev_row.source_root_offset;
+                                                                        let pr_len: u64 = prev_row.source_root_length;
+                                                                        let pa_start: u64 = prev_row.acquired_root_offset;
+                                                                        let pa_len: u64 = prev_row.acquired_root_length;
+                                                                        match pr_start <= string_pool.length && pr_len <= string_pool.length - pr_start
+                                                                                && pa_start <= string_pool.length && pa_len <= string_pool.length - pa_start {
+                                                                            false -> false,
+                                                                            true ->
+                                                                                bytes_compare(@string_pool[pr_start..pr_start + pr_len], source_root) < 0i8
+                                                                                    && bytes_compare(@string_pool[pa_start..pa_start + pa_len], acquired_root) < 0i8
+                                                                        }
+                                                                    }
+                                                                }
+                                                        };
+                                                        transition use_index && roots_strictly_ascending {
+                                                            true -> {
+                                                                let ins: u8 = insert_digest_indexed(packages, digest_slots, package_index);
+                                                                transition ins == 0u8 {
+                                                                    true ->
+                                                                        validate_packages(
+                                                                            root_package,
+                                                                            packages,
+                                                                            string_pool,
+                                                                            package_index + 1u64,
+                                                                            use_index,
+                                                                            digest_slots,
+                                                                            true
+                                                                        ),
+                                                                    false ->
+                                                                        match ins == 1u8 {
+                                                                            true ->
+                                                                                ConstructionValidationResult {
+                                                                                    status: CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY,
+                                                                                    failing_index: package_index
+                                                                                },
+                                                                            false ->
+                                                                                ConstructionValidationResult {
+                                                                                    status: CONSTRUCT_ERR_CAPACITY_EXCEEDED,
+                                                                                    failing_index: package_index
+                                                                                }
+                                                                        }
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                let dup_check: u8 = check_prior_duplicates(
+                                                                    packages,
+                                                                    string_pool,
+                                                                    @row.package_digest,
+                                                                    source_root,
+                                                                    acquired_root,
+                                                                    package_index,
+                                                                    0u64
+                                                                );
+                                                                transition dup_check != CONSTRUCT_OK {
+                                                                    true -> ConstructionValidationResult { status: dup_check, failing_index: package_index },
+                                                                    _ -> {
+                                                                        let ins_ok: bool = match use_index {
+                                                                            false -> true,
+                                                                            true -> insert_digest_indexed(packages, digest_slots, package_index) == 0u8
+                                                                        };
+                                                                        transition !ins_ok {
+                                                                            true ->
+                                                                                ConstructionValidationResult {
+                                                                                    status: CONSTRUCT_ERR_CAPACITY_EXCEEDED,
+                                                                                    failing_index: package_index
+                                                                                },
+                                                                            false ->
+                                                                                validate_packages(
+                                                                                    root_package,
+                                                                                    packages,
+                                                                                    string_pool,
+                                                                                    package_index + 1u64,
+                                                                                    use_index,
+                                                                                    digest_slots,
+                                                                                    roots_strictly_ascending
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1019,9 +1301,14 @@ public machine validate_package_construction_with_scratch(
         dependencies: @[|graph|::PackageDependencyEdge],
         string_pool: @[u8],
         edge_index: u64,
-        strictly_sorted_so_far: bool
+        strictly_sorted_so_far: bool,
+        use_index: bool,
+        digest_slots: @[u64],
+        edge_req_indices: @mutable [u64],
+        edge_tgt_indices: @mutable [u64]
     ) -> ConstructionValidationResult
         requires edge_index <= dependencies.length
+        requires !use_index || (dependencies.length <= edge_req_indices.length && dependencies.length <= edge_tgt_indices.length)
         reaches none
         terminates by dependencies.length - edge_index
     {
@@ -1044,13 +1331,21 @@ public machine validate_package_construction_with_scratch(
                                     failing_index: edge_index
                                 },
                             _ -> {
-                                transition find_package_index(packages, @edge.requester, 0u64) == packages.length {
+                                let req_index: u64 = match use_index {
+                                    true -> lookup_digest_indexed(packages, digest_slots, @edge.requester),
+                                    false -> find_package_index(packages, @edge.requester, 0u64)
+                                };
+                                transition req_index == packages.length {
                                     true -> ConstructionValidationResult {
                                             status: CONSTRUCT_ERR_MISSING_REQUESTER,
                                             failing_index: edge_index
                                         },
                                     _ -> {
-                                        transition find_package_index(packages, @edge.target, 0u64) == packages.length {
+                                        let tgt_index: u64 = match use_index {
+                                            true -> lookup_digest_indexed(packages, digest_slots, @edge.target),
+                                            false -> find_package_index(packages, @edge.target, 0u64)
+                                        };
+                                        transition tgt_index == packages.length {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_MISSING_TARGET,
                                                     failing_index: edge_index
@@ -1068,6 +1363,13 @@ public machine validate_package_construction_with_scratch(
                                                             failing_index: edge_index
                                                         },
                                                     _ -> {
+                                                        match use_index {
+                                                            true -> {
+                                                                edge_req_indices[edge_index] = req_index;
+                                                                edge_tgt_indices[edge_index] = tgt_index;
+                                                            },
+                                                            false -> {}
+                                                        };
                                                         match edge_index == 0u64 {
                                                             true ->
                                                                 validate_dependencies(
@@ -1076,7 +1378,11 @@ public machine validate_package_construction_with_scratch(
                                                                     dependencies,
                                                                     string_pool,
                                                                     edge_index + 1u64,
-                                                                    true
+                                                                    true,
+                                                                    use_index,
+                                                                    digest_slots,
+                                                                    edge_req_indices,
+                                                                    edge_tgt_indices
                                                                 ),
                                                             false ->
                                                                 match strictly_sorted_so_far {
@@ -1102,7 +1408,11 @@ public machine validate_package_construction_with_scratch(
                                                                                     dependencies,
                                                                                     string_pool,
                                                                                     edge_index + 1u64,
-                                                                                    true
+                                                                                    true,
+                                                                                    use_index,
+                                                                                    digest_slots,
+                                                                                    edge_req_indices,
+                                                                                    edge_tgt_indices
                                                                                 ),
                                                                             false ->
                                                                                 match key_order == 0i8 {
@@ -1132,7 +1442,11 @@ public machine validate_package_construction_with_scratch(
                                                                                                     dependencies,
                                                                                                     string_pool,
                                                                                                     edge_index + 1u64,
-                                                                                                    false
+                                                                                                    false,
+                                                                                                    use_index,
+                                                                                                    digest_slots,
+                                                                                                    edge_req_indices,
+                                                                                                    edge_tgt_indices
                                                                                                 )
                                                                                         }
                                                                                 }
@@ -1159,7 +1473,11 @@ public machine validate_package_construction_with_scratch(
                                                                                     dependencies,
                                                                                     string_pool,
                                                                                     edge_index + 1u64,
-                                                                                    false
+                                                                                    false,
+                                                                                    use_index,
+                                                                                    digest_slots,
+                                                                                    edge_req_indices,
+                                                                                    edge_tgt_indices
                                                                                 )
                                                                         }
                                                                 }
@@ -1441,6 +1759,471 @@ public machine validate_package_construction_with_scratch(
             }
         }
     }
+
+    machine validate_reachability_indexed(
+        root_index: u64,
+        package_count: u64,
+        dependencies: @[|graph|::PackageDependencyEdge],
+        edge_req_indices: @[u64],
+        edge_tgt_indices: @[u64],
+        reachable: @mutable [bool],
+        adj_head: @mutable [u64],
+        adj_next: @mutable [u64],
+        bfs_queue: @mutable [u64]
+    ) -> ConstructionValidationResult
+        requires root_index < package_count
+        requires package_count <= reachable.length && package_count <= adj_head.length && package_count <= bfs_queue.length
+        requires dependencies.length <= edge_req_indices.length && dependencies.length <= edge_tgt_indices.length && dependencies.length <= adj_next.length
+        requires dependencies.length < MAX_U64
+        reaches none
+    {
+        clear_flags(reachable, 0u64, package_count);
+        clear_u64_slice(adj_head, 0u64, package_count);
+        clear_u64_slice(adj_next, 0u64, dependencies.length);
+        build_forward_adj(root_index, package_count, dependencies, edge_req_indices, adj_head, adj_next, 0u64);
+        reachable[root_index] = true;
+        bfs_queue[0u64] = root_index;
+        bfs_loop(dependencies.length, edge_tgt_indices, @adj_head[..], @adj_next[..], reachable, bfs_queue, package_count, 0u64, 1u64);
+        find_unreachable_indexed(package_count, @reachable[..], 0u64)
+
+        machine build_forward_adj(
+            root_index: u64,
+            package_count: u64,
+            dependencies: @[|graph|::PackageDependencyEdge],
+            edge_req_indices: @[u64],
+            adj_head: @mutable [u64],
+            adj_next: @mutable [u64],
+            edge_index: u64
+        )
+            requires edge_index <= dependencies.length && dependencies.length < MAX_U64
+            requires dependencies.length <= edge_req_indices.length && dependencies.length <= adj_next.length
+            requires package_count <= adj_head.length
+            reaches none
+            terminates by dependencies.length - edge_index
+        {
+            transition edge_index < dependencies.length {
+                false -> {},
+                true -> {
+                    let edge: |graph|::PackageDependencyEdge = dependencies[edge_index];
+                    let req: u64 = edge_req_indices[edge_index];
+                    let allowed_edge: bool = edge.purpose == |graph|::PURPOSE_PRODUCT || req == root_index;
+                    match allowed_edge && req < package_count {
+                        true -> {
+                            adj_next[edge_index] = adj_head[req];
+                            adj_head[req] = edge_index + 1u64;
+                        },
+                        false -> {}
+                    };
+                    build_forward_adj(root_index, package_count, dependencies, edge_req_indices, adj_head, adj_next, edge_index + 1u64)
+                }
+            }
+        }
+
+        machine bfs_visit_adj(
+            edge_count: u64,
+            edge_tgt_indices: @[u64],
+            adj_next: @[u64],
+            reachable: @mutable [bool],
+            bfs_queue: @mutable [u64],
+            package_count: u64,
+            cur: u64,
+            tail: u64
+        ) -> u64
+            requires edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length
+            requires tail <= package_count && package_count <= reachable.length && package_count <= bfs_queue.length
+            ensures result >= tail && result <= package_count
+            reaches none
+            terminates by cur
+        {
+            transition cur == 0u64 {
+                true -> tail,
+                false -> {
+                    let edge_index: u64 = cur - 1u64;
+                    transition edge_index < edge_count {
+                        false -> tail,
+                        true -> {
+                            let tgt: u64 = edge_tgt_indices[edge_index];
+                            let next_cur: u64 = adj_next[edge_index];
+                            let next_tail: u64 = match tgt < package_count && !reachable[tgt] && tail < package_count {
+                                true -> {
+                                    reachable[tgt] = true;
+                                    bfs_queue[tail] = tgt;
+                                    tail + 1u64
+                                },
+                                false -> tail
+                            };
+                            transition next_cur < cur {
+                                true -> bfs_visit_adj(edge_count, edge_tgt_indices, adj_next, reachable, bfs_queue, package_count, next_cur, next_tail),
+                                false -> next_tail
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine bfs_loop(
+            edge_count: u64,
+            edge_tgt_indices: @[u64],
+            adj_head: @[u64],
+            adj_next: @[u64],
+            reachable: @mutable [bool],
+            bfs_queue: @mutable [u64],
+            package_count: u64,
+            head: u64,
+            tail: u64
+        )
+            requires head <= tail && tail <= package_count
+            requires package_count <= adj_head.length && package_count <= reachable.length && package_count <= bfs_queue.length
+            requires edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length
+            reaches none
+            terminates by package_count - head
+        {
+            transition head < tail {
+                false -> {},
+                true -> {
+                    let node: u64 = bfs_queue[head];
+                    let new_tail: u64 = match node < package_count {
+                        true -> bfs_visit_adj(edge_count, edge_tgt_indices, adj_next, reachable, bfs_queue, package_count, adj_head[node], tail),
+                        false -> tail
+                    };
+                    bfs_loop(edge_count, edge_tgt_indices, adj_head, adj_next, reachable, bfs_queue, package_count, head + 1u64, new_tail)
+                }
+            }
+        }
+
+        machine find_unreachable_indexed(
+            package_count: u64,
+            reachable: @[bool],
+            package_index: u64
+        ) -> ConstructionValidationResult
+            requires package_count <= reachable.length && package_index <= package_count
+            reaches none
+            terminates by package_count - package_index
+        {
+            transition package_index < package_count {
+                true -> {
+                    transition !reachable[package_index] {
+                        true -> ConstructionValidationResult {
+                                status: CONSTRUCT_ERR_UNREACHABLE_PACKAGE,
+                                failing_index: package_index
+                            },
+                        _ -> find_unreachable_indexed(package_count, reachable, package_index + 1u64)
+                    }
+                },
+                _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+            }
+        }
+    }
+
+    machine validate_acyclic_indexed(
+        package_count: u64,
+        edge_count: u64,
+        edge_req_indices: @[u64],
+        edge_tgt_indices: @[u64],
+        peeled: @mutable [bool],
+        adj_head: @mutable [u64],
+        adj_next: @mutable [u64],
+        bfs_queue: @mutable [u64],
+        out_degree: @mutable [u64]
+    ) -> ConstructionValidationResult
+        requires package_count <= peeled.length && package_count <= adj_head.length && package_count <= bfs_queue.length && package_count <= out_degree.length
+        requires edge_count <= edge_req_indices.length && edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length && edge_count < MAX_U64
+        reaches none
+    {
+        clear_flags(peeled, 0u64, package_count);
+        clear_u64_slice(adj_head, 0u64, package_count);
+        clear_u64_slice(out_degree, 0u64, package_count);
+        clear_u64_slice(adj_next, 0u64, edge_count);
+        build_reverse_adj(package_count, edge_count, edge_req_indices, edge_tgt_indices, adj_head, adj_next, out_degree, 0u64);
+        let initial_tail: u64 = seed_zero_out_degree(package_count, @out_degree[..], peeled, bfs_queue, 0u64, 0u64);
+        kahn_loop(edge_count, edge_req_indices, @adj_head[..], @adj_next[..], peeled, bfs_queue, out_degree, package_count, 0u64, initial_tail);
+        find_cycle_member_indexed(package_count, @peeled[..], 0u64)
+
+        machine build_reverse_adj(
+            package_count: u64,
+            edge_count: u64,
+            edge_req_indices: @[u64],
+            edge_tgt_indices: @[u64],
+            adj_head: @mutable [u64],
+            adj_next: @mutable [u64],
+            out_degree: @mutable [u64],
+            edge_index: u64
+        )
+            requires edge_index <= edge_count && edge_count < MAX_U64
+            requires edge_count <= edge_req_indices.length && edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length
+            requires package_count <= adj_head.length && package_count <= out_degree.length
+            reaches none
+            terminates by edge_count - edge_index
+        {
+            transition edge_index < edge_count {
+                false -> {},
+                true -> {
+                    let req: u64 = edge_req_indices[edge_index];
+                    let tgt: u64 = edge_tgt_indices[edge_index];
+                    match req < package_count && tgt < package_count {
+                        true -> {
+                            let cur_deg: u64 = out_degree[req];
+                            match cur_deg < MAX_U64 {
+                                true -> {
+                                    out_degree[req] = cur_deg + 1u64;
+                                },
+                                false -> {}
+                            };
+                            adj_next[edge_index] = adj_head[tgt];
+                            adj_head[tgt] = edge_index + 1u64;
+                        },
+                        false -> {}
+                    };
+                    build_reverse_adj(package_count, edge_count, edge_req_indices, edge_tgt_indices, adj_head, adj_next, out_degree, edge_index + 1u64)
+                }
+            }
+        }
+
+        machine seed_zero_out_degree(
+            package_count: u64,
+            out_degree: @[u64],
+            peeled: @mutable [bool],
+            bfs_queue: @mutable [u64],
+            node_index: u64,
+            tail: u64
+        ) -> u64
+            requires node_index <= package_count && tail <= package_count
+            requires package_count <= out_degree.length && package_count <= peeled.length && package_count <= bfs_queue.length
+            ensures result <= package_count
+            reaches none
+            terminates by package_count - node_index
+        {
+            transition node_index < package_count {
+                false -> tail,
+                true -> {
+                    let next_tail: u64 = match out_degree[node_index] == 0u64 && tail < package_count {
+                        true -> {
+                            peeled[node_index] = true;
+                            bfs_queue[tail] = node_index;
+                            tail + 1u64
+                        },
+                        false -> tail
+                    };
+                    seed_zero_out_degree(package_count, out_degree, peeled, bfs_queue, node_index + 1u64, next_tail)
+                }
+            }
+        }
+
+        machine kahn_visit_reverse(
+            edge_count: u64,
+            edge_req_indices: @[u64],
+            adj_next: @[u64],
+            peeled: @mutable [bool],
+            bfs_queue: @mutable [u64],
+            out_degree: @mutable [u64],
+            package_count: u64,
+            cur: u64,
+            tail: u64
+        ) -> u64
+            requires edge_count <= edge_req_indices.length && edge_count <= adj_next.length
+            requires tail <= package_count && package_count <= peeled.length && package_count <= bfs_queue.length && package_count <= out_degree.length
+            ensures result >= tail && result <= package_count
+            reaches none
+            terminates by cur
+        {
+            transition cur == 0u64 {
+                true -> tail,
+                false -> {
+                    let edge_index: u64 = cur - 1u64;
+                    transition edge_index < edge_count {
+                        false -> tail,
+                        true -> {
+                            let req: u64 = edge_req_indices[edge_index];
+                            let next_cur: u64 = adj_next[edge_index];
+                            let next_tail: u64 = match req < package_count {
+                                false -> tail,
+                                true -> {
+                                    let cur_deg: u64 = out_degree[req];
+                                    match cur_deg > 0u64 {
+                                        false -> tail,
+                                        true -> {
+                                            let rem_deg: u64 = cur_deg - 1u64;
+                                            out_degree[req] = rem_deg;
+                                            match rem_deg == 0u64 && !peeled[req] && tail < package_count {
+                                                true -> {
+                                                    peeled[req] = true;
+                                                    bfs_queue[tail] = req;
+                                                    tail + 1u64
+                                                },
+                                                false -> tail
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            transition next_cur < cur {
+                                true ->
+                                    kahn_visit_reverse(
+                                        edge_count,
+                                        edge_req_indices,
+                                        adj_next,
+                                        peeled,
+                                        bfs_queue,
+                                        out_degree,
+                                        package_count,
+                                        next_cur,
+                                        next_tail
+                                    ),
+                                false -> next_tail
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine kahn_loop(
+            edge_count: u64,
+            edge_req_indices: @[u64],
+            adj_head: @[u64],
+            adj_next: @[u64],
+            peeled: @mutable [bool],
+            bfs_queue: @mutable [u64],
+            out_degree: @mutable [u64],
+            package_count: u64,
+            head: u64,
+            tail: u64
+        )
+            requires head <= tail && tail <= package_count
+            requires package_count <= adj_head.length
+                && package_count <= peeled.length
+                && package_count <= bfs_queue.length
+                && package_count <= out_degree.length
+            requires edge_count <= edge_req_indices.length && edge_count <= adj_next.length
+            reaches none
+            terminates by package_count - head
+        {
+            transition head < tail {
+                false -> {},
+                true -> {
+                    let node: u64 = bfs_queue[head];
+                    let new_tail: u64 = match node < package_count {
+                        true -> kahn_visit_reverse(edge_count, edge_req_indices, adj_next, peeled, bfs_queue, out_degree, package_count, adj_head[node], tail),
+                        false -> tail
+                    };
+                    kahn_loop(edge_count, edge_req_indices, adj_head, adj_next, peeled, bfs_queue, out_degree, package_count, head + 1u64, new_tail)
+                }
+            }
+        }
+
+        machine find_cycle_member_indexed(
+            package_count: u64,
+            peeled: @[bool],
+            package_index: u64
+        ) -> ConstructionValidationResult
+            requires package_count <= peeled.length && package_index <= package_count
+            reaches none
+            terminates by package_count - package_index
+        {
+            transition package_index < package_count {
+                true -> {
+                    transition !peeled[package_index] {
+                        true -> ConstructionValidationResult {
+                                status: CONSTRUCT_ERR_DEPENDENCY_CYCLE,
+                                failing_index: package_index
+                            },
+                        _ -> find_cycle_member_indexed(package_count, peeled, package_index + 1u64)
+                    }
+                },
+                _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+            }
+        }
+    }
+}
+
+/// Indexed O(P + E) variant of `validate_package_construction_with_scratch` using
+/// caller-owned arbitrary/prime open-addressed digest slots (`digest_slots.length >= packages.length`),
+/// pre-resolved edge endpoint tables (`edge_req_indices`/`edge_tgt_indices`/`adj_next` >= `dependencies.length`),
+/// and BFS/Kahn scratch (`scratch`/`adj_head`/`bfs_queue`/`out_degree` >= `packages.length`).
+/// Clears dirty scratch on entry and produces exact error parity with `validate_package_construction_with_scratch`.
+public machine validate_package_construction_indexed(
+    root_package: @|graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[PackageSourceRow],
+    dependencies: @[|graph|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[CaptureEntryRow],
+    capture_paths: @[u8],
+    scratch: @mutable [bool],
+    digest_slots: @mutable [u64],
+    edge_req_indices: @mutable [u64],
+    edge_tgt_indices: @mutable [u64],
+    adj_head: @mutable [u64],
+    adj_next: @mutable [u64],
+    bfs_queue: @mutable [u64],
+    out_degree: @mutable [u64]
+) -> ConstructionValidationResult
+    reaches none
+{
+    validate_package_construction_core(
+        root_package,
+        root_role,
+        packages,
+        dependencies,
+        string_pool,
+        capture_entries,
+        capture_paths,
+        scratch,
+        true,
+        digest_slots,
+        edge_req_indices,
+        edge_tgt_indices,
+        adj_head,
+        adj_next,
+        bfs_queue,
+        out_degree
+    )
+}
+
+/// 1:1 port of `PackageCompilationInputs::new` validation:
+/// root role, metadata ownership, snake_case names/aliases, captured/preparing roots,
+/// duplicate identities/roots, overlapping roots (with `compatible_nested_capture`),
+/// dependency edge validity, root reachability (Product + root Build edges), and DAG cycle check.
+/// Accepts a caller-owned `scratch` slice of at least `packages.length` booleans,
+/// lifting the fixed 32-package limit.
+public machine validate_package_construction_with_scratch(
+    root_package: @|graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[PackageSourceRow],
+    dependencies: @[|graph|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[CaptureEntryRow],
+    capture_paths: @[u8],
+    scratch: @mutable [bool]
+) -> ConstructionValidationResult
+    reaches none
+{
+    mutable no_digest_slots: [u64; 0] = [];
+    mutable no_edge_req: [u64; 0] = [];
+    mutable no_edge_tgt: [u64; 0] = [];
+    mutable no_adj_head: [u64; 0] = [];
+    mutable no_adj_next: [u64; 0] = [];
+    mutable no_bfs_queue: [u64; 0] = [];
+    mutable no_out_degree: [u64; 0] = [];
+    validate_package_construction_core(
+        root_package,
+        root_role,
+        packages,
+        dependencies,
+        string_pool,
+        capture_entries,
+        capture_paths,
+        scratch,
+        false,
+        @mutable no_digest_slots[..],
+        @mutable no_edge_req[..],
+        @mutable no_edge_tgt[..],
+        @mutable no_adj_head[..],
+        @mutable no_adj_next[..],
+        @mutable no_bfs_queue[..],
+        @mutable no_out_degree[..]
+    )
 }
 
 /// Fixed-32 compatibility wrapper over `validate_package_construction_with_scratch`.
