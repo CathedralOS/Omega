@@ -118,7 +118,7 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         image_length: 4u64,
         image_bytes: init_bytes
     };
-    let outcome: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(input, d2.set, back, @residents[..]);
+    let outcome: |life|::InitializationPlanOutcome = |mpe|::mprov_complete_access_initialization_plan(input, d2.set, back, @residents[..]);
     assert_true(outcome.status == |life|::LIFECYCLE_OK);
     assert_true(outcome.updated_binding.has_resident && outcome.assigned_resident_slot == 0u64);
     assert_true(|life|::domain_set_contains(outcome.updated_extent_domains, 10u64));
@@ -148,7 +148,7 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         image_length: 4u64,
         image_bytes: init_bytes
     };
-    let run_out: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(run_input, d2.set, back, @residents[..]);
+    let run_out: |life|::InitializationPlanOutcome = |mpe|::mprov_complete_access_initialization_plan(run_input, d2.set, back, @residents[..]);
     assert_true(run_out.status == |life|::LIFECYCLE_OK && run_out.staged_run_count == 1u64);
     assert_true(|life|::domain_set_contains(run_out.updated_run_domains, 30u64));
     assert_true(|life|::domain_set_contains(run_out.updated_run_domains, 40u64));
@@ -174,7 +174,7 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         image_length: 4u64,
         image_bytes: init_bytes
     };
-    let bad_receipt_out: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(bad_receipt_input, d2.set, back, @residents[..]);
+    let bad_receipt_out: |life|::InitializationPlanOutcome = |mpe|::mprov_complete_access_initialization_plan(bad_receipt_input, d2.set, back, @residents[..]);
     assert_true(bad_receipt_out.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 
     // Rejection transfer plan: sorted claim transport and exact drain.
@@ -257,16 +257,16 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
     // Unknown owner_kind, multiplicity, receipt overflow, and unknown rejection_tag fail closed.
     mutable bad_owner_input: |life|::InitializationPlanInput = run_input;
     bad_owner_input.owner_kind = 99u8;
-    assert_true(|life|::complete_access_initialization_plan(bad_owner_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
+    assert_true(|mpe|::mprov_complete_access_initialization_plan(bad_owner_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
 
     mutable bad_mult_input: |life|::InitializationPlanInput = input;
     bad_mult_input.extent_multiplicity = 99u8;
-    assert_true(|life|::complete_access_initialization_plan(bad_mult_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
+    assert_true(|mpe|::mprov_complete_access_initialization_plan(bad_mult_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_MALFORMED);
 
     mutable overflow_receipt_input: |life|::InitializationPlanInput = input;
     overflow_receipt_input.custody_claim_count = 18446744073709551615u64;
     overflow_receipt_input.completion_receipt_count = 0u64;
-    assert_true(|life|::complete_access_initialization_plan(overflow_receipt_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
+    assert_true(|mpe|::mprov_complete_access_initialization_plan(overflow_receipt_input, d2.set, back, @residents[..]).status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 
     mutable bad_rej_op: |life|::RejectionOperandInput = good_op;
     bad_rej_op.parameter_multiplicity = 99u8;
@@ -1803,7 +1803,7 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
     let inserted_domains: |life|::SliceCountOutcome = insert_descending_domains(@mutable domains[..], 0u64, 24u64, 0u64);
     assert_true(inserted_domains.status == |life|::LIFECYCLE_OK && inserted_domains.count == 24u64);
     assert_true(verify_sorted_domains(@domains[..], 24u64, 0u64));
-    assert_true(|life|::domain_slice_contains(@domains[..], 24u64, 240u64));
+    assert_true(|mpe|::mprov_domain_slice_contains(@domains[..], 24u64, 240u64));
     // Duplicate insert succeeds without growing.
     let dup_domain: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(@mutable domains[..], 24u64, 120u64);
     assert_true(dup_domain.status == |life|::LIFECYCLE_OK && dup_domain.count == 24u64);
@@ -1812,7 +1812,23 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
     assert_true(over_domain.status == |life|::LIFECYCLE_ERR_CAPACITY && over_domain.count == 24u64);
     // Removing domain 240 shrinks to 23.
     let after_remove: u64 = |mpe|::mprov_domain_slice_remove(@mutable domains[..], 24u64, 240u64);
-    assert_true(after_remove == 23u64 && !|life|::domain_slice_contains(@domains[..], 23u64, 240u64));
+    assert_true(after_remove == 23u64 && !|mpe|::mprov_domain_slice_contains(@domains[..], 23u64, 240u64));
+
+    // Direct facade check of transported/received claim slice helpers.
+    mutable direct_transported: [|life|::TransportedClaim; 2];
+    let ins_t0: |life|::SliceCountOutcome = |mpe|::mprov_insert_transported_claim_slice(@mutable direct_transported[..], 0u64, 50u64, 500u64);
+    assert_true(ins_t0.status == |life|::LIFECYCLE_OK && ins_t0.count == 1u64);
+    let ins_t1: |life|::SliceCountOutcome = |mpe|::mprov_insert_transported_claim_slice(@mutable direct_transported[..], ins_t0.count, 10u64, 100u64);
+    assert_true(ins_t1.status == |life|::LIFECYCLE_OK && ins_t1.count == 2u64);
+    let rem_t: |life|::SliceRemoveOutcome = |mpe|::mprov_remove_transported_claim_slice(@mutable direct_transported[..], ins_t1.count, 10u64);
+    assert_true(rem_t.status == |life|::LIFECYCLE_OK && rem_t.claim_id == 100u64 && rem_t.count == 1u64);
+    let rem_miss: |life|::SliceRemoveOutcome = |mpe|::mprov_remove_transported_claim_slice(@mutable direct_transported[..], rem_t.count, 999u64);
+    assert_true(rem_miss.status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
+    mutable direct_received: [u64; 2];
+    let ins_r0: |life|::SliceCountOutcome = |mpe|::mprov_insert_received_claim_slice(@mutable direct_received[..], 0u64, 700u64);
+    assert_true(ins_r0.status == |life|::LIFECYCLE_OK && ins_r0.count == 1u64);
+    let ins_r_dup: |life|::SliceCountOutcome = |mpe|::mprov_insert_received_claim_slice(@mutable direct_received[..], ins_r0.count, 700u64);
+    assert_true(ins_r_dup.status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
 
     // 2. 24 transported/received claims (> 16 legacy MAX_TRANSPORTED_CLAIMS cap) through
     //    `reject_access_transfer_plan_with_scratch`.
@@ -2188,7 +2204,7 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     let domain_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable storage_domains[..], 0u64, 20u64, 0u64);
     assert_true(domain_fill.status == |life|::LIFECYCLE_OK && domain_fill.count == 20u64);
 
-    let captured_high: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call_with_domains(
+    let captured_high: |prof|::CaptureProfileOutcome = |mpe|::mprov_capture_resource_profile_call_with_domains(
         true,
         55u64,
         77u64,
@@ -2415,7 +2431,7 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     mutable path_right: [|resident|::PathSegment; 14];
     fill_path_segments(@mutable path_left[..], 0u64, 12u64);
     fill_path_segments(@mutable path_right[..], 0u64, 14u64);
-    assert_true(|resident|::structural_paths_equal_slices(@path_left[..], 12u64, @path_right[..], 12u64));
+    assert_true(|mpe|::mprov_structural_paths_equal_slices(@path_left[..], 12u64, @path_right[..], 12u64));
     assert_true(|mpe|::mprov_structural_paths_may_overlap_slices(@path_left[..], 12u64, @path_right[..], 14u64));
     path_right[11u64].identity = 999u64;
     assert_true(!|mpe|::mprov_structural_paths_may_overlap_slices(@path_left[..], 12u64, @path_right[..], 14u64));
@@ -2607,6 +2623,10 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     );
     assert_true(ext_gap.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH && residents_16[14u64].live);
 
+    // Direct facade check of require_complete_resident_slices before extraction retires slot 14.
+    assert_true(|mpe|::mprov_require_complete_resident_slices(ext_req.binding, @residents_16[..], 0u64) == |resident|::RESIDENT_OK);
+    assert_true(|mpe|::mprov_require_complete_resident_slices(ext_req.binding, @residents_16[..], 1u64) != |resident|::RESIDENT_OK);
+
     // Positive path: 12 contiguous readable regions extract 12 bytes, retire slot 14, replace resident_domain with vacant_domain.
     regions_12[11u64].stable = |prof|::STABLE_READ;
     let ext_ok: |resident|::ResidentExtractionSliceResult = |mpe|::mprov_execute_resident_extraction_slices(
@@ -2625,8 +2645,8 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     assert_true(ext_ok.status == |resident|::RESIDENT_OK && ext_ok.extracted_length == 12u64 && ext_ok.extracted_bytes[11u64] == 21u8);
     assert_true(!ext_ok.updated_binding.has_resident && !residents_16[14u64].live);
     assert_true(ext_ok.updated_extent_domain_count == 19u64);
-    assert_true(!|life|::domain_slice_contains(@extent_domains[..], 19u64, 180u64));
-    assert_true(|life|::domain_slice_contains(@extent_domains[..], 19u64, 250u64));
+    assert_true(!|mpe|::mprov_domain_slice_contains(@extent_domains[..], 19u64, 180u64));
+    assert_true(|mpe|::mprov_domain_slice_contains(@extent_domains[..], 19u64, 250u64));
 }
 
 machine fill_empty_resident_run_slots(
