@@ -507,39 +507,36 @@ machine sift_down_paths(
     paths: @mutable [|cr|::CompactPath],
     heap_len: u64,
     root_index: u64,
-    broad_first: bool,
-    steps_remaining: u64
+    broad_first: bool
 )
     requires heap_len <= paths.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            transition (left_child < heap_len && left_child < paths.length) {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match (right_child < heap_len && right_child < paths.length && compact_path_less(
-                            paths[left_child],
-                            paths[right_child],
-                            broad_first
-                        )) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match compact_path_less(paths[left_child], paths[right_child], broad_first) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    transition (largest_child < heap_len && largest_child < paths.length && compact_path_less(
-                            paths[root_index],
-                            paths[largest_child],
-                            broad_first
-                        )) {
-                        true -> {
-                            let tmp: |cr|::CompactPath = paths[root_index];
-                            paths[root_index] = paths[largest_child];
-                            paths[largest_child] = tmp;
-                            sift_down_paths(paths, heap_len, largest_child, broad_first, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && compact_path_less(
+                    paths[root_index],
+                    paths[largest_child],
+                    broad_first
+                ) {
+                true -> {
+                    let tmp: |cr|::CompactPath = paths[root_index];
+                    paths[root_index] = paths[largest_child];
+                    paths[largest_child] = tmp;
+                    sift_down_paths(paths, heap_len, largest_child, broad_first)
                 },
                 false -> {}
             }
@@ -560,7 +557,7 @@ machine build_paths_heap(
     transition (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_paths(paths, len, node_index, broad_first, len);
+            sift_down_paths(paths, len, node_index, broad_first);
             build_paths_heap(paths, len, broad_first, node_index)
         },
         false -> {}
@@ -581,7 +578,7 @@ machine extract_paths_heap(
             let top_path: |cr|::CompactPath = paths[0u64];
             paths[0u64] = paths[last_index];
             paths[last_index] = top_path;
-            sift_down_paths(paths, last_index, 0u64, broad_first, last_index);
+            sift_down_paths(paths, last_index, 0u64, broad_first);
             extract_paths_heap(paths, last_index, broad_first)
         },
         false -> {}
@@ -1515,37 +1512,33 @@ machine csr_order_sift_down(
     order: @mutable [u64],
     root: u64,
     heap_len: u64,
-    broad_first: bool,
-    steps_remaining: u64
+    broad_first: bool
 )
     requires path_count < offsets.length
     requires heap_len <= order.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match csr_order_less(offsets, segments, path_count, order[root], order[left], broad_first) {
-                    true -> left,
-                    false -> root
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match csr_order_less(offsets, segments, path_count, order[left], order[right], broad_first) {
+                        true -> right,
+                        false -> left
+                    }
                 },
-                false -> root
+                false -> left
             };
-            let best: u64 = match right < heap_len {
-                true -> match csr_order_less(offsets, segments, path_count, order[best_left], order[right], broad_first) {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            match best > root && heap_len - best < heap_len - root && csr_order_less(offsets, segments, path_count, order[root], order[best], broad_first) {
                 true -> {
                     let tmp: u64 = order[root];
                     order[root] = order[best];
                     order[best] = tmp;
-                    csr_order_sift_down(offsets, segments, path_count, order, best, heap_len, broad_first, steps_remaining - 1u64)
+                    csr_order_sift_down(offsets, segments, path_count, order, best, heap_len, broad_first)
                 },
                 false -> {}
             }
@@ -1570,7 +1563,7 @@ machine csr_order_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            csr_order_sift_down(offsets, segments, path_count, order, parent, order_len, broad_first, 64u64);
+            csr_order_sift_down(offsets, segments, path_count, order, parent, order_len, broad_first);
             csr_order_heapify_loop(offsets, segments, path_count, order, parent, order_len, broad_first)
         },
         false -> {}
@@ -1595,7 +1588,7 @@ machine csr_order_extract_loop(
             let tmp: u64 = order[0u64];
             order[0u64] = order[last];
             order[last] = tmp;
-            csr_order_sift_down(offsets, segments, path_count, order, 0u64, last, broad_first, 64u64);
+            csr_order_sift_down(offsets, segments, path_count, order, 0u64, last, broad_first);
             csr_order_extract_loop(offsets, segments, path_count, order, last, broad_first)
         },
         false -> {}
