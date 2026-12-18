@@ -226,52 +226,84 @@ machine location_valid_for_owned_argument(
     }
 }
 
+data FastValidationResult [copy] {
+    all_valid: bool;
+    in_order: bool;
+    end_offset: u64;
+}
+
+machine check_valid_and_in_order(
+    target_shape: PlacementShape,
+    locs: @[PlacementLocation],
+    loc_index: u64,
+    in_order: bool,
+    fast_end: u64
+) -> FastValidationResult
+    requires loc_index <= locs.length
+    terminates by locs.length - loc_index
+{
+    transition loc_index < locs.length {
+        false -> FastValidationResult { all_valid: true, in_order: in_order, end_offset: fast_end },
+        true -> {
+            let loc: PlacementLocation = locs[loc_index];
+            transition location_valid_for_owned_argument(target_shape, loc) {
+                false -> FastValidationResult { all_valid: false, in_order: false, end_offset: 0u64 },
+                true -> {
+                    transition in_order {
+                        false -> check_valid_and_in_order(target_shape, locs, loc_index + 1u64, false, fast_end),
+                        true -> {
+                            transition loc.value_byte_offset == fast_end {
+                                false -> check_valid_and_in_order(target_shape, locs, loc_index + 1u64, false, fast_end),
+                                true -> {
+                                    transition fast_end <= 4294967295u64 && loc.byte_size <= 4294967295u64 - fast_end {
+                                        false -> FastValidationResult { all_valid: false, in_order: false, end_offset: 0u64 },
+                                        true -> check_valid_and_in_order(target_shape, locs, loc_index + 1u64, true, fast_end + loc.byte_size)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine owned_placement_prelude_allows_tiling(
+    shape: PlacementShape
+) -> bool {
+    let borrowed_class: bool = shape.value_class == CLASS_BORROWED_REF || shape.value_class == CLASS_BORROWED_SCALAR_REF;
+    shape.value_class <= CLASS_OTHER && is_power_of_two(shape.alignment) && !borrowed_class && shape.byte_size > 0u64
+}
+
 public machine owned_argument_placement(
     shape: PlacementShape,
     locations: @[PlacementLocation]
-) -> bool
-    requires locations.length <= 64u64
-{
+) -> bool {
     let ind: IndirectArgumentMatch = indirect_argument(shape, locations);
-    transition (ind.matched || is_empty_aggregate_placement(shape, locations.length)) {
+    transition ind.matched || is_empty_aggregate_placement(shape, locations.length) {
         true -> true,
         false -> {
-            let borrowed_class: bool = shape.value_class == CLASS_BORROWED_REF || shape.value_class == CLASS_BORROWED_SCALAR_REF;
-            transition (shape.value_class > CLASS_OTHER || !is_power_of_two(shape.alignment) || borrowed_class || shape.byte_size == 0u64) {
-                true -> false,
-                false -> {
-                    // Fast path: check validity and contiguous in-order tiling in one pass.
-                    let all_valid: bool = check_all_valid(shape, locations, 0u64);
-                    transition (!all_valid) {
+            transition owned_placement_prelude_allows_tiling(shape) {
+                false -> false,
+                true -> {
+                    // Zero-allocation O(N) fast path when locations are already in contiguous offset order.
+                    let fast: FastValidationResult = check_valid_and_in_order(shape, locations, 0u64, true, 0u64);
+                    transition !fast.all_valid {
                         true -> false,
-                        false -> verify_tiling_from(locations, shape.byte_size, 0u64, 0u64)
+                        false -> {
+                            transition fast.in_order {
+                                true -> fast.end_offset == shape.byte_size,
+                                false -> verify_tiling_from(locations, shape.byte_size, 0u64, 0u64)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine check_all_valid(
-        target_shape: PlacementShape,
-        locs: @[PlacementLocation],
-        loc_index: u64
-    ) -> bool
-        requires loc_index <= locs.length
-        terminates by locs.length - loc_index
-    {
-        transition (loc_index < locs.length) {
-            false -> true,
-            true -> {
-                transition (location_valid_for_owned_argument(target_shape, locs[loc_index])) {
-                    false -> false,
-                    true -> check_all_valid(target_shape, locs, loc_index + 1u64)
-                }
-            }
-        }
-    }
-
-    // Finds the unique fragment starting at `current_end` (handles both in-order and
-    // out-of-order location slices without heap allocation).
+    // Finds the unique fragment starting at `current_end` for unsorted slices without caller scratch.
     machine find_fragment_at(
         locs: @[PlacementLocation],
         target_offset: u64,
@@ -281,10 +313,10 @@ public machine owned_argument_placement(
         ensures result <= locs.length
         terminates by locs.length - loc_index
     {
-        transition (loc_index < locs.length) {
+        transition loc_index < locs.length {
             false -> locs.length,
             true -> {
-                transition (locs[loc_index].value_byte_offset == target_offset) {
+                transition locs[loc_index].value_byte_offset == target_offset {
                     true -> loc_index,
                     false -> find_fragment_at(locs, target_offset, loc_index + 1u64)
                 }
@@ -301,21 +333,199 @@ public machine owned_argument_placement(
         requires matched_count <= locs.length
         terminates by locs.length - matched_count
     {
-        transition (matched_count == locs.length) {
-            true -> {
-                current_end == expected_size
-            },
+        transition matched_count == locs.length {
+            true -> current_end == expected_size,
             false -> {
                 let hit: u64 = find_fragment_at(locs, current_end, 0u64);
-                transition (hit == locs.length) {
+                transition hit == locs.length {
                     true -> false,
                     false -> {
                         let size: u64 = locs[hit].byte_size;
-                        transition (current_end <= 4294967295u64 && size <= 4294967295u64 - current_end) {
+                        transition current_end <= 4294967295u64 && size <= 4294967295u64 - current_end {
                             false -> false,
                             true -> verify_tiling_from(locs, expected_size, matched_count + 1u64, current_end + size)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Rust `owned_argument_placement`: O(N) zero-scratch fast path for contiguous
+// in-order locations, with an O(N log N) heapsort fallback in caller-owned `sorted_scratch`.
+public machine owned_argument_placement_with_scratch(
+    shape: PlacementShape,
+    locations: @[PlacementLocation],
+    sorted_scratch: @mutable [PlacementLocation]
+) -> bool
+    requires sorted_scratch.length >= locations.length
+{
+    let ind: IndirectArgumentMatch = indirect_argument(shape, locations);
+    transition ind.matched || is_empty_aggregate_placement(shape, locations.length) {
+        true -> true,
+        false -> {
+            transition owned_placement_prelude_allows_tiling(shape) {
+                false -> false,
+                true -> {
+                    let fast: FastValidationResult = check_valid_and_in_order(shape, locations, 0u64, true, 0u64);
+                    transition !fast.all_valid {
+                        true -> false,
+                        false -> {
+                            transition fast.in_order {
+                                true -> fast.end_offset == shape.byte_size,
+                                false -> {
+                                    let count: u64 = locations.length;
+                                    copy_locations(locations, sorted_scratch, 0u64, count);
+                                    heapsort_locations_by_offset(sorted_scratch, count);
+                                    verify_sorted_tiling(@sorted_scratch[..], count, shape.byte_size, 0u64, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_locations(
+        src: @[PlacementLocation],
+        dst: @mutable [PlacementLocation],
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= src.length && count <= dst.length
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_locations(src, dst, index + 1u64, count)
+            }
+        }
+    }
+
+    machine location_offset_less(
+        left: PlacementLocation,
+        right: PlacementLocation
+    ) -> bool {
+        left.value_byte_offset < right.value_byte_offset
+    }
+
+    machine sift_down_locations(
+        rows: @mutable [PlacementLocation],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= rows.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match location_offset_less(rows[left_child], rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match location_offset_less(rows[root_index], rows[largest_child]) {
+                            true -> {
+                                let tmp: PlacementLocation = rows[root_index];
+                                rows[root_index] = rows[largest_child];
+                                rows[largest_child] = tmp;
+                                sift_down_locations(rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap_locations(
+        rows: @mutable [PlacementLocation],
+        count: u64,
+        remaining_roots: u64
+    )
+        requires count <= rows.length && remaining_roots <= count
+        terminates by remaining_roots
+    {
+        transition remaining_roots > 0u64 {
+            false -> {},
+            true -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_locations(rows, count, root_index, 64u64);
+                build_heap_locations(rows, count, root_index)
+            }
+        }
+    }
+
+    machine drain_heap_locations(
+        rows: @mutable [PlacementLocation],
+        heap_size: u64
+    )
+        requires heap_size <= rows.length
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let last_index: u64 = heap_size - 1u64;
+                let tmp: PlacementLocation = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = tmp;
+                sift_down_locations(rows, last_index, 0u64, 64u64);
+                drain_heap_locations(rows, last_index)
+            }
+        }
+    }
+
+    machine heapsort_locations_by_offset(
+        rows: @mutable [PlacementLocation],
+        count: u64
+    )
+        requires count <= rows.length
+    {
+        transition count > 1u64 {
+            false -> {},
+            true -> {
+                build_heap_locations(rows, count, count / 2u64);
+                drain_heap_locations(rows, count)
+            }
+        }
+    }
+
+    machine verify_sorted_tiling(
+        rows: @[PlacementLocation],
+        count: u64,
+        expected_size: u64,
+        loc_index: u64,
+        current_end: u64
+    ) -> bool
+        requires loc_index <= count && count <= rows.length
+        terminates by count - loc_index
+    {
+        transition loc_index < count {
+            false -> current_end == expected_size,
+            true -> {
+                let loc: PlacementLocation = rows[loc_index];
+                transition loc.value_byte_offset == current_end && current_end <= 4294967295u64 && loc.byte_size <= 4294967295u64 - current_end {
+                    false -> false,
+                    true -> verify_sorted_tiling(rows, count, expected_size, loc_index + 1u64, current_end + loc.byte_size)
                 }
             }
         }
