@@ -1321,11 +1321,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return (base, record_id);
         };
         let source = base.source;
+        let result = base.result.and_then(|ty| match ty {
+            ValueType::Record(_, qualification, regions) => {
+                Some(ValueType::Record(*referent, qualification, regions))
+            }
+            _ => None,
+        });
         (
             Expression {
                 call_context: None,
                 kind: ExpressionKind::Referent(Box::new(base)),
-                result: Some(ValueType::record(*referent)),
+                result,
                 source,
             },
             *referent,
@@ -5477,8 +5483,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 return Ok(operand);
                             }
                             let mut effective_result = result;
-                            if let ExpressionKind::Borrow { access, .. } = &operand.kind {
-                                if *access != language_core::ReferenceAccess::Shared {
+                            // Domain casts on borrowed slots reborrow the descriptor, never read the backing.
+                            let access = match operand.kind {
+                                ExpressionKind::Slot(slot)
+                                    if entry.kind == CastEntryKind::Remove =>
+                                {
+                                    self.scope.borrowed_access(slot)
+                                }
+                                ExpressionKind::Borrow {
+                                    access: language_core::ReferenceAccess::Shared,
+                                    ..
+                                } => Some(language_core::ReferenceAccess::Shared),
+                                ExpressionKind::Borrow { .. } => {
                                     return Err(refuse(
                                         self.machine_id,
                                         Construct::Machine,
@@ -5487,28 +5503,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         ),
                                     ));
                                 }
-                                if let ValueType::Record(carrier_record, _, regions) = carrier
-                                    && !matches!(
-                                        self.context
-                                            .records
-                                            .get(carrier_record)
-                                            .map(|row| &row.shape),
-                                        Some(StorageShape::Reference { .. })
-                                    )
-                                {
-                                    let descriptor = self.context.intern_reference_record(
-                                        self.machine_id,
-                                        carrier,
-                                        terminal_psi::StructuralAccess::SharedBorrow,
-                                    )?;
-                                    operand.result = Some(ValueType::Record(
-                                        descriptor,
-                                        carrier.qualification(),
-                                        regions,
-                                    ));
-                                    effective_result =
-                                        ValueType::Record(descriptor, qualification, regions);
+                                _ => None,
+                            };
+                            if let Some(access) = access
+                                && let ValueType::Record(carrier_record, _, regions) = carrier
+                                && !matches!(
+                                    self.context
+                                        .records
+                                        .get(carrier_record)
+                                        .map(|row| &row.shape),
+                                    Some(StorageShape::Reference { .. })
+                                )
+                            {
+                                let descriptor = self.context.intern_reference_record(
+                                    self.machine_id,
+                                    carrier,
+                                    crate::lower::places::borrowed_access(access),
+                                )?;
+                                let held =
+                                    ValueType::Record(descriptor, carrier.qualification(), regions);
+                                if !self.coerce_reference_field_value(&mut operand, held, source) {
+                                    return Err(super::access::unsupported(self.machine_id));
                                 }
+                                effective_result =
+                                    ValueType::Record(descriptor, qualification, regions);
                             }
                             let clauses = match (entry.kind, carrier) {
                                 (CastEntryKind::Add, _) if let Some(child) = refinement => {

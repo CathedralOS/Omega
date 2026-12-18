@@ -1,4 +1,4 @@
-//! Review every crossing in a direct call graph before allowing a caller
+//! Review every crossing in a closed call graph before allowing a caller
 //! to retain control, or a Build to wait for an issued dependency.
 use super::{SynchronizationRow, first_unreviewed_with, operation, reviewed};
 use semantic_vocabulary::source_selections::BuildCallSite;
@@ -43,7 +43,7 @@ pub(crate) fn review_build_waits(
 }
 
 /// A suspension annotation permits a park but does not cause one. A closed
-/// graph of direct calls with only local operations and non-waiting atomics
+/// graph of local calls with only local operations and non-waiting atomics
 /// stays on the caller. A local Build may additionally carry host requests.
 /// Check every call, site and plan even when the table is empty.
 pub(super) fn direct(module: &TerminalModule, waits: &[BuildCallSite]) -> bool {
@@ -59,7 +59,9 @@ pub(super) fn portable_provider_calls(module: &TerminalModule) -> bool {
 
 fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: bool) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget as Target;
+    use terminal_semantics::callable_values::terminal_callable_values;
     use terminal_semantics::suspension_frontier::{MachineFrontiers, call_may_suspend, call_site};
+    let origins = std::cell::LazyCell::new(|| terminal_callable_values(module));
     let mut has_provider_crossing = false;
     let execution = &module.execution;
     let plans = &execution.suspension_call_plans;
@@ -67,8 +69,20 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
     if plans.len() != execution.suspension_call_plan_count as usize
         || plans.len() != sites.len()
         || !execution.task_activation_demands.is_empty()
-        || !execution.callables.descriptors.is_empty()
-        || !module.interfaces.provider_candidates.is_empty()
+        || execution
+            .callables
+            .descriptors
+            .iter()
+            .any(|descriptor| module.machine(descriptor.machine).is_none())
+        || module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| {
+                !waits.is_empty()
+                    || module.machine(candidate.candidate).is_none()
+                    || module.boundary_machine(candidate.boundary).is_none()
+            })
         || !module.interfaces.callback_applications.is_empty()
         || !module
             .interfaces
@@ -82,21 +96,39 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
     for machine in &module.machines {
         if machine.declared_must_suspend
             || machine.declared_must_block
-            || machine
-                .blocks
-                .iter()
-                .any(|block| matches!(block.terminator, Terminator::ExternalCompletion { .. }))
+            || machine.blocks.iter().any(|block| match block.terminator {
+                Terminator::ExternalCompletion {
+                    boundary,
+                    kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                    ..
+                } => {
+                    !waits.is_empty()
+                        || SynchronizationRow::ProcessExit(boundary)
+                            .exit_requirement(module)
+                            .is_none()
+                }
+                _ => false,
+            })
         {
             return false;
         }
         let frontiers = std::cell::LazyCell::new(|| MachineFrontiers::new(module, machine));
         for instruction in machine.operations() {
             let target = match operation(&instruction.kind) {
-                SynchronizationRow::BoundaryCall(boundary) if portable => {
-                    let Some(declaration) = module
-                        .boundary_machine(boundary)
-                        .and_then(|requirement| requirement.declaration.as_ref())
-                    else {
+                SynchronizationRow::BoundaryCall(boundary) if waits.is_empty() => {
+                    let Some(requirement) = module.boundary_machine(boundary) else {
+                        return false;
+                    };
+                    if !portable
+                        && terminal_semantics::descriptor_results::selected_checked_provider_body(
+                            module,
+                            requirement,
+                        )
+                        .is_none()
+                    {
+                        return false;
+                    }
+                    let Some(declaration) = requirement.declaration.as_ref() else {
                         return false;
                     };
                     if !matches!(declaration.execution, CheckedBoundaryExecution::Provider) {
@@ -134,8 +166,36 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                         None
                     }
                 }
+                SynchronizationRow::CatalogCall if waits.is_empty() => {
+                    let Some(call) = instruction.kind.callable_invocation() else {
+                        return false;
+                    };
+                    let Ok(values) = &*origins else {
+                        return false;
+                    };
+                    let Some(descriptors) =
+                        values.closed_descriptors(machine.id, call.callee, call.contract)
+                    else {
+                        return false;
+                    };
+                    let mut suspends = false;
+                    for id in &descriptors {
+                        let Some(body) = execution
+                            .callables
+                            .descriptor(*id)
+                            .and_then(|descriptor| module.machine(descriptor.machine))
+                        else {
+                            return false;
+                        };
+                        suspends |= body.published_may_suspend;
+                    }
+                    suspends.then_some(Target::Callable {
+                        callee: call.callee,
+                        contract: call.contract,
+                    })
+                }
                 // Activation-local storage has independent custody, backing
-                // and release checks. Only direct calls can transfer control.
+                // and release checks. Direct calls use the published local contract.
                 SynchronizationRow::Other(0 | 125 | 126) | SynchronizationRow::Atomic(_) => {
                     if let Some(callee) = instruction.kind.direct_callee() {
                         let Some(target) = module.machine(callee) else {
@@ -170,7 +230,10 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
             {
                 return false;
             }
-            if portable {
+            if portable
+                || !module.interfaces.provider_candidates.is_empty()
+                || !execution.callables.descriptors.is_empty()
+            {
                 let Ok(expected) = frontiers.call_plan(instruction.id, crossing) else {
                     return false;
                 };

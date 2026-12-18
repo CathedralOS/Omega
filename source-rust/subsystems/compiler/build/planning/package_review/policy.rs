@@ -207,6 +207,22 @@ pub(super) fn project(
                     .iter()
                     .find(|helper| helper.symbol == symbol.raw())
                     .ok_or_else(|| unavailable(format!("the complete conformance of {path}")))?;
+                // Retain the complete callable when a concrete private member can
+                // suspend. The effect-free template summary cannot describe it.
+                if let ([syntax_trees::item::ConformanceMember::Machine(member)], [instance]) = (
+                    ast.items.conformance_members(witness.members),
+                    helper.instances.as_slice(),
+                ) && member.suspends
+                    && !member.is_public
+                    && witness.type_parameters.is_empty()
+                {
+                    let mut member_identity = identity;
+                    member_identity.path.push_str("::");
+                    member_identity.path.push_str(member.name.as_str(ast));
+                    retained.push(*instance);
+                    entries.push((member, member_identity, *instance));
+                    continue;
+                }
                 for &instance in &helper.instances {
                     check_internal_helper(module, instance, &reviewed_services)?;
                 }
@@ -422,6 +438,9 @@ pub(super) fn project(
                             .is_some_and(|name| name == plan.provider_type)
                 })
         });
+    let origins = std::cell::LazyCell::new(|| {
+        terminal_semantics::callable_values::terminal_callable_values(module)
+    });
     let unsupported = [
         (!review.admitted_paths.is_empty(), "Unsafe dependency paths"),
         (
@@ -529,6 +548,14 @@ pub(super) fn project(
             }) || module.machines.iter().any(|body| {
                 body.blocks.iter().any(|block| {
                     block.operations.iter().any(|operation| {
+                        if let Some(call) = operation.kind.callable_invocation() {
+                            // Both ends need complete policy rows. Unknown selections and
+                            // indirect terminators still require separate evidence.
+                            return !retained.contains(&body.id) || origins.as_ref().ok()
+                                .and_then(|values| values.closed_descriptors(body.id, call.callee, call.contract))
+                                .is_none_or(|targets| targets.iter().any(|id| module.execution.callables.descriptor(*id)
+                                    .is_none_or(|target| !retained.contains(&target.machine))));
+                        }
                         unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries)
                     }) || unreviewed_reach(
                         module,

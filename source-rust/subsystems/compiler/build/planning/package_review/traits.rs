@@ -111,10 +111,9 @@ fn trait_requirement(
         || !signature.native_callback_parameters.is_empty()
         || !signature.invokes.is_empty()
         || signature.service_reach_is_installation_bound
-        || signature.suspends
-        || signature.blocks
+        || signature.suspend_modality.is_guaranteed()
+        || signature.block_modality.is_guaranteed()
         || signature.default_body.is_some()
-        || !signature.contracts.is_empty()
         || (signature.admitted_same_stack_bytes != 0 && !is_boundary)
     {
         return Err(incomplete());
@@ -195,13 +194,18 @@ fn trait_requirement(
         native_callback_parameters: Vec::new(),
         structural_parameter_positions: Vec::new(),
         return_type,
-        contracts: Vec::new(),
+        contracts: super::contracts::requirement_clauses(
+            declarations,
+            files,
+            signature,
+            &owner.path,
+        )?,
         published_crash,
         service_reach,
         service_reach_is_installation_bound: false,
         synchronous_invocations: Vec::new(),
-        suspends: false,
-        blocks: false,
+        suspends: signature.suspends,
+        blocks: signature.blocks,
         admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
         termination,
         returned_borrow_origins: Vec::new(),

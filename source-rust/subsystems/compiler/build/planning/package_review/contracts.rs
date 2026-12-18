@@ -85,16 +85,63 @@ pub(super) fn clauses(
     header: &terminal_psi::MachineContract,
 ) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
     let items = &declarations.syntax.ast.items;
+    reviewed_clauses(
+        declarations,
+        files,
+        state,
+        machine
+            .is_public
+            .then_some(machine.name.as_str(&declarations.syntax.ast)),
+        Some(header),
+        items
+            .capability_contracts(machine.contracts)
+            .iter()
+            .chain(items.capability_contracts(state.contracts)),
+    )
+}
+
+pub(super) fn requirement_clauses(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    signature: &syntax_trees::item::StateSignature,
+    owner: &str,
+) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
+    let state = State {
+        parameters: signature.parameters,
+        return_type: signature.return_type,
+        ..Default::default()
+    };
+    reviewed_clauses(
+        declarations,
+        files,
+        &state,
+        Some(owner),
+        None,
+        declarations
+            .syntax
+            .ast
+            .items
+            .capability_contracts(signature.contracts)
+            .iter(),
+    )
+}
+
+fn reviewed_clauses<'a>(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    state: &State,
+    owner: Option<&str>,
+    header: Option<&terminal_psi::MachineContract>,
+    contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
+) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
+    let items = &declarations.syntax.ast.items;
     let mut clauses = Vec::new();
-    for clause in items
-        .capability_contracts(machine.contracts)
-        .iter()
-        .chain(items.capability_contracts(state.contracts))
-    {
+    for clause in contracts {
         let kind = match clause.kind {
             CapabilityContractKind::Requires => PackageReviewContractKind::Requires,
             CapabilityContractKind::Ensures => PackageReviewContractKind::Ensures,
             CapabilityContractKind::Crashes { cause, modality } => {
+                let header = header.ok_or_else(|| unavailable("the checked crash ceiling"))?;
                 // The callable's checked_crash publishes these routes separately.
                 // A guarded or guaranteed crash cannot be represented as a may-ceiling.
                 if modality != language_core::OperationalModality::May
@@ -114,14 +161,7 @@ pub(super) fn clauses(
         if clause.binding.is_some() || clause.facts.is_empty() {
             return Err(unavailable("the contract's result binder and facts"));
         }
-        let scope = Scope::Callable(
-            state,
-            kind,
-            files,
-            machine
-                .is_public
-                .then_some(machine.name.as_str(&declarations.syntax.ast)),
-        );
+        let scope = Scope::Callable(state, kind, files, owner);
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
                 kind,

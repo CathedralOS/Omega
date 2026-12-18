@@ -2549,6 +2549,7 @@ impl<'a> SideTableContext<'a> {
             }
             return existing_id;
         }
+        let [suspends, blocks] = signature.operational.published([false; 2]);
         self.callables.contracts.push(CallableContract {
             identity,
             requires_origins,
@@ -2557,8 +2558,8 @@ impl<'a> SideTableContext<'a> {
             envelope: SourceEnvelope {
                 service_reach: Vec::new(),
                 invocations: Vec::new(),
-                suspends: false,
-                blocks: false,
+                suspends,
+                blocks,
                 termination: terminal_psi::TerminalCallableTermination::Terminates {
                     premises: Vec::new(),
                 },
@@ -4945,6 +4946,10 @@ impl<'a> SideTableContext<'a> {
         let mut requires_origins = Vec::new();
         if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
             let state_sig = self.syntax.items.state_signature(sig_handle);
+            contract_sig.operational.suspension = Some(state_sig.suspends);
+            contract_sig.operational.blocking = Some(state_sig.blocks);
+            contract_sig.operational.must_suspend = state_sig.suspend_modality.is_guaranteed();
+            contract_sig.operational.must_block = state_sig.block_modality.is_guaranteed();
             let reaches_span = state_sig.service_reaches;
             let invokes_span = state_sig.invokes;
             if !reaches_span.is_empty() {

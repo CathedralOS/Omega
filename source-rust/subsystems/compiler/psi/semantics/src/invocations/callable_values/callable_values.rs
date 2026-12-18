@@ -364,6 +364,28 @@ pub struct CallableBoundaryImplementation {
 }
 
 impl<'a> CallableValueProgram<'a> {
+    /// Return exact targets only when every origin is a constructed descriptor.
+    /// A formal input or an unresolved ceiling is not a closed local call.
+    pub fn closed_descriptors(
+        &self,
+        machine: MachineId,
+        value: ValueId,
+        contract: CallableContractId,
+    ) -> Option<Vec<MachineDescriptorId>> {
+        let selected = resolve_callable_value(
+            self,
+            CallableValueQuery::Scalar {
+                machine,
+                value,
+                contract,
+            },
+        )
+        .ok()?;
+        (!selected.descriptors.is_empty()
+            && selected.inputs.is_empty()
+            && selected.unresolved_ceilings.is_empty())
+        .then_some(selected.descriptors)
+    }
     /// Pass each boundary call's arguments to its selected machine.
     pub fn with_boundary_implementations(
         mut self,
