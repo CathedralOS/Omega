@@ -532,24 +532,36 @@ machine compact_eval_entries(
 machine eval_entries_contains_sorted(
     entries: @[EvalEntry],
     low_index: u64,
-    high_index: u64,
-    target: EvalEntry,
-    steps_remaining: u64
+    remaining_span: u64,
+    target: EvalEntry
 ) -> bool
-    requires low_index <= high_index && high_index <= entries.length
-    terminates by steps_remaining
+    requires low_index <= entries.length && remaining_span <= entries.length - low_index
+    terminates by remaining_span
 {
-    transition low_index < high_index && steps_remaining > 0u64 {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let mid_entry: EvalEntry = entries[mid_index];
-            match entry_eq(mid_entry, target) {
-                true -> true,
-                false ->
-                    match entry_lt(mid_entry, target) {
-                        true -> eval_entries_contains_sorted(entries, mid_index + 1u64, high_index, target, steps_remaining - 1u64),
-                        false -> eval_entries_contains_sorted(entries, low_index, mid_index, target, steps_remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < entries.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_entry: EvalEntry = entries[mid_index];
+                    match entry_eq(mid_entry, target) {
+                        true -> true,
+                        false ->
+                            match entry_lt(mid_entry, target) {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                        true -> eval_entries_contains_sorted(entries, next_low, next_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> eval_entries_contains_sorted(entries, low_index, half_span, target)
+                            }
                     }
+                }
             }
         },
         false -> false
@@ -570,7 +582,7 @@ machine buffer_eval_entry(
     requires sorted_len <= evaluated_len && evaluated_len <= evaluated.length
     ensures result.evaluated_len >= sorted_len && result.evaluated_len <= evaluated.length
 {
-    match eval_entries_contains_sorted(@evaluated[..], 0u64, sorted_len, entry, 64u64) {
+    match eval_entries_contains_sorted(@evaluated[..], 0u64, sorted_len, entry) {
         true -> BufferEvalResult { ok: true, evaluated_len: evaluated_len },
         false ->
             match evaluated_len > sorted_len && entry_eq(evaluated[evaluated_len - 1u64], entry) {
@@ -591,7 +603,7 @@ machine buffer_eval_entry(
                                     BufferEvalResult { ok: true, evaluated_len: compacted_end + 1u64 }
                                 },
                                 false ->
-                                    match eval_entries_contains_sorted(@evaluated[..], sorted_len, compacted_end, entry, 64u64) {
+                                    match eval_entries_contains_sorted(@evaluated[..], sorted_len, compacted_batch, entry) {
                                         true -> BufferEvalResult { ok: true, evaluated_len: compacted_end },
                                         false -> BufferEvalResult { ok: false, evaluated_len: compacted_end }
                                     }

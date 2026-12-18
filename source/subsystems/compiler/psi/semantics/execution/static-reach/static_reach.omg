@@ -1291,28 +1291,35 @@ machine param_catalog_contains(
     catalog_count: u64,
     target: StaticParamSpec,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> bool
     requires catalog_count <= catalog.length
-    requires low_index <= high_index
-    requires high_index <= catalog_count
-    terminates by remaining_steps
+    requires low_index <= catalog_count
+    requires remaining_span <= catalog_count - low_index
+    terminates by remaining_span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition remaining_span == 0u64 {
         true -> false,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < catalog_count - low_index {
                 false -> false,
                 true -> {
+                    let mid_index: u64 = low_index + half_span;
                     let cmp: i32 = param_spec_compare(catalog[mid_index], target);
                     transition cmp == 0i32 {
                         true -> true,
                         false -> {
                             transition cmp < 0i32 {
-                                true -> param_catalog_contains(catalog, catalog_count, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                                false -> param_catalog_contains(catalog, catalog_count, target, low_index, mid_index, remaining_steps - 1u64)
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= catalog_count && next_span <= catalog_count - next_low && next_span < remaining_span {
+                                        true -> param_catalog_contains(catalog, catalog_count, target, next_low, next_span),
+                                        false -> false
+                                    }
+                                },
+                                false -> param_catalog_contains(catalog, catalog_count, target, low_index, half_span)
                             }
                         }
                     }
@@ -1375,7 +1382,7 @@ machine validate_actuals_loop(
                                 parameter_slot: current.parameter_slot,
                                 requirement_id: current.requirement_id
                             };
-                            transition !param_catalog_contains(catalog, catalog_count, expected_param, 0u64, catalog_count, catalog_count) {
+                            transition !param_catalog_contains(catalog, catalog_count, expected_param, 0u64, catalog_count) {
                                 true -> VALIDATE_ARGS_MISMATCHED_REQUIREMENT,
                                 false ->
                                     validate_actuals_loop(machines, machine_count, dense_machines, catalog, catalog_count, actuals, actual_count, cursor + 1u64)

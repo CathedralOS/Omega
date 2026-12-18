@@ -540,7 +540,7 @@ machine write_signatures(
     {
         transition {
             i == ids.length -> true,
-            !has_signature(abis, ids[i], 0u64, abis.length, 64u64) -> false,
+            !has_signature(abis, ids[i], 0u64, abis.length) -> false,
             _ -> resolved(ids, abis, i + 1)
         }
     }
@@ -548,22 +548,34 @@ machine write_signatures(
     machine has_signature(
         abis: @[Abi],
         id: u64,
-        lo: u64,
-        hi: u64,
-        fuel: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires lo <= hi && hi <= abis.length
-        terminates by fuel
+        requires low_index <= abis.length && remaining_span <= abis.length - low_index
+        terminates by remaining_span
     {
-        transition fuel == 0u64 || lo == hi {
+        transition remaining_span == 0u64 {
             true -> false,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u64 = abis[mid].id;
-                transition {
-                    cur == id -> true,
-                    cur < id -> has_signature(abis, id, mid + 1u64, hi, fuel - 1u64),
-                    _ -> has_signature(abis, id, lo, mid, fuel - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < abis.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let cur: u64 = abis[mid].id;
+                        transition {
+                            cur == id -> true,
+                            cur < id -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
+                                    true -> has_signature(abis, id, next_low, next_span),
+                                    false -> false
+                                }
+                            },
+                            _ -> has_signature(abis, id, low_index, half_span)
+                        }
+                    }
                 }
             }
         }
