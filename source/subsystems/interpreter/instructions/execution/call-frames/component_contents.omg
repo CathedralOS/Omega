@@ -163,3 +163,92 @@ machine step_segment(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed component path rehoming (removes MAX_PATH_SEGS = 8)
+// =========================================================================
+
+public data RehomeSliceOutcome [copy] {
+    status: u64;
+    out_len: u64;
+}
+
+machine rehome_slice_loop(
+    steps: @[PathStepSpec],
+    step_index: u64,
+    step_count: u64,
+    in_case: bool,
+    out_mapped_ids: @mutable [u64]
+) -> RehomeSliceOutcome
+    requires step_count <= steps.length
+    requires step_count <= out_mapped_ids.length
+    requires step_index <= step_count
+    terminates by step_count - step_index
+{
+    transition (step_index >= step_count) {
+        true -> {
+            transition (in_case) {
+                true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
+                false -> RehomeSliceOutcome { status: REHOME_OK, out_len: step_count }
+            }
+        },
+        false -> {
+            let step: PathStepSpec = steps[step_index];
+            transition (step.kind == SEG_REFERENT) {
+                true -> RehomeSliceOutcome { status: REHOME_REFERENT_CROSSING, out_len: 0u64 },
+                false -> {
+                    transition (step.identity_absent || !check_nominal_owner(step.source_owner, step.dest_owner)) {
+                        true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
+                        false -> {
+                            transition (step.kind == SEG_CASE) {
+                                true -> {
+                                    transition (in_case) {
+                                        true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
+                                        false -> {
+                                            out_mapped_ids[step_index] = step.mapped_id;
+                                            rehome_slice_loop(steps, step_index + 1u64, step_count, true, out_mapped_ids)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (step.kind == SEG_FIELD) {
+                                        true -> {
+                                            transition (step.is_erased) {
+                                                true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
+                                                false -> {
+                                                    out_mapped_ids[step_index] = step.mapped_id;
+                                                    rehome_slice_loop(steps, step_index + 1u64, step_count, false, out_mapped_ids)
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (step.kind == SEG_FIXED_INDEX && !in_case && step.source_array_len == step.dest_array_len
+                                                    && step.element_index < step.source_array_len) {
+                                                true -> {
+                                                    out_mapped_ids[step_index] = step.element_index;
+                                                    rehome_slice_loop(steps, step_index + 1u64, step_count, false, out_mapped_ids)
+                                                },
+                                                false -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rehome_component_path_slices(
+    steps: @[PathStepSpec],
+    step_count: u64,
+    out_mapped_ids: @mutable [u64]
+) -> RehomeSliceOutcome {
+    transition (step_count > steps.length || step_count > out_mapped_ids.length) {
+        true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
+        false -> rehome_slice_loop(steps, 0u64, step_count, false, out_mapped_ids)
+    }
+}

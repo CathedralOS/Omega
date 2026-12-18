@@ -57,3 +57,47 @@ public machine cf_validate_owned_cleanup_target(
 ) -> u8 {
     |cf_oc|::validate_owned_cleanup_target(check)
 }
+
+public machine cf_plan_transferred_call_sources_slices(
+    args: @[|cf_core|::CallArgBinding],
+    arg_count: u64,
+    out_retired_places: @mutable [u64]
+) -> |cf_core|::TransferPlanSliceOutcome {
+    |cf_core|::plan_transferred_call_sources_slices(args, arg_count, out_retired_places)
+}
+
+public machine cf_rehome_component_path_slices(
+    steps: @[|cf_cc|::PathStepSpec],
+    step_count: u64,
+    out_mapped_ids: @mutable [u64]
+) -> |cf_cc|::RehomeSliceOutcome {
+    |cf_cc|::rehome_component_path_slices(steps, step_count, out_mapped_ids)
+}
+
+public machine cf_insert_borrowed_address_slice(
+    entries: @mutable [|cf_csa|::BorrowedAddrEntry],
+    entry_count: u64,
+    key_id: u64,
+    address: u64
+) -> |cf_csa|::AddrInsertSliceOutcome {
+    |cf_csa|::insert_borrowed_address_slice(entries, entry_count, key_id, address)
+}
+
+public machine cf_scalar_address_table_insert_slices(
+    state: @mutable |cf_csa|::ScalarAddressTableState,
+    entries: @mutable [|cf_csa|::ScalarAddressEntry],
+    slots: @mutable [u64],
+    key_id: u64,
+    address: u64
+) -> u64 {
+    |cf_csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address)
+}
+
+public machine cf_scalar_address_table_get_slices(
+    state: |cf_csa|::ScalarAddressTableState,
+    entries: @[|cf_csa|::ScalarAddressEntry],
+    slots: @[u64],
+    key_id: u64
+) -> |cf_csa|::ScalarAddressLookup {
+    |cf_csa|::scalar_address_table_get_slices(state, entries, slots, key_id)
+}
