@@ -115,6 +115,24 @@ public data StableAccessorMatch [copy] {
     schema_field: u64;
 }
 
+public data PathSpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+public data ResidenceSpan [copy] {
+    owner_place: u64;
+    captured_region_available: bool;
+    live_start: u64;
+    live_count: u64;
+}
+
+public data ReferenceBackingSpan [copy] {
+    position: DescriptorPosition;
+    place_start: u64;
+    place_count: u64;
+}
+
 machine compare_u64(
     left: u64,
     right: u64
@@ -222,6 +240,73 @@ public machine compare_canonical_path(
     compare_canonical_path_ref(@left, @right)
 }
 
+public machine compare_path_slice(
+    left: @[u64],
+    right: @[u64]
+) -> i8
+    reaches none
+{
+    let shared_length: u64 = match left.length <= right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    compare_segments(left, right, shared_length, 0u64)
+
+    machine compare_segments(
+        left: @[u64],
+        right: @[u64],
+        shared_length: u64,
+        segment_index: u64
+    ) -> i8
+        requires shared_length <= left.length && shared_length <= right.length && segment_index <= shared_length
+        reaches none
+        terminates by shared_length - segment_index
+    {
+        transition segment_index < shared_length {
+            true -> {
+                let segment_order: i8 = compare_u64(left[segment_index], right[segment_index]);
+                transition segment_order != 0i8 {
+                    true -> segment_order,
+                    _ -> compare_segments(left, right, shared_length, segment_index + 1u64)
+                }
+            },
+            _ -> compare_u64(left.length, right.length)
+        }
+    }
+}
+
+public machine path_starts_with_slice(
+    full_path: @[u64],
+    prefix_path: @[u64]
+) -> bool
+    reaches none
+{
+    transition prefix_path.length > full_path.length {
+        true -> false,
+        _ -> check_prefix_segments(full_path, prefix_path, 0u64)
+    }
+
+    machine check_prefix_segments(
+        full_path: @[u64],
+        prefix_path: @[u64],
+        segment_index: u64
+    ) -> bool
+        requires prefix_path.length <= full_path.length && segment_index <= prefix_path.length
+        reaches none
+        terminates by prefix_path.length - segment_index
+    {
+        transition segment_index < prefix_path.length {
+            true -> {
+                transition full_path[segment_index] == prefix_path[segment_index] {
+                    true -> check_prefix_segments(full_path, prefix_path, segment_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
 machine path_starts_with_ref(
     full_path: @CanonicalPath,
     prefix_path: @CanonicalPath
@@ -230,28 +315,7 @@ machine path_starts_with_ref(
 {
     transition full_path.length > MAX_PATH_SEGMENTS || prefix_path.length > MAX_PATH_SEGMENTS || prefix_path.length > full_path.length {
         true -> false,
-        _ -> check_prefix_segments(full_path, prefix_path, prefix_path.length, 0u64)
-    }
-
-    machine check_prefix_segments(
-        full_path: @CanonicalPath,
-        prefix_path: @CanonicalPath,
-        prefix_length: u64,
-        segment_index: u64
-    ) -> bool
-        requires prefix_length <= MAX_PATH_SEGMENTS && segment_index <= prefix_length
-        reaches none
-        terminates by prefix_length - segment_index
-    {
-        transition segment_index < prefix_length {
-            true -> {
-                transition full_path.segments[segment_index] == prefix_path.segments[segment_index] {
-                    true -> check_prefix_segments(full_path, prefix_path, prefix_length, segment_index + 1u64),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
+        _ -> path_starts_with_slice(@full_path.segments[0u64..full_path.length], @prefix_path.segments[0u64..prefix_path.length])
     }
 }
 
@@ -634,21 +698,61 @@ machine find_live_position_slot(
     }
 }
 
-machine shift_live_positions_right(
-    residence: @mutable ResidenceRecord,
+machine shift_live_positions_slice_right(
+    positions: @mutable [DescriptorPosition],
     insert_index: u64,
     move_index: u64
 )
-    requires insert_index <= move_index && move_index < MAX_LIVE_POSITIONS
+    requires insert_index <= move_index && move_index < positions.length
     reaches none
     terminates by move_index - insert_index
 {
     transition move_index > insert_index {
         true -> {
-            residence.live_positions[move_index] = residence.live_positions[move_index - 1u64];
-            shift_live_positions_right(residence, insert_index, move_index - 1u64)
+            positions[move_index] = positions[move_index - 1u64];
+            shift_live_positions_slice_right(positions, insert_index, move_index - 1u64)
         },
         _ -> {}
+    }
+}
+
+/// Inserts `position` into a caller-owned flat sorted live-position slice.
+public machine residence_insert_position_slice(
+    live_positions: @mutable [DescriptorPosition],
+    live_count: @mutable u64,
+    position: DescriptorPosition
+) -> bool
+    reaches none
+{
+    let count: u64 = $live_count;
+    transition count > live_positions.length {
+        true -> false,
+        _ -> {
+            let insert_index: u64 = find_live_position_slot(@live_positions[0u64..count], position, 0u64, count);
+            let already_present: bool = match insert_index < count {
+                true -> compare_descriptor_position(live_positions[insert_index], position) == 0i8,
+                false -> false
+            };
+            transition already_present {
+                true -> true,
+                _ -> {
+                    transition count >= live_positions.length || insert_index > count {
+                        true -> false,
+                        _ -> {
+                            match insert_index < count {
+                                true -> {
+                                    shift_live_positions_slice_right(live_positions, insert_index, count);
+                                },
+                                false -> {}
+                            };
+                            live_positions[insert_index] = position;
+                            $live_count = count + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -659,33 +763,32 @@ public machine residence_insert_position(
 ) -> bool
     reaches none
 {
-    let count: u64 = residence.live_count;
-    transition count > MAX_LIVE_POSITIONS {
+    mutable count: u64 = residence.live_count;
+    let ok: bool = residence_insert_position_slice(@mutable residence.live_positions[..], @mutable count, position);
+    match ok {
+        true -> {
+            residence.live_count = count;
+        },
+        false -> {}
+    };
+    ok
+}
+
+/// Binary-search membership query over a sorted slice of live positions.
+public machine residence_is_live_at_slice(
+    live_positions: @[DescriptorPosition],
+    query_position: DescriptorPosition
+) -> bool
+    reaches none
+{
+    let count: u64 = live_positions.length;
+    transition count == 0u64 {
         true -> false,
         _ -> {
-            let insert_index: u64 = find_live_position_slot(@residence.live_positions[0u64..count], position, 0u64, count);
-            let already_present: bool = match insert_index < count {
-                true -> compare_descriptor_position(residence.live_positions[insert_index], position) == 0i8,
+            let found_index: u64 = find_live_position_slot(live_positions, query_position, 0u64, count);
+            match found_index < count {
+                true -> compare_descriptor_position(live_positions[found_index], query_position) == 0i8,
                 false -> false
-            };
-            transition already_present {
-                true -> true,
-                _ -> {
-                    transition count >= MAX_LIVE_POSITIONS {
-                        true -> false,
-                        _ -> {
-                            match insert_index < count {
-                                true -> {
-                                    shift_live_positions_right(residence, insert_index, count);
-                                },
-                                false -> {}
-                            };
-                            residence.live_positions[insert_index] = position;
-                            residence.live_count = count + 1u64;
-                            true
-                        }
-                    }
-                }
             }
         }
     }
@@ -701,13 +804,7 @@ public machine residence_is_live_at(
     let count: u64 = residence.live_count;
     transition count == 0u64 || count > MAX_LIVE_POSITIONS {
         true -> false,
-        _ -> {
-            let found_index: u64 = find_live_position_slot(@residence.live_positions[0u64..count], query_position, 0u64, count);
-            match found_index < count {
-                true -> compare_descriptor_position(residence.live_positions[found_index], query_position) == 0i8,
-                false -> false
-            }
-        }
+        _ -> residence_is_live_at_slice(@residence.live_positions[0u64..count], query_position)
     }
 }
 
@@ -942,21 +1039,60 @@ machine find_place_slot(
     }
 }
 
-machine shift_places_right(
-    entry: @mutable ReferenceBackingEntry,
+machine shift_places_slice_right(
+    places: @mutable [u64],
     insert_index: u64,
     move_index: u64
 )
-    requires insert_index <= move_index && move_index < MAX_BACKING_PLACES
+    requires insert_index <= move_index && move_index < places.length
     reaches none
     terminates by move_index - insert_index
 {
     transition move_index > insert_index {
         true -> {
-            entry.places[move_index] = entry.places[move_index - 1u64];
-            shift_places_right(entry, insert_index, move_index - 1u64)
+            places[move_index] = places[move_index - 1u64];
+            shift_places_slice_right(places, insert_index, move_index - 1u64)
         },
         _ -> {}
+    }
+}
+
+public machine insert_unique_place_slice(
+    places: @mutable [u64],
+    place_count: @mutable u64,
+    place_id: u64
+) -> bool
+    reaches none
+{
+    let count: u64 = $place_count;
+    transition count > places.length {
+        true -> false,
+        _ -> {
+            let insert_index: u64 = find_place_slot(@places[0u64..count], place_id, 0u64, count);
+            let already_present: bool = match insert_index < count {
+                true -> places[insert_index] == place_id,
+                false -> false
+            };
+            transition already_present {
+                true -> true,
+                _ -> {
+                    transition count >= places.length || insert_index > count {
+                        true -> false,
+                        _ -> {
+                            match insert_index < count {
+                                true -> {
+                                    shift_places_slice_right(places, insert_index, count);
+                                },
+                                false -> {}
+                            };
+                            places[insert_index] = place_id;
+                            $place_count = count + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -966,36 +1102,15 @@ machine insert_unique_place(
 ) -> bool
     reaches none
 {
-    let count: u64 = entry.place_count;
-    transition count > MAX_BACKING_PLACES {
-        true -> false,
-        _ -> {
-            let insert_index: u64 = find_place_slot(@entry.places[0u64..count], place_id, 0u64, count);
-            let already_present: bool = match insert_index < count {
-                true -> entry.places[insert_index] == place_id,
-                false -> false
-            };
-            transition already_present {
-                true -> true,
-                _ -> {
-                    transition count >= MAX_BACKING_PLACES {
-                        true -> false,
-                        _ -> {
-                            match insert_index < count {
-                                true -> {
-                                    shift_places_right(entry, insert_index, count);
-                                },
-                                false -> {}
-                            };
-                            entry.places[insert_index] = place_id;
-                            entry.place_count = count + 1u64;
-                            true
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable count: u64 = entry.place_count;
+    let ok: bool = insert_unique_place_slice(@mutable entry.places[..], @mutable count, place_id);
+    match ok {
+        true -> {
+            entry.place_count = count;
+        },
+        false -> {}
+    };
+    ok
 }
 
 /// Inserts `(position, place_id)` into the flat sorted `ReferenceBackingTable`.
@@ -1416,6 +1531,773 @@ public machine resolve_component_disposition_child(
                                     child_type_id: 0u64
                                 }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded flat-CSR slice entrypoints lifting fixed MAX_* stack ceilings
+// =========================================================================
+
+machine compare_path_span(
+    span: PathSpan,
+    segment_pool: @[u64],
+    target_segments: @[u64]
+) -> i8
+    reaches none
+{
+    let s: u64 = span.start;
+    let l: u64 = span.length;
+    match s <= segment_pool.length && l <= segment_pool.length - s {
+        false -> 1i8,
+        true -> compare_path_slice(@segment_pool[s..s + l], target_segments)
+    }
+}
+
+machine all_path_spans_valid(
+    spans: @[PathSpan],
+    segment_pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= spans.length
+    reaches none
+    terminates by spans.length - idx
+{
+    transition idx < spans.length {
+        false -> true,
+        true -> {
+            let s: u64 = spans[idx].start;
+            let l: u64 = spans[idx].length;
+            match s <= segment_pool_len && l <= segment_pool_len - s {
+                false -> false,
+                true -> all_path_spans_valid(spans, segment_pool_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_qualified_path_span_slot(
+    spans: @[PathSpan],
+    segment_pool: @[u64],
+    target_segments: @[u64],
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires low_index <= spans.length && remaining_span <= spans.length - low_index
+    reaches none
+    ensures result <= spans.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < spans.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let order: i8 = compare_path_span(spans[middle_index], segment_pool, target_segments);
+                    transition order < 0i8 {
+                        true -> find_qualified_path_span_slot(spans, segment_pool, target_segments, middle_index + 1u64, remaining_minus_one - half_span),
+                        _ -> find_qualified_path_span_slot(spans, segment_pool, target_segments, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+/// Unbounded flat-CSR version of `decomposition_protect` over caller-owned
+/// `field_spans` and `segment_pool` slices, lifting `MAX_PATH_SEGMENTS = 8`
+/// and `MAX_QUALIFIED_FIELDS = 16`. Fails closed to `DECOMPOSITION_QUALIFIED_ROOT`
+/// on invalid input, invalid existing spans, or exhausted slice capacity.
+public machine decomposition_protect_slice(
+    kind: @mutable u8,
+    field_spans: @mutable [PathSpan],
+    field_count: @mutable u64,
+    segment_pool: @mutable [u64],
+    segment_used: @mutable u64,
+    has_path: bool,
+    path_segments: @[u64]
+)
+    reaches none
+{
+    let cur_kind: u8 = $kind;
+    let cur_count: u64 = $field_count;
+    let cur_used: u64 = $segment_used;
+    transition cur_kind == DECOMPOSITION_QUALIFIED_ROOT {
+        true -> {},
+        _ -> {
+            let bad_header: bool = cur_kind > DECOMPOSITION_QUALIFIED_ROOT || (!has_path) || path_segments.length == 0u64 || cur_count > field_spans.length
+                || cur_used > segment_pool.length;
+            match bad_header {
+                true -> {
+                    $kind = DECOMPOSITION_QUALIFIED_ROOT;
+                    $field_count = 0u64;
+                },
+                false ->
+                    match cur_kind == DECOMPOSITION_PLAIN {
+                        true ->
+                            match field_spans.length == 0u64 || path_segments.length > segment_pool.length - cur_used {
+                                true -> {
+                                    $kind = DECOMPOSITION_QUALIFIED_ROOT;
+                                    $field_count = 0u64;
+                                },
+                                false -> {
+                                    copy_segments(path_segments, segment_pool, cur_used, 0u64);
+                                    field_spans[0u64] = PathSpan { start: cur_used, length: path_segments.length };
+                                    $kind = DECOMPOSITION_QUALIFIED_FIELDS;
+                                    $field_count = 1u64;
+                                    $segment_used = cur_used + path_segments.length;
+                                }
+                            },
+                        false ->
+                            match !all_path_spans_valid(@field_spans[0u64..cur_count], cur_used, 0u64) {
+                                true -> {
+                                    $kind = DECOMPOSITION_QUALIFIED_ROOT;
+                                    $field_count = 0u64;
+                                },
+                                false -> {
+                                    let insert_index: u64 = find_qualified_path_span_slot(
+                                        @field_spans[0u64..cur_count],
+                                        @segment_pool[0u64..cur_used],
+                                        path_segments,
+                                        0u64,
+                                        cur_count
+                                    );
+                                    let already_present: bool = match insert_index < cur_count {
+                                        true -> compare_path_span(field_spans[insert_index], @segment_pool[0u64..cur_used], path_segments) == 0i8,
+                                        false -> false
+                                    };
+                                    match already_present {
+                                        true -> {},
+                                        false ->
+                                            match cur_count >= field_spans.length || insert_index > cur_count || path_segments.length > segment_pool.length - cur_used {
+                                                true -> {
+                                                    $kind = DECOMPOSITION_QUALIFIED_ROOT;
+                                                    $field_count = 0u64;
+                                                },
+                                                false -> {
+                                                    copy_segments(path_segments, segment_pool, cur_used, 0u64);
+                                                    match insert_index < cur_count {
+                                                        true -> {
+                                                            shift_path_spans_right(field_spans, insert_index, cur_count);
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    field_spans[insert_index] = PathSpan { start: cur_used, length: path_segments.length };
+                                                    $field_count = cur_count + 1u64;
+                                                    $segment_used = cur_used + path_segments.length;
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine copy_segments(
+        src: @[u64],
+        dst: @mutable [u64],
+        dst_start: u64,
+        idx: u64
+    )
+        requires dst_start <= dst.length && src.length <= dst.length - dst_start && idx <= src.length
+        reaches none
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            false -> {},
+            true -> {
+                dst[dst_start + idx] = src[idx];
+                copy_segments(src, dst, dst_start, idx + 1u64)
+            }
+        }
+    }
+
+    machine shift_path_spans_right(
+        spans: @mutable [PathSpan],
+        insert_index: u64,
+        move_index: u64
+    )
+        requires insert_index <= move_index && move_index < spans.length
+        reaches none
+        terminates by move_index - insert_index
+    {
+        transition move_index > insert_index {
+            false -> {},
+            true -> {
+                spans[move_index] = spans[move_index - 1u64];
+                shift_path_spans_right(spans, insert_index, move_index - 1u64)
+            }
+        }
+    }
+}
+
+/// Unbounded flat-CSR version of `decomposition_requires_conservation_at`.
+/// Fails closed (`true`) when `kind` is invalid or any span exceeds `segment_pool`.
+public machine decomposition_requires_conservation_at_slice(
+    kind: u8,
+    field_spans: @[PathSpan],
+    segment_pool: @[u64],
+    query_segments: @[u64]
+) -> bool
+    reaches none
+{
+    transition kind {
+        0u8 -> false,
+        1u8 -> scan_spans(field_spans, segment_pool, query_segments, 0u64),
+        _ -> true
+    }
+
+    machine span_matches_prefix(
+        span: PathSpan,
+        pool: @[u64],
+        query: @[u64]
+    ) -> bool
+        reaches none
+    {
+        let s: u64 = span.start;
+        let l: u64 = span.length;
+        match s <= pool.length && l <= pool.length - s {
+            false -> true,
+            true -> path_starts_with_slice(query, @pool[s..s + l])
+        }
+    }
+
+    machine scan_spans(
+        spans: @[PathSpan],
+        pool: @[u64],
+        query: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= spans.length
+        reaches none
+        terminates by spans.length - idx
+    {
+        transition idx < spans.length {
+            false -> false,
+            true ->
+                match span_matches_prefix(spans[idx], pool, query) {
+                    true -> true,
+                    false -> scan_spans(spans, pool, query, idx + 1u64)
+                }
+        }
+    }
+}
+
+/// Unbounded flat-CSR version of `delegated_cleanup_covers_field` lifting `MAX_PATH_SEGMENTS = 8`.
+public machine delegated_cleanup_covers_field_slice(
+    delegated_spans: @[PathSpan],
+    segment_pool: @[u64],
+    field_segments: @[u64]
+) -> bool
+    reaches none
+{
+    transition delegated_spans.length == 0u64 {
+        true -> false,
+        _ ->
+            match spans_valid_and_sorted(delegated_spans, segment_pool, 0u64) {
+                false -> false,
+                true -> check_prefixes(delegated_spans, segment_pool, field_segments, 0u64)
+            }
+    }
+
+    machine span_pair_in_order(
+        prev_span: PathSpan,
+        cur_span: PathSpan,
+        pool: @[u64]
+    ) -> bool
+        reaches none
+    {
+        let prev_s: u64 = prev_span.start;
+        let prev_l: u64 = prev_span.length;
+        let cur_s: u64 = cur_span.start;
+        let cur_l: u64 = cur_span.length;
+        match prev_s <= pool.length && prev_l <= pool.length - prev_s && cur_s <= pool.length && cur_l <= pool.length - cur_s {
+            false -> false,
+            true -> compare_path_slice(@pool[prev_s..prev_s + prev_l], @pool[cur_s..cur_s + cur_l]) <= 0i8
+        }
+    }
+
+    machine spans_valid_and_sorted(
+        spans: @[PathSpan],
+        pool: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= spans.length
+        reaches none
+        terminates by spans.length - idx
+    {
+        transition idx < spans.length {
+            false -> true,
+            true -> {
+                let cur: PathSpan = spans[idx];
+                let valid_and_ordered: bool = match idx == 0u64 {
+                    true -> cur.start <= pool.length && cur.length <= pool.length - cur.start,
+                    false -> span_pair_in_order(spans[idx - 1u64], cur, pool)
+                };
+                match valid_and_ordered {
+                    false -> false,
+                    true -> spans_valid_and_sorted(spans, pool, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine span_slice_contains(
+        spans: @[PathSpan],
+        pool: @[u64],
+        target: @[u64]
+    ) -> bool
+        reaches none
+    {
+        let pos: u64 = find_qualified_path_span_slot(spans, pool, target, 0u64, spans.length);
+        match pos < spans.length {
+            false -> false,
+            true -> compare_path_span(spans[pos], pool, target) == 0i8
+        }
+    }
+
+    machine check_prefixes(
+        spans: @[PathSpan],
+        pool: @[u64],
+        field_segments: @[u64],
+        prefix_len: u64
+    ) -> bool
+        requires prefix_len <= field_segments.length
+        reaches none
+        terminates by field_segments.length - prefix_len
+    {
+        match span_slice_contains(spans, pool, @field_segments[0u64..prefix_len]) {
+            true -> true,
+            false ->
+                match prefix_len < field_segments.length {
+                    true -> check_prefixes(spans, pool, field_segments, prefix_len + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+/// Unbounded flat-CSR version of `find_open_window` lifting `MAX_LIVE_POSITIONS = 16`
+/// and `MAX_RESIDENCES = 16`.
+public machine find_open_window_slice(
+    has_vacant_resident: bool,
+    vacant_resident_place: u64,
+    has_current_position: bool,
+    current_position: DescriptorPosition,
+    residences: @[ResidenceSpan],
+    live_positions: @[DescriptorPosition],
+    regions: @[RegionWindowStatus],
+    placed_transfers: bool
+) -> OpenWindowResult
+    reaches none
+{
+    transition has_vacant_resident {
+        true -> OpenWindowResult {
+                found: true,
+                place_id: vacant_resident_place,
+                initializing_root: false
+            },
+        _ -> {
+            let residence_hit: OpenWindowResult = match has_current_position {
+                true -> scan_residences(residences, live_positions, current_position, 0u64),
+                false -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false }
+            };
+            transition residence_hit.found {
+                true -> residence_hit,
+                _ -> scan_regions(regions, placed_transfers, 0u64)
+            }
+        }
+    }
+
+    machine scan_residences(
+        residences: @[ResidenceSpan],
+        live_positions: @[DescriptorPosition],
+        current_position: DescriptorPosition,
+        idx: u64
+    ) -> OpenWindowResult
+        requires idx <= residences.length
+        reaches none
+        terminates by residences.length - idx
+    {
+        transition idx < residences.length {
+            false -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false },
+            true -> {
+                let rec: ResidenceSpan = residences[idx];
+                let s: u64 = rec.live_start;
+                let c: u64 = rec.live_count;
+                let live_hit: bool = match !rec.captured_region_available && s <= live_positions.length && c <= live_positions.length - s {
+                    false -> false,
+                    true -> residence_is_live_at_slice(@live_positions[s..s + c], current_position)
+                };
+                match live_hit {
+                    true -> OpenWindowResult {
+                            found: true,
+                            place_id: rec.owner_place,
+                            initializing_root: false
+                        },
+                    false -> scan_residences(residences, live_positions, current_position, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_regions(
+        regions: @[RegionWindowStatus],
+        placed_transfers: bool,
+        region_index: u64
+    ) -> OpenWindowResult
+        requires region_index <= regions.length
+        reaches none
+        terminates by regions.length - region_index
+    {
+        transition region_index < regions.length {
+            true -> {
+                let status: RegionWindowStatus = regions[region_index];
+                let lent_window: bool = status.is_parameter && (!status.is_owned) && (status.is_affine || placed_transfers);
+                transition status.present && (!status.whole) && (status.initializing_root || lent_window) {
+                    true -> OpenWindowResult {
+                            found: true,
+                            place_id: status.place_id,
+                            initializing_root: status.initializing_root
+                        },
+                    _ -> scan_regions(regions, placed_transfers, region_index + 1u64)
+                }
+            },
+            _ -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false }
+        }
+    }
+}
+
+/// Unbounded flat-CSR version of `residence_is_pinned_at_block_entry`.
+public machine residence_is_pinned_at_block_entry_slice(
+    residences: @[ResidenceSpan],
+    live_positions: @[DescriptorPosition],
+    target_place_id: u64,
+    target_block_id: u64
+) -> bool
+    reaches none
+{
+    transition residences.length == 0u64 {
+        true -> false,
+        false -> {
+            let entry_position: DescriptorPosition = DescriptorPosition { block_id: target_block_id, operation_ordinal: 0u32 };
+            match residences_sorted(residences, 0u64) {
+                true -> {
+                    let start_index: u64 = lower_bound_owner(residences, target_place_id, 0u64, residences.length);
+                    scan_owner_run(residences, live_positions, target_place_id, entry_position, start_index)
+                },
+                false -> scan_all(residences, live_positions, target_place_id, entry_position, 0u64)
+            }
+        }
+    }
+
+    machine span_live_at(
+        rec: ResidenceSpan,
+        live_positions: @[DescriptorPosition],
+        entry_position: DescriptorPosition
+    ) -> bool
+        reaches none
+    {
+        let s: u64 = rec.live_start;
+        let c: u64 = rec.live_count;
+        match s <= live_positions.length && c <= live_positions.length - s {
+            false -> false,
+            true -> residence_is_live_at_slice(@live_positions[s..s + c], entry_position)
+        }
+    }
+
+    machine residences_sorted(
+        residences: @[ResidenceSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= residences.length
+        reaches none
+        terminates by residences.length - idx
+    {
+        transition idx < residences.length {
+            false -> true,
+            true -> {
+                let order_ok: bool = match idx == 0u64 {
+                    true -> true,
+                    false -> residences[idx - 1u64].owner_place <= residences[idx].owner_place
+                };
+                match order_ok {
+                    false -> false,
+                    true -> residences_sorted(residences, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine lower_bound_owner(
+        residences: @[ResidenceSpan],
+        target_place_id: u64,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= residences.length
+        ensures result <= high_index
+        reaches none
+        terminates by high_index - low_index
+    {
+        transition low_index < high_index {
+            false -> low_index,
+            true -> {
+                let mid: u64 = low_index + (high_index - low_index) / 2u64;
+                let next_low: u64 = mid + 1u64;
+                match residences[mid].owner_place < target_place_id {
+                    true ->
+                        match next_low <= high_index && high_index - next_low < high_index - low_index {
+                            true -> lower_bound_owner(residences, target_place_id, next_low, high_index),
+                            false -> next_low
+                        },
+                    false ->
+                        match mid - low_index < high_index - low_index {
+                            true -> lower_bound_owner(residences, target_place_id, low_index, mid),
+                            false -> mid
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_owner_run(
+        residences: @[ResidenceSpan],
+        live_positions: @[DescriptorPosition],
+        target_place_id: u64,
+        entry_position: DescriptorPosition,
+        cursor: u64
+    ) -> bool
+        requires cursor <= residences.length
+        reaches none
+        terminates by residences.length - cursor
+    {
+        transition cursor < residences.length {
+            false -> false,
+            true ->
+                match residences[cursor].owner_place != target_place_id {
+                    true -> false,
+                    false ->
+                        match span_live_at(residences[cursor], live_positions, entry_position) {
+                            true -> true,
+                            false -> scan_owner_run(residences, live_positions, target_place_id, entry_position, cursor + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine scan_all(
+        residences: @[ResidenceSpan],
+        live_positions: @[DescriptorPosition],
+        target_place_id: u64,
+        entry_position: DescriptorPosition,
+        cursor: u64
+    ) -> bool
+        requires cursor <= residences.length
+        reaches none
+        terminates by residences.length - cursor
+    {
+        transition cursor < residences.length {
+            false -> false,
+            true ->
+                match residences[cursor].owner_place == target_place_id && span_live_at(residences[cursor], live_positions, entry_position) {
+                    true -> true,
+                    false -> scan_all(residences, live_positions, target_place_id, entry_position, cursor + 1u64)
+                }
+        }
+    }
+}
+
+machine find_backing_span_slot(
+    entries: @[ReferenceBackingSpan],
+    target_position: DescriptorPosition,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires low_index <= entries.length && remaining_span <= entries.length - low_index
+    reaches none
+    ensures result <= entries.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < entries.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let order: i8 = compare_descriptor_position(entries[middle_index].position, target_position);
+                    transition order < 0i8 {
+                        true -> find_backing_span_slot(entries, target_position, middle_index + 1u64, remaining_minus_one - half_span),
+                        _ -> find_backing_span_slot(entries, target_position, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+/// Inserts `(position, place_id)` into a caller-owned flat-CSR backing table,
+/// lifting `MAX_BACKING_ENTRIES = 16` and `MAX_BACKING_PLACES = 8`.
+public machine reference_backing_record_slice(
+    entries: @mutable [ReferenceBackingSpan],
+    entry_count: @mutable u64,
+    place_pool: @mutable [u64],
+    place_used: @mutable u64,
+    position: DescriptorPosition,
+    place_id: u64
+) -> bool
+    reaches none
+{
+    let cur_entries: u64 = $entry_count;
+    let cur_used: u64 = $place_used;
+    match cur_entries > entries.length || cur_used > place_pool.length {
+        true -> false,
+        false -> {
+            let slot_index: u64 = find_backing_span_slot(@entries[0u64..cur_entries], position, 0u64, cur_entries);
+            let found_existing: bool = match slot_index < cur_entries {
+                true -> compare_descriptor_position(entries[slot_index].position, position) == 0i8,
+                false -> false
+            };
+            match found_existing {
+                true -> {
+                    let p_start: u64 = entries[slot_index].place_start;
+                    let p_count: u64 = entries[slot_index].place_count;
+                    match p_start <= cur_used && p_count <= cur_used - p_start {
+                        false -> false,
+                        true -> {
+                            let local_pos: u64 = find_place_slot(@place_pool[p_start..p_start + p_count], place_id, 0u64, p_count);
+                            let already_present: bool = match local_pos < p_count {
+                                true -> place_pool[p_start + local_pos] == place_id,
+                                false -> false
+                            };
+                            match already_present {
+                                true -> true,
+                                false ->
+                                    match cur_used >= place_pool.length || local_pos > p_count {
+                                        true -> false,
+                                        false -> {
+                                            let pool_insert: u64 = p_start + local_pos;
+                                            match pool_insert < cur_used {
+                                                true -> {
+                                                    shift_places_slice_right(place_pool, pool_insert, cur_used);
+                                                    place_pool[pool_insert] = place_id;
+                                                },
+                                                false -> {
+                                                    place_pool[cur_used] = place_id;
+                                                }
+                                            };
+                                            entries[slot_index].place_count = p_count + 1u64;
+                                            bump_starts_after(entries, cur_entries, slot_index, pool_insert, place_pool.length, 0u64);
+                                            $place_used = cur_used + 1u64;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match cur_entries >= entries.length || slot_index > cur_entries || cur_used >= place_pool.length {
+                        true -> false,
+                        false -> {
+                            match slot_index < cur_entries {
+                                true -> {
+                                    shift_backing_spans_right(entries, slot_index, cur_entries);
+                                },
+                                false -> {}
+                            };
+                            place_pool[cur_used] = place_id;
+                            entries[slot_index] = ReferenceBackingSpan { position: position, place_start: cur_used, place_count: 1u64 };
+                            $entry_count = cur_entries + 1u64;
+                            $place_used = cur_used + 1u64;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+
+    machine shift_backing_spans_right(
+        rows: @mutable [ReferenceBackingSpan],
+        insert_index: u64,
+        move_index: u64
+    )
+        requires insert_index <= move_index && move_index < rows.length
+        reaches none
+        terminates by move_index - insert_index
+    {
+        transition move_index > insert_index {
+            false -> {},
+            true -> {
+                rows[move_index] = rows[move_index - 1u64];
+                shift_backing_spans_right(rows, insert_index, move_index - 1u64)
+            }
+        }
+    }
+
+    machine bump_starts_after(
+        rows: @mutable [ReferenceBackingSpan],
+        count: u64,
+        skip_slot: u64,
+        threshold: u64,
+        pool_cap: u64,
+        idx: u64
+    )
+        requires count <= rows.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                match idx != skip_slot && rows[idx].place_start >= threshold && rows[idx].place_start < pool_cap {
+                    true -> {
+                        rows[idx].place_start = rows[idx].place_start + 1u64;
+                    },
+                    false -> {}
+                };
+                bump_starts_after(rows, count, skip_slot, threshold, pool_cap, idx + 1u64)
+            }
+        }
+    }
+}
+
+/// Unbounded flat-CSR version of `reference_backing_lookup`.
+public machine reference_backing_lookup_slice(
+    entries: @[ReferenceBackingSpan],
+    place_pool_len: u64,
+    position: DescriptorPosition
+) -> BackingLookupResult
+    reaches none
+{
+    let count: u64 = entries.length;
+    transition count == 0u64 {
+        true -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 },
+        _ -> {
+            let slot_index: u64 = find_backing_span_slot(entries, position, 0u64, count);
+            match slot_index < count {
+                false -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 },
+                true -> {
+                    let row: ReferenceBackingSpan = entries[slot_index];
+                    match compare_descriptor_position(row.position, position) == 0i8 && row.place_start <= place_pool_len && row.place_count <= place_pool_len - row.place_start {
+                        true -> BackingLookupResult {
+                                found: true,
+                                entry_index: slot_index,
+                                place_count: row.place_count
+                            },
+                        false -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 }
                     }
                 }
             }

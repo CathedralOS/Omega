@@ -747,3 +747,316 @@ public machine test_wired_regions_and_access_entrypoints()
     let sl_z: |rc|::ResidentSlot = zero_value::<|rc|::ResidentSlot>();
     assert_true(|raae|::raa_slot_same_location(sl_z, sl_z));
 }
+
+public machine test_unbounded_residence_and_decomposition_csr_slices()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    // 1. Decomposition CSR beyond MAX_QUALIFIED_FIELDS = 16 and MAX_PATH_SEGMENTS = 8:
+    //    20 unique 12-segment paths inserted in reverse order (240 segments total).
+    mutable decomp_kind: u8 = |residence_decomposition|::DECOMPOSITION_PLAIN;
+    mutable field_spans: [|residence_decomposition|::PathSpan; 20];
+    mutable field_count: u64 = 0u64;
+    mutable segment_pool: [u64; 240];
+    mutable segment_used: u64 = 0u64;
+    insert_20_long_paths_reverse(@mutable decomp_kind, @mutable field_spans[..], @mutable field_count, @mutable segment_pool[..], @mutable segment_used, 20u64);
+    assert_true(decomp_kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_FIELDS && field_count == 20u64 && segment_used == 240u64);
+
+    // Duplicate of existing 12-segment path is a no-op even when slices are full.
+    let dup_path: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        105u64
+    ];
+    |residence_decomposition|::decomposition_protect_slice(
+        @mutable decomp_kind,
+        @mutable field_spans[..],
+        @mutable field_count,
+        @mutable segment_pool[..],
+        @mutable segment_used,
+        true,
+        @dup_path[..]
+    );
+    assert_true(decomp_kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_FIELDS && field_count == 20u64 && segment_used == 240u64);
+
+    // Conservation & delegated cleanup over 14-segment descendant (> MAX_PATH_SEGMENTS = 8).
+    let descendant14: [u64; 14] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        119u64,
+        777u64,
+        888u64
+    ];
+    let sibling12: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        999u64
+    ];
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[..], @segment_pool[..], @descendant14[..]));
+    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[..], @segment_pool[..], @sibling12[..]));
+    assert_true(|residence_decomposition|::delegated_cleanup_covers_field_slice(@field_spans[..], @segment_pool[..], @descendant14[..]));
+    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field_slice(@field_spans[..], @segment_pool[..], @sibling12[..]));
+
+    // Fail-closed twin: 21st unique path exceeding capacity degrades to DECOMPOSITION_QUALIFIED_ROOT.
+    |residence_decomposition|::decomposition_protect_slice(
+        @mutable decomp_kind,
+        @mutable field_spans[..],
+        @mutable field_count,
+        @mutable segment_pool[..],
+        @mutable segment_used,
+        true,
+        @sibling12[..]
+    );
+    assert_true(decomp_kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT && field_count == 0u64);
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        decomp_kind,
+        @field_spans[0u64..0u64],
+        @segment_pool[..],
+        @sibling12[..]
+    ));
+
+    // 2. Residence CSR beyond MAX_LIVE_POSITIONS = 16 and MAX_RESIDENCES = 16:
+    //    24 live positions in reverse order + 20 ResidenceSpan entries.
+    mutable live_pool: [|residence_decomposition|::DescriptorPosition; 24];
+    mutable live_count: u64 = 0u64;
+    insert_24_positions_reverse(@mutable live_pool[..], @mutable live_count, 24u64);
+    assert_true(live_count == 24u64);
+    // Duplicate succeeds; 25th unique fails closed.
+    assert_true(|residence_decomposition|::residence_insert_position_slice(
+        @mutable live_pool[..],
+        @mutable live_count,
+        |residence_decomposition|::DescriptorPosition { block_id: 23u64, operation_ordinal: 0u32 }
+    ));
+    assert_true(!|residence_decomposition|::residence_insert_position_slice(
+        @mutable live_pool[..],
+        @mutable live_count,
+        |residence_decomposition|::DescriptorPosition { block_id: 99u64, operation_ordinal: 0u32 }
+    ));
+    assert_true(live_count == 24u64);
+
+    mutable residences: [|residence_decomposition|::ResidenceSpan; 20];
+    fill_20_residences(@mutable residences[..], 0u64);
+    let empty_regions: [|residence_decomposition|::RegionWindowStatus; 0] = [];
+    let win: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window_slice(
+        false,
+        0u64,
+        true,
+        |residence_decomposition|::DescriptorPosition { block_id: 22u64, operation_ordinal: 0u32 },
+        @residences[..],
+        @live_pool[..],
+        @empty_regions[..],
+        false
+    );
+    assert_true(win.found && win.place_id == 519u64);
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@residences[..], @live_pool[..], 519u64, 22u64));
+    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@residences[..], @live_pool[..], 519u64, 99u64));
+
+    // 3. ReferenceBacking CSR beyond MAX_BACKING_ENTRIES = 16 and MAX_BACKING_PLACES = 8:
+    //    20 distinct positions in reverse order + 12 distinct places on position 5 (31 pool slots total).
+    mutable backing_entries: [|residence_decomposition|::ReferenceBackingSpan; 20];
+    mutable backing_count: u64 = 0u64;
+    mutable place_pool: [u64; 31];
+    mutable place_used: u64 = 0u64;
+    record_20_backing_positions_reverse(@mutable backing_entries[..], @mutable backing_count, @mutable place_pool[..], @mutable place_used, 20u64);
+    assert_true(backing_count == 20u64 && place_used == 20u64);
+    // Add 11 more places (12 total > MAX_BACKING_PLACES = 8) onto position (block_id=5, op=0).
+    record_11_extra_places_on_pos5(@mutable backing_entries[..], @mutable backing_count, @mutable place_pool[..], @mutable place_used, 11u64);
+    assert_true(backing_count == 20u64 && place_used == 31u64);
+
+    // Duplicate place on pos 5 succeeds even at full pool; 13th unique place fails closed.
+    let pos5: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 };
+    assert_true(|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        pos5,
+        900u64
+    ));
+    assert_true(!|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        pos5,
+        9999u64
+    ));
+    let look5: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup_slice(
+        @backing_entries[..],
+        place_used,
+        pos5
+    );
+    assert_true(look5.found && look5.entry_index == 5u64 && look5.place_count == 12u64);
+    // Verify another entry whose place_start shifted right still points to its own place_id.
+    let pos19: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 19u64, operation_ordinal: 0u32 };
+    let look19: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup_slice(
+        @backing_entries[..],
+        place_used,
+        pos19
+    );
+    assert_true(look19.found && look19.entry_index == 19u64 && look19.place_count == 1u64);
+    let p19_start: u64 = backing_entries[19u64].place_start;
+    assert_true(p19_start < 31u64 && place_pool[p19_start] == 1019u64);
+
+    machine insert_20_long_paths_reverse(
+        kind: @mutable u8,
+        spans: @mutable [|residence_decomposition|::PathSpan],
+        count: @mutable u64,
+        pool: @mutable [u64],
+        used: @mutable u64,
+        remaining: u64
+    )
+        requires remaining <= 20u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let path: [u64; 12] = [
+                    1u64,
+                    2u64,
+                    3u64,
+                    4u64,
+                    5u64,
+                    6u64,
+                    7u64,
+                    8u64,
+                    9u64,
+                    10u64,
+                    11u64,
+                    100u64 + idx
+                ];
+                |residence_decomposition|::decomposition_protect_slice(kind, spans, count, pool, used, true, @path[..]);
+                insert_20_long_paths_reverse(kind, spans, count, pool, used, idx)
+            }
+        }
+    }
+
+    machine insert_24_positions_reverse(
+        pool: @mutable [|residence_decomposition|::DescriptorPosition],
+        count: @mutable u64,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 24u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                assert_true(|residence_decomposition|::residence_insert_position_slice(
+                    pool,
+                    count,
+                    |residence_decomposition|::DescriptorPosition { block_id: idx, operation_ordinal: 0u32 }
+                ));
+                insert_24_positions_reverse(pool, count, idx)
+            }
+        }
+    }
+
+    machine fill_20_residences(
+        residences: @mutable [|residence_decomposition|::ResidenceSpan],
+        idx: u64
+    )
+        requires residences.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        match idx == 20u64 {
+            true -> {},
+            false -> {
+                residences[idx] = |residence_decomposition|::ResidenceSpan {
+                    owner_place: 500u64 + idx,
+                    captured_region_available: idx < 19u64,
+                    live_start: 0u64,
+                    live_count: 24u64
+                };
+                fill_20_residences(residences, idx + 1u64)
+            }
+        }
+    }
+
+    machine record_20_backing_positions_reverse(
+        entries: @mutable [|residence_decomposition|::ReferenceBackingSpan],
+        count: @mutable u64,
+        pool: @mutable [u64],
+        used: @mutable u64,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 20u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                assert_true(|residence_decomposition|::reference_backing_record_slice(
+                    entries,
+                    count,
+                    pool,
+                    used,
+                    |residence_decomposition|::DescriptorPosition { block_id: idx, operation_ordinal: 0u32 },
+                    1000u64 + idx
+                ));
+                record_20_backing_positions_reverse(entries, count, pool, used, idx)
+            }
+        }
+    }
+
+    machine record_11_extra_places_on_pos5(
+        entries: @mutable [|residence_decomposition|::ReferenceBackingSpan],
+        count: @mutable u64,
+        pool: @mutable [u64],
+        used: @mutable u64,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 11u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                assert_true(|residence_decomposition|::reference_backing_record_slice(
+                    entries,
+                    count,
+                    pool,
+                    used,
+                    |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 },
+                    900u64 + idx
+                ));
+                record_11_extra_places_on_pos5(entries, count, pool, used, idx)
+            }
+        }
+    }
+}
