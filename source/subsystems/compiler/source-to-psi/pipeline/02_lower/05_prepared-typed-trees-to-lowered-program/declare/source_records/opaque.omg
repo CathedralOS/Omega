@@ -74,29 +74,29 @@ data FoundIdx [copy] {
 machine bsearch_selection_loop(
     selections: @[OpaqueSelectionRow],
     decl_symbol: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> FoundIdx
-    requires lo <= hi
-    requires hi <= selections.length
+    requires low_index <= selections.length
+    requires remaining_span <= selections.length - low_index
     ensures result.found == false || result.index < selections.length
-    terminates by steps
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= selections.length - low_index {
                 false -> FoundIdx { found: false, index: 0u64 },
                 true -> {
-                    let sym: u64 = selections[mid].opaque_decl_symbol;
+                    let mid_index: u64 = low_index + half_span;
+                    let sym: u64 = selections[mid_index].opaque_decl_symbol;
                     match sym == decl_symbol {
-                        true -> FoundIdx { found: true, index: mid },
+                        true -> FoundIdx { found: true, index: mid_index },
                         false ->
                             match sym < decl_symbol {
-                                true -> bsearch_selection_loop(selections, decl_symbol, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_selection_loop(selections, decl_symbol, lo, mid, steps - 1u64)
+                                true -> bsearch_selection_loop(selections, decl_symbol, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_selection_loop(selections, decl_symbol, low_index, half_span)
                             }
                     }
                 }
@@ -188,12 +188,14 @@ machine lookup_record_source_decl(
                 false -> false,
                 true -> {
                     let d: u64 = type_id - 1u64;
-                    record_sources[d].structural_type_id == type_id
-                        && (d == 0u64 || record_sources[d - 1u64].structural_type_id < type_id)
+                    record_sources[d].structural_type_id == type_id && (d == 0u64 || record_sources[d - 1u64].structural_type_id < type_id)
                 }
             };
             match dense_hit && type_id >= 1u64 && type_id - 1u64 < record_sources.length {
-                true -> FoundIdx { found: true, index: record_sources[type_id - 1u64].decl_symbol },
+                true -> FoundIdx {
+                        found: true,
+                        index: record_sources[type_id - 1u64].decl_symbol
+                    },
                 false -> {
                     let pos: u64 = lower_bound_record_source_loop(record_sources, type_id, 0u64, record_sources.length);
                     match pos < record_sources.length && record_sources[pos].structural_type_id == type_id {
@@ -223,7 +225,7 @@ machine prepare_opaque_loop(
         true -> PrepareOpaqueOutcome { status: OPAQUE_OK, carrier_count: out_len },
         false -> {
             let src: RecordSourceRow = record_sources[pos];
-            let sel_lookup: FoundIdx = bsearch_selection_loop(selections, src.decl_symbol, 0u64, selections.length, selections.length);
+            let sel_lookup: FoundIdx = bsearch_selection_loop(selections, src.decl_symbol, 0u64, selections.length);
             match sel_lookup.found {
                 false -> prepare_opaque_loop(record_sources, sources_sorted, pos + 1u64, selections, out_carriers, out_len),
                 true -> {
@@ -274,28 +276,28 @@ public machine prepare_opaque_carriers(
 machine bsearch_u64_loop(
     sorted: @[u64],
     target: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> bool
-    requires lo <= hi
-    requires hi <= sorted.length
-    terminates by steps
+    requires low_index <= sorted.length
+    requires remaining_span <= sorted.length - low_index
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    transition remaining_span == 0u64 {
         true -> false,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= sorted.length - low_index {
                 false -> false,
                 true -> {
-                    let v: u64 = sorted[mid];
-                    match v == target {
+                    let mid_index: u64 = low_index + half_span;
+                    let value: u64 = sorted[mid_index];
+                    match value == target {
                         true -> true,
                         false ->
-                            match v < target {
-                                true -> bsearch_u64_loop(sorted, target, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_u64_loop(sorted, target, lo, mid, steps - 1u64)
+                            match value < target {
+                                true -> bsearch_u64_loop(sorted, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_u64_loop(sorted, target, low_index, half_span)
                             }
                     }
                 }
@@ -307,29 +309,29 @@ machine bsearch_u64_loop(
 machine bsearch_type_decl_loop(
     types: @[OpaqueTypeDeclRow],
     target_id: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> FoundIdx
-    requires lo <= hi
-    requires hi <= types.length
+    requires low_index <= types.length
+    requires remaining_span <= types.length - low_index
     ensures result.found == false || result.index < types.length
-    terminates by steps
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= types.length - low_index {
                 false -> FoundIdx { found: false, index: 0u64 },
                 true -> {
-                    let id: u64 = types[mid].type_id;
+                    let mid_index: u64 = low_index + half_span;
+                    let id: u64 = types[mid_index].type_id;
                     match id == target_id {
-                        true -> FoundIdx { found: true, index: mid },
+                        true -> FoundIdx { found: true, index: mid_index },
                         false ->
                             match id < target_id {
-                                true -> bsearch_type_decl_loop(types, target_id, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_type_decl_loop(types, target_id, lo, mid, steps - 1u64)
+                                true -> bsearch_type_decl_loop(types, target_id, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_type_decl_loop(types, target_id, low_index, half_span)
                             }
                     }
                 }
@@ -349,10 +351,10 @@ machine find_type_decl_idx(
             let dense: u64 = target_id - 1u64;
             match types[dense].type_id == target_id {
                 true -> FoundIdx { found: true, index: dense },
-                false -> bsearch_type_decl_loop(types, target_id, 0u64, types.length, types.length)
+                false -> bsearch_type_decl_loop(types, target_id, 0u64, types.length)
             }
         },
-        false -> bsearch_type_decl_loop(types, target_id, 0u64, types.length, types.length)
+        false -> bsearch_type_decl_loop(types, target_id, 0u64, types.length)
     }
 }
 
@@ -446,7 +448,7 @@ machine publish_opaque_loop(
             },
         false -> {
             let entry: OpaqueCarrierEntry = carriers[pos];
-            match bsearch_u64_loop(sorted_demand, entry.opaque_type_id, 0u64, sorted_demand.length, sorted_demand.length) {
+            match bsearch_u64_loop(sorted_demand, entry.opaque_type_id, 0u64, sorted_demand.length) {
                 false ->
                     publish_opaque_loop(
                         carriers,
@@ -998,7 +1000,7 @@ machine publish_opaque_with_native_loop(
             },
         false -> {
             let entry: OpaqueCarrierEntry = carriers[pos];
-            match bsearch_u64_loop(sorted_demand, entry.opaque_type_id, 0u64, sorted_demand.length, sorted_demand.length) {
+            match bsearch_u64_loop(sorted_demand, entry.opaque_type_id, 0u64, sorted_demand.length) {
                 false ->
                     publish_opaque_with_native_loop(
                         carriers,

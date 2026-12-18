@@ -157,9 +157,7 @@ public machine validate_provider_selection_rows_with_scratch(
         a: SourceProviderRow,
         b: SourceProviderRow
     ) -> bool {
-        normalized_kind(a) == normalized_kind(b)
-            && normalized_slot(a) == normalized_slot(b)
-            && a.schema_declaration_identifier == b.schema_declaration_identifier
+        normalized_kind(a) == normalized_kind(b) && normalized_slot(a) == normalized_slot(b) && a.schema_declaration_identifier == b.schema_declaration_identifier
             && a.schema_application_identifier == b.schema_application_identifier
     }
 
@@ -208,8 +206,8 @@ public machine validate_provider_selection_rows_with_scratch(
             true -> i,
             false -> {
                 let row: SourceProviderRow = rs[i];
-                let valid: bool = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration
-                    && row.surface_matches_schema_application && (row.has_empty_provider_application == false);
+                let valid: bool = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration && row.surface_matches_schema_application
+                    && (row.has_empty_provider_application == false);
                 match valid {
                     false -> i,
                     true -> {
@@ -224,42 +222,38 @@ public machine validate_provider_selection_rows_with_scratch(
     machine heapsort_rows_sift_down(
         rs: @[SourceProviderRow],
         order: @mutable [u64],
-        root: u64,
-        end: u64,
-        steps_remaining: u64
+        root_index: u64,
+        end: u64
     )
-        requires end <= order.length && root <= end
-        terminates by steps_remaining
+        requires end <= order.length && root_index < end
+        terminates by end - root_index
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (end - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                match left < end && root < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = end - tail_count;
+                let left_row: u64 = order[left_child];
+                let largest_child: u64 = match tail_count > 1u64 {
+                    false -> left_child,
+                    true -> {
+                        let right_child: u64 = end - (tail_count - 1u64);
+                        let right_row: u64 = order[right_child];
+                        match right_row < rs.length && left_row < rs.length && row_order_gt(rs, right_row, left_row) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    }
+                };
+                let root_row: u64 = order[root_index];
+                let child_row: u64 = order[largest_child];
+                transition end - largest_child < end - root_index && child_row < rs.length && root_row < rs.length && row_order_gt(rs, child_row, root_row) {
                     false -> {},
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let left_row: u64 = order[left];
-                        let largest_child: u64 = match right < end {
-                            false -> left,
-                            true -> {
-                                let right_row: u64 = order[right];
-                                match right_row < rs.length && left_row < rs.length && row_order_gt(rs, right_row, left_row) {
-                                    true -> right,
-                                    false -> left
-                                }
-                            }
-                        };
-                        let root_row: u64 = order[root];
-                        let child_row: u64 = order[largest_child];
-                        match child_row < rs.length && root_row < rs.length && row_order_gt(rs, child_row, root_row) {
-                            false -> {},
-                            true -> {
-                                order[root] = child_row;
-                                order[largest_child] = root_row;
-                                heapsort_rows_sift_down(rs, order, largest_child, end, steps_remaining - 1u64)
-                            }
-                        }
+                        order[root_index] = child_row;
+                        order[largest_child] = root_row;
+                        heapsort_rows_sift_down(rs, order, largest_child, end)
                     }
                 }
             }
@@ -279,7 +273,7 @@ public machine validate_provider_selection_rows_with_scratch(
             false -> {},
             true -> {
                 let i: u64 = next_i - 1u64;
-                heapsort_rows_sift_down(rs, order, i, len, 64u64);
+                heapsort_rows_sift_down(rs, order, i, len);
                 heapsort_rows_build(rs, order, len, i)
             }
         }
@@ -300,7 +294,7 @@ public machine validate_provider_selection_rows_with_scratch(
                 let tmp: u64 = order[0u64];
                 order[0u64] = order[last];
                 order[last] = tmp;
-                heapsort_rows_sift_down(rs, order, 0u64, last, 64u64);
+                heapsort_rows_sift_down(rs, order, 0u64, last);
                 heapsort_rows_extract(rs, order, last)
             }
         }
