@@ -2745,6 +2745,21 @@ public machine test_checked_result_lifetime_reaches_its_consumer()
     }
 }
 
+public machine test_forwarded_lifetime_follows_actual_arguments()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let swapped: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { x } machine pass<'a, 'b>(x: @'a u32, y: @'b u32) -> @'b u32 { pick(y, x) }";
+    require_ok(|envelope|::parse_through_check_text(swapped, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let wrong: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { x } machine pass<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { pick(y, x) }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let both: @[u8] = "machine pick<'a>(x: @'a u32, y: @'a u32) -> @'a u32 { x } machine pass<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { pick(x, y) }";
+    require_ok(|envelope|::parse_through_check_text(both, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let nested: @[u8] = "machine keep<'a>(x: @'a bool) -> @'a bool { x } machine pass<'a>(x: @'a bool) -> @'a bool { keep(keep(x)) }";
+    require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_checked_integer_widths_reach_reference_publication()
     satisfies ResolvePipelineTests::run
     crashes? Trap
