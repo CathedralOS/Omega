@@ -191,3 +191,82 @@ public machine test_captured_native_declaration_scope_and_toolchain_rules()
     drifted_id.resolved_requirement_identity_id = 501u64;
     require_true(|bindings|::validate_captured_native_declaration(drifted_id) == |bindings|::NATIVE_CAPTURED_IDENTITY_MISMATCH);
 }
+
+public machine test_admit_native_bindings_into_exceed_legacy_cap()
+    satisfies CompilerDriverNativeBindingDeclarationsTests::run
+    crashes? Trap
+{
+    mutable declared: [|bindings|::DeclaredNativeBindingRow; 24];
+    mutable events: [|bindings|::ExecutedNativeBindingEvent; 24];
+    fill_native_bindings(@mutable declared[..], @mutable events[..], 0u64);
+    mutable out_rows: [|bindings|::AdmittedNativeBindingRow; 24];
+
+    let ok_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable out_rows[..]);
+    require_true(ok_outcome.status == |bindings|::NATIVE_OK && ok_outcome.count == 24u64);
+    require_true(out_rows[0u64].requirement_symbol_id == 400u64 && out_rows[0u64].locator_id == 7000u64);
+    require_true(out_rows[23u64].requirement_symbol_id == 423u64 && out_rows[23u64].locator_id == 7023u64);
+
+    // Undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
+    let short_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(
+        true,
+        @declared[..],
+        @events[..],
+        @mutable out_rows[0u64..23u64]
+    );
+    require_true(short_outcome.status == |bindings|::NATIVE_CAPACITY_EXCEEDED && short_outcome.count == 23u64);
+    mutable legacy_set: |bindings|::AdmittedNativeBindingSet;
+    require_true(|bindings|::admit_native_bindings(true, @declared[..], @events[..], @mutable legacy_set) == |bindings|::NATIVE_CAPACITY_EXCEEDED);
+    require_true(legacy_set.count == 16u64);
+
+    // Conflict at index 23 (> 16 away from row 0) is detected across the full slice.
+    events[23u64].span_key = declared[0u64].span_key;
+    events[23u64].request_signature_id = declared[0u64].request_signature_id;
+    events[23u64].locator_id = 9999u64;
+    let conflict_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(
+        true,
+        @declared[..],
+        @events[..],
+        @mutable out_rows[..]
+    );
+    require_true(conflict_outcome.status == |bindings|::NATIVE_BINDING_CONFLICT && conflict_outcome.count == 23u64);
+
+    machine fill_native_bindings(
+        declared: @mutable [|bindings|::DeclaredNativeBindingRow],
+        events: @mutable [|bindings|::ExecutedNativeBindingEvent],
+        idx: u64
+    )
+        reaches none
+        requires declared.length == 24u64 && events.length == 24u64
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        match idx == 24u64 {
+            true -> {},
+            false -> {
+                let key: |bindings|::BindingSpanKey = |bindings|::BindingSpanKey { source_id: 2u64, span_start: idx, span_end: idx + 1u64 };
+                declared[idx] = |bindings|::DeclaredNativeBindingRow {
+                    span_key: key,
+                    request_signature_id: 200u64 + idx,
+                    author_symbol_id: 50u64,
+                    subject_symbol_id: 300u64 + idx,
+                    requirement_symbol_id: 400u64 + idx,
+                    has_application: false,
+                    application_id: 0u64
+                };
+                events[idx] = |bindings|::ExecutedNativeBindingEvent {
+                    span_key: key,
+                    request_signature_id: 200u64 + idx,
+                    has_valid_author: true,
+                    author_symbol_id: 50u64,
+                    has_supplier_package: true,
+                    supplier_package_id: 888u64,
+                    target_id: 1u64,
+                    locator_id: 7000u64 + idx,
+                    has_requirement_signature: true,
+                    function_field_valid: true
+                };
+                fill_native_bindings(declared, events, idx + 1u64)
+            }
+        }
+    }
+}
