@@ -1,6 +1,6 @@
-//! Identity of a closed member type. Stage 03 supplies the expanded carrier.
-//! Preserve the occurrence for access, elision and domain membership, which
-//! the canonical carrier alone cannot distinguish.
+// Canonical type-identity encoder for closed member types in `member_identities/`,
+// pairing Stage 03's expanded carrier with syntactic occurrence details (access,
+// region elision, and domain membership) that the erased carrier alone cannot distinguish.
 
 use crate::source_inputs::SourceMap;
 use application_identity::type_identity::{
@@ -26,8 +26,8 @@ use typed_trees::side_table::{TypeId, TypeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Qualification {
-    Ordinary,
-    PackageQualified,
+    Ordinary, // Callable-coordinate encoding: bare elided regions and source-scope domain names.
+    PackageQualified, // Package-description encoding: explicit elided-region markers, compiler-type wrappers, and package-qualified names.
 }
 
 pub(super) fn member_type(
@@ -53,8 +53,8 @@ struct Encoder<'program> {
     files: &'program SourceMap,
     qualification: Qualification,
     exact_toolchain: bool,
-    lifetimes: RefCell<Vec<String>>,
-    in_callable: Cell<bool>,
+    lifetimes: RefCell<Vec<String>>, // First-seen region table assigning stable ordinals; elided callable regions push synthetic `#elided:{pos}` names so they never alias user regions.
+    in_callable: Cell<bool>, // True inside callable signatures, where elided reference lifetimes become fresh numbered schema regions rather than bare/elided markers.
 }
 
 impl Encoder<'_> {
@@ -81,6 +81,8 @@ impl Encoder<'_> {
         signature_handle: syntax_trees::item::StateSignatureHandle,
         depth: usize,
     ) -> Result<String, String> {
+        // :DepthCap — cap recursive expansion at 32 so cyclic type aliases or
+        // self-referential generic applications fail closed instead of overflowing the stack.
         if depth > 32 {
             return Err("member type exceeds the supported substitution depth".into());
         }
@@ -158,6 +160,7 @@ impl Encoder<'_> {
         let carrier = program
             .type_reference_type(reference)
             .ok_or("member description lost its typed occurrence")?;
+        // :DepthCap
         if depth > 32 {
             return Err("member type exceeds the supported substitution depth".into());
         }
@@ -429,6 +432,8 @@ impl Encoder<'_> {
                     }
                     base = *base_type;
                 }
+                // Domain sets are order-independent in canonical type identity, so sorting
+                // and deduplicating normalizes nested `Constrained` wrappers into one encoding.
                 domains.sort_unstable();
                 domains.dedup();
                 let carrier = self.reference(base, depth + 1)?;
@@ -665,6 +670,7 @@ impl Encoder<'_> {
     // A generic argument's carrier has no record of a qualifier or region
     // supplied inside an alias. Only accept applications that lose neither.
     fn check_arguments(&self, reference: TypeReferenceHandle, depth: usize) -> Result<(), String> {
+        // :DepthCap
         if depth > 32 {
             return Err("member type exceeds the supported substitution depth".into());
         }
@@ -827,6 +833,7 @@ impl Encoder<'_> {
     }
 
     fn closed(&self, carrier: TypeId, index: bool, depth: usize) -> Result<String, String> {
+        // :DepthCap
         if depth > 32 {
             return Err("member type exceeds the supported substitution depth".into());
         }

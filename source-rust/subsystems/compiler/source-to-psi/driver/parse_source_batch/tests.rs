@@ -1,3 +1,5 @@
+// Unit tests for stage 00–01 batch paging, error precedence, coordinate validation, and canonical file ordering.
+
 use super::*;
 use diagnostics::{
     DiagnosticStage, DriverRefusalKind, LexRefusalKind, ParseRefusalKind, RefusalKind,

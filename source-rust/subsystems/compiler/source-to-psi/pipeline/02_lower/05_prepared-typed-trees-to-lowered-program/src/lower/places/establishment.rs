@@ -1,3 +1,6 @@
+// Lowers record, array, sum-case, and scalar-home construction along with case
+// membership tests and structural case dispatches.
+
 use super::*;
 
 impl<'a> Lowering<'a> {

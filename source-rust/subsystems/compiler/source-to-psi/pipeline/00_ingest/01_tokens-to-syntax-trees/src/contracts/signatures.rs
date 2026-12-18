@@ -1,3 +1,7 @@
+// Parses operational and proof clauses (`requires`, `ensures`, `reaches`,
+// `invokes`, `suspends`, `blocks`, `crashes`, `terminates?`, `stack`) on
+// bodyless callable signatures.
+
 use crate::contracts::effects::EffectRow;
 use crate::contracts::facts::parse_proof_facts_until;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
@@ -26,6 +30,8 @@ fn signature_clause_boundary(input: Input<'_, '_>) -> bool {
     }
 }
 
+// Default signature state: no explicit `reaches` row, promises no crash routes,
+// and declares no crash clauses.
 const DEFAULT_SIGNATURE_CONTRACT_AXES: language_core::CallableContractAxes =
     match language_core::CallableContractAxes::from_clauses(false, true, false) {
         Ok(axes) => axes,
@@ -34,18 +40,18 @@ const DEFAULT_SIGNATURE_CONTRACT_AXES: language_core::CallableContractAxes =
 
 pub(crate) struct SignatureClauses {
     pub service_reaches: HandleSpan<syntax_trees::types::TypeReferenceHandle>,
-    pub service_reach_keyword_source_spans: Vec<source_text::SourceSpan>,
-    pub service_reach_is_installation_bound: bool,
+    pub service_reach_keyword_source_spans: Vec<source_text::SourceSpan>, // Non-empty iff at least one `reaches` clause was authored.
+    pub service_reach_is_installation_bound: bool, // True iff `reaches <= Bound` was used; mutually exclusive with plain `reaches`.
     pub invokes: HandleSpan<syntax_trees::types::TypeReferenceHandle>,
     pub suspends_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
-    pub suspends: bool,
-    pub blocks: bool,
-    pub suspend_modality: language_core::OperationalModality,
-    pub block_modality: language_core::OperationalModality,
-    pub admitted_same_stack_bytes: u64,
+    pub suspends: bool, // Mirrors `suspend_modality.is_possible()`.
+    pub blocks: bool,   // Mirrors `block_modality.is_possible()`.
+    pub suspend_modality: language_core::OperationalModality, // Defaults to `Never` when omitted.
+    pub block_modality: language_core::OperationalModality, // Defaults to `Never` when omitted.
+    pub admitted_same_stack_bytes: u64, // 0 means no `stack N bytes` clause was declared (positive values only).
     pub contracts: HandleSpan<CapabilityContract>,
-    pub terminates_guarantee: bool,
+    pub terminates_guarantee: bool, // True by default; only `terminates?` clears it.
     /// Per-axis ceiling state for `reaches` and `crashes`.
     pub contract_axes: language_core::CallableContractAxes,
 }

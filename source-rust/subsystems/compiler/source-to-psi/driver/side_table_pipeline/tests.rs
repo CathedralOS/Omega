@@ -1,3 +1,5 @@
+// End-to-end and regression tests for the additive side-table pipeline across Stages 02–07.
+
 use std::path::PathBuf;
 use std::sync::Arc;
 

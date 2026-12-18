@@ -1,3 +1,6 @@
+// Parses `package` path declarations (accepting `.` or `::` separators) and
+// provides the shared optional-semicolon helper.
+
 use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;

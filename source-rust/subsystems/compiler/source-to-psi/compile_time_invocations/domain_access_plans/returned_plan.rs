@@ -1,4 +1,4 @@
-//! Pure `BuildTimeValue` field/case/array/scalar decoders shared by side-table and legacy access-plan decoding.
+// Strict `BuildTimeValue` record, case, array, and boolean readers for returned domain access plans.
 
 use crate::compile_time_invocations::BuildTimeValue;
 
@@ -8,9 +8,15 @@ pub(super) fn extract_fields<'v, const N: usize>(
     fields: &'v Fields,
     names: [&str; N],
 ) -> Result<[&'v BuildTimeValue; N], String> {
+    // Fast path when the returned record already lists fields in declared order;
+    // otherwise fall back to slot-indexed matching so out-of-order fields work
+    // while duplicates and unknown names still fail closed.
     if fields.len() != N {
         return Err("access-plan record differs from its complete declared field roster".into());
     }
+    // Fast path when the returned record already lists fields in declared order;
+    // otherwise fall back to slot-indexed matching so out-of-order fields work
+    // while duplicates and unknown names still fail closed.
     if fields
         .iter()
         .zip(names)

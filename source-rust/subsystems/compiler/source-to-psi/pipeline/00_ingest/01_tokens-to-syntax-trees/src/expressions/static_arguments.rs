@@ -1,3 +1,5 @@
+// Parses a single constant-integer expression inside a `<...>` static argument list.
+
 use crate::expressions::parse::parse_const_integer_expression_handle;
 use crate::token_input::cursor::Input;
 use syntax_trees::SyntaxTrees;

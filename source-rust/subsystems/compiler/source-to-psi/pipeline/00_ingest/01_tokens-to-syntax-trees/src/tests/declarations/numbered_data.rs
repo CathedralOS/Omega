@@ -1,3 +1,5 @@
+// Tests `#N` stable field and case identities, `retired #N` declarations, duplicate or reused identity rejections, and removal of `version` blocks.
+
 use syntax_trees::item::{DataMember, Item};
 
 #[test]

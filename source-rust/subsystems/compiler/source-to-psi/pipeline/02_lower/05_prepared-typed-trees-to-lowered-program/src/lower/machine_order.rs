@@ -1,19 +1,6 @@
-//! Plan the machines of a module on the invocation's workers while keeping
-//! exactly what planning and applying them one at a time, in order, yields.
-//!
-//! Storage and claim publication plan machine `k` against the module that
-//! already holds the plans applied to the machines before it, so the loop
-//! looks sequential. But applying a plan changes only the machine it was made
-//! for, and most applications leave that machine as it was. A plan made in
-//! advance against the starting module is the plan the loop would make as long
-//! as no machine it read has changed by the time its turn comes.
-//!
-//! Both plans are affine ownership walks, and each walk replays the summaries
-//! of the callees its machine reaches. Walks over one unchanged module share
-//! one `ModuleWalks` round: the module's `ModuleAnalyses` bundle, whose
-//! borrowed-storage rows, call fences, type permissions and callee summaries
-//! every walk reads. The first application that changes a machine ends that
-//! round, and later walks start another.
+// Runs speculative parallel planning over `TerminalModule` machines while
+// committing results in deterministic machine/callees-first order and sharing
+// one `ModuleWalks` analysis bundle across unchanged rounds.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::program::{MachineSources, SourceOrigin};
@@ -171,6 +158,8 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 let module = &*module;
                 let walks =
                     ModuleWalks::from_reusable(module, nominal_calls, carried.take(), dirty);
+                // Schedule largest machines first (longest-processing-time) so
+                // one big machine does not sit in the parallel tail.
                 let mut jobs: Vec<usize> = (0..count).collect();
                 jobs.sort_unstable_by(|&a, &b| {
                     (module.machines[b].blocks.len(), a).cmp(&(module.machines[a].blocks.len(), b))

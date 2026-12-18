@@ -1,11 +1,6 @@
-//! Frame-owned structural types for folded cyclic components.
-//!
-//! When a cyclic component folds member `M` into frame `F`, every
-//! `ArrayExtent::Parameter` and record `requires` clause inside `F` must name
-//! `F`'s own scalar inputs. This module maps each `M`-owned structural type
-//! (whose symbolic inputs are forwarded invariants of the component) to its
-//! `F`-owned counterpart, and rebinds `M`'s signature and body for lowering
-//! inside `F`.
+// Rebinds structural types, fields, cases, and propositions from a cyclic
+// component member `M` to its enclosing frame `F` so `ArrayExtent::Parameter`
+// and record `requires` clauses inside `F` name `F`'s own scalar inputs.
 
 use std::borrow::Cow;
 
@@ -66,10 +61,12 @@ impl FrameKeyHash for (MachineId, MachineId) {
 
 const EMPTY_SLOT: u32 = u32::MAX;
 
+// Small open-addressed map that scans `entries` linearly up to 16 items and
+// spills into a power-of-two linear-probing index (`slots`) only when larger.
 #[derive(Clone)]
 pub(crate) struct SmallIdMap<K, V> {
     entries: Vec<(K, V)>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty while inline; power-of-two table of `entries` indices (or `EMPTY_SLOT`) after spill.
 }
 
 impl<K, V> Default for SmallIdMap<K, V> {
@@ -148,6 +145,8 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
         }
         let entry_index = self.entries.len();
         self.entries.push((key, value));
+        // Rehash at 70% load (`len * 10 >= cap * 7`) using integer math to avoid
+        // floating-point conversion and keep linear-probe chains short.
         if self.entries.len() * 10 >= self.slots.len() * 7 {
             self.rehash(self.slots.len() * 2);
         } else {
@@ -176,9 +175,9 @@ impl<K: FrameKeyHash, V> SmallIdMap<K, V> {
 
 #[derive(Default)]
 pub(crate) struct FrameTypeMap {
-    pub(crate) types: SmallIdMap<StructuralTypeId, StructuralTypeId>,
-    pub(crate) fields: SmallIdMap<StructuralFieldId, StructuralFieldId>,
-    pub(crate) cases: SmallIdMap<StructuralCaseId, StructuralCaseId>,
+    pub(crate) types: SmallIdMap<StructuralTypeId, StructuralTypeId>, // Member type -> frame-owned type.
+    pub(crate) fields: SmallIdMap<StructuralFieldId, StructuralFieldId>, // Member field -> frame-owned field.
+    pub(crate) cases: SmallIdMap<StructuralCaseId, StructuralCaseId>, // Member sum case -> frame-owned case.
 }
 
 impl FrameTypeMap {

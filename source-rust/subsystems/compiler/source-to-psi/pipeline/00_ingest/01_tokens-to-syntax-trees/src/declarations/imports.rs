@@ -1,3 +1,6 @@
+// Parses `use` file imports, checks alias uniqueness, manages core packed-integer
+// `asm` contract imports, and attaches product-operand qualifier spans.
+
 use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
@@ -69,6 +72,8 @@ fn parse_extension<'tokens, 'source>(
     ))
 }
 
+// Merges contiguous tokens with no intervening whitespace into one logical
+// filename segment (so hyphenated or multi-token stems stay intact).
 fn file_component<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Identifier> {

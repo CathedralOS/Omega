@@ -1,6 +1,5 @@
-//! Discover the literal package inputs of a standalone source load.
-//! Build evaluation owns computed dependencies. Only the parsed entry body
-//! and the installed dependency import participate in this discovery.
+// Discovers literal package product names and `build.omg` path dependencies for standalone
+// side-table loads; full build evaluation owns computed dependency graphs.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,9 +13,9 @@ use super::{SideTableImportRoots, SideTablePipelineRequest, resolve_to_side_tabl
 
 #[derive(Default)]
 struct Manifest {
-    product: Option<String>,
-    dependencies: Vec<(Option<SymbolId>, PathBuf)>,
-    aliases: Vec<(SymbolId, String)>,
+    product: Option<String>, // Declared `BuildProduct::Package { name: ... }`; None if omitted or duplicated.
+    dependencies: Vec<(Option<SymbolId>, PathBuf)>, // `(local_binding, joined_path)`; `local_binding` links `with_alias` calls.
+    aliases: Vec<(SymbolId, String)>, // `(target_local, alias_name)` recorded from `with_alias(@mutable local, "...")`.
 }
 
 fn literal(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Option<&str> {
@@ -67,6 +66,8 @@ fn operation<'syntax>(
         return None;
     };
     let path = semantic_vocabulary::SourceLocator::parse(call.target.as_str(syntax))?;
+    // Both `alias::add` and static `Build::dependency` register a dependency; we normalize
+    // them to `Add` so the statement walk handles inline `from_source` calls in one arm.
     let operation = if path.alias == Some(alias) && !call.receiver.is_valid() {
         match path.declaration {
             "from_source" => DependencyOperation::FromSource,

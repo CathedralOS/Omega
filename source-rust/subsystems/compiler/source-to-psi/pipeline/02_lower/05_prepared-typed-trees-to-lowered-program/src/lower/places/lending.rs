@@ -1,3 +1,6 @@
+// Lowers structural copies, moves, affine local bindings, loan captures, and
+// atomic accesses over places.
+
 use super::*;
 
 impl<'a> Lowering<'a> {
@@ -24,6 +27,8 @@ impl<'a> Lowering<'a> {
             let Some((_, edge)) = incoming.next() else {
                 break;
             };
+            // Stop at merges or back-edges so we only diagnose a move that
+            // strictly dominates this crossing.
             if incoming.next().is_some() || edge.source.get() >= block.get() {
                 break;
             }

@@ -1,3 +1,20 @@
+// We dispatch statement-leading tokens in a fixed priority order so multi-word
+// constructs and retired-syntax diagnostics resolve unambiguously:
+// 1. `transition` blocks (`parse_transition_block_handles`) and retired `asm`.
+// 2. Irrefutable `let` destructuring patterns and proof-output bindings
+//    (`parse_data_pattern_let`), which may expand into multiple statements.
+// 3. Typed local declarations (`let name: T = ...;` / `mutable name: T = ...;`).
+// 4. General statements: retired `if`/`relax`/`spawn { ... }`/`trap`, `_ = call();`
+//    discards, `crash Trap|Abort;` (lowered to a terminal crash `TableTransition`),
+//    and expression-led statements (assignments, compound assignments whose LHS
+//    place is copied via `copy_compound_assignment_target`, implicit tail value
+//    transitions before `}` or nested machine declarations, and `;`-terminated
+//    calls or expressions).
+
+// This module owns single-statement grammar and syntactic desugaring only.
+// Block-level statement sequencing lives in `statements/sequence.rs`, and
+// place/mutability/type checks happen in later stages.
+
 use crate::declarations::items::starts_machine_declaration;
 use crate::expressions::parse::parse_expression_handle;
 use crate::statements::destructuring::parse_data_pattern_let;

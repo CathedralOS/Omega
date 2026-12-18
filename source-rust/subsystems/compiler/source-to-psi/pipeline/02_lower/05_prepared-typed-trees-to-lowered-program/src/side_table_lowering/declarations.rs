@@ -1,5 +1,32 @@
-//! Stage 05 declaration and signature lowering directly from frozen `SyntaxTrees`
-//! and Stage 02–04 additive side-tables.
+// Stage 05 declaration and signature lowering from frozen `SyntaxTrees` and
+// Stage 02-04 additive side-tables.
+//
+// `lower_declarations_and_signatures` drives five ordered passes:
+// - Pass 1 / 1b: index all root, nested, conformance, and trait-default items
+//   by Stage 02 `SymbolId`, preregister compiler-builtin atomic cells
+//   (`AtomicBool`, `AtomicI8`..`AtomicU128`), and declare value-indexed
+//   mathematical families (`indexed::declare`).
+// - Pass 2: compute the fixed point of proof-only recursive inductive data
+//   (such as `Nat` and records depending on it) so they are excluded from
+//   runtime `RecordType` layout lowering.
+// - Pass 3 / 3b / 3c: topologically lower primary monomorphic `data` records
+//   and their `requires` (leaving unused imported data lazy unless it owns a
+//   cleanup), compute transitive reachability (`reachability`), and register
+//   monomorphic bodyless/boundary machines and `boundary trait` methods into
+//   `context.boundaries`.
+// - Pass 4 + specialization fixed point: plan `MachineId`s and `Signature`s for
+//   every state of every reachable Stage 04 specialization (placing the
+//   selected entry at `MachineId(1)`), then iterate generic boundary-method
+//   specialization and provider-conformance planning to a fixed point before
+//   lowering generic boundary machines and `CallingPolicy` members.
+// - Pass 5: wire `dropped by <cleanup>` selections onto their lowered
+//   `RecordType`s once all signatures exist, enforcing the single-owned-arg /
+//   `Unit`-return cleanup contract.
+
+// Scope boundary: this module declares structural records, boundaries, machine
+// plans, and checked signatures, but lowers no executable bodies. Body lowering
+// runs afterward in `bodies` against the frozen `IdTable<MachineId, Signature>`
+// returned here.
 
 use arena::IdTable;
 use prepared_source::side_table::SpecId;

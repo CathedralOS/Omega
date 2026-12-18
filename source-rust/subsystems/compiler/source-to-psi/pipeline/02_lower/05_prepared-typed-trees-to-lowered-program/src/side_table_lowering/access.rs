@@ -1,5 +1,6 @@
-//! Issuance-only domain policies. Keep the route and the carrier predicate
-//! independent. An empty predicate never authorizes introduction of a domain.
+// Support for `side_table_lowering`: lowers domain access policies, issuer
+// routes, and boundary conformance grants while keeping issuance routes
+// independent of carrier predicates.
 use super::context::{MachineSource, SideTableContext};
 use crate::body::{DomainInstance, ValueType};
 use crate::{Unserved, refuse};
@@ -13,11 +14,11 @@ pub(crate) struct IssuedDomain {
     pub instance: DomainInstance,
     pub name: String,
     pub carrier: ValueType,
-    pub routes: Vec<Issuer>,
-    pub restricted: bool,
+    pub routes: Vec<Issuer>, // Authorized issuers when `restricted` is true; empty if unrestricted.
+    pub restricted: bool, // False when policy is `Unrestricted` (e.g. content-projection-only domain).
     pub readers: Vec<AccessRule>,
     pub writers: Vec<AccessRule>,
-    pub predicate: Proposition,
+    pub predicate: Proposition, // Carrier invariant; `Truth` alone never authorizes a restricted issuance.
     pub content: Option<super::contracts::content::Definition>,
 }
 
@@ -43,8 +44,8 @@ pub(crate) struct Issuer {
     pub name: String,
     pub declaration: Option<String>,
     pub kind: RouteKind,
-    pub bodies: Vec<MachineId>,
-    pub schema: Option<(String, Vec<u8>)>,
+    pub bodies: Vec<MachineId>, // Entry-state (`state_index == 0`) machines implementing this route.
+    pub schema: Option<(String, Vec<u8>)>, // `(trait_name, v5_schema_bytes)` for non-boundary requirements.
 }
 
 pub(crate) enum RouteKind {

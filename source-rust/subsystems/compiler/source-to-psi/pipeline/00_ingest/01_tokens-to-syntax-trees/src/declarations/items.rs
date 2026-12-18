@@ -1,3 +1,6 @@
+// Dispatches top-level and `boundary` declarations, propagates `public`
+// visibility, and provides lookahead predicates for item boundaries.
+
 use crate::declarations::namespaces::parse_package_declaration;
 
 use crate::declarations::capabilities::parse_capability_definition;
@@ -22,8 +25,8 @@ use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 pub(crate) enum ParsedDeclaration {
     Item(Item),
     /// A data declaration followed by the declarations nested in it.
-    DataFamily(Vec<Item>),
-    Mathematical(MathematicalDefinition),
+    DataFamily(Vec<Item>), // Owner comes first, followed by hoisted nested declarations.
+    Mathematical(MathematicalDefinition), // Top-level `let` or `boundary let` mathematical binding.
 }
 
 pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input<'_, '_>) -> bool {
@@ -37,6 +40,8 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
             if named_implementation_prefix(input) {
                 return true;
             }
+            // `domain` is contextual and can name a variable in a proof fact, so
+            // we speculatively parse against a checkpoint and rewind the arenas.
             let checkpoint = syntax_trees.append_checkpoint();
             let complete_fact = parse_proof_fact_expression_handle(syntax_trees, input)
                 .is_ok_and(|(_, rest)| rest.at_punctuation(PunctuationKind::Semicolon));

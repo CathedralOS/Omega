@@ -1,4 +1,4 @@
-//! Machine and state signature contract lowering and canonical clause text formatting.
+// Machine and state-signature contract lowering, diagnostic clause-text alignment, and domain-qualified name formatting.
 
 use super::*;
 
@@ -438,6 +438,9 @@ pub(crate) fn lower_machine_contracts(
         signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
 
+    // `crate::canonical::clauses` sorts and merges duplicate propositions, so we
+    // re-align authored diagnostic texts by matching each canonical clause back
+    // to its pre-canonicalized position.
     let mut aligned_requires_texts = Vec::new();
     if !requires_clauses.is_empty() {
         let authored_requires = requires_clauses.clone();

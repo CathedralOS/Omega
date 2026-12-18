@@ -1,5 +1,5 @@
-//! Emit each short-circuit test on its own edge so a selected arm is reached
-//! with the values the program actually evaluated on that path.
+// Lowers short-circuit `&&`/`||` guard chains onto separate branch edges so each
+// selected arm inherits the exact operands evaluated on its reaching path.
 use super::*;
 
 pub(super) struct RemainingCondition {

@@ -1,3 +1,5 @@
+// Tests `match` value-dispatch expressions, tuple/positional/record destructuring, nested capture scoping, proof selectors, and arm delimiter diagnostics.
+
 use crate::expressions::parse::parse_expression_handle;
 use crate::frontend_fixture::Lexer;
 use crate::token_input::cursor::Input;

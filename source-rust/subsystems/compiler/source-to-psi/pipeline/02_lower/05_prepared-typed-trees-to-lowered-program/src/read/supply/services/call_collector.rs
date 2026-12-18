@@ -1,4 +1,5 @@
-//! Collecting body call sites, formal callback selections, and suspension/blocking markers.
+// Walks a lowered body to collect referenced hardware/native services and trace
+// which caller formals (and projected paths) reach each indirect call site.
 
 use arena::IdTable;
 use semantic_vocabulary::{MachineId, ServiceReachId};
@@ -15,8 +16,8 @@ use crate::publication::reach::SourceInvocation as Invocation;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct FormalSelection {
-    position: u32,
-    path: Vec<semantic_vocabulary::InvocationPathSegment>,
+    position: u32, // Runtime parameter ordinal in the caller's signature.
+    path: Vec<semantic_vocabulary::InvocationPathSegment>, // Projected field/case/index/referent steps from that formal.
     /// Reference carriers formed while selecting this caller place. A use
     /// of their referent denotes the selected place itself.
     borrows: usize,
@@ -52,6 +53,7 @@ pub(super) struct Use {
     pub(super) selected_parameters: Vec<FormalSelection>,
 }
 
+// Inline-1 storage so single-formal slots avoid a Vec heap allocation.
 #[derive(Default)]
 enum SlotSelections {
     #[default]

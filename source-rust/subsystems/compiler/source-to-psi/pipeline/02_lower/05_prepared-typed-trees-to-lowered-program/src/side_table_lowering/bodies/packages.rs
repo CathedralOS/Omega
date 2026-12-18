@@ -1,6 +1,6 @@
-//! Materialize package witnesses at construction and open each borrowed
-//! subject once per machine. The checker validates the actual projections,
-//! descriptor and call against the same opening.
+// Support for `bodies`: materializes existential package witnesses at record
+// construction and opens each borrowed package subject once per machine so
+// Stage 06 checks projections and calls against the same opening.
 use super::*;
 use crate::read::field_openings::FieldOpening;
 use crate::source_state::package_openings::PackageOpeningHandle;

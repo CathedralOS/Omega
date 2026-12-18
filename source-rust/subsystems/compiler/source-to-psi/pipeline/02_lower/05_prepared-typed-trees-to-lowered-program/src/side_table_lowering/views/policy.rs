@@ -1,6 +1,6 @@
-//! Recognize closed, target-independent plans with direct scalar or flat record placements.
-//! Each decision is an explicit assignment to a unique schema slot. Reject
-//! control flow, target queries and partial or duplicate slot rosters.
+// Recognizes closed, target-independent `FixedLayout` and `AccessPolicy` plans
+// with explicit per-slot assignments, rejecting control flow, target queries,
+// and partial or duplicate slot rosters.
 use super::*;
 use access_admission::{AccessFields, ValidatedPlacement};
 use access_vocabulary::{
@@ -206,7 +206,8 @@ impl<'ctx> Plan<'_, 'ctx> {
         })
     }
 
-    /// The unnamed-slot record case of normalized_schema_report_fingerprint.
+    // @Volatile: must stay byte-for-byte identical to the unnamed-slot record
+    // case of `normalized_schema_report_fingerprint` (`omega.schema.v2`).
     fn schema_fingerprint(
         &self,
         alias: &Identifier,
@@ -493,6 +494,7 @@ impl<'ctx> Plan<'_, 'ctx> {
         else {
             return None;
         };
+        // `FixedLayout` plans allocate a fixed 64-entry `FieldEntry` scratch array.
         if *capacity != 64
             || *capacity < fields.len()
             || !library_member(self.0, std::slice::from_ref(element), LAYOUT, "FieldEntry")

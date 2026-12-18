@@ -1,5 +1,16 @@
-//! Stage 05 machine body lowering directly from frozen `SyntaxTrees` and Stage 02–04
-//! additive side-tables into `crate::body::Body` (zero AST cloning).
+// Lowers every planned machine, state, and specialization body directly from
+// frozen `SyntaxTrees` and Stage 02–04 additive side-tables into `Body`
+// without cloning the AST. We reuse one `BodyLoweringScratch` across all
+// machines so slot tables and temporary handle buffers stay allocated across
+// the pass, then post-process `qualified_arguments` (updating in place when
+// every call shares one domain qualification, or cloning per distinct
+// qualification tuple and retargeting matching call sites) and insert
+// `Statement::Decompose` before common field moves.
+//
+// Scope boundary: this module translates syntax and side-table facts into
+// Stage 05 `Body` IR; it does not optimize away runtime expressions or runtime
+// boolean guards. Only semantically required constant sites and compile-time
+// type-equality guards fold here so Stage 06 checks the unoptimized program.
 
 mod active_visitation;
 mod calls;
@@ -565,18 +576,21 @@ fn visit_expression_calls_mut(
 /// (zero `HashMap`/`BTreeMap`), reset-and-reused across machines.
 #[derive(Default)]
 pub(crate) struct SlotScope {
+    // Per-slot parallel arrays; all seven vectors always have the same length (`slot_count`).
     slots: Vec<ValueType>,
     // Nullary cases known at immutable bindings, including aliases.
     static_cases: Vec<Option<usize>>,
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
-    homed_slots: Vec<bool>,
+    homed_slots: Vec<bool>, // Scalar/record locals that need addressable stack storage.
     mutable_slots: Vec<bool>,
-    erased_slots: Vec<bool>,
+    erased_slots: Vec<bool>, // Proof/erased bindings; runtime reads outside `erased_context` are rejected.
     slot_lifetimes: Vec<Option<String>>,
     slot_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
+    // Sparse side-lists keyed by slot index.
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
     implementation_regions: Vec<(usize, Vec<String>)>,
+    // Append-only lexical lookup stacks; scanned in reverse so inner bindings shadow outer ones.
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
 }
@@ -781,14 +795,14 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
     names: &'a mut crate::MachineNames,
-    self_substitution: Option<Expression>,
-    active_domains: Vec<&'ctx str>,
-    borrowed_local_names: Vec<String>,
-    active_dispatch_case: Option<usize>,
+    self_substitution: Option<Expression>, // Active `self` value while expanding a domain predicate.
+    active_domains: Vec<&'ctx str>, // Cycle guard (capped at depth 64) for domain membership expansion.
+    borrowed_local_names: Vec<String>, // Locals whose address or borrow is taken in this state.
+    active_dispatch_case: Option<usize>, // Enclosing sum case index inside a dispatch/match arm.
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
-    skip_top_level_const_fold: bool,
-    erased_context: bool,
-    block_floor: Option<usize>,
+    skip_top_level_const_fold: bool, // True once for `const` initializers so Stage 06 checks `data requires`.
+    erased_context: bool, // Permits reading `erased_slots` inside witness/erased-argument lowering.
+    block_floor: Option<usize>, // Slot count on entry to an expression block; assignments below it use `Store`.
 }
 
 fn lower_single_machine(

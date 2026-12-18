@@ -1,6 +1,16 @@
-//! Evaluate demanded source values. Layouts, access plans and constants select
-//! observations and operands. Nested invocations use the same typed caller,
-//! checking path and interpreter, then return their value to the waiting stage.
+// Evaluates demanded compile-time values — named constants, fixed-layout
+// policies, domain access plans, and closed compile-time calls — over frozen
+// syntax and Stage 02–04 additive side-tables. Each submodule (`constants`,
+// `fixed_layouts`, `domain_access_plans`, `calls`) discovers demands and
+// validates returned values, while `side_table.rs` schedules them in
+// topological dependency rounds through Stage 05 lowering, Stage 06 checking,
+// Stage 07 publication, and `terminal_interpreter`, installing settled
+// constants back into `PreparedSideTable` before the next round runs.
+
+// We deliberately keep this module scoped to pure compile-time demands whose
+// specializations already live in `PreparedSideTable`. Build-script host
+// effects, runtime program execution, and native codegen belong to the driver
+// and downstream stages, not here.
 pub(crate) use build_model::values::BuildTimeValue;
 pub use source_completion_accounting::{PureEvaluationRecord, SourceCompletionAccounting};
 pub use source_symbol_table::source_inputs::InvocationSourceConsent;

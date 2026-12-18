@@ -1,27 +1,22 @@
-/*
-Call components: which machines lie on a call cycle, and whether the cycle is
-one this crate lowers. A component is a strongly connected set of machines in
-the call graph of the bodies read: one machine that calls itself, or several
-that reach each other.
+// We discover strongly connected call components across all read machine bodies
+// and decide how each cycle lowers to constant-stack iteration. We first build a
+// flat CSR `CallGraph` (`sites` + `offsets`) and find SCCs via `graph::Components`,
+// then carry and check `terminates by` rankings, reject unranked cycles reachable
+// from terminating machines, and reject non-tail recursion on runtime-reachable
+// machines (compile-time helpers may use ranked non-tail recursion when
+// `allow_nontail_ranked` or a `runtime_entry` isolates them).
+//
+// For admitted tail-recursive cycles, we then shrink duplicated loop bodies
+// where frame-exit rules permit: splitting entries that receive cyclic local
+// borrows (`needs_separate_entry`), forwarding eligible single-pass entries to
+// loop-owning receivers (`share_loop_entries`, `share_rank_preserving_entries`),
+// and trimming inner sub-loops (`share_sub_loop_entries`) using flat intrusive
+// reverse-edge lists so local borrows never cross an exiting call.
 
-`wiki/spec/language/termination.md`, "Calls and productive loops": "Runtime
-recursive call cycles are tail-position only and lower to constant-stack
-iteration." and "A productive terminal-transfer cycle without a termination
-promise may run forever and owes no rank". So a component is lowered as a
-loop (`lower`: one head block per member, a jump for each call between
-members) when every call between its members stands in terminal position,
-where the call's result completes the caller. Source nesting plays no part:
-`wiki/spec/terminal-psi/control_flow.md`, "Source nesting does not bound the
-component or justify any edge." The lowered graph checks its invocation's
-published guarantees at every normal return. A jump within the component
-supplies no callee guarantee. An ordinary invocation that needs no owned
-storage or result proof can enter one of these loops through its checked
-callee. The receiver retains the loop so every later iteration stays local.
-
-Everything else about a cycle that the loops lane has not yet served is
-refused here by name, as `Unsupported`, before anything is lowered
-(`wiki/drafts/designs/loops_recursion_termination_lane.md`, "Slices").
-*/
+// Cycle shapes outside the served loops slice — non-tail runtime recursion,
+// explicit public contracts on cyclic calls, mismatched theorem parameters,
+// rigid type parameters on a cycle, and guarded crash routes on a cycle — are
+// refused here by name before lowering begins.
 
 use arena::IdTable;
 use language_core::ReferenceAccess;
@@ -46,10 +41,9 @@ mod rankings;
 /// Flat list of all call sites grouped by caller machine, shared between
 /// component discovery and cycle checks.
 struct CallGraph<'body> {
-    sites: Vec<CallSite<'body>>,
-    offsets: Vec<usize>,
-    /// True when the machine has a designated Build input call site.
-    has_designated: Vec<bool>,
+    sites: Vec<CallSite<'body>>, // Contiguous call-site array sliced by `offsets[m]..offsets[m + 1]`.
+    offsets: Vec<usize>, // Length `bodies.len() + 1`; prefix offsets into `sites` per 0-based machine index.
+    has_designated: Vec<bool>, // True when a machine contains a designated Build input call site (disallows body peeling).
 }
 
 enum BodyWalk<'body, 'out> {
@@ -73,12 +67,12 @@ impl CallGraph<'_> {
 
 /// One call site in a body: its target machine and whether it is in tail position.
 struct CallSite<'body> {
-    callee: MachineId,
-    source: crate::SourceOrigin,
-    terminal: bool,
-    required_contract: Option<semantic_vocabulary::ContractId>,
-    arguments: &'body [Expression],
-    proof_arguments: &'body [crate::body::ProofSupply],
+    callee: MachineId, // Statically named target machine (indirect calls do not form loop edges).
+    source: crate::SourceOrigin, // Call-site span used for non-tail recursion refusal diagnostics.
+    terminal: bool,    // True when the call's result directly completes the caller (tail position).
+    required_contract: Option<semantic_vocabulary::ContractId>, // Explicit public contract binding; disallowed on intra-component edges.
+    arguments: &'body [Expression], // Actual value arguments checked for input-borrow forwarding.
+    proof_arguments: &'body [crate::body::ProofSupply], // Theorem arguments that must forward formals unchanged around a cycle.
 }
 
 /// Refuses a terminating `machine` that reaches an unranked cycle through

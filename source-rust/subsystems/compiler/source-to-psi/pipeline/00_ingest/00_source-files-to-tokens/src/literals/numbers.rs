@@ -1,4 +1,5 @@
-//! Recognize radix, fractional, exponent and suffix boundaries without deciding a value type.
+// Scans numeric literal boundaries—radix prefixes, underscore-separated digits, fractional
+// parts, exponents, and trailing identifier suffixes—without assigning a value type.
 
 use tokens::{FloatLiteralKind, IntegerLiteralKind, NumericBase, NumericLiteralKind, TokenKind};
 
@@ -17,6 +18,8 @@ impl ByteScanner<'_> {
         }
         let saw_digit = self.scan_digits(base);
 
+        // Only consume `.` as a decimal point when it does not start `..` (range) or
+        // `.ident` (member/method access), so `1..2` and `1.foo` keep an integer token.
         let mut is_float = first == b'.';
         if base == NumericBase::Decimal
             && !is_float

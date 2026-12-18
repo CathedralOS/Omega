@@ -1,4 +1,5 @@
-//! Bind a source guarantee to the final owner projection on the declared subject.
+// Binds authored content-conservation guarantees to the owner's normalized
+// structural-domain projection and appends them to `MachineContract::ensures`.
 use super::Lowering;
 use crate::body::ProjectedContent;
 use crate::{SourceOrigin, Unpositioned, reject};

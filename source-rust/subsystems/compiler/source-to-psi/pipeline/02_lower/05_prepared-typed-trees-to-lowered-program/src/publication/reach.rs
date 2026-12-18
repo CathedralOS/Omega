@@ -1,4 +1,5 @@
-//! Source-side callable reach envelope retained for side-table lowering.
+// Retains source-side callable reach envelopes for side-table lowering and
+// translates them into TerminalCallableEnvelope.
 
 use semantic_vocabulary::ServiceReachId;
 use terminal_psi::TerminalCallableTermination;
@@ -14,6 +15,8 @@ pub(crate) struct SourceEnvelope {
     pub termination: TerminalCallableTermination,
 }
 
+// @Cleanup: legacy service lookup has been removed; ServiceMap now only
+// translates empty-reach envelopes and refuses any service ID lookup.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ServiceMap;
 

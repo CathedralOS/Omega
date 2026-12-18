@@ -1,7 +1,12 @@
-/*
-Unit tests for the Omega syntax parser across declarations, contracts,
-expressions, inline assembly, patterns, and type constraints.
-*/
+// Unit tests for the Omega syntax parser across declarations, contracts,
+// expressions, inline assembly, patterns, and type constraints.
+//
+// Each test feeds standalone source text through `parse_source` or `parse_error`,
+// which lexes into a fresh `TokenStream` and parses into a fresh `SyntaxTrees`.
+// The `root_item!` macro generates typed root-item extractors so submodules can
+// inspect the emitted arena tables directly, while grouping test coverage by
+// grammar area (`control_flow/`, `declarations/`, `expressions/`, `types/`,
+// `inline_assembly`, and `source_parsing`).
 
 use crate::errors::parse_error::ParseError;
 use crate::frontend_fixture::Lexer;

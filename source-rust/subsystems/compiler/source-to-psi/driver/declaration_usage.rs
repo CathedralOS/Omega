@@ -1,4 +1,4 @@
-//! Advisory unused-declaration tracking merged across the Build and Product stages of one build.
+// Tracks advisory unused-declaration and ungranted-boundary-claim warnings merged across Build and Product stages.
 
 use super::advisories::{AdvisoryKey, merge_sorted_advisories};
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
@@ -66,10 +66,10 @@ fn merge_owned_advisories<V>(
 /// declaration across those stages, matching `FileImportAdvisories`.
 #[derive(Clone, Default)]
 pub struct DeclarationUsageAdvisories(
-    Vec<(AdvisoryKey, (&'static str, String, bool))>,
+    Vec<(AdvisoryKey, (&'static str, String, bool))>, // Sorted by `AdvisoryKey`; `(kind, name, used)` OR-merged across stages.
     /// Each own-package admission claim, by the same identity, and whether a
     /// root grant of some stage accepts it.
-    Vec<(AdvisoryKey, (String, bool))>,
+    Vec<(AdvisoryKey, (String, bool))>, // Sorted by `AdvisoryKey`; `(name, granted)` OR-merged across stages.
 );
 
 impl DeclarationUsageAdvisories {
@@ -223,7 +223,7 @@ impl DeclarationUsageAdvisories {
     /// `ensures` fact) in `subjects` for `purpose` directly from frozen
     /// `SyntaxTrees` + Stage 02 [`symbol_resolved_trees::side_table::ResolvedSideTable`]
     /// without touching legacy `TypedTrees`.
-    // Pending wiring into the side-table product driver for boundary-claim advisories.
+    // @Incomplete: wire into the side-table product driver for boundary-claim advisories.
     #[allow(dead_code)]
     pub(crate) fn observe_claims_side_tables(
         &mut self,

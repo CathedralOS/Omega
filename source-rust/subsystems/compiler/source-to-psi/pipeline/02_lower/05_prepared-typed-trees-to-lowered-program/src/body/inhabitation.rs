@@ -1,6 +1,4 @@
-//! Borrow the source type contracts for the shared emptiness query. The
-//! identities and predicates are the same rows lowering publishes; a type's
-//! spelling and a callee's private body never participate in this question.
+// We adapt Stage 05's dense `RecordType` table into `terminal_semantics::inhabitation::TypeContracts` so the shared emptiness query runs without consulting spellings or private callee bodies.
 
 use arena::IdTable;
 use semantic_vocabulary::{Proposition, StructuralTypeId};

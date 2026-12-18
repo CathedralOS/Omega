@@ -1,3 +1,7 @@
+// Parses machine header clauses—termination, ranking witnesses, service reach, `invokes`,
+// suspension/blocking modalities, stack bounds, crash routes, `requires`/`ensures`, and
+// return type—while rejecting retired clause spellings.
+
 use crate::contracts::effects::EffectRow;
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::{
@@ -15,11 +19,11 @@ use syntax_trees::item::{CapabilityContract, CapabilityContractKind, CrashCause}
 use tokens::{KeywordKind, PunctuationKind};
 
 pub(crate) struct MachineClauses {
-    pub terminates_guarantee: bool,
+    pub terminates_guarantee: bool, // Defaults to `true` (uniform termination) unless `terminates?` is declared.
     pub ranking_subjects: HandleSpan<syntax_trees::expression::ExpressionHandle>,
     pub ranking_view: HandleSpan<Identifier>,
     pub ranking_view_arguments: HandleSpan<syntax_trees::expression::ExpressionHandle>,
-    pub ranking_range: syntax_trees::expression::ExpressionHandle,
+    pub ranking_range: syntax_trees::expression::ExpressionHandle, // Invalid handle when no `in <start>..<end>` bound was written.
     pub service_reach_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub service_reach_is_installation_bound: bool,
     pub service_reaches: HandleSpan<syntax_trees::types::TypeReferenceHandle>,
@@ -31,7 +35,7 @@ pub(crate) struct MachineClauses {
     pub suspend_modality: language_core::OperationalModality,
     pub block_modality: language_core::OperationalModality,
     pub contracts: HandleSpan<CapabilityContract>,
-    pub return_type: syntax_trees::types::TypeReferenceHandle,
+    pub return_type: syntax_trees::types::TypeReferenceHandle, // Invalid handle when the header omits `-> Type`.
     pub admitted_same_stack_bytes: u64,
     pub same_stack_clause_span: Option<source_text::SourceSpan>,
     /// True when the header declared no crash routes (the uniform default).
@@ -428,6 +432,8 @@ fn machine_contract_fact_boundary(input: Input<'_, '_>) -> bool {
     }
     match input.current_word_spelling() {
         Some("machine" | "data" | "use" | "requires" | "ensures" | "satisfies") => true,
+        // Contextual clause keywords can also appear as ordinary identifiers inside a
+        // proof fact; only end the fact list when the word is not in operand position.
         Some(
             "terminates" | "decreases" | "reaches" | "effects" | "invokes" | "suspends" | "blocks"
             | "crashes" | "boundary",

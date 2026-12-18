@@ -1,4 +1,4 @@
-//! Machine state planning, signature lowering, generic substitution, and recursion checks.
+// Multi-state machine planning, parameter/result signature lowering, generic parameter substitution, and recursive proof-data detection.
 
 use super::*;
 
@@ -495,6 +495,8 @@ pub(super) fn lower_machine_signature_with_args(
         let param_handles = context.syntax.items.state_parameters(state.parameters);
         for &param_handle in param_handles {
             let param = context.syntax.items.state_parameter(param_handle);
+            // Value-indexed mathematical families have no runtime storage: erased formals
+            // occupy a placeholder `bool` slot in `erased`, and runtime uses fail closed.
             if super::super::indexed::family(context, param.type_reference).is_some() {
                 if param.relevance != language_core::BindingRelevance::Erased {
                     return Err(refuse(
@@ -839,9 +841,9 @@ pub(super) fn lower_machine_signature_with_args(
     Ok(signature)
 }
 
-/// Extracts an authored arithmetic policy (`Wrapping`, `Saturating`) from a
-/// `TypeReferenceNode::Constrained` annotation, including module-qualified names
-/// such as `|numeric_policy|::Wrapping` and `|numeric_policy|::Saturating`.
+// Extracts an authored arithmetic policy (`Wrapping`, `Saturating`) from a
+// `TypeReferenceNode::Constrained` annotation, excluding `Trapping` because
+// trapping is the default checked behavior rather than a wrapping/saturating qualifier.
 pub(crate) fn policy_for_type_reference_qualified(
     context: &SideTableContext<'_>,
     type_reference: syntax_trees::types::TypeReferenceHandle,

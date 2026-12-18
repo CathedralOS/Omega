@@ -1,15 +1,19 @@
+// Defines `ExpressionContext`, the grammar mode controlling whether struct
+// literals, `in` membership chains, type expressions, and logical subjects are
+// permitted at the current parse site.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpressionContext {
-    Default,
-    NoStructLiteral,
-    TypeExpressionNoStructLiteral,
-    NoStructLiteralOrMembership,
-    ProofFact,
-    GroupedProofFact,
-    LogicalProofFact,
-    LogicalTypeExpressionNoStructLiteral,
-    LogicalValue,
-    GroupedLogicalProofFact,
+    Default, // Ordinary expression: struct literals and `in` membership allowed; no type expressions.
+    NoStructLiteral, // Condition/header expression before `{`: suppresses `Name { ... }` ambiguity.
+    TypeExpressionNoStructLiteral, // Boolean condition that also permits type expressions, still suppressing struct literals.
+    NoStructLiteralOrMembership, // Range bound or similar site where both `{` and `in` belong to the enclosing construct.
+    ProofFact, // Top-level contract fact: type expressions allowed; `{` and `in` handled by the fact parser.
+    GroupedProofFact, // Parenthesized proof fact: re-enables struct literals and `in` membership inside `(...)`.
+    LogicalProofFact, // Top-level domain/trait logical fact: like `ProofFact`, plus logical subjects.
+    LogicalTypeExpressionNoStructLiteral, // Logical condition before `{`: logical subjects and type expressions, no struct literals.
+    LogicalValue, // Value subexpression inside a logical fact: struct literals, `in`, and logical subjects; no type expressions.
+    GroupedLogicalProofFact, // Parenthesized logical fact: re-enables struct literals and `in` membership with logical subjects.
 }
 
 impl ExpressionContext {

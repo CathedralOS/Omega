@@ -1,6 +1,4 @@
-//! Join completed Build choices to the source requests that authorized them.
-//! Targets and composition come from execution; source supplies the exact slot,
-//! provider, and lexical author. Nothing here executes or accepts a provider body.
+// Joins executed Build provider selections to their authored source requests over frozen syntax and resolved side-tables.
 
 use super::record::{SideTableProviderSelection, resolve_provider_operand_in_syntax};
 use crate::compile_product::declaration_lookup::authored_requests::{
@@ -106,6 +104,8 @@ pub fn collect_product_provider_selections_from_side_tables(
             source_span: request.source_span,
         })
     };
+    // Validate every authored request upfront so malformed declarations fail
+    // closed even when a Build branch did not execute them.
     for row in authored.rows() {
         resolve_request(row.request, None)?;
     }

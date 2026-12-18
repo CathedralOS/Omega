@@ -1,3 +1,5 @@
+// Admits Build `ProviderSelection` requests over frozen syntax and resolved side-tables.
+
 use crate::compile_product::provider_declarations::{
     SideTableProviderSelection, collect_product_provider_selections_from_side_tables,
 };

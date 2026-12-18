@@ -1,3 +1,5 @@
+// We exercise Stage 04's additive preparation pass with unit tests covering constant folding, specialization closure, provider bindings, conformance bounds, layout queries, and depth limits.
+
 use arena::HandleSpan;
 use language_core::data_layout_queries::DataLayoutQueryKind;
 use numeric_literals::IntegerLiteral;

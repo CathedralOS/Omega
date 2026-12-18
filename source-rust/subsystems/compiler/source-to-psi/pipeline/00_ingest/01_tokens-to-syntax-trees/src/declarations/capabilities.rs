@@ -1,3 +1,5 @@
+// Parses `capability` declarations, their fields, and their `state` contract blocks.
+
 use crate::contracts::facts::parse_proof_facts_until;
 use crate::declarations::namespaces::take_optional_semicolon;
 use crate::parameters::callable::parse_callable_signature;

@@ -1,4 +1,6 @@
-//! Cast expression lowering (numeric, domain, recast, and layout casts).
+// Support for `bodies`: lowers cast expressions across numeric conversions,
+// domain entry/exit/requalification, arithmetic policy casts, and reference
+// recasts.
 
 use super::*;
 

@@ -1,3 +1,6 @@
+// Formats `expected ..., found ...` and unexpected-EOF `ParseError` messages
+// directly from token views.
+
 use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, TokenView};
 use diagnostics::ParseRefusalKind;

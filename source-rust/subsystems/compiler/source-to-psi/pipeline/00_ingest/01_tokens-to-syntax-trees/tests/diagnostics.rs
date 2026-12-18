@@ -1,3 +1,5 @@
+// Integration tests verifying structured `ParseRefusalKind` classifications, fault-location spans, and linear-time refusal of unclosed nested argument lists.
+
 use crate::frontend_fixture::Lexer;
 use crate::frontend_fixture::parse_syntax_trees;
 use diagnostics::{ParseRefusalKind, RefusalKind};

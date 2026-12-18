@@ -1,5 +1,6 @@
-//! Lower authenticated core calls to the same checked operations consumed
-//! by both execution engines. Preserve the argument's loan and source.
+// Support for `bodies`: lowers authenticated core observation calls (code/data
+// layout queries, byte-sequence predicates, little-endian loads/stores, bit
+// operations, and streaming CPU hints) while preserving argument loans.
 use super::{
     BodyLowerer, Expression, ExpressionKind, SourceOrigin, StorageShape, ValueType,
     element_value_type_for_record,

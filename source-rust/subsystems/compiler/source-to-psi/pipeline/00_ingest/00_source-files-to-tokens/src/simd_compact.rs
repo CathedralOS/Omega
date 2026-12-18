@@ -1,10 +1,5 @@
-//! Mode B: SIMD-compacted flat token-start offsets (`SimdCompactOffsets`, `4 bytes/token`).
-//!
-//! Feeds each 64-byte chunk's Stage-1 `starts_mask: u64` straight from registers into
-//! [`crate::simd::compact_mask64_into`], which uses a 256-entry `COMPACT_SHUFFLE_LUT` and
-//! `POPCNT_LUT` to pack up to **8 token offsets per SIMD step** (`vld1_u8`, widen, `vaddq_u32`,
-//! `vst1q_u32` on AArch64 NEON; `pshufb`, `_mm_add_epi32`, `_mm_storeu_si128` on x86-64
-//! SSSE3/AVX2) with zero per-token `tzcnt`/`blsr` serial loops and deferred keyword resolution.
+// Compacts Stage-1 64-byte token-start bitmasks directly into a flat 4-byte/token
+// `SimdCompactOffsets` array with deferred on-demand kind and literal decoding.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -31,7 +26,7 @@ pub struct SimdCompactOffsetsScratch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimdCompactOffsets<'source> {
     source: &'source str,
-    starts: Vec<u32>,
+    starts: Vec<u32>, // Length `token_count + 1`; terminated by `source.len() as u32` so token `i` spans `starts[i]..starts[i + 1]`.
 }
 
 impl<'source> SimdCompactOffsets<'source> {

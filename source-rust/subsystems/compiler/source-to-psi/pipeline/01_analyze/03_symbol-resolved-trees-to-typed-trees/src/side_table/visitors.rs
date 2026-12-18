@@ -1,6 +1,4 @@
-//! Visitor binders publish no runtime preconditions. Check their declarations
-//! even when the applied sum has no live payload. Closed, unconditional scalar
-//! fields can also contradict a visitor's type requirement during typing.
+// We validate reflection/visitor callback binders against unpublished preconditions and closed scalar type requirements, and render Stage 03 typing diagnostics on `TypedSyntaxProgram`.
 use super::*;
 
 impl SideTableTyper<'_> {

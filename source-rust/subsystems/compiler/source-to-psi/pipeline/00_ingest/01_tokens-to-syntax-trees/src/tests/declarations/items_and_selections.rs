@@ -1,3 +1,5 @@
+// Tests name-expression source custody, atomic-shaped member calls, transition acknowledgements and tail targets, build-operation selections, propositions, and trait relation families.
+
 use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use language_core::BindingRelevance;

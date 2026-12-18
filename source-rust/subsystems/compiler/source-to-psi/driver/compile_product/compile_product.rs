@@ -1,6 +1,23 @@
-//! Compile a Product's source worklist before native codegen.
-//! Handles layout retries and provider closure internally; retries restart from
-//! the unprepared `TypedTrees` so demand stays lazy and per-target.
+// Orchestrates end-to-end Product compilation over frozen `SyntaxTrees` and
+// Stage 02–04 additive side-tables (`compile_product_via_side_tables`,
+// `compile_product_via_side_tables_with_imported_interfaces`,
+// `compile_test_cohort`, and `compile_product_for_review`).
+// `prepare_product_from_side_tables` admits Build policy, provider selections,
+// dependency defaults, native supplies, root/callback bindings, and layout
+// target scopes (`policy/`, `providers/`, `bindings/`, `entries/`,
+// `judge_product_roster.rs`). `compile_product_for_extent_target` then drives
+// Stage 02 resolution, cross-package declaration-scope checks, Stage 03 typing,
+// Stage 04 preparation with constant and `LayoutStorage` settlement (retrying
+// per distinct target provider-profile cohort when target-varying providers
+// block a constant or fixed-array extent), Stage 05 lowering, Stage 06 checking
+// (`judge_publication`), and Stage 07 portable Psi publication — dropping all
+// frontend tables at the Stage 05 cliff unless package review retains
+// `PackageDeclarations`.
+
+// This module stops at sealed portable `PublishedPsi`, per-deployment provider
+// demand (`CompletedProductSource::publish_target_providers`), and materialized
+// native bindings. Target-specific native ABI lowering and executable emission
+// live in `psi-to-code`.
 
 use crate::driver::judge_lowered_source;
 use artifacts::compile_timings::source as stages;
@@ -1181,6 +1198,9 @@ fn compile_product_for_extent_target(
         } else {
             Vec::new()
         };
+        // Deduplicate targets that share the exact same `(subject, provider)`
+        // binding profile so we only re-run the pipeline once per distinct
+        // provider cohort instead of once per target.
         let mut seen_profile_entries: Vec<(u32, u32)> = Vec::new();
         let mut seen_profile_ranges: Vec<(usize, usize)> = Vec::new();
         let mut profile_scratch: Vec<(u32, u32)> = Vec::new();

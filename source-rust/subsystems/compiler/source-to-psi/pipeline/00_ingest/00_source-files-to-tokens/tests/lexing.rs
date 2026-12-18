@@ -1,3 +1,6 @@
+// Integration tests for Lexical Profile V1 rules: ASCII identifiers, closed whitespace,
+// nested block comments, cooked byte strings, hex escapes, numeric metadata, and refusals.
+
 use crate::frontend_fixture::Lexer;
 use diagnostics::{LexRefusalKind, RefusalKind};
 use tokens::{

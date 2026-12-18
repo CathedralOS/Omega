@@ -1,3 +1,7 @@
+// Translates value-indexed data families, evidence constructions, index
+// equalities, and inductive family theorems into mathematical-kernel
+// declarations and laws.
+
 use super::*;
 
 impl<'p, Source> SignatureBuilder<'p, Source>

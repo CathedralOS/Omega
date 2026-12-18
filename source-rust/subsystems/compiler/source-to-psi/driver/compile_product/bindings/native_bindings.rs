@@ -1,4 +1,4 @@
-//! Resolve Build's native supplies in the same source arena that will judge the Product.
+// Pairs local and dependency native binding selections with their completed `NativeBuildEvaluation` receipts.
 
 use super::native_binding_declarations::{BoundaryServices, SideTableNativeBindingSelection};
 use crate::declaration_selection::CapturedNativeIntent;
@@ -75,6 +75,8 @@ fn attach_with<Selection, Supply>(
     evaluation: Option<&Arc<NativeBuildEvaluation>>,
     wrap: impl Fn(Selection, Arc<NativeBuildEvaluation>) -> Supply,
 ) -> Result<(), Vec<Diagnostic>> {
+    // Only require a completed `NativeBuildEvaluation` when there is at least
+    // one native selection to back; packages with no native bindings omit it.
     if selections.is_empty() {
         return Ok(());
     }

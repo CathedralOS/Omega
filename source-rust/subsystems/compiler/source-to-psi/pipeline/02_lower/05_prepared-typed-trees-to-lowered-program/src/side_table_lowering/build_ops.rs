@@ -1,10 +1,7 @@
-//! Designated `Build::*` operation lowering for Stage 05 additive side-table
-//! lowering (`Build::bind`, `Build::select`, `Build::exclude`, etc.).
-//!
-//! Keeps designated Build operations isolated from ordinary runtime call
-//! lowering in `bodies.rs`, validating arity, builder operands, and path
-//! operands fail-closed before recording `SideTableRootBinding` and
-//! `SideTableCallSite` entries.
+// Support for `side_table_lowering`: lowers designated `Build::*` statements
+// and expressions (`Build::bind`, `Build::service`, `Build::enable_unsafe`,
+// targeted selections, and product descriptions) into the two-step Build
+// boundary protocol while validating operands fail-closed.
 
 use language_core::build_operations::BuildOperation;
 use language_core::build_protocol::SelectionProtocolOperation as Selection;

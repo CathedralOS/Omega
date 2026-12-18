@@ -1,4 +1,4 @@
-//! Sorted advisory rows shared across Build and Product compilations.
+// Sorted, deduplicated advisory key table and in-place merge helpers shared by Build and Product compilations.
 use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// Field order is also warning order.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct AdvisoryKey {
-    pub path: Arc<Path>,
+    pub path: Arc<Path>, // Ordered first; field order defines warning emission order.
     pub byte_offset: usize,
     pub source: Arc<str>,
 }
@@ -36,6 +36,8 @@ pub(super) fn upsert_sorted_ref<'a, V>(
             .then_with(|| key.byte_offset.cmp(&byte_offset))
             .then_with(|| key.source.cmp(source))
     };
+    // Most advisories arrive in source order, so checking the tail first skips
+    // binary search on the common append path.
     let slot = match entries.last().map(compare) {
         None | Some(Ordering::Less) => Err(entries.len()),
         Some(Ordering::Equal) => Ok(entries.len() - 1),

@@ -1,3 +1,6 @@
+// Integration tests verifying that token spans tile the source without gaps or overlaps
+// and that each emitted token lexes identically in isolation across scratch reuse.
+
 use crate::frontend_fixture::Lexer;
 
 #[test]

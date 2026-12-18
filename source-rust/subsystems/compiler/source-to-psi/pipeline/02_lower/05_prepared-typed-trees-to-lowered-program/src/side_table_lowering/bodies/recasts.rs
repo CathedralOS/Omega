@@ -1,5 +1,6 @@
-//! Lower explicit collection casts. The view owns the loan, and the measured
-//! window supplies the proof of a fixed extent or a scaled element count.
+// Support for `bodies`: lowers explicit collection and reference recasts,
+// turning array windows into `BorrowWindow` loans and slice/array conversions
+// into `CollectionView` or `CollectionFixedArray` expressions.
 use super::*;
 use crate::body::Qualification;
 use crate::lower::places::borrowed_access;

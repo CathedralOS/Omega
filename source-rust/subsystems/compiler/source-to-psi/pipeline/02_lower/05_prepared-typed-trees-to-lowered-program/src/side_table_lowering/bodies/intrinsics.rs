@@ -1,4 +1,6 @@
-//! Reflection visitation, activation claims, native borrows, storage locations, and atomics.
+// Support for `bodies`: lowers reflection field visits, activation claims,
+// native borrows, storage-location queries, atomic operations, and integer
+// bounds/carrier queries.
 
 use super::*;
 

@@ -1,4 +1,4 @@
-//! Compile-time constant evaluation, generic-width integers, and case type equations.
+// Evaluates compile-time `u64` constant expressions and closed integer-supplier machines, recognizes `u`/`i` generic-width integers, and extracts case-level type equations from contract conjunctions.
 
 use super::*;
 

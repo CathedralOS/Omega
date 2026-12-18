@@ -1,16 +1,5 @@
-/*
-A callable refinement is a proof under a published contract, not an executable
-closure. The witness owns the required entry assumptions and calls an abstract
-supplied contract. Ordinary discharge proves that call's requirements before
-using its guarantees and proves every normal exit of the witness. The supplied
-body is checked independently; reading it here would strengthen its public
-contract with private implementation facts.
-
-Whole-program `judge` deliberately refuses abstract requirement rows. This
-operation instead returns only a proof verdict for the witness, with no module,
-publication or executable acceptance. It leaves the abstract rows and their
-Unsupported verdicts intact.
-*/
+// Proves callable contract refinement for abstract refinement witnesses and
+// finalizes descriptor refinement evidence in the callable catalog.
 
 #[cfg(any(test, feature = "test-support"))]
 use terminal_check_tables::obligations::ObligationKind;
@@ -21,6 +10,11 @@ use terminal_check_tables::{Checked, Construct, RefusalReason};
 /// Prove the required callable contract from the supplied published contract.
 /// Formation, lifetime, progress and effect refinement remain separately owed
 /// by the caller. An unsupported logical form keeps its precise refusal.
+// The witness owns the required entry assumptions and calls an abstract
+// supplied contract; we never inspect the supplied body here because doing so
+// would strengthen its public contract with private implementation facts.
+// Unlike whole-program `judge`, we leave abstract requirement rows intact and
+// return only a proof verdict with no module publication.
 #[cfg(any(test, feature = "test-support"))]
 pub fn prove_callable_refinement(
     mut witness: Elaboration,

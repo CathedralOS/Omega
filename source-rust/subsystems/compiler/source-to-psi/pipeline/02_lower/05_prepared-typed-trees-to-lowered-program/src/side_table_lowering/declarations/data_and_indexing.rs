@@ -1,4 +1,4 @@
-//! Item tree indexing, topological monomorphic data lowering, and cleanup owner qualification.
+// Recursive item-tree indexing, topological monomorphic data lowering, nominal source identity, cleanup owner qualification, and proof-only machine detection.
 
 use super::*;
 
@@ -247,6 +247,8 @@ pub(super) fn index_item_tree(
                     if let Some(member) = member_symbol {
                         context.bind_conformance_member(member.raw(), item_handle, member_index);
                     }
+                    // Single-member conformances can be referenced by the conformance symbol
+                    // itself, so bind `symbol_id` to member 0 alongside the member symbol.
                     if symbol_id != 0 && member_count == 1 {
                         context.bind_conformance_member(symbol_id, item_handle, member_index);
                     }
@@ -298,9 +300,9 @@ pub(in crate::side_table_lowering) fn needs_static_arguments(
 /// The selected syntax declaration supplies the file. Two imported machines
 /// can have the same name, even when their packages also share a filename.
 pub(in crate::side_table_lowering) struct NominalSource {
-    pub(in crate::side_table_lowering) package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    owner: String,
-    pub(in crate::side_table_lowering) path: String,
+    pub(in crate::side_table_lowering) package: Option<semantic_vocabulary::PackageKeyIdentity>, // None for toolchain sources.
+    owner: String, // Encoded `OwnerForm::Package` or `OwnerForm::ToolchainSource` atom.
+    pub(in crate::side_table_lowering) path: String, // `<logical_filename>::<declaration_name>`.
 }
 
 impl NominalSource {

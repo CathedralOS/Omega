@@ -1,5 +1,5 @@
-//! Lowering already-read machine bodies into a Terminal Psi module, its check
-//! tables, and source-origin correspondence.
+// Lowers already-read machine bodies, signatures, records, boundaries, and
+// callables into a Terminal Psi module, `CheckTables`, and `MachineSources`.
 
 use super::storage::finish_storage;
 use crate::body::{self, Body, RecordType, Signature, Termination, ValueType};
@@ -563,6 +563,8 @@ pub(super) fn lower_program_with_parallel(
         }
         Ok(lowered)
     };
+    // Parallelize per-machine lowering only at >= 32 bodies so small modules do
+    // not pay rayon scheduling overhead for trivial work.
     let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
         use worker_budget::prelude::*;
         (0..bodies.len())

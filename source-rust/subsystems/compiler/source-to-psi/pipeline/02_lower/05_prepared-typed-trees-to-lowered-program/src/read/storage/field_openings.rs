@@ -1,6 +1,6 @@
-//! Witnesses carried by a field use in its authored machine. Folding a body
-//! retains that member and expression in SourceOrigin. The lowering that
-//! materializes the operation supplies its actual structural place.
+// Maps authored `(MachineId, span_start, span_end)` field-use sites to their
+// package opening handle and witness types so lowering can attach them to the
+// materialized structural operation.
 use crate::SourceOrigin;
 use crate::source_state::package_openings::PackageOpeningHandle;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
@@ -18,7 +18,7 @@ const EMPTY_SLOT: u32 = u32::MAX;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FieldOpenings {
     entries: Vec<(FieldOpeningKey, FieldOpening)>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Open-addressed index into `entries`; empty while len <= INLINE_LIMIT.
 }
 
 impl FieldOpenings {
@@ -130,6 +130,7 @@ impl FieldOpenings {
             }
             return true;
         }
+        // Integer cross-multiplication checks the 70% load factor without division.
         if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
             self.rebuild_slots(self.slots.len() * 2);
         }

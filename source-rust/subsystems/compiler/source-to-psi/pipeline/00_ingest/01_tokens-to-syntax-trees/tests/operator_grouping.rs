@@ -1,31 +1,4 @@
-//! How the parser groups two binary operators, for every pair of them.
-//!
-//! The parser owes the next stage one row per binary operation:
-//! `TableBinaryExpression { left, operator, right, policy }` in the
-//! expression table, with the operator's own span beside it. Parentheses add
-//! no row, so which operation is the operand of which is the only record of
-//! how `a + b * c` groups. A wrong tier or a right-associative tier still
-//! parses; only the rows show that the program now computes something else.
-//!
-//! `wiki/spec/language/expressions.md` fixes multiplicative above additive
-//! and both left-associative, and says: "A suffixed form has the precedence,
-//! associativity and arity of its base operator", "The comparison operators
-//! `==`, `!=`, `<`, `<=`, `>` and `>=` require parentheses when either
-//! operand is itself a comparison", and "Right shift keeps its two adjacent
-//! `>` tokens, and its suffix is the `%`, `|` or `!` immediately following
-//! the second `>`". The spec does not list the remaining tiers. They are
-//! the parser's own table (`expressions/operators.rs`), restated here from
-//! tightest to loosest so that a change to either one shows.
-//!
-//! The first test writes `a OP1 b OP2 c` for every ordered pair and requires
-//! the rows the tiers give. Because every operator is paired with every
-//! other, changing only the second operator of a pair moves the grouping
-//! exactly when its tier says so. The second test is the right-shift case in
-//! one program: two touching `>` are a shift between two values and two
-//! closers after `Vec<Vec<u8>`.
-//!
-//! Every test lexes with the real lexer and parses through
-//! `source_parser::parse_into`.
+// Integration tests verifying binary-operator precedence, left-associativity, non-chaining comparisons, and `>>` shift vs. nested-closer disambiguation across all 39x39 operator pairs.
 
 use crate::parsing_support::{parse, trees};
 use numerics::arithmetic::ArithmeticDomain::{self, Exact, Saturating, Trapping, Wrapping};
@@ -70,7 +43,7 @@ struct Spelled {
     spelling: String,
     operator: BinaryOperator,
     policy: ArithmeticDomain,
-    tier: usize,
+    tier: usize, // Tightest-first precedence tier (0 = multiplicative); mirrors `expressions/operators.rs`.
 }
 
 impl Spelled {

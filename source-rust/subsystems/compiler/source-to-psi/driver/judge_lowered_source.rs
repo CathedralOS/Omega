@@ -1,6 +1,5 @@
-//! The source driver lowers the frozen program, checks that exact input, then
-//! gives the publisher the resulting source-bound judgment. It keeps the
-//! checker's advisories for whoever reports the compilation.
+// Lowers a prepared Stage 04 side-table frontier to Terminal Psi, runs Stage 06 checking, and hands accepted judgments to Stage 07 publication.
+
 use crate::driver::prepare_typed_source;
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use checked_program_to_psi as production;
@@ -24,7 +23,7 @@ enum PublicationKind {
 pub struct SourcePublication {
     #[cfg(test)]
     kind: PublicationKind,
-    advisories: AcceptedAdvisories,
+    advisories: AcceptedAdvisories, // Computed lazily on first `advisories()` read.
 }
 
 impl SourcePublication {
@@ -107,7 +106,8 @@ impl SourcePublication {
         };
         stats.record_lowered_elaboration(&elaboration);
 
-        // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
+        // :TranslationCliff — release all frontend AST and side-table allocations
+        // before Stage 06 allocates proof-checking state.
         drop(prepared);
         drop(typed);
 
@@ -227,7 +227,7 @@ impl SourcePublication {
             Vec::new()
         };
 
-        // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
+        // :TranslationCliff
         drop(prepared);
         drop(typed);
 

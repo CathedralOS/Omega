@@ -1,12 +1,4 @@
-//! Immutable in-process cache of pre-parsed, pre-resolved, pre-typed, and
-//! pre-prepared bundled `omega::language::core` side-tables
-//! (`SideTableCoreSnapshot`).
-//!
-//! Compilations using the additive side-table pipeline borrow the cached
-//! `Arc<SideTableCoreSnapshot>` (lock-free `OnceLock` for the default core set)
-//! and overlay only user source files onto cloned core `SyntaxTrees` +
-//! `SourceMap`, avoiding repeated lexing, parsing, resolution, typing, and
-//! preparation of bundled core units.
+// Process-wide immutable cache of pre-parsed and pre-prepared bundled `omega::language::core` side-tables for zero-reparse user overlays.
 
 #![forbid(unsafe_code)]
 
@@ -30,9 +22,11 @@ use crate::source_inputs::SourceMap;
 
 /// Frozen bundled-core frontend snapshot shared across compilations via `Arc`.
 pub struct SideTableCoreSnapshot {
+    // Cached core selection and source inputs.
     pub files: Box<[BundledFile]>,
     pub sources: Arc<SourceMap>,
     pub syntax: SyntaxTrees,
+    // Pre-computed additive side-tables over `syntax`.
     pub dense_index: DenseSyntaxIndex,
     pub resolved: ResolvedSideTable,
     pub typed: TypedSideTable,
@@ -122,6 +116,8 @@ impl SideTableCoreSnapshot {
     }
 }
 
+// Default bundled core lives in a lock-free `OnceLock` so the common path
+// never contends on a mutex; custom file subsets fall back to `CUSTOM_CORE_SNAPSHOTS`.
 static DEFAULT_CORE_SNAPSHOT: OnceLock<Result<Arc<SideTableCoreSnapshot>, Vec<Diagnostic>>> =
     OnceLock::new();
 

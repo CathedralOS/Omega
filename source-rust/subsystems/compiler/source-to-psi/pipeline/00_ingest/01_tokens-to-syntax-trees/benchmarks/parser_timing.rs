@@ -1,5 +1,5 @@
-//! Time parsing of retained, pre-lexed token streams; omega-bench owns paired comparisons.
-//! Syntax record bytes and token fingerprints are checked outside the timed loop.
+// Timing harness for Stage 01 `parse_into` over retained, pre-lexed token streams under a
+// single-worker budget, checking token fingerprints and encoded syntax bytes outside timing.
 
 use source_text::SourceId;
 use std::collections::hash_map::DefaultHasher;

@@ -1,3 +1,5 @@
+// Tests `satisfies` conformance clauses, `[erased]` binding relevance, lifetime and generic parameter ordering, stack-demand clauses, and retired syntax rejections.
+
 use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use language_core::BindingRelevance;

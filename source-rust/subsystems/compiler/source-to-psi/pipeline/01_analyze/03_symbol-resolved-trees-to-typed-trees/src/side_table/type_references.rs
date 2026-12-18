@@ -1,4 +1,4 @@
-//! Const-generic argument validation and type-reference lowering.
+// We validate const-generic arguments and lower AST type references into interned `TypePool` entries while caching context-free results in the side-table.
 
 use super::*;
 
@@ -508,6 +508,8 @@ impl<'input> SideTableTyper<'input> {
         if !handle.is_valid() {
             return Some(TypeId::UNIT);
         }
+        // Only read from the side-table cache when no const-parameter substitution is active;
+        // otherwise an instantiated alias expansion would observe or overwrite the generic entry.
         if self.active_const_param_values.is_empty()
             && let Some(slot) = self.dense_index.type_reference_slot(handle)
             && let Some(cached) = self.typed.type_reference_type(slot)

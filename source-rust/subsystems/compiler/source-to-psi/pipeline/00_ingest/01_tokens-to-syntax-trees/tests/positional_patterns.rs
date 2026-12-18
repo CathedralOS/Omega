@@ -1,20 +1,4 @@
-//! What the parser hands name resolution for a data pattern whose rows do
-//! not all name a field: a positional pattern, and a final `..`.
-//!
-//! The parser cannot know which field a place selects, because that depends
-//! on the subject's record. So the fact it owes the next stage is what was
-//! written: each component's place counted from zero, whether it binds or
-//! waives, and one more row for a final `..` that spans exactly those two
-//! bytes. Typing reads these rows and gives each its field
-//! (`03_symbol-resolved-trees-to-typed-trees/tests/positional_patterns.rs`).
-//!
-//! `wiki/spec/language/patterns.md`, "Data and case decomposition": "A
-//! positional pattern binds fields by position; binding names need not match
-//! declaration names", and "An explicit `..` may waive the remaining
-//! components."
-//!
-//! The tests lex with the real lexer, parse through `source_parser::parse_into`
-//! and inspect the syntax trees directly.
+// Integration tests verifying the `TableMatchField` rows and spans emitted for positional patterns and trailing `..` rests across `let`, `match`, and `transition` arms.
 
 use crate::parsing_support::{parse, trees};
 use language_core::PatternSelector;

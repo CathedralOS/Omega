@@ -1,5 +1,5 @@
-//! Time the real lexer, optionally through parsing, with retained source inputs.
-//! The ordinary omega-bench runner owns pairing, resource capture and output checks.
+// Timing harness for `lex_unit_reusing` and optional Stage 01 parsing under a single-worker
+// budget, hashing every token kind, span, and decoded literal outside the timed loop.
 
 use source_text::SourceId;
 use std::collections::hash_map::DefaultHasher;

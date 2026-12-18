@@ -1,5 +1,4 @@
-//! Track which erased locals and formals hold evidence at each application.
-//! A constructor also owes a kernel law for its payload and indices.
+// Tracks erased evidence applications across locals, formals, constructors, and identity transfers, recording `Construction` obligations for Stage 06.
 
 use super::super::bodies::SlotScope;
 use super::*;
@@ -9,15 +8,15 @@ use syntax_trees::statement::StatementNode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Application {
-    family: usize,
-    at: Vec<EvidenceTerm>,
-    types: Vec<String>,
+    family: usize,         // Index into `context.indexed.records`.
+    at: Vec<EvidenceTerm>, // Concrete literal or enclosing parameter index for each value index.
+    types: Vec<String>,    // Written type-parameter names in declaration order.
 }
 
 #[derive(Default)]
 pub(in super::super) struct EvidenceScope {
-    pub(in super::super) held: Vec<(usize, Application)>,
-    usage: Option<usize>,
+    pub(in super::super) held: Vec<(usize, Application)>, // (local/formal slot index, proved application).
+    usage: Option<usize>, // Index into `context.indexed.uses` when active.
 }
 
 fn literal(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Option<i128> {

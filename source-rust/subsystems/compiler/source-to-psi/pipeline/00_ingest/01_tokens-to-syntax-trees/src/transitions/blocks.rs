@@ -1,3 +1,5 @@
+// Parses `transition` dispatch blocks, their subject tuples, arm patterns/guards, and block or target arms into a `TableDispatch` statement.
+
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;

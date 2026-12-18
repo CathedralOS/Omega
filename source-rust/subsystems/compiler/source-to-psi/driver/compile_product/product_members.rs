@@ -1,5 +1,4 @@
-//! Resolve a Build's direct declaration operand in its selected Product module.
-//! Only the declaration and its closed signature are described. No Product code runs.
+// Support resolver that checks and describes a Build's direct Product parameter or field operand without running any Product code.
 
 use super::member_identities::{field_identities, parameter_identities};
 use super::policy::declaration_lookup::authored_requests::refusal;
@@ -19,8 +18,8 @@ use syntax_trees_to_symbol_resolved_trees::MemberTypes;
 
 #[derive(Debug)]
 pub enum CheckedProductMember {
-    Parameter(ParameterDescription),
-    Field(FieldInfoDescription),
+    Parameter(ParameterDescription), // Closed formal parameter on a non-generic boundary trait requirement.
+    Field(FieldInfoDescription),     // Closed field on a non-generic checked-shape data record.
 }
 
 impl SideTablePipelineRequest {
@@ -56,6 +55,9 @@ impl SideTablePipelineRequest {
                     && !file.text_at(occurrence.span).is_empty()
             })
             .ok_or_else(|| invalid("Product description lost its Build author".to_owned()))?;
+        // Require the selecting machine and operand span to live inside the
+        // same Build file and call occurrence so a cross-file or forged span
+        // cannot piggyback on an unrelated Build request.
         if selecting_machine.source_id != author.source_id
             || operand.source_span.source_id != author.source_id
             || operand.source_span.span.start < occurrence.span.start
@@ -134,15 +136,15 @@ impl SideTablePipelineRequest {
 }
 
 struct SelectedMember {
-    types: MemberTypes,
-    requirement: Option<StateSignatureHandle>,
-    position: usize,
+    types: MemberTypes, // Owner item and all type references that must be typed in Stage 03.
+    requirement: Option<StateSignatureHandle>, // `Some` for boundary trait parameters, `None` for data fields.
+    position: usize, // Zero-based declaration ordinal among formals or record fields.
 }
 
 struct MemberFrontier<'program> {
     files: &'program SourceMap,
-    occurrence: SourceSpan,
-    target_source: SourceId,
+    occurrence: SourceSpan, // Rejoined Build call span used for package and stratum visibility checks.
+    target_source: SourceId, // Unique imported Product file resolved from the operand's `|alias|`.
 }
 
 impl MemberFrontier<'_> {

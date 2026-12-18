@@ -1,3 +1,5 @@
+// Verifies cursor span trimming, consumed-span preconditions, and that parsed names, floats, and byte literals outlive `TokenStream`.
+
 use crate::token_input::cursor::*;
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-//! Top-level declaration registration and typing for aliases, data, traits, domains, conformances, constants, and machines.
+// We register top-level declarations in dependency order — nominal types, aliases, constants, traits, domains, machines, and conformances — so forward references resolve before body typing begins.
 
 use super::*;
 
@@ -495,9 +495,8 @@ impl<'input> SideTableTyper<'input> {
                         self.lower_type_reference(field.type_reference, field.name.source_span())
                     {
                         let field_name = field.name.as_str(self.ast);
-                        // Existential type-witness field (`State: |proof|::Type<0>`): bring
-                        // `State` into scope as a dependent type parameter for sibling fields
-                        // (`at: Sampler<State>; state: State;`).
+                        // Witness fields (`State: |proof|::Type<0>`) need a parameter slot that never collides
+                        // with declared type parameters, so we offset them by 1000 and expose `State` to sibling fields.
                         if self.typed.type_pool.row(field_type).is_some_and(|row| {
                             row.kind == TypeKind::GenericInstance
                                 && self.resolved.intrinsic(row.data_first)
@@ -1529,6 +1528,8 @@ impl<'input> SideTableTyper<'input> {
             .0
     }
 
+    // We synthesize a deterministic owner key in the high bit range (`>= 0x4000_0000`) so
+    // signature-local generic parameters never collide with real SymbolIds.
     pub(super) fn signature_generic_owner(span: SourceSpan) -> u32 {
         span.source_id
             .0

@@ -1,5 +1,4 @@
-//! Statement, assembly-graph block, arm guard, and control-flow target IR
-//! types for Stage 05 machine bodies.
+// We define Stage 05's closed `Body`, `Statement`, assembly-graph block, `ArmGuard`, and `Target` control-flow IR types.
 
 use super::{CaseSelector, Expression, ValueType};
 use crate::SourceOrigin;

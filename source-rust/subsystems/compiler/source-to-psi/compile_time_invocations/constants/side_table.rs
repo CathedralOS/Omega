@@ -1,10 +1,4 @@
-//! Side-table constant evaluation and validation over frozen
-//! `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable, &PreparedSideTable)`.
-//!
-//! Reads evaluated compile-time constants from [`prepared_source::side_table::PreparedSideTable`]
-//! without touching legacy `TypedTrees`, validates unrestricted constant types,
-//! and converts folded scalars into [`build_model::values::BuildTimeValue`] and
-//! canonical encodings.
+// Evaluates, settles, and validates `Item::Const` declarations and fixed-array extents from Stage 02–04 side-tables.
 
 use diagnostics::{CheckingRefusalKind, Diagnostic, DriverRefusalKind, RefusalKind};
 use prepared_source::side_table::PreparedPayload;
@@ -25,8 +19,8 @@ pub struct SideTableEvaluatedConstant {
     pub symbol_id: u32,
     pub name: String,
     pub value: PreparedConstValue,
-    pub build_time_value: Option<BuildTimeValue>,
-    pub canonical_encoding: Option<String>,
+    pub build_time_value: Option<BuildTimeValue>, // `None` for receipts or deferred layouts that have no build-time value projection.
+    pub canonical_encoding: Option<String>, // `None` for `EvaluatedRef` entries without a stored receipt encoding.
 }
 
 /// Evaluates and validates all `Item::Const` declarations directly from additive
@@ -219,6 +213,8 @@ pub fn prepared_const_to_build_time_value(
     value: PreparedConstValue,
 ) -> Option<BuildTimeValue> {
     match value {
+        // `BuildTimeValue::Int` is an untyped 64-bit bit-carrier across the
+        // build boundary, so `Uint` and `FloatBits` preserve their raw bits here.
         PreparedConstValue::Uint(unsigned_value) => {
             Some(BuildTimeValue::Int(unsigned_value as i64))
         }

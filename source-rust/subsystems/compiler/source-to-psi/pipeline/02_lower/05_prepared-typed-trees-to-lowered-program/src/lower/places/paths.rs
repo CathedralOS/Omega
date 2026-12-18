@@ -1,3 +1,6 @@
+// Interns exact places and projections, translates lowering steps into Terminal
+// Psi storage paths, and lowers domain requalification and value-index checks.
+
 use super::*;
 
 impl<'a> Lowering<'a> {

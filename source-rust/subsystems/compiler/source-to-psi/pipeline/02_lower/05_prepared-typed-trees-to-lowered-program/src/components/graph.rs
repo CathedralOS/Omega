@@ -1,8 +1,6 @@
-//! Find strongly connected call components once, with storage
-//! proportional to machines and calls. Lowering borrows one ordered member
-//! span instead of copying it per member, and outcome inference walks the
-//! components callee-first, re-queuing a member's callers from the retained
-//! reverse calls. The separate emitted graphs keep their existing ownership.
+// Discovers strongly connected call components with iterative Kosaraju DFS in
+// linear storage, tracks unranked-cycle reachability, and records each machine's
+// folded loop-entry strategy for lowering and outcome inference.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
@@ -10,11 +8,10 @@ use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalS
 use super::{CallGraph, index};
 
 struct Component {
-    members: std::ops::Range<usize>,
-    cyclic: bool,
-    /// A cyclic component where some member supplies no measure.
-    unranked: bool,
-    reaches_unranked_cycle: bool,
+    members: std::ops::Range<usize>, // Slice into `Components::members`, sorted by `MachineId`.
+    cyclic: bool,   // True for multi-machine SCCs or single machines with a self-call.
+    unranked: bool, // Cyclic component where at least one member lacks a ranking measure.
+    reaches_unranked_cycle: bool, // True if this component is unranked or can call into one.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,15 +35,13 @@ enum InvocationEntry {
 }
 
 pub(crate) struct Components {
-    machine_components: Vec<usize>,
-    components: Vec<Component>,
-    members: Vec<MachineId>,
-    /// Every call site's caller, grouped by callee: the callers of machine
-    /// index `m` are `callers[caller_offsets[m]..caller_offsets[m + 1]]`.
-    caller_offsets: Vec<usize>,
-    callers: Vec<(usize, usize)>,
-    invocation_entries: Vec<InvocationEntry>,
-    sub_loop_members: Vec<MachineId>,
+    machine_components: Vec<usize>, // Dense machine index -> component index (forward topological order).
+    components: Vec<Component>, // Ordered so a callee's component index is always >= its caller's.
+    members: Vec<MachineId>, // Flat pool of all component members, each slice sorted by `MachineId`.
+    caller_offsets: Vec<usize>, // CSR offsets into `callers`; incoming edges of `m` are `caller_offsets[m..m+2]`.
+    callers: Vec<(usize, usize)>, // `(caller_index, call_site_occurrence)` pairs grouped by callee.
+    invocation_entries: Vec<InvocationEntry>, // Lowering strategy per machine index.
+    sub_loop_members: Vec<MachineId>, // Flat pool backing `InvocationEntry::SubLoop` slices.
     pub(crate) forwarded_consts: super::ForwardedConsts,
     pub(crate) frame_types: super::FoldedFrameTypes,
     #[cfg(test)]

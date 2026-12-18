@@ -1,7 +1,6 @@
-//! Expand edges that dispose an unmatched sum or mixed value into explicit
-//! `Terminator::StructuralCase` dispatches so each arm establishes the active
-//! case before component cleanup runs (ownership.md: "only the active sum
-//! payload").
+// Expands edges that dispose an unmatched sum or mixed value into explicit
+// `Terminator::StructuralCase` dispatches so each arm establishes its active
+// case before component cleanup runs (`ownership.md`: "only the active sum payload").
 
 use crate::lower::machine_order::ModuleWalks;
 use arena::IdTable;
@@ -16,7 +15,7 @@ use terminal_psi::{
 use terminal_semantics::ReusableModuleAnalyses;
 use terminal_semantics::plain_affine::{Error, Site};
 
-/// Bound per-machine expansions so a malformed cyclic graph cannot spin.
+// @Robustness: cap per-machine expansions so a malformed cyclic graph cannot spin.
 const MAX_EXPANSIONS_PER_MACHINE: usize = 64;
 
 /// Compute, for each densely-indexed structural type, whether it is (or

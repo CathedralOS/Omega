@@ -1,15 +1,5 @@
-//! Stage-1-only 1-bit/byte structural bitmask token index (`BitmaskTokenIndex`) and
-//! zero-allocation streaming cursor (`BitmaskTokenCursor`).
-//!
-//! Instead of materializing 32-byte `Token` structs (`205 MiB`) or 5-byte SoA entries (`32 MiB`),
-//! Stage 1 classifies strictly aligned 64-byte chunks in SIMD registers and emits **one `u64` per
-//! 64 source bytes** (`1 bit/byte`, `~2.3 MiB` for the entire `18.2 MiB` 704-file Omega corpus,
-//! 100% L2-resident). Bit `i` of `starts_masks[chunk_idx]` is `1` if and only if byte offset
-//! `chunk_idx * 64 + i` is the exact start of a token in `source`.
-//!
-//! All lexical errors (invalid bytes, unterminated strings/block comments, raw strings, invalid
-//! escapes, raw newlines in strings) are validated during Stage 1 with the exact same `LexError`
-//! spans and messages as [`crate::lex_unit_scalar_oracle`].
+// Builds the Stage-1-only 1-bit/byte `BitmaskTokenIndex` over 64-byte chunks and provides
+// the zero-allocation `BitmaskTokenCursor` that classifies token spans on demand.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -39,8 +29,8 @@ pub struct BitmaskTokenScratch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BitmaskTokenIndex<'source> {
     source: &'source str,
-    starts_masks: Vec<u64>,
-    token_count: usize,
+    starts_masks: Vec<u64>, // 1 bit per byte (`len == ceil(source.len() / 64)`); bit `i` marks token start `chunk * 64 + i`.
+    token_count: usize,     // Exact popcount across `starts_masks`.
 }
 
 impl<'source> BitmaskTokenIndex<'source> {
@@ -95,10 +85,10 @@ impl<'source> BitmaskTokenIndex<'source> {
 pub struct BitmaskTokenCursor<'mask_storage, 'source> {
     source: &'source str,
     masks: &'mask_storage [u64],
-    next_chunk_index: usize,
-    current_mask: u64,
-    next_token_byte_offset: usize,
-    has_next_token: bool,
+    next_chunk_index: usize, // Index of the next unread mask word; `current_mask` came from `next_chunk_index - 1`.
+    current_mask: u64,       // Remaining unpopped start bits in the active 64-byte chunk.
+    next_token_byte_offset: usize, // Start offset of the token that `next_token()` will yield next.
+    has_next_token: bool,    // False once EOF has been reached.
 }
 
 impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {

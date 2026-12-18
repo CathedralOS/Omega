@@ -1,3 +1,20 @@
+// Publishes declaration identities, domain-separated contract commitments, and
+// monomorphic conformance applications for bodyless boundaries and checked machines.
+//
+// The module splits into two submodules plus `direct_application`:
+// - `boundary_sources` holds the reader-resolved identity coordinates and computes
+//   the domain-separated SHA commitments (`checked_declaration` and
+//   `provider_declaration`) over portable identities rather than module-local slots.
+// - `boundaries` lowers `BoundaryNamespace` rows into `BoundaryMachineDeclaration`
+//   entries on `TerminalModule`, attaching result lifetimes, reference outputs, and
+//   content guarantees.
+// - `direct_application` packages a nongeneric conformance realization together with
+//   its commitment and report fingerprint so issued domains can check the evidence.
+
+// Scope boundary: this module publishes declaration rows and commitments without
+// resolving providers or executing bodies. Provider selection binds concrete
+// implementations to these boundary requirements in a later pass.
+
 pub(crate) mod boundary_sources;
 pub(crate) use boundary_sources::{BoundaryDeclarationSource, provider_declaration};
 pub(crate) mod boundaries;

@@ -1,3 +1,5 @@
+// Support builder that groups per-target layout facts with the entry, provider, and claimed native root declarations that demand them.
+
 use super::super::entries::entry_contracts::selected_program_entry_schema_symbol_from_side_tables;
 use super::super::entries::entry_roots::SideTableRootBinding;
 use super::super::entries::source_targets::{SourceTarget, target_named, target_owner};
@@ -11,21 +13,21 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// decoupled from `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableFixedLayoutTargetScope {
-    pub target: String,
-    pub facts: Option<layout_plans::LayoutTargetFacts>,
+    pub target: String, // Canonical target name (e.g. `linux_x86_64`).
+    pub facts: Option<layout_plans::LayoutTargetFacts>, // Pre-admitted target layout facts, if supplied.
     /// Check geometry consumed by subject declarations for this requested output.
     pub checks_subject: bool,
-    pub entry_declarations: Vec<SymbolId>,
-    pub provider_declarations: Vec<ProviderSelection>,
+    pub entry_declarations: Vec<SymbolId>, // Deduplicated entry, boundary schema, and claimed native root symbols.
+    pub provider_declarations: Vec<ProviderSelection>, // Target-matching explicit and chosen-default providers.
 }
 
 /// Side-table native binding layout root pairing a target with its Stage 02 subject
 /// and requirement [`SymbolId`]s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideTableClaimedNativeRoot {
-    pub target: semantic_vocabulary::source_selections::ProductTarget,
-    pub subject: SymbolId,
-    pub requirement: SymbolId,
+    pub target: semantic_vocabulary::source_selections::ProductTarget, // Target whose native binding claims these roots.
+    pub subject: SymbolId,     // Stage 02 symbol of the owning boundary trait.
+    pub requirement: SymbolId, // Stage 02 symbol of the bound requirement signature.
 }
 
 /// Shared `TypedTrees`-free target-scope builder parameterized by declaration
@@ -127,6 +129,9 @@ fn collect_layout_target_scopes<Symbol: Copy + PartialEq>(
         include_entry(&mut scope.3, subject);
         include_entry(&mut scope.3, requirement);
     }
+    // When no binding, provider, or native root names a specific target, seed
+    // scopes for every target profile that carries layout facts so subject
+    // geometry checks still run.
     if scopes.is_empty() {
         scopes.extend(
             targets

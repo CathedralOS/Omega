@@ -1,11 +1,4 @@
-//! Side-table fixed-layout reflection, schema argument construction, and
-//! returned layout validation over frozen
-//! `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable, &PreparedSideTable)`.
-//!
-//! Shares core canonical ordering (`reflection::retirements`,
-//! `reflection::canonical_order`), schema argument construction (`schema::argument`),
-//! and returned layout validation (`validation::returned_plan`, `placements::field_plan`)
-//! without duplicating geometry logic or touching `TypedTrees`.
+// Reflects `Item::Data` and `LayoutStorage<Value, Policy>` types from side-tables, executes layout policies, and validates returned geometry.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use layout_plans::{LayoutPlacementReport, LayoutSummary, LayoutTargetFacts, StorageGeometry};
@@ -38,7 +31,7 @@ pub struct SideTableLayoutDemand {
     pub symbol_id: u32,
     pub data_name: String,
     pub schema: LayoutSchema,
-    pub field_names: Vec<String>,
+    pub field_names: Vec<String>, // Parallel to `schema.fields` after canonical ordering.
     pub schema_argument: BuildTimeValue,
 }
 
@@ -864,6 +857,8 @@ fn type_has_unresolved_generic_param(
     type_id: TypeId,
     depth: usize,
 ) -> bool {
+    // Fail closed as unresolved past depth 16 so malformed cyclic type graphs
+    // cannot overflow the stack during candidate filtering.
     if depth > 16 {
         return true;
     }

@@ -1,4 +1,4 @@
-//! Translate closed content projections into Stage 06's conservation obligations.
+// Translates closed content projections (`CountedQuantity`, `IntervalSet`) and conservation identities into Stage 06 `ContentEquation` obligations.
 use super::*;
 use crate::body::{ContentEquation, ProjectedContent};
 use semantic_vocabulary::{
@@ -118,6 +118,8 @@ fn carrier_types_match(
     ) else {
         return false;
     };
+    // Stage 03 can intern a zero-argument data reference as either `Data` or a
+    // zero-arity `GenericInstance` sharing `data_first`; treat both as the same carrier.
     carrier_row.data_first == target_row.data_first
         && matches!(
             (carrier_row.kind, target_row.kind),
@@ -232,6 +234,7 @@ fn read_projection(
         IntrinsicDeclaration::IntervalSet if fields.len() == 2 => {
             let lower = field("start")?;
             let upper = field("end")?;
+            // A degenerate `[x, x)` interval represents empty content, so normalize it to `[]`.
             (
                 ContentAlgebraKind::IntervalSet,
                 Projection::IntervalSet(if lower == upper {

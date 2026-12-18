@@ -1,22 +1,24 @@
-/*
-The expression grammar runs as a loop over an explicit frame stack. We keep
-pending expression work in heap-backed frames. Nested expression and
-constant-integer entries still charge the parser's nesting budget through
-`Input::deepen`. The token cursor's `MAX_NESTING_DEPTH` also applies to type
-references.
+// We run the expression grammar as a loop over an explicit heap-backed frame
+// stack (`Machine`) rather than Rust call-stack recursion, so deeply nested
+// expressions cannot overflow the host thread stack. Nested expression and
+// constant-integer entries still charge the parser's nesting budget through
+// `Input::deepen` (whose `MAX_NESTING_DEPTH` also applies to type references).
+//
+// Each grammar rule that needs a nested expression pushes a `Frame` recording
+// where it stopped and returns `Step::Descend`. When that nested expression
+// completes, the loop pops the top frame and hands it the handle via
+// `Step::Value`, resuming at the exact point a recursive parser would have
+// returned. Because rules run their steps, arena inserts, and checks in the
+// same order as the recursive grammar, the syntax tables and the first reported
+// error stay identical. `with_machine` borrows `FileContext::expression` for
+// the duration of a top-level call and debug-asserts every scratch stack is
+// empty before putting it back.
 
-Each grammar rule that used to call back into the expression grammar now
-pushes a frame recording where it stopped and asks the loop to parse the
-nested expression (`Step::Descend`). When that expression is finished the loop
-hands the result to the frame on top (`Step::Value`), which continues exactly
-where the recursive rule would have resumed. Rules run their steps, arena
-inserts and checks in the same order as the recursive grammar did, so the
-syntax tables and the first reported error are unchanged.
-
-Rules that leave the expression grammar (type references, static argument
-lists and constant-integer probes) still enter it again through
-`parse_expression_handle_in`; each such entry runs its own loop.
-*/
+// Rules that leave the expression grammar — type references, static argument
+// lists, and constant-integer probes — re-enter through
+// `parse_expression_handle_in`, where each entry runs its own `Machine` loop
+// (taking an empty default machine if the file's primary one is currently
+// checked out).
 
 use crate::errors::parse_error::ParseError;
 use crate::expressions::context::ExpressionContext;
@@ -330,7 +332,7 @@ enum ChainKind {
 struct PendingOperator {
     left: ExpressionHandle,
     operator: BinaryOperator,
-    precedence: u8,
+    precedence: u8, // Higher binds tighter; compared only within the same `ChainKind`.
     span: SourceSpan,
     policy: ArithmeticDomain,
 }
@@ -414,20 +416,20 @@ enum ArgumentsPurpose {
 
 struct StructLiteralFrame {
     constructor_name: Identifier,
-    application_type: TypeReferenceHandle,
+    application_type: TypeReferenceHandle, // Invalid for plain constructors; `ConstructorCarrier` for generic ones.
     context: ExpressionContext,
-    field_base: usize,
+    field_base: usize, // Suffix start in `Machine::pending_fields` owned by this literal.
 }
 
 // Save token positions so the match fits on the shared stack. The returning
 // cursor supplies the stream needed to finish both spans.
 struct MatchFrame {
     match_start_token: u32,
-    subject_base: usize,
-    tuple: bool,
-    pattern_base: usize,
-    binding_base: usize,
-    arm_base: usize,
+    subject_base: usize, // Suffix start in `Machine::pending_subjects`.
+    tuple: bool,         // True when `match (a, b)` opened a multi-subject tuple header.
+    pattern_base: usize, // Suffix start in `Machine::pending_patterns` for the current arm.
+    binding_base: usize, // Suffix start in `Machine::pending_bindings` for the current arm.
+    arm_base: usize,     // Suffix start in `Machine::pending_arms`.
     arm_start_token: u32,
     phase: MatchPhase,
 }

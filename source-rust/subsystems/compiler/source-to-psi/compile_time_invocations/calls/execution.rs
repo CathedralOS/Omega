@@ -1,8 +1,8 @@
-//! Execute a source-authenticated call using the common Build interpreter and its actual sponsor.
+// Constructs the pure Terminal Psi sponsor account used to meter compile-time calls.
 
-// execution_requirements sorts and deduplicates applications and emits
-// conditions once per declaration, in ID order. Reuse either allocation.
-
+// Pure compile-time calls get a fixed work budget (`PURE_PSI_WORK_BUDGET`) and
+// single-invocation limits (`1, 1, 1`), while unbounded storage limits
+// (`u64::MAX`) leave memory bounds to the work schedule itself.
 pub(crate) fn pure_terminal_invocation_account()
 -> Result<build_model::accounting::EvaluationInvocationAccount, String> {
     let limits = build_model::contracts::BuildEvaluationSponsorLimits::new(

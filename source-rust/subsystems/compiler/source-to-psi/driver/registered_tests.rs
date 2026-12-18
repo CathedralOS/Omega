@@ -1,5 +1,5 @@
-//! Each registered satisfier receives its own checked ProgramEntry root.
-//! The application and every test start from the same captured source.
+// Discovers, checks, and publishes registered and adapter-wrapped test machines through the additive side-table pipeline.
+
 use diagnostics::{Diagnostic, DriverRefusalKind};
 pub use source_declarations::declaration_selection::{
     TestEnginePolicy, TestEngineSelection, TestExpectations, TestFileExpectation,
@@ -24,8 +24,8 @@ impl TestSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableDiscoveredTest {
     pub name: String,
-    pub symbol_id: u32,
-    pub spec_id: prepared_source::side_table::SpecId,
+    pub symbol_id: u32, // Resolved Stage 02 item symbol ID for the test machine.
+    pub spec_id: prepared_source::side_table::SpecId, // Monomorphic Stage 04 specialization ID.
     pub source_span: source_text::SourceSpan,
 }
 
@@ -188,10 +188,10 @@ pub struct SideTableAdaptedTestRequest<'a> {
 
 /// Result of compiling one adapter-wrapped registered test through side tables.
 pub struct SideTableCompiledAdaptedTest {
-    pub entries: Vec<semantic_vocabulary::MachineId>,
+    pub entries: Vec<semantic_vocabulary::MachineId>, // Checked adapter entry machines, one per request in input order.
     pub psi: crate::PublishedPsi,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
-    pub has_target_entry_contract: bool,
+    pub has_target_entry_contract: bool, // True when the target's `ProgramEntry` contract was attached and verified.
 }
 
 fn split_adapter_qualifier(raw: &str) -> (Option<&str>, &str) {
@@ -995,6 +995,7 @@ pub fn compile_adapted_cohort(
                 refusal.reason, refusal.site, refusal.detail
             ))]
         })?;
+    // :TranslationCliff
     drop(prepared_side_table);
     drop(typed);
 

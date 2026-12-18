@@ -1,3 +1,6 @@
+// Rewrites match-arm expressions, blocks, and nested dispatches so destructured
+// pattern bindings read from their saved subject captures while respecting inner shadowing.
+
 use arena::{Handle, HandleSpan};
 use std::borrow::Cow;
 use syntax_trees::SyntaxTrees;
@@ -28,13 +31,15 @@ fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Option<&str> {
     Some(name.as_str(trees))
 }
 
-// Each changed match contributes one pair of parallel spans. The parser
-// keeps the scope on its stack and the capture handles in their own arena.
+// When an outer rewrite replaces a nested `match`'s subject expression, we
+// allocate a fresh `MatchSubjectCapture` and push the parallel `original -> rewritten`
+// mapping onto this stack-allocated scope chain so `SavedSubject` reads inside
+// that match's arms point to the rewritten capture.
 enum CaptureScope<'outer> {
     Empty,
     Match {
         original: HandleSpan<Handle<MatchSubjectCapture>>,
-        rewritten: HandleSpan<Handle<MatchSubjectCapture>>,
+        rewritten: HandleSpan<Handle<MatchSubjectCapture>>, // Same length as `original`; unchanged slots hold the original handle.
         outer: &'outer Self,
     },
 }
@@ -76,7 +81,7 @@ impl CaptureScope<'_> {
 /// owns the spelling, selector and member span for each pattern row.
 #[derive(Clone, Copy)]
 pub(crate) struct BoundField {
-    pub(crate) subject: ExpressionHandle,
+    pub(crate) subject: ExpressionHandle, // `ExpressionNode::SavedSubject` for the owning pattern component.
     source: BindingSource,
 }
 

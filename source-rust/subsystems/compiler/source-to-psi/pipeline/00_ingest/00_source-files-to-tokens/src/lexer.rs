@@ -1,6 +1,28 @@
-//! Lex admitted UTF-8 sources into compact 5-byte/token SoA [`TokenStream`]s, preserving
-//! source spans and errors. `lex_unit_reusing` scans one source into reusable buffers; token
-//! dispatch leads into `literals` for numeric and quoted-byte rules.
+// Stage 00 lexer (`source-lexer`): turns admitted UTF-8 source text into one of three
+// representations—a 5-byte/token SoA `TokenStream` (`lex_unit_reusing`), a 1-bit/byte
+// `BitmaskTokenIndex` (`bitmask_index`), or a 4-byte/token `SimdCompactOffsets`
+// (`simd_compact`)—plus a stack-buffered `PullTokenCursor` (`pull_cursor`) for streaming
+// declaration batches directly into Stage 01 parsing.
+//
+// In `ByteScanner::fill_tokens`, we slide a 72-byte window (64 payload bytes plus 8 bytes
+// of lookahead so unaligned `u64` loads never cross the slice end) through `prepare_chunk`.
+// `simd::classify_chunk64` builds byte-class bitmasks in vector registers, pre-merges
+// unambiguous two-byte punctuation (`::`, `->`, `==`, `+=`, etc.) into `starts`, and drains
+// clean chunks 4 tokens per iteration using `FAST_TOKEN_KIND_U8` (256-byte direct table) and
+// the 128-entry perfect hash `KEYWORD_HASH_TABLE`. Chunks containing strings, comments,
+// floats, radix literals, or cross-boundary tokens route through `scan_chunk_with_complex_compact`,
+// and any remaining `< 72`-byte tail finishes in `fill_tokens_scalar_compact`.
+
+// Scope boundary: source loading has already refused non-UTF-8 bytes, so this crate operates
+// strictly on `&str`. We recognize token boundaries, decode quoted byte escapes, and reject
+// syntax outside Lexical Profile V1 (raw strings, `\u` escapes, raw newlines in strings,
+// non-ASCII outside comments/strings) without deciding numeric value types or parsing grammar.
+
+// Provenance: `lex_unit_scalar_oracle` in this file is the scalar reference implementation.
+// Differential equivalence against the scalar oracle, corpus throughput benchmarks, and
+// lexical-profile boundary tests live in `tests/` (`simd_equivalence.rs`, `byte_inputs.rs`,
+// `lexing.rs`, `source_batches.rs`, `source_coverage.rs`, `token_boundaries.rs`) and
+// `benchmarks/` (`lexer_timing.rs`, `stage1_scan.rs`).
 
 #![deny(unsafe_code)]
 
@@ -347,10 +369,10 @@ const FAST_TOKEN_KIND_U8: [u8; 256] = {
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
 pub(crate) struct KeywordSlot {
-    pub(crate) word: u64,
+    pub(crate) word: u64, // First <= 8 bytes of the keyword/operator packed little-endian; `u64::MAX` means empty slot.
     pub(crate) kind: TokenKind,
-    pub(crate) len: u8,
-    pub(crate) shift: u8,
+    pub(crate) len: u8, // Exact byte length for <= 8-byte entries; `0xFF` sentinel for the 3 longer keywords checked by `verify_long_keyword`.
+    pub(crate) shift: u8, // `(8 - len) * 8` for <= 8-byte entries so `((word ^ kw.word) << shift) == 0` masks off trailing bytes.
     pub(crate) compact_kind: u8,
     _pad: u8,
 }
@@ -1067,6 +1089,9 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
         }
     }
 
+    // Stop the clean drain before the final token start in the 64-byte chunk so a token
+    // extending past byte 63 is re-entered as the start of the next 72-byte window instead
+    // of being truncated at the chunk boundary.
     let last_bit = 63 - starts.leading_zeros();
     (m, starts, bad, last_bit)
 }

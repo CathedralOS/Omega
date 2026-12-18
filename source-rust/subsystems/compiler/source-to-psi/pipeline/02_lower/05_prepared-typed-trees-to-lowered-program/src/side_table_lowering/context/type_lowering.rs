@@ -1,8 +1,12 @@
-//! Qualified scalar/generic records and core type, callable, array, and slice lowering.
+// Qualified scalar/generic record synthesis and core `TypeId`, callable, array, and slice lowering for `SideTableContext`.
 
 use super::*;
 
 impl<'a> SideTableContext<'a> {
+    // Synthesizes a record variant whose plain `scalar` fields carry `qualification`
+    // and whose `requires` enforce any substituted scalar domain clauses (for sums,
+    // guarded by `StructuralCaseMembership` disjunctions so each case's clauses hold
+    // only when that case is active).
     pub(crate) fn qualified_scalar_carrier_record(
         &mut self,
         machine_id: MachineId,
@@ -1599,6 +1603,10 @@ impl<'a> SideTableContext<'a> {
                         {
                             return Ok(Some(ValueType::record(witness_id)));
                         }
+                        // Pop the outer specialization frame while lowering `arg_type` so any
+                        // nested `GenericParam` inside the argument resolves in the caller's
+                        // frame rather than re-indexing the callee's `spec_type_args`.
+                        // Copy up to 8 args onto the stack to avoid a heap allocation on the common path.
                         const INLINE_OUTER_SPEC_ARGS: usize = 8;
                         let saved_span = self.outer_spec_type_args.pop_frame_span();
                         let lowered = match saved_span {
@@ -2059,6 +2067,8 @@ impl<'a> SideTableContext<'a> {
                         (raw == type_id.raw()).then_some((value, argument))
                     })
                     .collect();
+                // Finite callable families lower to an unrestricted record of per-row
+                // `Callable` fields rather than a single `Callable` scalar.
                 if !rows.is_empty() {
                     let mut fields = Vec::with_capacity(rows.len());
                     let mut field_names = Vec::with_capacity(rows.len());

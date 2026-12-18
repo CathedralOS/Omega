@@ -1,5 +1,6 @@
-//! Publishes domain declarations and interns qualification sets for lowering.
-//! Only canonical application identities and module-local domain IDs leave this stage.
+// Publishes scalar and structural domain declarations, issuer routes, and
+// interned qualification sets for lowering; only canonical application
+// identities and module-local domain IDs leave this stage.
 
 use semantic_vocabulary::{
     DomainSemanticId, MachineId, ScalarDomainId, ScalarQualificationSetId, ScalarType,
@@ -124,6 +125,7 @@ fn ensure_open_slots(
         }
         return;
     }
+    // 75% load factor threshold written with integer multiply to avoid division.
     if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) {
         let capacity = (slots.len().saturating_mul(2)).max(open_slot_capacity(entry_count));
         *slots = vec![EMPTY_SLOT; capacity];
@@ -141,20 +143,20 @@ pub(crate) struct Qualifications {
     pub catalog: ScalarQualificationCatalog,
     pub identities: TerminalIdentityTableBuilder,
     pub domain_sources: arena::IdTable<DomainSemanticId, DomainSource>,
-    last_semantic_domain: u64,
+    last_semantic_domain: u64, // Monotonic counter kept 1:1 with `domain_sources` push ordinals.
     domains: Vec<(DomainInstance, ScalarDomainId)>,
-    domain_slots: Vec<u32>,
+    domain_slots: Vec<u32>, // Open-addressed index into `domains`; empty at <= QUALIFICATION_INLINE_THRESHOLD.
     policies: Vec<(ScalarType, Policy, ScalarDomainId)>,
     issuers: Vec<(MachineId, ScalarDomainId, u32)>,
-    issuer_slots: Vec<u32>,
+    issuer_slots: Vec<u32>, // Open-addressed index into `issuers`; empty at <= QUALIFICATION_INLINE_THRESHOLD.
     /// Structural domain catalog in ID order.
     pub structural: Vec<StructuralDomainDeclaration>,
     /// Used record domains keyed by source instance and structural type.
     structural_domains: Vec<(DomainInstance, StructuralTypeId, StructuralDomainId)>,
-    structural_domain_slots: Vec<u32>,
+    structural_domain_slots: Vec<u32>, // Open-addressed index into `structural_domains`.
     structural_issuers: Vec<(MachineId, StructuralDomainId, u32)>,
-    structural_issuer_slots: Vec<u32>,
-    scalar_set_slots: Vec<u32>,
+    structural_issuer_slots: Vec<u32>, // Open-addressed index into `structural_issuers`.
+    scalar_set_slots: Vec<u32>,        // Open-addressed index into `catalog.sets`.
     /// Explicit structural casts in machine and edge order.
     pub structural_changes: Vec<StructuralQualificationChange>,
 }

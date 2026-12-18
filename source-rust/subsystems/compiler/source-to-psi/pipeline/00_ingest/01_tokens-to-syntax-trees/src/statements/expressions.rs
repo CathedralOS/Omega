@@ -1,3 +1,6 @@
+// Statement-level helpers for rejecting retired root-receiver `bind` calls and
+// wrapping call expressions as `TableCall` statements.
+
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
 use syntax_trees::statement::TableCall;

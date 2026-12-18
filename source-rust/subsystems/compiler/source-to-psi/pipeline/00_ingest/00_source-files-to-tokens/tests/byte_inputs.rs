@@ -1,22 +1,6 @@
-//! What the lexer hands the parser for any text a source file can hold.
-//!
-//! The parser reads only tokens, and every later stage reports errors by a
-//! token's span. So the lexer owes it two facts for every input: the tokens
-//! cover the source byte for byte, in order and without overlap, and a
-//! refusal names the bytes of the one character that is not Omega syntax.
-//! A lexer that drops a byte, or ends a comment one byte early, still
-//! returns tokens; every later span is then wrong by that byte.
-//!
-//! `wiki/spec/language/data_and_literals.md`, "Lexical profile": "Syntactic
-//! whitespace is only space, tab, carriage return, and line feed.
-//! Punctuation, operators, keywords, and numeric spellings use ASCII;
-//! non-ASCII bytes occur only in comments and literal bodies. Other Unicode
-//! whitespace rejects." `wiki/spec/language/expressions.md`: "The token
-//! vocabulary is closed and compiler-owned".
-//!
-//! The lexer takes `&str`: source loading has already refused bytes that
-//! are not UTF-8, so these tests start from valid text. They read
-//! `TokenStream`, the product the parser consumes, and `LexError::span`.
+// Integration tests verifying exact byte-for-byte tiling and whole-character refusal spans
+// across all ASCII bytes, BOM/NUL/CRLF edge cases, and 60,000 randomized UTF-8 inputs
+// (`wiki/spec/language/data_and_literals.md`, "Lexical profile").
 
 use crate::frontend_fixture::Lexer;
 use diagnostics::LexRefusalKind;

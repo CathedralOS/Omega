@@ -1,14 +1,6 @@
-//! In-register SIMD chunk classification and delimiter scanning.
-//!
-//! Stage 1 classifies 64-byte chunks strictly in vector registers into compact
-//! `u64` bitmasks (`ws`, `ident_cont`, `digit`, `simple_punct`, `maybe_multi`),
-//! without writing a transformed stream back to memory:
-//! - AArch64 NEON: `vqtbl1q_u8` nibble-table lookup + `vtstq_u8` + `vpaddq_u8`
-//!   bulk 64-bit movemask.
-//! - x86-64 AVX2 / SSSE3 / SSE2: `_mm256_shuffle_epi8` / `_mm_shuffle_epi8` +
-//!   `_mm256_movemask_epi8` / `_mm_movemask_epi8` (with runtime feature dispatch
-//!   and baseline SSE2 fallback).
-//! - Other targets: clean scalar fallback producing bit-identical masks.
+// Architecture-specific SIMD kernels (AArch64 NEON, x86-64 AVX2/SSSE3/SSE2, and scalar
+// fallback) for 64-byte chunk classification, bitmask compaction, prefix-XOR string/comment
+// scanning, and delimiter search.
 
 /// 64-byte classification bitmasks produced by Stage 1.
 ///
@@ -88,6 +80,10 @@ pub(crate) static POPCNT_LUT: [u8; 256] = {
     table
 };
 
+// @Volatile: `LO_TABLE`, `HI_TABLE`, `LO2_TABLE`, `SOL_LO2_TABLE`, and `HI2_TABLE` must stay
+// bit-for-bit identical to `scalar_impl::classify_chunk64` and `classify_chunk64_sol`
+// (verified across all 256 byte values by `simd_chunk_classifier_matches_scalar_on_all_256_bytes`).
+//
 // Primary nibble classification tables (`ws`, `digit`, `ident_cont`).
 //
 // Each byte `b` is classified by `LO_TABLE[b & 0x0F] & HI_TABLE[b >> 4]`:
@@ -575,15 +571,15 @@ static ASCII_CLASS_HI: AlignedTable64 = AlignedTable64(build_ascii_class_tables(
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FastScanState {
-    pub chunk_idx: usize,
-    pub token_count: usize,
-    pub previous_byte_class: u8,
-    pub prev_byte: u8,
-    pub prev_in_string: u64,
-    pub prev_escaped: u64,
-    pub open_string_start: usize,
-    pub prev_in_line_comment: u64,
-    pub prev_slash: u64,
+    pub chunk_idx: usize,          // Next 64-byte chunk to scan.
+    pub token_count: usize,        // Cumulative token starts emitted across `0..chunk_idx`.
+    pub previous_byte_class: u8, // `CLS_*` bitmask of byte `chunk_idx * 64 - 1`, or 0 after a suppressed/skipped span.
+    pub prev_byte: u8,           // Raw byte at `chunk_idx * 64 - 1`, or 0 when no carry is active.
+    pub prev_in_string: u64, // `0` or `u64::MAX` (all-ones mask) when an unclosed `"` crosses into `chunk_idx`.
+    pub prev_escaped: u64, // `0` or `1` when byte `chunk_idx * 64 - 1` was an unescaped `\\` inside a string.
+    pub open_string_start: usize, // Absolute byte offset of the opening `"` when `prev_in_string != 0`.
+    pub prev_in_line_comment: u64, // `0` or `u64::MAX` when a `//` comment crosses into `chunk_idx`.
+    pub prev_slash: u64, // `0` or `1` when byte `chunk_idx * 64 - 1` was an unresolved `/`.
 }
 
 /// Runs the AArch64 Stage-1 clean-chunk loop starting at

@@ -1,3 +1,6 @@
+// Resolves structural expressions to their canonical root, path, and exact
+// place, emitting operations for fresh structural producers.
+
 use super::*;
 
 impl<'a> Lowering<'a> {

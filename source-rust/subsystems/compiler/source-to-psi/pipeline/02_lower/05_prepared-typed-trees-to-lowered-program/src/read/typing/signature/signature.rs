@@ -1,46 +1,25 @@
+// Turns the mathematical declarations we have read into one kernel signature
+// (`terminal_check_tables::mathematics`) where every entry refers only to
+// earlier entries. Data becomes the declarations `PlainData` gives it: its
+// canonical trees, one definition per case, and an induction principle. A
+// machine with a result becomes a definition whose body dispatch lowers to that
+// induction principle; a machine with no result states one law per `ensures`
+// equality, recording calls as citations and recursive calls at dispatched
+// fields as induction hypotheses so stage 06 can build the proof. A machine
+// that returns a value and states an equality emits both a definition and a
+// law; a nested machine that states nothing is inlined at its call site.
+// Records with no cases become products of their fields, `bool` lowers to the
+// kernel's `Two`, `requires` equalities become law premises, and circular
+// citation chains are refused so no statement can justify itself.
+//
+// Scope boundary: this module builds the signature tables and indexed-family
+// declarations only; it does not check proofs. Stage 06 verifies every cited
+// law, premise, and induction step independently.
+
 #[path = "definitions/indexed_families.rs"]
 mod indexed_families;
 #[path = "laws/theorems_and_integers.rs"]
 mod theorems_and_integers;
-
-/*
-Turns the mathematical declarations this reader has read into one kernel
-signature (`terminal_check_tables::mathematics`).
-
-Each entry refers only to earlier ones. Data becomes the declarations
-`PlainData` gives it: its canonical trees, one definition per case and an
-induction principle. A machine with a result becomes a definition: a body
-that dispatches on one formal is that induction, whose branch for a case
-binds the case's fields, and a call of the machine itself at such a field is
-the recursion's result for it. A machine with no result states one law per
-`ensures` equality. Its body is not a term: the calls it makes are recorded as
-citations, a call of the law itself at a field of the dispatched case as the
-induction hypothesis, and stage 06 builds the proof from them.
-
-A machine that returns a value and states an equality is both: a definition,
-and a law whose statement may name the machine's own result. Its citations
-are every call, anywhere in the value it returns, of a machine that states a
-law. A machine declared inside another that states nothing is read in place
-where it is called, as a step of its parent's value or of its parent's
-argument.
-
-A record with no cases whose fields are all mathematical data is the product
-of its fields' types. A record written from its fields is a tuple, a field is
-a projection, in a body and in a clause alike, and a `let` in a body is the
-term of its value. A clause states a field as the field's declaration applied
-to a value, so the value may be a formal, a call or another field.
-
-A `bool` formal or result is one entry equal to the kernel's `Two`, with
-`false` and `true` its two values. A clause that uses a machine with a `bool`
-result as a proposition states that its result is `true`.
-
-A law's `requires` equalities are its premises. Its statement takes a proof
-of each after its formals, and stage 06 proves each wherever the law is
-cited.
-
-A cited law is read before the law that cites it, and a law that reaches
-itself through its citations is refused, so no statement can justify itself.
-*/
 
 use crate::read::families::{
     EvidenceUse, FamilyDomain, FamilyRecord, FamilyTerm, FamilyTheorem, FamilyValue,
@@ -65,9 +44,9 @@ use terminal_check_tables::{Checked, Refusal};
 struct SignatureBuilder<'p, Source> {
     program: Source,
     _lifetime: std::marker::PhantomData<&'p ()>,
-    signature: MathematicalSignature,
+    signature: MathematicalSignature, // Append-only; positions are referenced by earlier/later terms.
     /// Integer theory, declared when the program uses value-indexed data.
-    integers: Option<proof_admission::SourceIntegerTheory>,
+    integers: Option<proof_admission::SourceIntegerTheory>, // Populated lazily on first integer/indexed-family use.
     /// Value-indexed data declarations, in declaration order.
     families: Vec<FamilyDeclared>,
 }
@@ -119,7 +98,7 @@ trait IndexedSource<'p> {
 
 #[derive(Default)]
 pub(crate) struct IndexedDeclarations {
-    pub(crate) records: Vec<FamilyRecord>,
+    pub(crate) records: Vec<FamilyRecord>, // Parallel with `names`; same index gives the display name.
     pub(crate) names: Vec<String>,
     pub(crate) theorems: Vec<(MachineId, SymbolHandle, crate::MachineNames, FamilyTheorem)>,
     pub(crate) uses: Vec<EvidenceUse>,
@@ -190,10 +169,10 @@ const EMPTY_SLOT: u32 = u32::MAX;
 #[cfg(test)]
 #[derive(Default)]
 struct OwnerLawBucketIndex {
-    indexed_law_count: usize,
-    buckets: Vec<((u32, u32), u32)>,
-    slots: Vec<u32>,
-    next_in_bucket: Vec<u32>,
+    indexed_law_count: usize, // Prefix of `laws` already linked into `buckets`/`next_in_bucket`.
+    buckets: Vec<((u32, u32), u32)>, // `(owner_symbol_key, head_law_index)` per distinct owner.
+    slots: Vec<u32>, // Power-of-two open-addressed table of bucket indices; `EMPTY_SLOT` when empty.
+    next_in_bucket: Vec<u32>, // Intrusive singly-linked list of law indices sharing one owner.
 }
 
 #[cfg(test)]

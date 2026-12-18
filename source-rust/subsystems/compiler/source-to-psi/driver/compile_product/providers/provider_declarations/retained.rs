@@ -1,10 +1,4 @@
-//! A package saves the source, span and identity of each declaration selected by
-//! Build. The receiving compiler finds those declarations among its own symbols
-//! and checks the selection again.
-//!
-//! If the selection has static arguments, the package also saves their expressions
-//! and where their names were declared. The receiver forms the application again
-//! and requires the same identity.
+// Captures and rejoins package-retained provider selections and static operand applications against receiving-stage side-tables.
 
 use super::record::SideTableProviderSelection;
 use crate::compile_product::retained_application;
@@ -54,6 +48,8 @@ fn rejoin_in_scope_from_side_tables(
     }
     let mut rejoined = Vec::with_capacity(if defaults { 0 } else { retained.len() });
     for entry in retained {
+        // Dependency defaults are optional until their subject enters this scope,
+        // so we skip unloaded subjects instead of failing closed.
         if defaults {
             let loaded = entry.subject.declarations().any(|member| {
                 sources
@@ -137,6 +133,7 @@ fn rejoin_in_scope_from_side_tables(
                         && sources.get(source)?.dependency_scope == scope)
                         .then_some(symbol)
                 });
+            // Require a unique match in this scope; ambiguous spans fail closed.
             let symbol = matches.next()?;
             matches
                 .next()

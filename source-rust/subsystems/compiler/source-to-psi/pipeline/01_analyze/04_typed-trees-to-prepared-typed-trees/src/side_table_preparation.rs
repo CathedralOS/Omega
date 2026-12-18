@@ -1,15 +1,33 @@
-//! Additive zero-copy Stage 04 preparation pass populating [`PreparedSideTable`]
-//! over frozen `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable)`.
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/prepare_syntax.omg`
-//! and `wiki/drafts/designs/compiler_pipeline_architecture.md`:
-//! - Never clones `SyntaxTrees` per specialization.
-//! - Evaluates compile-time constants with explicit cycle tracking (`ConstEvalState`)
-//!   and checked arithmetic (`ConstOverflow`, `DivisionByZero`, `ConstCycle`).
-//! - Discovers and closes monomorphic and generic specializations via a flat
-//!   worklist, populating per-specialization dense slices keyed by
-//!   `(SpecId, local_expression_index)` and sorted `closed_calls` / `provider_bindings`.
-//! - Uses flat sorted `Vec`s with O(log K) binary search and zero `HashMap`/`BTreeMap`.
+// Stage 04 additive zero-copy preparation pass populating `PreparedSideTable` over frozen
+// `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable)`.
+//
+// We never clone `SyntaxTrees` per specialization. Instead, `prepare_syntax_side_table_with_adapters`
+// builds a flat `DeclarationIndex` and drives five ordered passes using sorted `Vec`s (O(log K)
+// binary search, zero `HashMap` / `BTreeMap`):
+// 1. Pass 1 (`record_provider_bindings`): install explicit Build/Product provider overrides
+//    alongside capability, boundary, conformance, and domain bindings.
+// 2. Pass 1.5 (`validate_conformance_implementation_binders`): check conformance binder
+//    arguments against trait parameter bounds (failing closed with `ConformanceMismatch`).
+// 3. Called extents (`prepare_called_extents`) + Pass 2 (`evaluate_all_constants` and contract
+//    `DataLayout` call routes): settle call-computed fixed-array lengths first so no enclosing
+//    constant caches a layout query on an unsettled record, then fold constants with explicit
+//    `ConstEvalState` cycle detection and checked arithmetic.
+// 4. Pass 2.5 (`prepare_domain_predicates`): prepare domain schemas and fold constant
+//    subexpressions inside domain predicates, recording non-constant slots in `non_const_exprs`.
+// 5. Pass 3 (seeding + `close_specializations`): seed the LIFO `SpecializationWorklist` with
+//    finite-callable conformance rows, monomorphic and value-parameter-only machines,
+//    `FixedLayout::plan` conformances referenced by closed `LayoutStorage<Value, Policy>` types,
+//    constant-initializer calls, explicit `SpecializationRequest`s, and `CallableAdapterRequest`s,
+//    then close transitive generic call sites up to `MAX_SPECIALIZATION_DEPTH` per discovery path.
+
+// Scope boundary: this module computes static preparation tables (provider bindings, folded
+// constants, domain predicates, and specialization closure). It does not execute non-foldable
+// pure compile-time machines through the interpreter (see `compile_time_invocations::side_table`)
+// and does not lower to Terminal Psi (Stage 05).
+
+// Provenance: mirrors `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/prepare_syntax.omg`
+// and `wiki/drafts/designs/compiler_pipeline_architecture.md`. Unit tests live in the sibling
+// `tests` child module (`src/side_table_preparation/tests.rs`).
 
 use language_core::data_layout_queries::DataLayoutQueryKind;
 use numeric_literals::EvaluatedConstant;
@@ -59,10 +77,10 @@ use static_arguments::*;
 const MAX_SPECIALIZATION_DEPTH: usize = 16_384;
 
 struct SpecializationWorklist {
-    // Parallel LIFO columns avoid padding each dense ID to a pair of words.
-    pending: Vec<SpecId>,
-    depths: Vec<u16>,
-    child_depth: u16,
+    // Parallel LIFO columns avoid padding each 4-byte `SpecId` to 8 bytes alongside its `u16` depth.
+    pending: Vec<SpecId>, // Dense specialization IDs awaiting call-site closure.
+    depths: Vec<u16>, // Discovery-path depth for each entry in `pending`; siblings do not share budget.
+    child_depth: u16, // Depth stamped onto children pushed while closing the most recently popped specialization.
 }
 
 impl SpecializationWorklist {
@@ -104,7 +122,7 @@ impl SpecializationWorklist {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecializationRequest {
     pub declaration_symbol_id: u32,
-    pub type_args: Vec<u32>,
+    pub type_args: Vec<u32>, // Raw `TypeId` or encoded const/callable static arguments matching `generic_param_count`.
 }
 
 /// Explicit provider binding supplied by Build/Product selection to Stage 04 preparation.
@@ -267,6 +285,8 @@ pub fn prepare_syntax_side_table_with_adapters(
     }
 
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
+    // 1-bit-per-expression-slot bitset so Pass 2.5 and Pass 3 skip re-attempting constant
+    // folding on expressions already known to be non-constant.
     let mut non_const_exprs = vec![0u64; dense_index.table_counts().expression_count.div_ceil(64)];
     prepare_domain_predicates(
         syntax,

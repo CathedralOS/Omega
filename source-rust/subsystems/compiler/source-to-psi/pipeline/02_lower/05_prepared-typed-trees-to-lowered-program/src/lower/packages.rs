@@ -1,5 +1,5 @@
-//! Link the evidence attached to a source projection to its actual machine
-//! operation. A local holding the selected callback keeps its SSA value.
+// Links checked package-opening evidence on source projections, stores, and
+// callback invocations to the emitted machine operations in `TerminalPackageCatalog`.
 use super::Lowering;
 use crate::read::field_openings::FieldOpening;
 use crate::source_state::package_openings::PackageOpeningHandle;
@@ -12,8 +12,8 @@ use terminal_psi::{
 
 #[derive(Default)]
 pub(super) struct PackageUses {
-    openings: Vec<Option<(PackageOpeningHandle, u32)>>,
-    descriptors: IdTable<ValueId, Option<u32>>,
+    openings: Vec<Option<(PackageOpeningHandle, u32)>>, // Indexed by `PackageOpeningHandle::arena_index()`; maps to opening index in `packages.openings`.
+    descriptors: IdTable<ValueId, Option<u32>>, // Maps a projected callback descriptor's SSA `ValueId` back to its opening index.
 }
 
 impl Lowering<'_> {

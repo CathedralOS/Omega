@@ -1,6 +1,4 @@
-//! Pass 1 of Stage 02's additive side-table resolver: index top-level and nested
-//! declarations, file import aliases, generic/lifetime parameters, members, and
-//! free machine overload groups directly over frozen [`SyntaxTrees`].
+// Pass 1 of Stage 02's additive side-table resolver: indexes source module scopes, toolchain/build-prelude bindings, file import aliases, top-level and nested declarations, and free machine overload groups over frozen `SyntaxTrees`.
 
 use super::ResolveSink;
 use super::symbols::{

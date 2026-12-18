@@ -1,6 +1,4 @@
-//! Pass 2 of Stage 02's additive side-table resolver: resolve type references,
-//! declaration headers, statements, locals, expressions, patterns, and call routes
-//! directly into [`ResolvedSideTable`] over frozen [`SyntaxTrees`].
+// Pass 2 of Stage 02's additive side-table resolver: links type-alias and conformance targets, then resolves declaration headers, statements, locals, expressions, patterns, and call routes into `ResolvedSideTable` using per-body transient scopes.
 
 use super::ResolveSink;
 use super::declarations::item_source_id;

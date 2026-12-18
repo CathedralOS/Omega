@@ -1,4 +1,4 @@
-//! Integer math, callback contract calls, float semantics, and type-equality proposition lowering.
+// Mathematical integer (`Int`/`Nat`/`embed`), callback contract calls, float semantics, and type-equality proposition lowering.
 
 use super::*;
 
@@ -259,6 +259,8 @@ pub(super) fn lower_integer_math_term(
                     return lower_integer_math_term(context, &inlined_scope, body_expr);
                 }
             }
+            // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
+            // so machine-width semantics are never silently conflated with mathematical integers.
             Err(refuse(
                 scope.machine_id,
                 Construct::Machine,
@@ -310,6 +312,8 @@ pub(super) fn lower_integer_math_term(
                     Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
                 ));
             }
+            // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
+            // so machine-width semantics are never silently conflated with mathematical integers.
             Err(refuse(
                 scope.machine_id,
                 Construct::Machine,
@@ -400,6 +404,8 @@ pub(super) fn lower_integer_math_term(
                     _ => {}
                 }
             }
+            // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
+            // so machine-width semantics are never silently conflated with mathematical integers.
             Err(refuse(
                 scope.machine_id,
                 Construct::Machine,
@@ -1338,6 +1344,8 @@ pub(super) fn try_lower_type_equality_proposition(
     }
     let (left_ty, left_is_type) = resolve_type_expr_to_type_id(context, scope, left)?;
     let (right_ty, right_is_type) = resolve_type_expr_to_type_id(context, scope, right)?;
+    // Require at least one side to be a genuine type expression so ordinary value
+    // comparisons (`a == b`) are not misclassified as compile-time type equalities.
     if !left_is_type && !right_is_type {
         return None;
     }

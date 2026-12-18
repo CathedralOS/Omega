@@ -1,32 +1,32 @@
-//! Generic parameter metadata, type substitution, generic argument inference,
-//! and builtin type lowering for Stage 03's additive [`TypedSideTable`] pass.
+// We hold generic parameter tables, builtin type lowering, bounded type substitution, and structural generic argument inference for Stage 03's side-table typer.
 
 use numeric_literals::{FloatFormat, LandedIntegerType};
 use symbol_resolved_trees::side_table::SymbolId;
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypePool};
 
+// Caps recursive substitution and inference so cyclic or pathological generic nests terminate cleanly.
 const MAX_SUBSTITUTION_DEPTH: usize = 32;
 
 #[derive(Debug, Clone)]
 pub(super) struct GenericParamEntry {
-    pub(super) owner_symbol: u32,
-    pub(super) param_index: u32,
-    pub(super) param_name: String,
-    pub(super) param_symbol: Option<SymbolId>,
-    pub(super) is_const: bool,
-    pub(super) is_value_param: bool,
-    pub(super) is_existential: bool,
-    pub(super) const_type: Option<TypeId>,
+    pub(super) owner_symbol: u32, // Raw SymbolId of the declaring item, or synthetic signature owner key.
+    pub(super) param_index: u32, // Positional index in the owner's parameter list (1000+ for existential witness fields).
+    pub(super) param_name: String, // Source spelling used for fallback name matching in scopes without symbols.
+    pub(super) param_symbol: Option<SymbolId>, // Lazily backfilled on first resolved reference when declaration lookup had none.
+    pub(super) is_const: bool, // True for both `const` and value parameters; distinguishes them from type parameters.
+    pub(super) is_value_param: bool, // True for value parameters (`Index: u32`), which accept runtime values rather than only compile-time constants.
+    pub(super) is_existential: bool, // True for `some S` implementation parameters omitted from explicit generic argument lists.
+    pub(super) const_type: Option<TypeId>, // Lowered carrier type for `const`/value parameters; None for type parameters.
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct ActiveGenericParam {
-    pub(super) param_symbol: Option<SymbolId>,
-    pub(super) owner_symbol: u32,
-    pub(super) param_index: u32,
-    pub(super) param_name: String,
-    pub(super) is_const: bool,
-    pub(super) const_type: Option<TypeId>,
+    pub(super) param_symbol: Option<SymbolId>, // Matches resolved `const` parameter references by symbol identity.
+    pub(super) owner_symbol: u32,              // Declaring item or synthetic signature owner key.
+    pub(super) param_index: u32, // Positional index in the owner's generic parameter list.
+    pub(super) param_name: String, // Source spelling matched for non-const type parameters in scope.
+    pub(super) is_const: bool, // Controls whether references yield the carrier type or a `GenericParam` binder.
+    pub(super) const_type: Option<TypeId>, // Lowered carrier type when `is_const` is true.
 }
 
 /// Lowers any Omega builtin type spelling, including `Unit`, `char`, `address`,
@@ -121,6 +121,8 @@ pub(super) fn generic_bindings_for_owner(
         .iter()
         .filter(|entry| entry.owner_symbol == owner_symbol)
         .collect();
+    // Some call sites pass only const arguments while omitting inferred type parameters;
+    // when the count matches `const_count` exactly, we align arguments against const slots only.
     let const_count = owner_entries.iter().filter(|entry| entry.is_const).count();
     let align_to_const_only =
         type_arguments.len() < owner_entries.len() && type_arguments.len() == const_count;

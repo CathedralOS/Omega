@@ -1,4 +1,4 @@
-//! Nominal instances, domain/policy lookups, and effective expression/statement/operator queries.
+// Nominal domain instances, domain/policy lookups, and effective expression, statement, and operator queries for `SideTableContext`.
 
 use super::*;
 
@@ -265,6 +265,8 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn bind_const_item(&mut self, name: &'a str, item_handle: ItemHandle) {
+        // Poison duplicate names with `None` so `const_item_by_name` refuses ambiguous
+        // lookups instead of silently returning the first or last declaration.
         match self.const_items.get_mut(0, name) {
             None => {
                 self.const_items.insert(0, name, Some(item_handle));
@@ -451,6 +453,8 @@ impl<'a> SideTableContext<'a> {
         if candidates.clone().next().is_none() {
             return Some(first);
         }
+        // When multiple carriers declare the same domain name, peel reference and
+        // arithmetic-policy wrappers so we match the domain's declared target carrier.
         let mut subject = carrier?;
         while let Some(row) = self.typed.type_pool.row(subject)
             && matches!(row.kind, TypeKind::Reference | TypeKind::PolicyInteger)
@@ -1114,6 +1118,8 @@ impl<'a> SideTableContext<'a> {
             _ => return None,
         };
         for plan in &self.machine_plans {
+            // Skip our own machine so an operator implementation body lowers to the
+            // underlying carrier operation instead of recursively calling itself.
             if plan.state_index != 0 || plan.machine_id == current_machine_id {
                 continue;
             }
@@ -1182,9 +1188,8 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    /// Lowers a `TypeId` alongside its authored `TypeReferenceHandle`, preserving
-    /// `syntax_trees::types::TypeReferenceNode::Constrained` arithmetic policies on scalars and nested fixed arrays
-    /// (such as `[[i32 in |numeric_policy|::Wrapping; 3]; 3]`).
+    // A nested machine with no type parameters of its own inherits its enclosing
+    // machine's type parameters; walk root machines when `decl.type_parameters` is empty.
     pub(crate) fn effective_machine_type_parameters(
         &self,
         decl: &Machine,

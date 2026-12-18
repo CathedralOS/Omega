@@ -1,3 +1,6 @@
+// Primary-operand probes and lookahead helpers for uninvoked static
+// applications, applied requirement calls, generic type operands, and type-start prefixes.
+
 use crate::expressions::postfix::{
     SelectionPosition, StaticCallArguments, parse_name_selection,
     try_parse_static_machine_arguments,
@@ -78,8 +81,8 @@ pub(crate) fn applied_requirement_member<'tokens, 'source>(
 }
 
 pub(crate) struct AppliedRequirementHead {
-    pub receiver: ExpressionHandle,
-    pub target: Identifier,
+    pub receiver: ExpressionHandle, // `TypeExpression` wrapping either the generic trait or a chained `StaticSelection`.
+    pub target: Identifier,         // The invoked member name immediately after `member_separator`.
     pub machine_arguments: StaticCallArguments,
 }
 

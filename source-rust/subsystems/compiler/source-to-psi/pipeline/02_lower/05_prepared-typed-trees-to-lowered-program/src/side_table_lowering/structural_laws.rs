@@ -1,5 +1,6 @@
-//! Lower constructor equalities over proof-only recursive data into the same
-//! mathematical signature the lowered-form checker uses for structural laws.
+// Lowers constructor equalities, recursive carrier functions, and quotient
+// equivalences over proof-only recursive data into the `MathematicalSignature`
+// checked by Stage 06.
 use mathematical_kernel::{
     Declaration, Level, PlainData, PlainField, QuotientFamily, Sort, Term, TermHandle,
     quotient_scheme, shift,
@@ -20,11 +21,11 @@ enum Operand {
 }
 
 struct Inductive<'syntax> {
-    symbol: u32,
-    data: u32,
+    symbol: u32, // Raw `SymbolId` of the proof-only recursive `Item::Data`.
+    data: u32,   // Declaration index in `MathematicalSignature::declarations`.
     shape: PlainData,
     cases: Vec<&'syntax str>,
-    field_name_offsets: Vec<u32>,
+    field_name_offsets: Vec<u32>, // Prefix-sum offsets into `field_names` (len == cases.len() + 1).
     field_names: Vec<&'syntax str>,
 }
 
@@ -99,6 +100,8 @@ impl<'syntax> Inductive<'syntax> {
     }
 }
 
+// Wraps `goal` in nested `Pi` binders: outer `formals` followed by inner
+// `premises`, shifting de Bruijn indices under each newly introduced binder.
 fn statement(
     signature: &mut MathematicalSignature,
     formals: &[TermHandle],
@@ -326,11 +329,11 @@ struct Reader<'a, 'syntax> {
     carrier: &'a Inductive<'syntax>,
     signature: &'a mut MathematicalSignature,
 
-    binders: Vec<String>,
-    // Each opaque application is universally quantified. Reuse the variable
-    // only at an identical declaration and identical immutable inputs.
+    binders: Vec<String>, // Universally quantified carrier formals and opaque-call variables.
+    // Each opaque application is universally quantified. We reuse a variable
+    // only when both the declaration span and immutable inputs match.
     applications: Vec<(source_text::SourceSpan, Vec<Value>, usize)>,
-    declared_functions: Vec<(u32, u32)>,
+    declared_functions: Vec<(u32, u32)>, // `(machine_symbol, signature_declaration_index)`.
 }
 
 fn entry<'a>(syntax: &'a syntax_trees::SyntaxTrees, machine: &Machine) -> Option<&'a State> {

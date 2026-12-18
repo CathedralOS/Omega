@@ -1,4 +1,4 @@
-//! Resolve the record chosen by Build against the selected slot application.
+// Support lookup helpers that resolve Build provider slots and implementations in scope and ensure every provider is a named conformance.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::source_selections::ProductTarget;
@@ -9,18 +9,18 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`ProviderSelectionIdentity`] keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableProviderSelectionIdentity {
-    pub symbol: SymbolId,
-    pub path: String,
+    pub symbol: SymbolId, // Stage 02 symbol of the resolved subject or provider declaration.
+    pub path: String,     // Authored Build operand path preserved for diagnostics.
 }
 
 /// Side-table counterpart of `ProviderSelection` keyed by Stage 02 [`SymbolId`]s,
 /// decoupled from `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableProviderSelection {
-    pub subject: SideTableProviderSelectionIdentity,
-    pub provider: SideTableProviderSelectionIdentity,
-    pub target: Option<ProductTarget>,
-    pub source_span: source_text::SourceSpan,
+    pub subject: SideTableProviderSelectionIdentity, // Target boundary trait, requirement, or operator family.
+    pub provider: SideTableProviderSelectionIdentity, // Named conformance supplying the subject.
+    pub target: Option<ProductTarget>, // Target qualifier, or `None` when target-agnostic.
+    pub source_span: source_text::SourceSpan, // Build selection call span.
 }
 
 /// Resolve a provider slot (boundary trait) or provider implementation
@@ -205,6 +205,9 @@ pub(super) fn validate_provider_for_slot_from_side_tables(
         ))
         .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
     };
+    // Only a named conformance is directly selectable here; `const` records
+    // require prior compile-time evaluation (and reject static args), while
+    // `data` declarations are never provider values.
     match syntax.root_item(handle) {
         Item::Conformance(conformance) if conformance.alias.is_some() => Ok(handle),
         Item::Const(_) => {

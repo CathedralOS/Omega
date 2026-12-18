@@ -1,6 +1,4 @@
-//! Materialize the constant, representation and layout inputs demanded by a
-//! source invocation. Stage 04 can then issue the typed snapshot consumed by
-//! lowering. The verdict comes from checking that particular lowering.
+// Settles Stage 04 compile-time constants, fixed-layout policies, and domain-access plans over additive side-tables before lowering.
 
 use diagnostics::Diagnostic;
 
@@ -130,6 +128,9 @@ pub(crate) fn settle_stage04_side_table_constants(
         return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
     }
 
+    // Stage 04 records `NonConstExpression` for `const` initializers that call
+    // helper machines; we lift those out while compile-time evaluation runs and
+    // restore any whose symbol still lacks a settled constant afterward.
     let deferred_non_const = std::mem::take(&mut prepared.prepare_refusals);
     if !compile_time_requests.is_empty() {
         crate::compile_time_invocations::side_table::settle_side_table_demands(

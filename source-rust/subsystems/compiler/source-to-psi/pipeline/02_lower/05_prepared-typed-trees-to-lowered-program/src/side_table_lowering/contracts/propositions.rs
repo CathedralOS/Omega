@@ -1,4 +1,4 @@
-//! Proposition and scalar-term lowering, contract place resolution, and compile-time const bindings.
+// Core proposition and scalar-term lowering, contract place resolution, arithmetic policy inference, and compile-time const bindings.
 
 use super::*;
 
@@ -40,6 +40,8 @@ pub(super) fn lower_proposition(
                 if matches!(left, Proposition::Falsehood) {
                     return Ok(left);
                 }
+                // Propagate a sum-variant membership established on the left (`x in Case`)
+                // into the right conjunct so payload field projections resolve under `Case`.
                 let right = if let Some(case_id) = active_case_from_proposition(&left) {
                     let right_scope = scope.with_active_case(case_id);
                     lower_proposition(context, &right_scope, bin.right)?
@@ -119,6 +121,8 @@ pub(super) fn lower_proposition(
                     lower_scalar_term(context, scope, bin.left, left_hint.or(right_hint))?;
                 let (right_term, right_ty) =
                     lower_scalar_term(context, scope, bin.right, right_hint.or(Some(left_ty)))?;
+                // Mixed-width integer comparisons in contracts embed both operands into
+                // unbounded integer math rather than truncating or rejecting cross-width checks.
                 if left_ty != right_ty
                     && matches!(left_ty, ScalarType::Integer(_))
                     && matches!(right_ty, ScalarType::Integer(_))
@@ -641,6 +645,7 @@ pub(super) fn lower_scalar_term(
                 lower_dereferenced_scalar_term(context, scope, unary.operand)
             }
             UnaryOperator::BitwiseNot => {
+                // `ScalarTerm` has no dedicated unary complement node; lower `~x` as `x ^ all_ones`.
                 let (operand, operand_ty) =
                     lower_scalar_term(context, scope, unary.operand, expected_scalar)?;
                 if let ScalarType::Integer(int_ty) = operand_ty {

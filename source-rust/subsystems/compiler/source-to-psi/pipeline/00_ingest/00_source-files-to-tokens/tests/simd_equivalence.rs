@@ -1,3 +1,7 @@
+// Differential equivalence tests checking that SIMD, bitmask, compact-offset, and parallel
+// lexers agree bit-for-bit with `lex_unit_scalar_oracle` across the real `.omg` corpus and
+// chunk-boundary edge cases, plus ignored throughput benchmarks.
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;

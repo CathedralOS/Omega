@@ -1,3 +1,5 @@
+// Parses and classifies transition-arm targets, distinguishing bare successor-state calls from ordinary value expressions.
+
 use crate::expressions::context::ExpressionContext;
 use crate::expressions::operators::{UnaryPrefix, take_unary_prefix};
 use crate::expressions::parse::parse_expression_handle;

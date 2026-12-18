@@ -1,4 +1,4 @@
-//! Const-trait/conformance arguments, static machine arguments, overload resolution, call and binary expression typing.
+// Types call and binary expressions in Stage 03, including receiver-method dispatch, free-machine overload disambiguation, static/const-trait argument checks, and generic signature instantiation.
 
 use super::*;
 

@@ -1,8 +1,11 @@
+// Publishes Terminal Psi structural type declarations, interned field and
+// payload identities, native layout stubs, and scalar storage homes.
+
 use super::*;
 
 #[derive(Default)]
 pub(in crate::lower) struct FieldIdentityTable {
-    spans: IdTable<StructuralTypeId, (u32, u32)>,
+    spans: IdTable<StructuralTypeId, (u32, u32)>, // (start, end) ranges into `identities` per record type.
     identities: Vec<TerminalIdentityIndex>,
 }
 
@@ -20,8 +23,8 @@ impl FieldIdentityTable {
 
 #[derive(Default)]
 pub(super) struct PayloadIdentityTable {
-    type_cases: IdTable<StructuralTypeId, (u32, u32)>,
-    case_fields: Vec<(u32, u32)>,
+    type_cases: IdTable<StructuralTypeId, (u32, u32)>, // (start, end) ranges into `case_fields` per sum type.
+    case_fields: Vec<(u32, u32)>, // (start, end) ranges into `identities` per case.
     identities: Vec<TerminalIdentityIndex>,
 }
 
@@ -41,8 +44,8 @@ impl PayloadIdentityTable {
 }
 
 pub(super) struct SlotHomeTable {
-    spans: IdTable<MachineId, (u32, u32)>,
-    homes: Vec<Option<StructuralTypeId>>,
+    spans: IdTable<MachineId, (u32, u32)>, // (start, end) ranges into `homes` per machine.
+    homes: Vec<Option<StructuralTypeId>>, // Primitive storage type per scalar slot, or None if unhomed.
 }
 
 impl SlotHomeTable {
@@ -209,6 +212,7 @@ pub(super) fn zero_eligibility(
         Visit(StructuralTypeId),
         Finish(StructuralTypeId, Vec<StructuralTypeId>),
     }
+    // DFS tricolor marks: 0 = unvisited, 1 = on current stack (cycle), 2 = finished.
     let mut state = types.map(|_, _| 0u8);
     let mut results = types.map(|_, _| None);
     for root in types.keys() {
@@ -1491,8 +1495,8 @@ fn scalar_type_hash(scalar_key: ScalarType) -> u64 {
 
 #[derive(Default)]
 struct PrimitiveCarrierMap {
-    entries: Vec<(ScalarType, StructuralTypeId)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(ScalarType, StructuralTypeId)>, // (scalar, minimum StructuralTypeId) in insertion order.
+    slots: Option<Box<[u32]>>, // Open-addressed index into `entries`; allocated past PRIMITIVE_CARRIER_INLINE_LIMIT.
 }
 
 impl PrimitiveCarrierMap {

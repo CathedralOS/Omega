@@ -1,3 +1,6 @@
+// Holds declaration identities for bodyless boundaries and computes the
+// domain-separated contract commitments published on `CheckedMachineDeclaration`.
+
 use crate::Signature;
 use ::wire::digest_encoder::DomainDigestEncoder;
 use std::hash::Hash;
@@ -17,8 +20,8 @@ pub(crate) enum BoundaryOrigin {
     Other,
 }
 
-/// A bodyless requirement keeps the declaration identities and formal types the
-/// reader resolved. Publication only adds the lowered public contract digest.
+// A bodyless requirement keeps the declaration identities and formal types the
+// reader resolved; publication hashes them together with the lowered public contract.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryDeclarationSource {
     pub callable: String,
@@ -26,8 +29,8 @@ pub(crate) struct BoundaryDeclarationSource {
     pub(super) machine: String,
     pub(crate) state: String,
     pub(super) semantic: String,
-    pub(super) parameter_types: Vec<String>,
-    pub(super) parameter_modes: Vec<(bool, bool, language_core::BindingRelevance)>,
+    pub(super) parameter_types: Vec<String>, // Runtime parameters only (erased formals excluded).
+    pub(super) parameter_modes: Vec<(bool, bool, language_core::BindingRelevance)>, // `(mutable, const, relevance)` parallel to `parameter_types`.
     pub(super) result_type: String,
     pub(super) may_suspend: bool,
     pub(super) may_block: bool,
@@ -335,6 +338,8 @@ pub(crate) fn provider_declaration(
     Ok(declaration)
 }
 
+// @Volatile: domain tags (`COMMITMENT_DOMAIN` and `"omega.lowered-boundary-contract.v1\0"`)
+// must stay in sync with downstream contract-commitment verifiers in `terminal-psi` and Stage 06.
 const COMMITMENT_DOMAIN: &[u8] = b"omega.lowered-machine-public-contract.v2\0";
 
 /// Feeds the contract's structured fields into its domain-separated digest.

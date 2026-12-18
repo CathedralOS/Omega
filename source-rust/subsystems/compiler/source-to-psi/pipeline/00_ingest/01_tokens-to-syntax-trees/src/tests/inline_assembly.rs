@@ -1,3 +1,5 @@
+// Tests `asm machine` declarations, scoped assembly blocks, loop ranking witnesses, clobber rejections, and lexical helper isolation.
+
 use crate::tests::{entry_state, parse_error, parse_source, root_machine_unwrap};
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::statement::{AssemblyOperands, StatementNode};

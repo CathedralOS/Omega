@@ -1,4 +1,4 @@
-//! Machine and state body typing, contract type equations, and proof facts.
+// Pass 2 of Stage 03: infers untyped constants, checks machine/state/conformance/trait-default/domain/measure bodies, and collects contract type equations and proof facts.
 
 use super::*;
 

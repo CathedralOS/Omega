@@ -1,9 +1,7 @@
-/*
-    Nested data declarations (`wiki/spec/language/data_and_literals.md`,
-    "Records, sums and nested declarations"). The parser hoists each nested
-    declaration to a root item named `Owner::Name` and rewrites the owner's
-    own spellings of that name, so a later stage reads ordinary declarations.
-*/
+// Tests nested data declarations (`wiki/spec/language/data_and_literals.md`,
+// "Records, sums and nested declarations"), verifying that the parser hoists
+// each nested declaration to a root item named `Owner::Name` and rewrites the
+// owner's own spellings of that name so later stages read ordinary declarations.
 
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{DataDefinition, DataMember, Item};

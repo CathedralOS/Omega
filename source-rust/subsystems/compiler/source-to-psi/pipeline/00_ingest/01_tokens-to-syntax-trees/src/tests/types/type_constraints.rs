@@ -1,3 +1,5 @@
+// Tests static type selections, nested domain constraints, const arguments, fixed-array lengths, and type-expression operands in proof facts.
+
 use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use syntax_trees::expression::BinaryOperator;

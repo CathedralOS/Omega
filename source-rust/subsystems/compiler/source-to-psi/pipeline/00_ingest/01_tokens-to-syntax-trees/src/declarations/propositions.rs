@@ -1,3 +1,6 @@
+// Parses `proposition` declarations, admitting only compiler-known assembly
+// model vocabulary and rejecting retired authored propositions.
+
 use crate::parameters::callable::parse_optional_parameters;
 use crate::parameters::generics::GenericParameterSyntax;
 use crate::parameters::generics::parse_generic_parameters;

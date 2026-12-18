@@ -1,5 +1,27 @@
-//! Parse captured files into an invocation's source forest. Fresh and retained
-//! files enter the same ordered batch before any pages are appended.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We drive stages 00 (lex) and 01 (parse) for batches of captured files,
+// merging fresh parses and retained cached parses into one ordered
+// `SourceSyntax` forest:
+//   - `CompilationSources` holds the invocation's admitted `SourceCatalogue`
+//     and a thread-safe `ParsedUnitTable` so forked dependency openings share
+//     parsed units while keeping independent source-ID prefixes.
+//   - `SourceInput::append_with_toolchain_store` checks the persistent
+//     `toolchain_store` for `SourceOrigin::Toolchain` files before parsing
+//     misses into independent `RetainedSourceParse` units.
+//   - `SourceInput::append_reusing_arcs` defers relocating retained units
+//     whose bytes match; their `SyntaxTrees` are only materialized into the
+//     assembled forest when a downstream cache (`core_store` / `base_store`)
+//     misses and actually needs the full AST.
+//   - `batch::parse` assigns monotonically increasing page generations
+//     (`first_page..`) and runs lex/parse in parallel within `worker_budget`
+//     while preserving deterministic lexical-before-parse error priority.
+
+// Scope Boundary
+//
+// This module owns source lexing, parsing, page-coordinate relocation,
+// canonical file/root ordering, and file-import advisory tracking. It does
+// not resolve names, check types, or interpret Build scripts.
 
 mod batch;
 mod import_advisories;
@@ -22,8 +44,8 @@ use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
 /// Admitted file identities and their immutable parser output for one compilation.
 #[derive(Default)]
 pub struct CompilationSources {
-    pub admission: crate::source_inputs::SourceCatalogue,
-    parsed: std::sync::Arc<std::sync::Mutex<parsed_unit_table::ParsedUnitTable>>,
+    pub admission: crate::source_inputs::SourceCatalogue, // Forked per dependency opening so each branch gets an isolated source-ID prefix.
+    parsed: std::sync::Arc<std::sync::Mutex<parsed_unit_table::ParsedUnitTable>>, // Shared across forks to avoid re-parsing identical files.
 }
 
 impl CompilationSources {

@@ -1,4 +1,5 @@
-//! Whole-process resource usage for one diagnostic publication.
+// Measures wall-clock time, Linux CPU ticks, and process RSS for diagnostic publication windows.
+
 use std::io::Write;
 use std::time::Instant;
 
@@ -54,7 +55,9 @@ fn cpu_ticks() -> Option<u64> {
     process_ticks(&proc_file("/proc/self/stat")?)
 }
 
-// Fields 14 and 15 across all threads. A command can contain ')'.
+// Fields 14 (`utime`) and 15 (`stime`) across all threads in `/proc/self/stat`.
+// `comm` (field 2) may contain `)`, so we split at the last `)`; the remaining
+// slice begins at field 3 (`state`), putting `utime` at 0-based index 11.
 fn process_ticks(stat: &str) -> Option<u64> {
     let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
     let user: u64 = fields.nth(11)?.parse().ok()?;

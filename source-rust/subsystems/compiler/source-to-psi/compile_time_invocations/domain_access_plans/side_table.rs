@@ -1,8 +1,4 @@
-//! Side-table domain access-plan discovery and returned-plan decoding over frozen
-//! `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable, &PreparedSideTable)`.
-//!
-//! Shares the `BuildTimeValue` field readers in `returned_plan.rs` without
-//! touching `TypedTrees`.
+// Discovers policy-governed `Item::Domain` demands, executes their access policies, and decodes returned `AccessPlan` values from side-tables.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::side_table::{PreparedSideTable, SpecId};
@@ -31,7 +27,7 @@ pub struct SideTableDomainAccessDemand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableIssuanceRule {
     Unrestricted,
-    Only { route_count: usize },
+    Only { route_count: usize }, // `0` means deny-all, not unrestricted.
 }
 
 /// Decoded domain access plan validated from a policy's returned [`BuildTimeValue`].

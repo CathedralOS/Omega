@@ -1,4 +1,4 @@
-//! Conformance/signature compatibility, trait and operation member lookup, generic scoping, and build facets.
+// We check conformance signature compatibility and operational refinements, look up trait/operation/data/variant members, scope generic parameters, and type build-facet method calls.
 
 use super::*;
 

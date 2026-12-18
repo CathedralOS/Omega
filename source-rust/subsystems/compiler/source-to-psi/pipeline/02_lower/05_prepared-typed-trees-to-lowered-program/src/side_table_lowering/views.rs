@@ -1,5 +1,21 @@
-//! Lower a placed borrow into a checked access view. The policy grants
-//! operations on accessor leaves, never plain membership on the source record.
+// Lowers placed borrows (`LayoutStorage<Schema, Layout> in Domain`) into checked
+// access views whose policy grants operations on accessor leaves rather than
+// plain membership on the source record.
+//
+// `placed` resolves a constrained `LayoutStorage` reference to a `ReadAccessView`
+// by validating its `FixedLayout` and `AccessPolicy` plans through `policy::placement`,
+// synthesizing an affine carrier record with one empty accessor-leaf record per
+// permitted field, and registering a boundary callable for each authorized
+// operation (`read`, `write`, `take`, `swap`). During body lowering,
+// `access_operation`, `accessor_write_statement`, and `coerce_accessor_read`
+// rewrite `view_mut`, `view_resident`/`view_resident_mut`, and leaf operations
+// into `EstablishAccessReference` and those registered boundary calls; `publish`
+// then emits the view storage, plans, and inputs onto the `TerminalModule`.
+
+// This module handles only closed, target-independent plans recognized by
+// `policy.rs` (no type parameters, no domain arguments, no policy applications).
+// Issuance-only or reader/writer plans without `observe` stay on the ordinary
+// access-domain path (`policy_plan` returns `Some`, so `placed` returns `Ok(None)`).
 mod policy;
 use super::access::{library_member, unsupported};
 use super::bodies::BodyLowerer;

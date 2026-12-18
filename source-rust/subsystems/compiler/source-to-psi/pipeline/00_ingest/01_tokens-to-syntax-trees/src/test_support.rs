@@ -1,3 +1,5 @@
+// Convenience wrappers around `parse_into` that allocate a fresh `SyntaxTrees` for crate unit tests.
+
 use crate::*;
 
 pub(crate) fn parse_syntax_trees(tokens: &TokenStream<'_>) -> Result<SyntaxTrees, ParseError> {

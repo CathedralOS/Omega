@@ -1,4 +1,5 @@
-//! Advisory uses collected across the staged compilations of one build.
+// Tracks unused file-import advisories merged across Build and Product compilation stages.
+
 use crate::ParsedStageSources;
 use crate::driver::advisories::{AdvisoryKey, merge_sorted_advisories, upsert_sorted_ref};
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
@@ -19,7 +20,9 @@ fn span_key(span: source_text::SourceSpan) -> (usize, usize, usize) {
 /// The same captured file may be parsed under distinct Build and Product owners.
 /// Its path, contents and occurrence identify the authored import across those stages.
 #[derive(Clone, Default)]
-pub struct FileImportAdvisories(Vec<(AdvisoryKey, ImportUsage)>);
+pub struct FileImportAdvisories(
+    Vec<(AdvisoryKey, ImportUsage)>, // Sorted by `AdvisoryKey`; `used` is OR-merged across Build and Product stages.
+);
 
 impl FileImportAdvisories {
     fn upsert_import_ref(
@@ -183,6 +186,8 @@ impl FileImportAdvisories {
 
     /// A successfully evaluated Product locator uses the alias in its issuer's file.
     pub fn use_queried_file(&mut self, issuer: &source_admission::SourceFile, name: &str) {
+        // `self.0` is sorted by `(path, byte_offset, source)`, so we jump
+        // straight to `issuer.path` and stop at the first path boundary.
         let start = self
             .0
             .partition_point(|(key, _)| key.path.as_ref() < issuer.path.as_path());

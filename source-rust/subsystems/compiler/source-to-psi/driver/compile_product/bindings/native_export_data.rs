@@ -1,7 +1,4 @@
-//! Materialize exported immutable `CLayout`/`LayoutStorage` constants,
-//! validate `PrivateCallbackSlot` bindings (`Build::bind` and
-//! `Build::select_provider`), enforce foreign-entry crash/suspension rules,
-//! and synthesize the unexported anchor machine for pure-data shared libraries.
+// Validates exported `CLayout`/`LayoutStorage` constants, partitions `PrivateCallbackSlot` bindings from `ProgramEntry` slots, and materializes exported data objects.
 
 use super::super::entries::source_targets::SourceTarget;
 use crate::declaration_selection::{ProductEntryBinding, RootBindingSelection};
@@ -114,6 +111,8 @@ pub fn validate_exported_data_const_from_side_tables(
         )));
     };
     let carrier_name = base_name.as_str(syntax);
+    // Follow up to 8 type-alias hops so cyclic aliases fail closed instead of
+    // recursing indefinitely.
     let is_layout_carrier = resolves_to_layout_storage(
         syntax,
         dense_index,
@@ -507,6 +506,8 @@ fn validate_private_callback_implementation(
         .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
         .with_source_span(source_span));
     }
+    // Callbacks must name the exact boundary requirement via an explicit
+    // `satisfies` clause; matching parameter/return types alone is refused.
     let mut satisfied_identities = Vec::new();
     let mut matches_required = false;
     for clause in syntax.tables.items.satisfies_clauses(machine.satisfies) {

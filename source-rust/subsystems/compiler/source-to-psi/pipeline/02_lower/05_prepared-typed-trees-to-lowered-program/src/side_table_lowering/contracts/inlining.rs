@@ -1,7 +1,10 @@
-//! Inlined contract machine calls, record identity propositions, and byte predicate lowering.
+// Inlined contract machine calls, float-meaning and record identity propositions, and fixed-byte predicate lowering.
 
 use super::*;
 
+// Permits dropping an unguarded `crashes? <cause>` on a private generic wrapper
+// only when every specialized static callback omits `<cause>` and the wrapper's
+// own body contains no direct `crash <cause>` transition.
 pub(super) fn can_narrow_generic_callback_crash(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -1800,6 +1803,9 @@ pub(super) fn lower_fixed_byte_predicate(
             if length == 0 {
                 return Ok(Proposition::Truth);
             }
+            // Encode RFC 3629 UTF-8 validity per byte position: forward rules constrain
+            // the 1-3 continuation bytes following each lead byte, and the `claimed`
+            // backward rule rejects stray continuation bytes with no valid lead byte.
             let continuation = |pos: u64| within(pos, 0x80, 0xBF);
             let continuations = |start: u64, count: u64| -> Checked<Proposition> {
                 if count == 0 {

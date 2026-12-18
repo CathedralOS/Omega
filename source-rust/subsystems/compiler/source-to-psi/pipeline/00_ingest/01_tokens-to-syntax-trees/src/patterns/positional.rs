@@ -22,7 +22,7 @@ use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 pub(crate) struct PositionalPattern {
     /// The components in written order, then the `..` row when there is one.
     pub(crate) rows: HandleSpan<TableMatchField>,
-    pub(crate) has_rest: bool,
+    pub(crate) has_rest: bool, // True when the final row in `rows` is the `..` rest waiver.
 }
 
 /// Whether the tokens at `input` open a positional pattern that an arm's
@@ -47,6 +47,8 @@ pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
     }
 
     let mut contents = GroupContents::Empty;
+    // Track nested delimiter depth so commas inside `([a, b])` stay grouped
+    // instead of turning the outer parentheses into a positional pattern.
     let mut depth = 0usize;
     let mut remaining = body
         .iter()

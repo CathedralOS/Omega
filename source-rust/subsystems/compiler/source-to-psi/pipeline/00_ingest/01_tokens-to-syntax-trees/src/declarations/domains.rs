@@ -1,3 +1,7 @@
+// Parses `domain` declarations, refinement chains (`Carrier::Parent::Child`),
+// domain aliases, `requires` predicates, `dropped by` cleanup selections, and
+// `access` issuance policies.
+
 use crate::contracts::facts::parse_required_logical_proof_facts_until;
 use crate::expressions::postfix::try_parse_static_symbol_application;
 use crate::parameters::generics::GenericParameterSyntax;
@@ -350,12 +354,10 @@ fn type_reference_target_label(
     label
 }
 
-/*
-    Who may introduce the domain: the clause after the predicates. `access
-    Policy` selects the named policy whose plan states the issuance
-    (domains.md, "Domain-owned read and write authority"). The `established by`
-    clause is retired (`access.md`).
-*/
+// Who may introduce the domain: the clause after the predicates. `access
+// Policy` selects the named policy whose plan states the issuance
+// (`domains.md`, "Domain-owned read and write authority"). The `established by`
+// clause is retired (`access.md`).
 const RETIRED_ESTABLISHED_BY: &str = "the `established by` domain clause is retired; \
         use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
         `access |layout|::IssuedByAny<N, [...]>;`";

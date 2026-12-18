@@ -1,4 +1,4 @@
-//! Expected-type propagation, destination typing, locator literals, and expression typing.
+// We propagate expected types into expressions, record destination coercions, infer external locator widths, and type every expression node into the additive side-table.
 
 use super::*;
 

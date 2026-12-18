@@ -1,3 +1,5 @@
+// Parses type references (`@T`, `[T]`, `[T; N]`, `Name<...>`, `T in D<...>`) using a reusable heap frame stack (`TypeParser`) so deep nesting never overflows the host call stack.
+
 use crate::expressions::static_arguments::parse_static_argument_expression;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
@@ -238,9 +240,9 @@ enum Step {
 // suffix and publishes the closing argument or constraint directly.
 #[derive(Default)]
 pub(crate) struct TypeParser<'tokens, 'source> {
-    frames: Vec<TypeFrame<'tokens, 'source>>,
-    pending_arguments: Vec<TypeReferenceHandle>,
-    pending_constraints: Vec<DomainConstraint>,
+    frames: Vec<TypeFrame<'tokens, 'source>>, // Explicit continuation stack; must be empty when returned to `FileContext`.
+    pending_arguments: Vec<TypeReferenceHandle>, // Shared scratch across nested generic/domain argument lists; each frame drains `argument_start..` on close.
+    pending_constraints: Vec<DomainConstraint>, // Shared scratch for `in A & B` domain chains; each `NextDomainConstraint` drains `constraint_start..` on close.
 }
 
 fn take_type_parser<'tokens, 'source>(

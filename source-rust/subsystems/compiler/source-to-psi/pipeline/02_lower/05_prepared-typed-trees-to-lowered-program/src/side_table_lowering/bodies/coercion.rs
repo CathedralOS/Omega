@@ -1,5 +1,6 @@
-//! Reference/borrow/lifetime checks, zero-value defaults, cast/domain
-//! coercion, literal coercion, call-argument adaptation, and return wrapping.
+// Support for `bodies`: handles borrow/lifetime/region checks, zero-value
+// default eligibility, literal and reference-field coercion, call-argument
+// adaptation, and returned-reference wrapping.
 
 use super::*;
 
@@ -364,6 +365,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         record_id: semantic_vocabulary::StructuralTypeId,
         depth: usize,
     ) -> bool {
+        // Depth cap guards against recursive structural types during zeroability checks.
         if depth > 16 {
             return false;
         }

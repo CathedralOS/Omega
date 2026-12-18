@@ -1,8 +1,11 @@
-#![forbid(unsafe_code)]
+// Stage 04 turns frozen `SyntaxTrees` plus Stage 02/03 side-tables into an
+// additive `PreparedSideTable`: we bind providers, fold compile-time constants,
+// and close generic specializations without cloning any syntax nodes.
+//
+// This crate root stays a thin facade over `side_table_preparation`, which
+// owns the multi-pass preparation pipeline and its layout-query helper.
 
-//! Stage 04: specialize generics, resolve conformances, and evaluate static
-//! constants directly into an additive `PreparedSideTable` over frozen
-//! `SyntaxTrees`.
+#![forbid(unsafe_code)]
 
 mod side_table_preparation;
 

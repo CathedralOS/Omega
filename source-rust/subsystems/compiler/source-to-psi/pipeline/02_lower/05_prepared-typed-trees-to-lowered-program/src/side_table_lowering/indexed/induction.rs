@@ -1,5 +1,4 @@
-//! Check how each induction step obtains and cites its matched children.
-//! The kernel proves the resulting case obligations and rank inequalities.
+// Validates structural induction theorems over value-indexed families and records `FamilyTheorem` case and rank obligations for Stage 06.
 
 use super::super::context::LoweredMachinePlan;
 use super::*;
@@ -26,6 +25,10 @@ pub(in super::super) fn is_theorem(context: &SideTableContext<'_>, machine: &Mac
         .is_some()
 }
 
+// Validates a private, unit-returning machine taking a single erased family
+// formal and an unsigned ranking index: its body must dispatch exhaustively
+// over every variant into a nested step machine whose statements only cite the
+// theorem recursively on matched child evidence at its exact declared indices.
 pub(in super::super) fn prepare(
     context: &mut SideTableContext<'_>,
     plan: LoweredMachinePlan,

@@ -1,5 +1,6 @@
-//! Describe logical claim names and transports after storage lowering. The
-//! rows confer no checked status: Psi 06 reconstructs them from its own input.
+// Publishes logical linear claim names, call/cleanup transfers, and boundary
+// completion compositions after storage lowering; Stage 06 reconstructs and
+// checks them independently.
 
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
@@ -11,8 +12,8 @@ use terminal_psi::{
 // In publication order, one-based machine IDs usually name their slots
 // directly. Only sparse or reordered modules need an owned lookup table.
 enum MachineOrdinals {
-    Dense(usize),
-    Sparse(Box<[(MachineId, usize)]>),
+    Dense(usize), // Machine IDs are 1..=len in publication order, so slot = id - 1.
+    Sparse(Box<[(MachineId, usize)]>), // Sorted by MachineId for binary search when IDs are sparse or reordered.
 }
 
 impl MachineOrdinals {
@@ -63,8 +64,8 @@ impl MachineOrdinals {
 // positions in this table. Zero is the empty stack and the unused stamp.
 struct CleanupSlot<'module> {
     declaration: &'module terminal_psi::StructuralTypeDeclaration,
-    stamp: usize,
-    previous: usize,
+    stamp: usize,    // Current caller stamp; 0 means unvisited.
+    previous: usize, // 1-based index of the next slot on the intrusive pending stack; 0 terminates.
 }
 
 fn cleanup_slots(
@@ -165,8 +166,8 @@ fn collect_type_cleanup_machines(
 // Each row starts at the preceding end. An incomplete row consumes no
 // storage, but must stay distinguishable from a complete leaf.
 struct ClaimReadRow {
-    end: usize,
-    complete: bool,
+    end: usize, // Exclusive end index into ClaimRows::entries; start is the previous row's end.
+    complete: bool, // False when an unresolved call or missing dependency forces whole-module fallback.
 }
 
 struct ClaimRows<T> {
@@ -214,8 +215,8 @@ impl<T> ClaimRows<T> {
 // pending stack and marks a slot that has never been scheduled.
 #[derive(Clone, Copy, Default)]
 struct ClaimVisit {
-    stamp: usize,
-    previous: usize,
+    stamp: usize,    // 1-based root ordinal; 0 means never scheduled.
+    previous: usize, // 1-based machine index forming the intrusive DFS stack; 0 ends the stack.
 }
 
 fn collect_machine_reads(

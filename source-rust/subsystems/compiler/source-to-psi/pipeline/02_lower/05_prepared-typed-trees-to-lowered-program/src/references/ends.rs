@@ -1,6 +1,6 @@
-//! Turn the descriptor lifetime frontier into explicit storage disposition.
-//! Releases precede the operation, or the dispatch, after the last use;
-//! handles the complement. Both are planned by the same owned-region walk.
+// Support for `references`: turns the descriptor lifetime frontier into
+// explicit `ReleaseReference` operations and relocates preceding obligations
+// and collection contracts past the inserted releases.
 
 use super::{identity, identity_at};
 use crate::lower::machine_order::{ModuleWalks, WalkRefusal};
@@ -101,8 +101,8 @@ pub(crate) enum ReferenceEndScope<'a> {
     /// Re-scan only machines affected by local roster edits (`local_only`) or
     /// summary-affecting edits (`summary_changed`) and their transitive callers.
     Affected {
-        local_only: &'a [MachineId],
-        summary_changed: &'a [MachineId],
+        local_only: &'a [MachineId], // Mutated locally without changing callee summaries.
+        summary_changed: &'a [MachineId], // Summary changed; requires re-scanning transitive callers.
     },
 }
 

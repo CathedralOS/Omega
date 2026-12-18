@@ -1,4 +1,4 @@
-//! Conformance member domain compatibility, requires/ensures checks, and callback binder canonicalization.
+// Checks conformance-member domain compatibility, simple parameter-bound `requires` strengthening, callback-binder canonicalization, and `const` callable `ensures` guarantees.
 
 use super::*;
 

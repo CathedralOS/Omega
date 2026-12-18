@@ -1,3 +1,5 @@
+// Integration tests that parse the full `source/` corpus and dungeon sample project and verify that sample and fixture build directories stay git-ignored.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

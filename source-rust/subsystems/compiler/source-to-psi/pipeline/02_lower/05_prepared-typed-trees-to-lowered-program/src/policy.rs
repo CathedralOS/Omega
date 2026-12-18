@@ -1,14 +1,8 @@
-/*
-A contract must mean the same arithmetic as executable code. Operand selection
-is shared by both readers; this owner maps the selected operation to canonical
-scalar computations and executable operations. A contract computation keeps
-its own formation goal, so even Wrapping or Saturating division still requires
-a nonzero divisor before the containing clause can become a fact.
-
-numeric_values.md, "Policy operators", makes suffixed operations the same
-operation as the corresponding policy-qualified operands. domains.md,
-"Operands", applies that selection in code, requires and ensures alike.
-*/
+// Maps policy-qualified integer operations to both canonical contract scalar
+// terms and total Terminal Psi operations so contracts and executable code
+// share the same arithmetic semantics; division and remainder still keep their
+// nonzero-divisor formation goals under every policy (numeric_values.md,
+// "Policy operators"; domains.md, "Operands").
 
 use semantic_vocabulary::{IntegerType, ScalarTerm, ValueId};
 use terminal_psi::OperationKind;

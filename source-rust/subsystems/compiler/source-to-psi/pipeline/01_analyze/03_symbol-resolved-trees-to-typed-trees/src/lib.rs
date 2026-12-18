@@ -1,7 +1,14 @@
 #![forbid(unsafe_code)]
 
-//! Stage 03: type-check frozen `SyntaxTrees` + `ResolvedSideTable` into an
-//! additive `TypedSideTable`.
+// Stage 03 type-checks frozen `SyntaxTrees` paired with Stage 02's
+// `ResolvedSideTable` into an additive `TypedSideTable` without cloning syntax
+// nodes. All typing passes live in `side_table` and its submodules, re-exported
+// here as the crate's public entry points.
+
+// We assign canonical `TypeId`s, record coercions and resolved member/call
+// targets, and check type-level conformance and callback contracts; proof
+// discharge, borrow/loan tracking, and Terminal Psi lowering belong to
+// downstream stages.
 
 pub use source_symbol_table::source_inputs;
 

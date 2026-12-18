@@ -1,5 +1,4 @@
-//! A policy returns ordinary data. Check every active entry against the exact
-//! supplied field roster before any consumer can trust its offsets or extent.
+// Validates returned `LayoutPlan` records (entry count, fixed extent, power-of-two alignment) before field placement checks.
 
 use crate::compile_time_invocations::BuildTimeValue as Value;
 
@@ -58,9 +57,9 @@ pub(super) fn count(value: &Value, name: &str) -> Result<u64, String> {
 }
 
 pub(super) struct ReturnedPlan<'a> {
-    pub entries: &'a [Value],
-    pub size: u64,
-    pub align: u64,
+    pub entries: &'a [Value], // Active prefix (`..entry_count`) of the 64-element `entries` array.
+    pub size: u64,            // Fixed byte size, guaranteed to be a multiple of `align`.
+    pub align: u64,           // Guaranteed power of two.
 }
 
 pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> {
@@ -68,6 +67,7 @@ pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> 
     let Value::Array(cells) = field(result, "entries")? else {
         return Err("layout entries are not an array".into());
     };
+    // @Volatile: 64 matches `FIELD_CAPACITY` in `schema.rs` and core's `LayoutPlan`.
     if cells.len() != 64 {
         return Err("layout result is missing its full 64-entry array".into());
     }

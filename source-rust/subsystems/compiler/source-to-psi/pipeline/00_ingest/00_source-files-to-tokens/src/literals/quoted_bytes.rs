@@ -1,4 +1,5 @@
-//! Validate and decode quoted-byte literals in one pass into the stream-owned byte buffer.
+// Validates and decodes double-quoted byte literals in one pass, sharing delimiter and
+// escape rules between payload-emitting and validation-only lexers.
 
 use diagnostics::LexRefusalKind;
 use source_text::Span;
@@ -19,7 +20,8 @@ impl ByteScanner<'_> {
         self.scan_quoted_into(start, |_| {})
     }
 
-    // The validation specialization discards whole runs without copying them.
+    // `find_byte4` jumps straight to the next `"`, `\`, `\n`, or `\r` so unescaped runs
+    // copy (or, in validation-only mode, discard) in bulk.
     fn scan_quoted_into(
         &mut self,
         start: usize,

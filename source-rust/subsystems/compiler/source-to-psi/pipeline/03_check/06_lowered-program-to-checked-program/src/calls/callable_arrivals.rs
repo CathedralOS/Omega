@@ -1,7 +1,5 @@
-//! Prove ordinary calls to installed continuations. Psi 05 prepared their
-//! complete source environment; this stage reads only the canonical witness
-//! and uses the same discharge and kernel as every other call. A successful
-//! proof returns no executable closure or installation authority.
+// Discharges callable-arrival witnesses prepared by Stage 05 for installed
+// continuations using the same kernel and obligation machinery as ordinary calls.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::compilation::CallableArrivalWitness;
@@ -22,7 +20,8 @@ pub(crate) fn check(
         }
     }
     // A missing part of any binding's premise theory cannot turn failed
-    // search under the other premises into a source rejection.
+    // search under the other premises into a source rejection, so we let any
+    // infrastructure/premise refusal supersede collected unproved obligations.
     match unavailable {
         Some(refused) => Err(refused),
         None => Ok(unproved),

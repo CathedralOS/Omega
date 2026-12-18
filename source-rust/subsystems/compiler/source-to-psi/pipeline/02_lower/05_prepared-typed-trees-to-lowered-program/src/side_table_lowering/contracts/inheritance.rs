@@ -1,4 +1,4 @@
-//! Trait contract inheritance and conformance trait-bound contract propagation.
+// Trait contract inheritance (`satisfies`), enclosing conformance contract inheritance, outcome-specific `ensures`, and caller-bound trait contract propagation.
 
 use super::*;
 
@@ -1101,6 +1101,8 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             }
         }
     }
+    // Behavioral subtyping: when a trait explicitly states `requires true`, a conformer
+    // may not strengthen the precondition with a non-trivial `requires` clause.
     if trait_has_explicit_requires && trait_requires_all_trivial {
         let stronger_requirement = context
             .syntax

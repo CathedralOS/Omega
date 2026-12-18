@@ -1,4 +1,4 @@
-//! Program reachability, closed call-edge CSR, builtin atomic preregistration, and symbol/generic scans.
+// Transitive program reachability, compressed sparse-row (`ClosedCallEdges`) call graph, builtin atomic preregistration, and symbol/generic-parameter scans.
 
 use super::*;
 
@@ -6,7 +6,7 @@ use super::*;
 /// preloaded bundled `core/` proof-only machines (e.g. `core/math/nat.omg` lemmas) are not
 /// lowered into the user module.
 pub(super) struct ReachableProgramInfo {
-    pub(super) inactive_specs: Vec<bool>,
+    pub(super) inactive_specs: Vec<bool>, // True for closed-call target specs not yet reached from a live root.
     pub(super) sources: Vec<MachineSource>,
     pub(super) symbols: Vec<u32>,
 }
@@ -406,9 +406,10 @@ pub(super) fn collect_reachable_machine_sources(
     }
 }
 
+// Compressed sparse-row adjacency list over Stage 04 specialization slots.
 pub(super) struct ClosedCallEdges {
-    offsets: Vec<u32>,
-    targets: Vec<u32>,
+    offsets: Vec<u32>, // Length `spec_count + 1`; `offsets[s]..offsets[s + 1]` slices `targets`.
+    targets: Vec<u32>, // Flat callee `SpecId` zero-based indices.
 }
 
 impl ClosedCallEdges {
@@ -758,6 +759,9 @@ pub(super) fn boundary_trait_method_reaches(
     )
 }
 
+// Strips `CrashCause::Abort` from a conformance member's authored crash ceiling
+// when its trait requirement does not permit `Abort`, forcing Stage 06 to prove
+// the conformer never aborts.
 pub(super) fn restrict_conformance_member_crash_ceiling(
     context: &SideTableContext<'_>,
     machine_id: MachineId,

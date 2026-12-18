@@ -1,3 +1,5 @@
+// Parses optional `[erased]` binding relevance brackets on parameters and locals.
+
 use crate::token_input::cursor::{Input, ParseResult};
 use language_core::BindingRelevance;
 use tokens::PunctuationKind;

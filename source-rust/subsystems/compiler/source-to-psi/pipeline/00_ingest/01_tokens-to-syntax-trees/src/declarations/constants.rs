@@ -1,3 +1,6 @@
+// Parses `const` declarations and extracts the syntactic type shown by an
+// unannotated initializer when it is visible before typing.
+
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::parse_expression_handle;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -97,10 +100,10 @@ fn initializer_shown_type(
 }
 
 enum ShownType {
-    Named(std::borrow::Cow<'static, str>),
-    Cast(TypeReferenceHandle),
-    Anonymous,
-    NeedsTyping,
+    Named(std::borrow::Cow<'static, str>), // Typed literal suffix or boolean; synthesized as a named `TypeReferenceNode`.
+    Cast(TypeReferenceHandle), // Plain `as T` cast without a domain suffix; reuses the cast's target handle.
+    Anonymous, // Wholly untyped numeric expression (e.g. `2 + 3`); rejected at parse time.
+    NeedsTyping, // Type depends on name resolution or operand inference; left invalid for typing.
 }
 
 fn landed_integer_type_name(

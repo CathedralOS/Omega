@@ -1,4 +1,4 @@
-//! Boundary trait method registration, lifetime-write tracking, and generic boundary method specialization.
+// Boundary trait method registration, returned-view lifetime tracking, generic boundary-method specialization, and sealed-intrinsic execution mapping.
 
 use super::*;
 
@@ -1261,6 +1261,9 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
     })
 }
 
+// Recursively checks whether a record (or any nested field/variant/array element)
+// is linear or owns a cleanup machine, so `Run::initialize_zeroed` and
+// `Run::retire_plain` fail closed on types requiring explicit disposal.
 pub(super) fn record_requires_explicit_disposal(
     context: &SideTableContext<'_>,
     record_id: semantic_vocabulary::StructuralTypeId,

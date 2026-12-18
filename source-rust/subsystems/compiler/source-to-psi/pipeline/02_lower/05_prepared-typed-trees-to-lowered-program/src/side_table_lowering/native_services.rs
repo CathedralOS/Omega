@@ -1,5 +1,6 @@
-//! Build capture and Product lowering commit independently to the same
-//! declaration. A selected method retains the other methods of its receiver.
+// Builds native boundary service facts, calling policy specs, and ABI
+// signatures so Build capture and Product lowering commit to the same
+// declaration while retaining all methods of a selected receiver.
 use super::{Elaboration, SyntaxTrees, ensure_side_table_structural_scalar};
 use service_surface::{
     ServiceDomainMembership, ServiceMembershipProjection, ServiceMembershipSubject, ServiceMethod,
@@ -153,7 +154,7 @@ use syntax_trees::item::StateSignatureHandle;
 /// Local to one frozen syntax arena. Labels are only for publication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoundaryRequirement {
-    pub owner: SymbolId,
+    pub owner: SymbolId, // Trait symbol owning this boundary method.
     pub signature: StateSignatureHandle,
 }
 
@@ -299,9 +300,9 @@ impl DeclaredBoundaryMethod {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundaryServiceFact {
     pub owner: SymbolId,
-    signatures: Vec<StateSignatureHandle>,
+    signatures: Vec<StateSignatureHandle>, // Parallel to `surface.methods` in declaration order.
     surface: Arc<ServiceSurface>,
-    commitment: [u8; 32],
+    commitment: [u8; 32], // Non-zero `surface.declaration_commitment()`.
 }
 
 impl BoundaryServiceFact {
@@ -1566,9 +1567,11 @@ pub fn attach_native_services(
     Ok(elaboration)
 }
 
+// Intrusive per-service linked lists over a single flat `nodes` arena so we
+// avoid a `Vec<Vec<_>>` allocation per service when collecting policy signatures.
 struct PolicySignatureBuckets {
-    heads: Vec<u32>,
-    nodes: Vec<(semantic_vocabulary::CallingSignatureId, u32)>,
+    heads: Vec<u32>, // One head index per service; `NONE` marks an empty bucket.
+    nodes: Vec<(semantic_vocabulary::CallingSignatureId, u32)>, // `(signature, next_node_index)`.
 }
 
 impl PolicySignatureBuckets {

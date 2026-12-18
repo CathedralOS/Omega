@@ -1,4 +1,5 @@
-//! Pattern matching, destructuring, sum-case exclusion, and domain membership lowering.
+// Support for `bodies`: lowers match expressions, destructuring patterns,
+// sum-case exclusion checks, and executable domain-membership predicates.
 
 use super::*;
 

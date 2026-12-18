@@ -1,5 +1,5 @@
-//! Emit calls of exact boundary requirements, preserving their two argument
-//! lanes and the requirement's own normal or external completion behavior.
+// Emits calls to bodyless boundary requirements, preserving both argument lanes
+// and lowering external-completion boundaries to `Terminator::ExternalCompletion`.
 
 use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, InvocationSite};
 use terminal_check_tables::Checked;

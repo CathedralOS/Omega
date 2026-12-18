@@ -1,6 +1,4 @@
-//! Construct the policy's ordinary Schema value from its actual field roster.
-//! Inactive array tails are valid records with alignment one; they do not name
-//! a field that a returned layout may place.
+// Encodes a `LayoutSchema` into the fixed-capacity core `Schema` `BuildTimeValue` passed to layout policies.
 
 use super::reflection::{LayoutCase, LayoutSchema};
 use crate::compile_time_invocations::BuildTimeValue as Value;
@@ -8,6 +6,8 @@ use crate::source_state::{
     PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
 };
 
+// @Volatile: Must match the fixed array capacities declared in core's `Schema`
+// and `SchemaCase` records (and the 64-entry check in `validation.rs`).
 const FIELD_CAPACITY: usize = 64;
 const CASE_PAYLOAD_CAPACITY: usize = 32;
 const CASE_CAPACITY: usize = 32;
@@ -134,6 +134,9 @@ pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
     if schema.cases.len() > CASE_CAPACITY {
         return Err("layout exceeds the core Schema's complete case capacity".into());
     }
+    // Inactive tail slots must still be valid `SchemaField` values (alignment 1,
+    // key 0) so the policy sees a well-formed fixed array; `field_count` and
+    // `case_count` mark the active prefix.
     let placeholder = field(None);
     let mut cases = Vec::with_capacity(CASE_CAPACITY);
     for case in &schema.cases {

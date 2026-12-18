@@ -1,4 +1,6 @@
-//! Statement and transition-target lowering for Stage 05 machine bodies.
+// Support for `bodies`: lowers statements (local bindings, record patterns,
+// assignments, calls, transitions, dispatches, root bindings, and inline
+// assembly) and transition targets into `crate::body::Statement`.
 
 use super::*;
 
