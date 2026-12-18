@@ -418,3 +418,29 @@ public machine test_zeroed_byte_read_view_bounds_copy_and_equality()
     assert_true(|rd|::zeroed_equals_cells(view2, @zero_cells[..], 0u64, 2u64));
     assert_true(!|rd|::zeroed_equals_cells(view2, @bad_cells[..], 0u64, 2u64));
 }
+
+public machine test_field_index_store_unbounded_slice()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+{
+    // 128-byte field buffer (> legacy MAX_FIELD_SEQUENCE_BYTES = 64).
+    mutable field_bytes_128: [u8; 128];
+    mutable header: |fis|::StructuralByteFieldHeader = |bs_ep|::bs_field_header_new(10u64, 3u64, 128u64, true, 128u64, true);
+
+    let len_ok: |fis|::FieldLengthOutcome = |bs_ep|::bs_field_length_header(|fis|::RESULT_KIND_SCALAR_U64, @header);
+    assert_true(len_ok.status == |fis|::FIELD_INDEX_OK && len_ok.length == 128u64);
+
+    // Store and read back at index 127 (> legacy 64 cap) and verify provenance invalidation.
+    assert_true(header.provenance_valid);
+    let store_ok: u8 = |bs_ep|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 127u64, 128u64, 0xabu64);
+    assert_true(store_ok == |fis|::FIELD_INDEX_OK && !header.provenance_valid && field_bytes_128[127u64] == 0xabu8);
+    let read_ok: |fis|::FieldByteReadOutcome = |bs_ep|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @header, @field_bytes_128[..], 127u64, 128u64);
+    assert_true(read_ok.status == |fis|::FIELD_INDEX_OK && read_ok.byte_value == 0xabu8);
+
+    // Negative twins: out-of-bounds index, length mismatch, read-only buffer, byte_value > 255.
+    assert_true(|bs_ep|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 128u64, 128u64, 1u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|bs_ep|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 100u64, 128u64, 256u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|bs_ep|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @header, @field_bytes_128[..], 100u64, 127u64).status == |fis|::FIELD_INDEX_LENGTH_MISMATCH);
+    header.is_writable = false;
+    assert_true(|bs_ep|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 100u64, 128u64, 1u64) == |fis|::FIELD_INDEX_READ_ONLY);
+}
