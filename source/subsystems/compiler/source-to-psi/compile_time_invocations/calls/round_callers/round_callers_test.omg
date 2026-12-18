@@ -262,3 +262,139 @@ public machine test_round_callers_with_scratch_above_32_plans()
     );
     require_true(fr_small.group_count == 0u64 && fr_small.caller_count == 0u64);
 }
+
+public machine test_heapsort_round_callers_preserves_first_appearance_order()
+    satisfies CompileTimeCallsRoundCallersTests::run
+    crashes? Trap
+{
+    // 96 reverse-ordered interleaved plans across 24 distinct partitions (target_id 24..1),
+    // each partition having 2 distinct members (m_a, m_b) appearing in two waves (2x each = 4 demands/group):
+    // Wave 0 (0..24): target=24-i, requester=2000+(24-i) (member A)
+    // Wave 1 (24..48): target=24-i, requester=1000+(24-i) (member B — smaller key, later appearance!)
+    // Wave 2 (48..72): duplicates of Wave 0 (increments member A remaining to 2)
+    // Wave 3 (72..96): duplicates of Wave 1 (increments member B remaining to 2)
+    mutable plans: [|rc|::PlannedCallRow; 96];
+    fill_interleaved_plans(@mutable plans[..], 0u64);
+
+    // 1. Shared policy dedup preserves exact first-appearance order: 24 wave-0 then 24 wave-1 = 48 unique.
+    mutable unique: [|rc|::PlannedCallRow; 96];
+    mutable sorted_indices: [u64; 96];
+    mutable out_policies: [|rc|::SharedPolicyRow; 48];
+    let pol_res: |rc|::SharedPolicyBuildResult = |rc|::build_shared_layout_policies_with_scratch(
+        @plans[..],
+        @mutable unique[..],
+        @mutable sorted_indices[..],
+        @mutable out_policies[..]
+    );
+    require_true(pol_res.ok && pol_res.count == 48u64 && pol_res.add_invocations == 48u64);
+    verify_policy_order(@out_policies[..], 0u64);
+
+    // 2. Partition + freeze preserves exact first-appearance partition order (target 24..1)
+    //    AND exact first-appearance member order within each group (requester 2000+t BEFORE 1000+t, remaining=2 each!).
+    mutable parts: [|rc|::PartitionMeta; 96];
+    mutable part_sorted: [u64; 96];
+    mutable members: [|rc|::MemberBucket; 96];
+    mutable member_sorted: [u64; 96];
+    mutable out_groups: [|rc|::FrozenGroupRow; 24];
+    mutable out_callers: [|rc|::FrozenCallerRow; 48];
+
+    let fr_res: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers_with_scratch(
+        @plans[..],
+        @mutable parts[..],
+        @mutable part_sorted[..],
+        @mutable members[..],
+        @mutable member_sorted[..],
+        @mutable out_groups[..],
+        @mutable out_callers[..]
+    );
+    require_true(fr_res.group_count == 24u64 && fr_res.caller_count == 48u64 && fr_res.add_invocations == 48u64);
+    verify_frozen_groups(@out_groups[..], @out_callers[..], 0u64);
+
+    machine fill_interleaved_plans(
+        buf: @mutable [|rc|::PlannedCallRow],
+        i: u64
+    )
+        requires buf.length >= 96u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let tid: u64 = 24u64 - i;
+                let p_a: |rc|::PlannedCallRow = |rc|::PlannedCallRow {
+                    requester: 2000u64 + tid,
+                    callee_is_requirement: false,
+                    callee_symbol: 10u64,
+                    has_selected: false,
+                    selected_symbol: 0u64,
+                    args_hash: 1u64,
+                    has_target: true,
+                    target_id: tid,
+                    publication: |rc|::PUB_INVOCATION,
+                    has_schema_type: true,
+                    will_refuse: false
+                };
+                let p_b: |rc|::PlannedCallRow = |rc|::PlannedCallRow {
+                    requester: 1000u64 + tid,
+                    callee_is_requirement: false,
+                    callee_symbol: 10u64,
+                    has_selected: false,
+                    selected_symbol: 0u64,
+                    args_hash: 2u64,
+                    has_target: true,
+                    target_id: tid,
+                    publication: |rc|::PUB_INVOCATION,
+                    has_schema_type: true,
+                    will_refuse: false
+                };
+                buf[i] = p_a;
+                buf[24u64 + i] = p_b;
+                buf[48u64 + i] = p_a;
+                buf[72u64 + i] = p_b;
+                fill_interleaved_plans(buf, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_policy_order(
+        pols: @[|rc|::SharedPolicyRow],
+        i: u64
+    )
+        requires pols.length >= 48u64 && i <= 24u64
+        terminates by 24u64 - i
+        crashes? Trap
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let tid: u64 = 24u64 - i;
+                require_true(pols[i].requester == 2000u64 + tid);
+                require_true(pols[24u64 + i].requester == 1000u64 + tid);
+                verify_policy_order(pols, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_frozen_groups(
+        groups: @[|rc|::FrozenGroupRow],
+        callers: @[|rc|::FrozenCallerRow],
+        i: u64
+    )
+        requires groups.length >= 24u64 && callers.length >= 48u64 && i <= 24u64
+        terminates by 24u64 - i
+        crashes? Trap
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let tid: u64 = 24u64 - i;
+                let g: |rc|::FrozenGroupRow = groups[i];
+                let cstart: u64 = i * 2u64;
+                require_true(g.has_target && g.target_id == tid && g.caller_start == cstart && g.caller_len == 2u64);
+                require_true(callers[cstart].plan.requester == 2000u64 + tid && callers[cstart].remaining == 2u64);
+                require_true(callers[cstart + 1u64].plan.requester == 1000u64 + tid && callers[cstart + 1u64].remaining == 2u64);
+                verify_frozen_groups(groups, callers, i + 1u64)
+            }
+        }
+    }
+}
