@@ -10,17 +10,14 @@
 //
 // Admitted slice of the route: product `alpha_bootstrap_tape`, target
 // profile `alpha_bootstrap`, empty admissions (the contract assigns no
-// kinds), the root package an application whose snapshot supplies exactly
-// one `*.omg` regular file - the gate's canonical single-source shape.
-// A shape-valid request outside this slice refuses as malformed_request at
-// the first out-of-slice coordinate: the assigned Reject codes name every
-// request refusal this route can publish, and unassigned coverage stays
-// unassigned rather than inventing wire numbers. The 32-byte subject
-// commitment is shape-checked here; its BLAKE3 binding belongs to the
-// contract's commitment phase, not this shape pass. The selected entry name
-// is `main`, the machine `alpha_bootstrap::ProgramEntry` binds in
-// source/omega/build.omg - the route's target supplies the entry contract,
-// not an adapter-supplied spelling.
+// kinds), a default-build application root package (with one `*.omg` file or
+// multi-file sources including `main.omg`) and its transitive default-build
+// dependency packages connected by Product edges (`scope == 1`). Local
+// `build.omg` files and executable `*.omg` files are refused rather than
+// silently bypassed. The 32-byte subject commitment is shape-checked here;
+// its BLAKE3 binding belongs to the contract's commitment phase, not this
+// shape pass. The selected entry name is `main`, the machine
+// `alpha_bootstrap::ProgramEntry` binds in source/omega/build.omg.
 
 boundary trait Console {
     machine exit_process(return_code: i32) -> never;
@@ -36,16 +33,10 @@ data Main {
     length: i32;
     structure: OmegaRequestStructure;
     frame: OmegaOutcomeFrame;
-    source_start: i32;
-    source_end: i32;
-    selected_files: i32;
 }
 
 machine Main::main(@mutable self) {
     self.length = 0;
-    self.source_start = 0;
-    self.source_end = 0;
-    self.selected_files = 0;
     transition true { true -> read() }
 
     machine read() {
@@ -79,130 +70,58 @@ machine Main::main(@mutable self) {
         }
     }
 
-    // Use the admitted unit offset without decoding package identities twice.
     machine extract() {
-        let offset: i32 = self.structure.application_units(self.request.as_slice[0..self.length]);
-        transition offset >= 0 {
-            true -> source_begin(offset)
+        transition self.structure.application_graph_admitted() {
+            1 -> begin_packages()
             _ -> refuse(self.structure.envelope.subject_start)
         }
     }
 
-    machine source_begin(offset: i32) {
-        self.structure.cursor = offset;
-        self.structure.section_end = self.structure.envelope.subject_end;
-        transition true { true -> source_rows(self.structure.root_package) }
+    machine begin_packages() {
+        self.compiler.begin_ocreq_sources(self.structure.package_count);
+        transition true { true -> load_package(0) }
     }
 
-    machine source_rows(root: i32) {
-        let role: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let rows: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition (role >= 0) && (rows >= 0) {
-            true -> source_row(root, 0, rows)
-            _ -> internal()
+    machine load_package(pkg: i32) {
+        transition pkg < self.structure.package_count {
+            true -> load_package_snapshot(pkg)
+            _ -> finish_sources()
         }
     }
 
-    machine source_row(root: i32, row: i32, rows: i32) {
-        transition row < rows {
-            true -> source_kind(root, row, rows)
-            _ -> have_source(root)
-        }
-    }
-
-    machine source_kind(root: i32, row: i32, rows: i32) {
-        let row_start: i32 = self.structure.cursor;
-        let kind: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let path_start: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition (kind >= 0) && (path_start >= 0) {
-            true -> source_payload(root, row, rows, kind, row_start, path_start)
-            _ -> internal()
-        }
-    }
-
-    machine source_payload(root: i32, row: i32, rows: i32, kind: i32,
-        row_start: i32, path_start: i32) {
-        transition kind {
-            1 -> source_row(root, row + 1, rows)
-            2 -> source_file(root, row, rows, row_start, path_start)
-            _ -> source_link(root, row, rows)
-        }
-    }
-
-    machine source_link(root: i32, row: i32, rows: i32) {
-        let target: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition target >= 0 {
-            true -> source_row(root, row + 1, rows)
-            _ -> internal()
-        }
-    }
-
-    // The route's source unit is the root snapshot's single .omg regular
-    // file; other members are package data, never compiled here.
-    machine source_file(root: i32, row: i32, rows: i32,
-        row_start: i32, path_start: i32) {
-        let path_end: i32 = self.structure.cursor;
-        let executable: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let content_start: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition (executable >= 0) && (content_start >= 0) {
-            true -> source_file_check(root, row, rows, row_start,
-                path_start, path_end, executable, content_start)
-            _ -> internal()
-        }
-    }
-
-    machine source_file_check(root: i32, row: i32, rows: i32,
-        row_start: i32, path_start: i32, path_end: i32,
-        executable: i32, content_start: i32) {
-        transition (path_end - path_start) >= 4 {
-            true -> source_file_suffix(root, row, rows, row_start,
-                path_end, executable, content_start)
-            _ -> source_row(root, row + 1, rows)
-        }
-    }
-
-    machine source_file_suffix(root: i32, row: i32, rows: i32,
-        row_start: i32, path_end: i32,
-        executable: i32, content_start: i32) {
-        let is_omg: i32 = self.compiler.span_equals(
+    machine load_package_snapshot(pkg: i32) {
+        let name_start: i32 = self.structure.package_name_start(pkg);
+        let name_end: i32 = self.structure.package_name_end(self.request.as_slice[0..self.length], pkg);
+        self.compiler.set_ocreq_package(pkg, name_start, name_end);
+        let ok: i32 = self.compiler.load_ocreq_snapshot(
             self.request.as_slice[0..self.length],
-            path_end - 4, path_end, ".omg");
-        transition is_omg {
-            1 -> source_file_decide(root, row, rows, row_start,
-                executable, content_start)
-            _ -> source_row(root, row + 1, rows)
+            pkg,
+            self.structure.owners[pkg].role_offset,
+            pkg == self.structure.root_package);
+        transition ok {
+            1 -> load_package_edges(pkg)
+            _ -> refuse(self.compiler.outcome_coordinate)
         }
     }
 
-    // An executable `.omg` member is outside this route's admitted slice;
-    // a non-executable one is the source unit.
-    machine source_file_decide(root: i32, row: i32, rows: i32,
-        row_start: i32, executable: i32, content_start: i32) {
-        transition executable {
-            0 -> source_file_take(root, row, rows, row_start, content_start)
-            _ -> refuse(row_start)
+    machine load_package_edges(pkg: i32) {
+        let ok: i32 = self.compiler.load_ocreq_edges(
+            self.request.as_slice[0..self.length],
+            self.structure.owners[pkg].first_edge,
+            self.structure.owners[pkg].edge_end);
+        transition ok {
+            1 -> load_package(pkg + 1)
+            _ -> refuse(self.compiler.outcome_coordinate)
         }
     }
 
-    machine source_file_take(root: i32, row: i32, rows: i32,
-        row_start: i32, content_start: i32) {
-        self.selected_files = self.selected_files + 1;
-        transition self.selected_files {
-            1 -> source_first(root, row, rows, content_start)
-            _ -> refuse(row_start)
-        }
-    }
-
-    machine source_first(root: i32, row: i32, rows: i32, content_start: i32) {
-        self.source_start = content_start;
-        self.source_end = self.structure.cursor;
-        transition true { true -> source_row(root, row + 1, rows) }
-    }
-
-    machine have_source(root: i32) {
-        transition self.selected_files {
+    machine finish_sources() {
+        let ok: i32 = self.compiler.finish_ocreq_sources(
+            self.request.as_slice[0..self.length],
+            self.structure.envelope.subject_start);
+        transition ok {
             1 -> invocation_product()
-            _ -> refuse(self.structure.owners[root].role_offset)
+            _ -> refuse(self.compiler.outcome_coordinate)
         }
     }
 
@@ -246,8 +165,9 @@ machine Main::main(@mutable self) {
     }
 
     machine compile() {
-        self.compiler.compile(
-            self.request.as_slice[self.source_start..self.source_end],
+        self.compiler.compile_set(
+            self.request.as_slice[0..self.length],
+            self.compiler.entry_unit,
             "main");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> publish(0)
@@ -259,21 +179,48 @@ machine Main::main(@mutable self) {
     }
 
     machine compiler_reject() {
-        self.publish_frame(self.compiler.outcome_tag,
-            self.compiler.outcome_space, self.compiler.outcome_code,
-            self.compiler.outcome_coordinate,
-            self.compiler.outcome_package_ordinal,
-            self.compiler.outcome_unit_ordinal,
-            self.compiler.outcome_limit, self.compiler.outcome_requested);
-        transition true { true -> halt(self.compiler.outcome_tag) }
+        transition self.compiler.outcome_space {
+            4 -> publish_source_outcome(self.compiler.outcome_tag, self.compiler.outcome_coordinate)
+            _ -> publish_plain_outcome(self.compiler.outcome_tag)
+        }
     }
 
     machine compiler_incomplete() {
-        self.publish_frame(2, self.compiler.outcome_space,
-            self.compiler.outcome_code, self.compiler.outcome_coordinate,
-            0, 0,
+        transition self.compiler.outcome_space {
+            4 -> publish_source_outcome(2, self.compiler.outcome_coordinate)
+            _ -> publish_plain_outcome(2)
+        }
+    }
+
+    machine publish_source_outcome(tag: i32, coord: i32) {
+        let unit: i32 = self.compiler.parser.sources.unit_at(coord);
+        transition unit >= 0 {
+            true -> publish_anchored_outcome(
+                tag,
+                coord - self.compiler.parser.sources.units[unit].start,
+                self.compiler.parser.sources.units[unit].package,
+                unit)
+            _ -> publish_anchored_outcome(
+                tag, coord,
+                self.compiler.outcome_package_ordinal,
+                self.compiler.outcome_unit_ordinal)
+        }
+    }
+
+    machine publish_plain_outcome(tag: i32) {
+        self.publish_frame(tag,
+            self.compiler.outcome_space, self.compiler.outcome_code,
+            self.compiler.outcome_coordinate, 0, 0,
             self.compiler.outcome_limit, self.compiler.outcome_requested);
-        transition true { true -> halt(2) }
+        transition true { true -> halt(tag) }
+    }
+
+    machine publish_anchored_outcome(tag: i32, coord: i32, pkg: i32, unit: i32) {
+        self.publish_frame(tag,
+            self.compiler.outcome_space, self.compiler.outcome_code,
+            coord, pkg, unit,
+            self.compiler.outcome_limit, self.compiler.outcome_requested);
+        transition true { true -> halt(tag) }
     }
 
     machine compiler_internal() {

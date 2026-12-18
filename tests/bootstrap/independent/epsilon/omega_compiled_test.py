@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
-from conformance.vectors import epsilon_request, ocreq_request
+from conformance.vectors import epsilon_request, ocreq_multifile_cases, ocreq_request
 
 COMP_SPEC = importlib.util.spec_from_file_location("epsilon_composition", FIXTURES / "composition.py")
 composition = importlib.util.module_from_spec(COMP_SPEC)
@@ -108,6 +108,7 @@ def run(work, vm, producer, realize, seconds):
         ("bad-program-type", ocreq_request(b"machine main() -> u8 { true }\n", b"program.omg"), None),
         ("syntax-error", ocreq_request(b"machine main( -> u8 { 42 }\n", b"program.omg"), None),
         ("return-43", ocreq_request(b"machine main() -> u8 { 43 }\n", b"program.omg"), 43),
+        *ocreq_multifile_cases(),
     ]
     control_reports = []
     for label, payload, expected_guest_exit in controls:

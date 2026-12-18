@@ -72,6 +72,32 @@ machine OmegaSourceSet::identifier_range(@mutable self, source: @[u8], start: i3
     }
 }
 
+machine OmegaSourceSet::package_name_valid(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
+    transition (name.start >= 0) && (name.start < name.end) && (name.end <= source.len) {
+        true -> first()
+        _ -> 0
+    }
+    machine first() {
+        transition omega_is_identifier_start(source[name.start]) {
+            1 -> byte(name.start + 1)
+            _ -> 0
+        }
+    }
+    machine byte(index: i32) {
+        transition index < name.end {
+            true -> continuation(index)
+            _ -> 1
+        }
+    }
+    machine continuation(index: i32) {
+        let value: i32 = source[index];
+        transition (omega_is_identifier_continue(value) == 1) || (value == '-') {
+            true -> byte(index + 1)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     self.trusted_package[1] = -1;
     self.trusted_package[2] = -1;
@@ -88,9 +114,8 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
         }
     }
     machine package_name(index: i32, name: OmegaRelativeSpan) {
-        transition (self.identifier(source, name) == 1) ||
-            ((self.package_count == 1) && (self.dependency_count == 0) &&
-             (name.start == 0) && (name.end == 0)) {
+        transition (self.package_name_valid(source, name) == 1) ||
+            ((index == self.package_count - 1) && (name.start == 0) && (name.end == 0)) {
             true -> package_role(index)
             _ -> 0
         }
