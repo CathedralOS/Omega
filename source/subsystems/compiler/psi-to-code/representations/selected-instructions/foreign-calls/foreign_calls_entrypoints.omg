@@ -47,3 +47,60 @@ public machine fc_restates_spill(
 ) -> bool {
     |fc_rt|::restates_spill(victim, reload)
 }
+
+public machine fc_resolve_slice(
+    virtual_registers: @[|fc_rt|::VirtualRegister],
+    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
+    instructions: @[|fc_rt|::SelectedInstruction],
+    terminator: @|fc_rt|::SelectedBlockTerminator,
+    record: @|fc_rt|::SelectedNormalizedForeignCall
+) -> |fc_rt|::ReturnTransport {
+    |fc_rt|::resolve_slice(virtual_registers, local_storage_slots, instructions, terminator, record)
+}
+
+public machine fc_resolve_into_slice(
+    virtual_registers: @[|fc_rt|::VirtualRegister],
+    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
+    instructions: @[|fc_rt|::SelectedInstruction],
+    terminator: @|fc_rt|::SelectedBlockTerminator,
+    record: @|fc_rt|::SelectedNormalizedForeignCall,
+    placement_locations: @[|fc_rt|::ValueLocation],
+    call_operands: @[|fc_rt|::RegisterOperand],
+    result_registers_out: @mutable [u32]
+) -> |fc_rt|::ReturnTransportHeader {
+    |fc_rt|::resolve_into_slice(
+        virtual_registers,
+        local_storage_slots,
+        instructions,
+        terminator,
+        record,
+        placement_locations,
+        call_operands,
+        result_registers_out
+    )
+}
+
+public machine fc_save_position_slice(
+    virtual_registers: @[|fc_rt|::VirtualRegister],
+    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
+    memory_access_instructions: @[u32],
+    instructions: @[|fc_rt|::SelectedInstruction],
+    record: @|fc_rt|::SelectedNormalizedForeignCall,
+    call_position: u64,
+    rows: @|fc_rt|::SpillRows
+) -> |fc_rt|::LookupU64 {
+    |fc_rt|::save_position_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, record, call_position, rows)
+}
+
+public machine fc_reloads_argument_slice(
+    virtual_registers: @[|fc_rt|::VirtualRegister],
+    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
+    memory_access_instructions: @[u32],
+    instructions: @[|fc_rt|::SelectedInstruction],
+    position: u64,
+    rows: @|fc_rt|::SpillRows,
+    source: u32,
+    scalar_type: u8
+) -> bool {
+    |fc_rt|::reloads_argument_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, position, rows, source, scalar_type)
+}

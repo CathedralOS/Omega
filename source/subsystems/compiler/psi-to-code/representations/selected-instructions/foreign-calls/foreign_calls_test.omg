@@ -1541,11 +1541,11 @@ public machine test_return_transport_unbounded_slices(
 
     mutable term: |rt|::SelectedBlockTerminator;
 
-    let res: |rt|::ReturnTransport = |rt|::resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec);
+    let res: |rt|::ReturnTransport = |fcep|::fc_resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec);
     require_true(res.valid && res.call_position == 41u64 && res.has_restore_position && res.restore_position == 42u64 && res.normalization_position == 46u64
         && res.result_register_count == 1u64 && res.result_registers[0u64] == 42u32);
 
-    let saved: |rt|::LookupU64 = |rt|::save_position_slice(
+    let saved: |rt|::LookupU64 = |fcep|::fc_save_position_slice(
         @vregs[0u64..44u64],
         @slots[0u64..24u64],
         @mem_ids[0u64..20u64],
@@ -1555,7 +1555,7 @@ public machine test_return_transport_unbounded_slices(
         @rows
     );
     require_true(saved.found && saved.value == 35u64);
-    require_true(|rt|::reloads_argument_slice(
+    require_true(|fcep|::fc_reloads_argument_slice(
         @vregs[0u64..44u64],
         @slots[0u64..24u64],
         @mem_ids[0u64..20u64],
@@ -1568,17 +1568,17 @@ public machine test_return_transport_unbounded_slices(
 
     // Negative twin 1: wrong load width at index 44 fails resolve_slice closed.
     insts[44u64].kind = |rt|::KIND_LOAD32;
-    require_true(!|rt|::resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
+    require_true(!|fcep|::fc_resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
     insts[44u64].kind = |rt|::KIND_LOAD64;
 
     // Negative twin 2: duplicate call instruction ID fails resolve_slice closed.
     insts[47u64].id = 1041u32;
-    require_true(!|rt|::resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
+    require_true(!|fcep|::fc_resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
     insts[47u64].id = 1047u32;
 
     // Negative twin 3: memory access recorded at index 19 (> MAX_MEMORY_ACCESSES=16) invalidates reload & save_position.
     mem_ids[19u64] = 1037u32;
-    require_true(!|rt|::reloads_argument_slice(
+    require_true(!|fcep|::fc_reloads_argument_slice(
         @vregs[0u64..44u64],
         @slots[0u64..24u64],
         @mem_ids[0u64..20u64],
@@ -1588,7 +1588,7 @@ public machine test_return_transport_unbounded_slices(
         88u32,
         |rt|::SCALAR_TYPE_I64
     ));
-    require_true(!|rt|::save_position_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @mem_ids[0u64..20u64], @insts[0u64..48u64], @rec, 41u64, @rows).found);
+    require_true(!|fcep|::fc_save_position_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @mem_ids[0u64..20u64], @insts[0u64..48u64], @rec, 41u64, @rows).found);
 }
 
 public machine test_return_transport_resolve_into_slice_beyond_caps(
@@ -1752,7 +1752,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     rec.has_result_placement = true;
     rec.requires_floating_control_preservation = true;
 
-    let hdr: |rt|::ReturnTransportHeader = |rt|::resolve_into_slice(
+    let hdr: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
         @vregs[0u64..16u64],
         @slots[0u64..0u64],
         @insts[0u64..6u64],
@@ -1767,7 +1767,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     require_true(out_regs[0u64] == 10u32 && out_regs[1u64] == 1u32 && out_regs[8u64] == 8u32 && out_regs[9u64] == 11u32);
 
     // save_position_slice finds unique pre-call save at index 0.
-    let saved_ok: |rt|::LookupU64 = |rt|::save_position_slice(
+    let saved_ok: |rt|::LookupU64 = |fcep|::fc_save_position_slice(
         @vregs[0u64..16u64],
         @slots[0u64..0u64],
         @mem_ids[0u64..0u64],
@@ -1779,7 +1779,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     require_true(saved_ok.found && saved_ok.value == 0u64);
 
     // Negative twin 1: caller output buffer too small (9 < 10) fails closed.
-    let small_hdr: |rt|::ReturnTransportHeader = |rt|::resolve_into_slice(
+    let small_hdr: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
         @vregs[0u64..16u64],
         @slots[0u64..0u64],
         @insts[0u64..6u64],
@@ -1795,7 +1795,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     insts[4u64].operands[1u64].virtual_register = 1u32;
     vregs[1u64].origin.instruction = 2004u32;
     vregs[1u64].origin.byte_offset = 72u32;
-    let dup_hdr: |rt|::ReturnTransportHeader = |rt|::resolve_into_slice(
+    let dup_hdr: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
         @vregs[0u64..16u64],
         @slots[0u64..0u64],
         @insts[0u64..6u64],
@@ -1810,7 +1810,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     // Negative twin 3: duplicate SaveFloatingControl after call_position fails save_position_slice closed.
     insts[5u64].kind = |rt|::KIND_SAVE_FLOATING_CONTROL;
     insts[5u64].slot = insts[0u64].slot;
-    require_true(!|rt|::save_position_slice(@vregs[0u64..16u64], @slots[0u64..0u64], @mem_ids[0u64..0u64], @insts[0u64..6u64], @rec, 1u64, @rows).found);
+    require_true(!|fcep|::fc_save_position_slice(@vregs[0u64..16u64], @slots[0u64..0u64], @mem_ids[0u64..0u64], @insts[0u64..6u64], @rec, 1u64, @rows).found);
 
     machine init_ten_structural_outputs(
         vregs: @mutable [|rt|::VirtualRegister],
