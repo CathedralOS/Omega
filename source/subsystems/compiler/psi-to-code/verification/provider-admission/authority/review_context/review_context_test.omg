@@ -321,3 +321,173 @@ public machine test_queries_and_roles()
     require_true(|rc|::checked_adapter(@bad_status_ctx, 100, @spec).status == |rc|::RC_ERR_FOREIGN_COMPETING);
     require_true(|rc|::exact_mechanism(@bad_status_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_FOREIGN_COMPETING);
 }
+
+machine fill_unbounded_review_tables(
+    bounds: @mutable [|rc|::BoundaryRow],
+    mechs: @mutable [|rc|::MechanismInputRow],
+    settlements: @mutable [|rc|::SettlementInputRow],
+    comps: @mutable [|rc|::ComponentSettlementRow],
+    cands: @mutable [|rc|::InstalledCandidateRow],
+    index: u64
+)
+    requires index <= 24 && bounds.length >= 24 && mechs.length >= 24 && settlements.length >= 24 && comps.length >= 20 && cands.length >= 20
+    terminates by 24 - index
+{
+    transition index < 24 {
+        true -> {
+            // Insert in reverse boundary_id order (124..101) to exercise heapsort past 16.
+            let bid: u64 = 124u64 - index;
+            bounds[index] = |rc|::BoundaryRow { boundary_id: bid, identity: 1000u64 + bid, param_arity: 2u64 };
+            mechs[index] = |rc|::MechanismInputRow {
+                boundary_id: bid,
+                mech_kind: |rc|::MECH_NORMALIZED_FOREIGN,
+                syscall_number: 0u64,
+                syscall_target: 0u64,
+                mechanism_id: 5000u64 + bid
+            };
+            settlements[index] = |rc|::SettlementInputRow {
+                boundary_id: bid,
+                exec_kind: |rc|::EXEC_NATIVE_BINDING,
+                native_exec_id: 7000u64 + bid,
+                native_schema_digest: 8000u64 + bid,
+                realization_kind: |rc|::REAL_FOREIGN,
+                foreign_binding_id: 9000u64 + bid
+            };
+            match index < 20u64 {
+                true -> {
+                    comps[index] = |rc|::ComponentSettlementRow {
+                        is_component: true,
+                        receiving_boundary: 300u64 + index,
+                        authority_id: 8000u64 + index
+                    };
+                    cands[index] = |rc|::InstalledCandidateRow {
+                        requirement_id: 400u64 + index,
+                        provider_id: 7u64,
+                        candidate_identity: 90u64 + index,
+                        machine_id: 50u64 + index
+                    };
+                },
+                _ -> {}
+            };
+            fill_unbounded_review_tables(bounds, mechs, settlements, comps, cands, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_review_context_slices()
+    satisfies ReviewContextTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable bounds_in: [|rc|::BoundaryRow; 24];
+    mutable mechs_in: [|rc|::MechanismInputRow; 24];
+    mutable settlements: [|rc|::SettlementInputRow; 24];
+    mutable comps_in: [|rc|::ComponentSettlementRow; 20];
+    mutable cands_in: [|rc|::InstalledCandidateRow; 20];
+    mutable id_scratch: [u64; 24];
+    mutable out_bounds: [|rc|::BoundaryRow; 24];
+    mutable out_mechs: [|rc|::MechanismIndexRow; 24];
+    mutable out_comps: [|rc|::ComponentSettlementRow; 20];
+    mutable out_cands: [|rc|::InstalledCandidateRow; 20];
+    mutable small_scratch: [u64; 16];
+
+    fill_unbounded_review_tables(@mutable bounds_in[..], @mutable mechs_in[..], @mutable settlements[..], @mutable comps_in[..], @mutable cands_in[..], 0u64);
+
+    // 1. Build 24-boundary, 24-mechanism, 24-settlement, 20-component, 20-candidate context (> 16 caps).
+    let hdr: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        1u64,
+        @bounds_in[..],
+        24u64,
+        @mechs_in[..],
+        24u64,
+        @settlements[..],
+        24u64,
+        @comps_in[..],
+        20u64,
+        @cands_in[..],
+        20u64,
+        @mutable id_scratch[..],
+        @mutable out_bounds[..],
+        @mutable out_mechs[..],
+        @mutable out_comps[..],
+        @mutable out_cands[..]
+    );
+    require_true(hdr.status == |rc|::RC_OK && hdr.boundary_count == 24u64 && hdr.mechanism_count == 24u64 && hdr.component_count == 20u64 && hdr.candidate_count == 20u64);
+
+    // 2. All 6 slice-backed queries resolve items beyond index 16 cleanly.
+    let lb: |rc|::LookupResult = |rc|::lookup_boundary_slice(hdr.status, @out_bounds[..], hdr.boundary_count, 124u64);
+    require_true(lb.found && lb.value == 1124u64 && lb.extra == 2u64);
+
+    let lm: |rc|::LookupResult = |rc|::lookup_mechanism_slice(hdr.status, @out_mechs[..], hdr.mechanism_count, 124u64);
+    require_true(lm.found && lm.value == 5124u64 && lm.extra == |rc|::MECH_NORMALIZED_FOREIGN);
+
+    let lnb: |rc|::LookupResult = |rc|::lookup_native_binding_slice(hdr.status, @out_mechs[..], hdr.mechanism_count, 124u64);
+    require_true(lnb.found && lnb.value == 7124u64 && lnb.extra == 8124u64);
+
+    let ca: |rc|::StatusValueResult = |rc|::component_authority_slice(hdr.status, @out_comps[..], hdr.component_count, 319u64);
+    require_true(ca.status == |rc|::RC_OK && ca.found && ca.value == 8019u64);
+
+    mutable spec: |rc|::SelectedAdapterSpec;
+    spec.plan_target = 1u64;
+    spec.binding_kind = |rc|::BIND_CHECKED_ADAPTER;
+    spec.provider_id = 7u64;
+    spec.machine_identity = 109u64;
+    spec.machine_package_id = 5u64;
+    spec.origin_package_id = 5u64;
+    let ad: |rc|::StatusValueResult = |rc|::checked_adapter_slice(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 419u64, @spec);
+    require_true(ad.status == |rc|::RC_OK && ad.found && ad.value == 69u64);
+
+    let em: |rc|::StatusValueResult = |rc|::exact_mechanism_slice(
+        hdr.status,
+        hdr.target_profile,
+        @out_mechs[..],
+        hdr.mechanism_count,
+        124u64,
+        |rc|::BIND_IMPORT,
+        0u64
+    );
+    require_true(em.status == |rc|::RC_OK && em.found && em.value == 5124u64);
+
+    // 3. Fail-closed negative twins: undersized scratch slice and duplicate boundary identity past index 16.
+    let hdr_small: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        1u64,
+        @bounds_in[..],
+        24u64,
+        @mechs_in[..],
+        24u64,
+        @settlements[..],
+        24u64,
+        @comps_in[..],
+        20u64,
+        @cands_in[..],
+        20u64,
+        @mutable small_scratch[..],
+        @mutable out_bounds[..],
+        @mutable out_mechs[..],
+        @mutable out_comps[..],
+        @mutable out_cands[..]
+    );
+    require_true(hdr_small.status == |rc|::RC_ERR_CAPACITY && hdr_small.boundary_count == 0u64);
+
+    bounds_in[23].identity = bounds_in[0].identity;
+    let hdr_dup: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        1u64,
+        @bounds_in[..],
+        24u64,
+        @mechs_in[..],
+        24u64,
+        @settlements[..],
+        24u64,
+        @comps_in[..],
+        20u64,
+        @cands_in[..],
+        20u64,
+        @mutable id_scratch[..],
+        @mutable out_bounds[..],
+        @mutable out_mechs[..],
+        @mutable out_comps[..],
+        @mutable out_cands[..]
+    );
+    require_true(hdr_dup.status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY && hdr_dup.boundary_count == 0u64);
+}
