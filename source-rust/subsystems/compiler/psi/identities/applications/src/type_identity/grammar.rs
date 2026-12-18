@@ -475,7 +475,7 @@ fn declared_domain(
     }
     while reader.next(b',') {
         reader.expect(b',')?;
-        type_identity(reader, visitor)?;
+        index::static_argument(reader, visitor)?;
     }
     Ok(())
 }

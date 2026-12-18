@@ -314,3 +314,123 @@ public data Leaked<'reason> {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_builtin_atomic_constructor_with_const_domain_and_refuses_private_leakage() {
+    let positive = project::stage(
+        "pkgrev-builtin-atomic-const-domain-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"public domain u32::Small requires self <= 100;
+domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
+public machine swap_small(level: @Atomic<u32 in Small>, next: u32 in Small) -> u32 {
+    let previous: u32 in Small = level.swap(next, NoOrdering);
+    previous as -Small
+}
+machine swap_level(level: @Atomic<u32 in AtMost<100>>, next: u32 in AtMost<100>) -> u32 {
+    let previous: u32 in AtMost<100> = level.swap(next, NoOrdering);
+    previous as -AtMost<100>
+}"#,
+            ),
+        ],
+    );
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+    ];
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: a public signature cannot expose a private domain inside Atomic<...>.
+    let negative = project::stage(
+        "pkgrev-builtin-atomic-const-domain-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"domain u32::SecretSmall requires self <= 100;
+public machine leak_level(level: @Atomic<u32 in SecretSmall>) -> u32 {
+    level.load(NoOrdering) as -SecretSmall
+}"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public signature exposing private domain inside Atomic must fail closed"
+    );
+    assert!(
+        diagnostic.contains("private declaration") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn retains_named_mathematical_predicate_calls_and_refuses_private_callee_in_public_contract() {
+    let positive = project::stage(
+        "pkgrev-math-predicate-call-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    Limit == 7;
+let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    terminal_relation::<T, Limit>(value);
+
+machine forwarded() -> i32
+requires terminal_relation_alias::<i32, 7>(7i32)
+ensures terminal_relation_alias::<i32, 7>(7i32)
+{
+    7i32
+}"#,
+            ),
+        ],
+    );
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+    ];
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: a public machine contract cannot reference a private mathematical predicate.
+    let negative = project::stage(
+        "pkgrev-math-predicate-call-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+let secret_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    Limit == 7;
+
+public machine leaked() -> i32
+requires secret_relation::<i32, 7>(7i32)
+{
+    7i32
+}"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public contract referencing private mathematical predicate must fail closed"
+    );
+    assert!(
+        diagnostic.contains("the checked named target of a contract call")
+            || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}

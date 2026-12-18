@@ -773,6 +773,25 @@ impl PackageDeclarations {
     ) -> Result<String, String> {
         member_identities::review_type(&self.syntax, files, reference)
     }
+
+    pub fn builtin_generic_constructor(
+        &self,
+        reference: syntax_trees::types::TypeReferenceHandle,
+    ) -> Option<&'static str> {
+        let symbol = self
+            .syntax
+            .resolved
+            .type_symbol(&self.syntax.dense_index, reference)?;
+        match self.syntax.resolved.intrinsic(symbol.raw()) {
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Atomic) => Some("Atomic"),
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness) => {
+                Some("Type")
+            }
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Unsigned) => Some("u"),
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Signed) => Some("i"),
+            _ => None,
+        }
+    }
 }
 
 pub fn compile_product_for_review(

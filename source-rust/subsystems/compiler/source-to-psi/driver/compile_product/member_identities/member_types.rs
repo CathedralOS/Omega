@@ -246,9 +246,12 @@ impl Encoder<'_> {
                         let constraint_args = types.type_reference_handles(constraint.arguments);
                         let index_args = types.type_reference_handles(domain.index_arguments);
                         if constraint_args.len() != domain_params.len()
-                            || !domain_params
-                                .iter()
-                                .all(|param| matches!(param.kind, TypeParameterKind::Type))
+                            || !domain_params.iter().all(|param| {
+                                matches!(
+                                    param.kind,
+                                    TypeParameterKind::Type | TypeParameterKind::Const { .. }
+                                )
+                            })
                             || (!index_args.is_empty() && index_args.len() != domain_params.len())
                             || domain.alias.is_some()
                         {
@@ -269,8 +272,36 @@ impl Encoder<'_> {
                         } else {
                             let mut parts = Vec::with_capacity(1 + constraint_args.len());
                             parts.push(atom(Label::Name, &domain_name));
-                            for &arg in constraint_args {
-                                parts.push(self.reference(arg, depth + 1)?);
+                            for (param, &arg) in domain_params.iter().zip(constraint_args) {
+                                let encoded = match param.kind {
+                                    TypeParameterKind::Type => self.reference(arg, depth + 1)?,
+                                    TypeParameterKind::Const { .. } => {
+                                        if let Some(arg_type) = program.type_reference_type(arg)
+                                            && let Ok(closed) =
+                                                self.closed(arg_type, true, depth + 1)
+                                        {
+                                            closed
+                                        } else if let TypeReferenceNode::ConstExpression(expr) =
+                                            types.type_reference(arg)
+                                            && let syntax_trees::expression::ExpressionNode::Integer(
+                                                literal,
+                                            ) = program.ast.expressions.expression(*expr)
+                                            && let Some(number) = literal.value_bignum()
+                                        {
+                                            atom(IndexForm::Integer, &number.to_string())
+                                        } else {
+                                            return Err(
+                                                "member domain lost a closed const argument".into(),
+                                            );
+                                        }
+                                    }
+                                    _ => {
+                                        return Err(
+                                            "member type requires a closed declared domain".into(),
+                                        );
+                                    }
+                                };
+                                parts.push(encoded);
                             }
                             domains.push(compound(ConstraintForm::DeclaredDomain, parts));
                         }
@@ -319,6 +350,38 @@ impl Encoder<'_> {
                     .resolved
                     .type_symbol(&program.dense_index, reference)
                 {
+                    if let Some(builtin_name) = match program.resolved.intrinsic(symbol.raw()) {
+                        Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Atomic) => {
+                            Some("Atomic")
+                        }
+                        Some(
+                            symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness,
+                        ) => Some("Type"),
+                        _ => None,
+                    } {
+                        let [argument] = types.type_reference_handles(*arguments) else {
+                            return Err("member type lost a builtin constructor argument".into());
+                        };
+                        if !lifetime_arguments.is_empty() {
+                            return Err(
+                                "member type builtin constructor does not accept lifetimes".into(),
+                            );
+                        }
+                        let nominal = match self.qualification {
+                            Qualification::Ordinary => builtin_name.to_owned(),
+                            Qualification::PackageQualified => compound(
+                                application_identity::type_identity::vocabulary::NameForm::CompilerType,
+                                [atom(Label::Atom, builtin_name)],
+                            ),
+                        };
+                        return Ok(compound(
+                            TypeForm::Generic,
+                            [
+                                atom(Label::Name, &nominal),
+                                self.reference(*argument, depth + 1)?,
+                            ],
+                        ));
+                    }
                     match self.declaration(symbol) {
                         Ok(Item::TypeAlias(alias))
                             if (alias.type_parameters.is_empty()

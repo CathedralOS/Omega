@@ -1009,7 +1009,43 @@ impl Inventory<'_> {
                 arguments,
                 ..
             } => {
+                use application_identity::type_identity::vocabulary::{Label, NameForm};
                 use syntax_trees::item::{Item, TypeParameterKind};
+                if let Some(builtin_name) = self.declarations.builtin_generic_constructor(reference)
+                {
+                    match builtin_name {
+                        "Atomic" | "Type" => {
+                            let [argument] = syntax
+                                .ast
+                                .type_references
+                                .type_reference_handles(*arguments)
+                            else {
+                                return Err(unavailable("the signature constructor arguments"));
+                            };
+                            if !lifetime_arguments.is_empty() {
+                                return Err(unavailable("the signature constructor arguments"));
+                            }
+                            let nominal =
+                                compound(NameForm::CompilerType, [atom(Label::Atom, builtin_name)]);
+                            return Ok(compound(
+                                TypeForm::Generic,
+                                [
+                                    atom(Label::Name, &nominal),
+                                    self.signature_type(*argument, regions, result, depth + 1)?,
+                                ],
+                            ));
+                        }
+                        "u" | "i" => {
+                            return declared_type(
+                                self.declarations,
+                                self.files,
+                                reference,
+                                regions.public_owner,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
                 let symbol = syntax
                     .resolved
                     .type_symbol(&syntax.dense_index, reference)

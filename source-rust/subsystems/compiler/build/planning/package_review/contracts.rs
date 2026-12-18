@@ -456,7 +456,10 @@ impl<'a> Scope<'a> {
                 if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
                     (self, ast.expressions.expression(*handle))
                 {
-                    return self.predicate_call(declarations, files, *handle, call);
+                    return self
+                        .mathematical_predicate_call(declarations, files, true, *handle, call)?
+                        .map(Fact::Expression)
+                        .ok_or_else(|| unavailable("a complete public contract-call signature"));
                 }
                 self.predicate(declarations, *handle, 0)
                     .map(Fact::Expression)
@@ -529,6 +532,15 @@ impl<'a> Scope<'a> {
             if let ExpressionNode::Call(call) = syntax.ast.expressions.expression(handle) {
                 match self {
                     Scope::Callable(_, _, files, public_owner, _, _) => {
+                        if let Some(expr) = self.mathematical_predicate_call(
+                            declarations,
+                            files,
+                            public_owner.is_some(),
+                            handle,
+                            call,
+                        )? {
+                            return Ok(expr);
+                        }
                         return self.machine_predicate_call(
                             declarations,
                             files,
@@ -538,6 +550,15 @@ impl<'a> Scope<'a> {
                         );
                     }
                     Scope::Domain(_, files) => {
+                        if let Some(expr) = self.mathematical_predicate_call(
+                            declarations,
+                            files,
+                            true,
+                            handle,
+                            call,
+                        )? {
+                            return Ok(expr);
+                        }
                         return self.machine_predicate_call(
                             declarations,
                             files,
@@ -647,26 +668,31 @@ impl<'a> Scope<'a> {
         })
     }
 
-    fn predicate_call(
+    fn mathematical_predicate_call(
         &self,
         declarations: &PackageDeclarations,
         files: &SourceMap,
+        public_contract: bool,
         handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
-    ) -> Result<Fact, Vec<Diagnostic>> {
-        use review_evidence::record::PackageReviewContractCallTarget;
-        use syntax_trees::item::{MathematicalDefinitionBody, MathematicalTypeNode};
+    ) -> Result<Option<Expression>, Vec<Diagnostic>> {
+        use review_evidence::record::{
+            PackageReviewContractCallTarget, PackageReviewContractStaticArgument,
+            PackageReviewTypeIdentity,
+        };
+        use syntax_trees::item::{
+            MathematicalDefinitionBody, MathematicalTypeNode, TypeParameterKind,
+        };
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
-        let incomplete = || unavailable("a complete public contract-call signature");
-        if call.receiver.is_valid()
-            || !call.lifetime_arguments.is_empty()
-            || !call.machine_arguments.is_empty()
-            || !call.evidence_arguments.is_empty()
-        {
-            return Err(unavailable("the checked named target of a contract call"));
-        }
-        let symbol = syntax
+        let incomplete = || {
+            unavailable(match self {
+                Scope::Data(..) => "a complete public contract-call signature",
+                Scope::Domain(..) => "a complete public domain predicate",
+                Scope::Callable(..) => "the checked named target of a contract call",
+            })
+        };
+        let Some(symbol) = syntax
             .resolved
             .expression_symbol(&syntax.dense_index, handle)
             .or_else(|| {
@@ -674,22 +700,35 @@ impl<'a> Scope<'a> {
                     .resolved
                     .expression_symbol(&syntax.dense_index, call.callee)
             })
-            .ok_or_else(incomplete)?;
+        else {
+            return Ok(None);
+        };
         let mut matches = syntax
             .resolved
             .mathematical_definitions
             .iter()
             .filter_map(|&(candidate, definition)| (candidate == symbol).then_some(definition));
-        let (Some(definition), None) = (matches.next(), matches.next()) else {
-            return Err(incomplete());
+        let Some(definition_handle) = matches.next() else {
+            return Ok(None);
         };
-        let definition = ast.root_mathematical_definition(definition);
+        if matches.next().is_some() {
+            return Err(incomplete());
+        }
+        if call.receiver.is_valid()
+            || !call.lifetime_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+        {
+            return Err(incomplete());
+        }
+        let definition = ast.root_mathematical_definition(definition_handle);
         let file = files
             .file_at(definition.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id) && file.origin.is_toolchain())
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && (file.origin.is_toolchain() || file.package_identity.is_some())
+            })
             .ok_or_else(incomplete)?;
-        if !definition.is_public
-            || !definition.type_parameters.is_empty()
+        if (public_contract && !definition.is_public && !file.origin.is_toolchain())
             || !matches!(definition.body, MathematicalDefinitionBody::Definition(_))
         {
             return Err(incomplete());
@@ -705,6 +744,70 @@ impl<'a> Scope<'a> {
         {
             return Err(incomplete());
         }
+        let type_parameters = ast.items.type_parameters(definition.type_parameters);
+        let call_static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
+            if call.machine_arguments.is_empty()
+                && call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(application),
+                    ..
+                } = ast.expressions.expression(call.callee)
+            {
+                &application.arguments
+            } else {
+                &call.machine_arguments
+            };
+        if call_static_arguments.len() != type_parameters.len() {
+            return Err(incomplete());
+        }
+        let mut static_arguments = Vec::with_capacity(type_parameters.len());
+        for (parameter, argument) in type_parameters.iter().zip(call_static_arguments.iter()) {
+            match parameter.kind {
+                TypeParameterKind::Type => {
+                    let canonical = if argument.type_reference.is_valid() {
+                        super::callables::declared_type(
+                            declarations,
+                            files,
+                            argument.type_reference,
+                            self.public_owner(),
+                        )?
+                    } else if argument.application.is_none()
+                        && argument.const_literal.is_none()
+                        && argument.evidence_projection.is_none()
+                        && let [ident] = argument.path.as_ref()
+                        && let Some(scalar) = primitive_operand_type(ident.as_str(ast))
+                    {
+                        let _ = scalar;
+                        application_identity::type_identity::compiler_type_identity(
+                            ident.as_str(ast),
+                        )
+                    } else {
+                        return Err(incomplete());
+                    };
+                    static_arguments.push(PackageReviewContractStaticArgument::Type(
+                        PackageReviewTypeIdentity { canonical },
+                    ));
+                }
+                TypeParameterKind::Const { .. } => {
+                    if let Some(literal) = &argument.const_literal {
+                        let decimal = literal.value_bignum().ok_or_else(incomplete)?.to_string();
+                        static_arguments
+                            .push(PackageReviewContractStaticArgument::ConstInteger(decimal));
+                    } else if let [ident] = argument.path.as_ref() {
+                        match ident.as_str(ast) {
+                            "true" => static_arguments
+                                .push(PackageReviewContractStaticArgument::ConstBoolean(true)),
+                            "false" => static_arguments
+                                .push(PackageReviewContractStaticArgument::ConstBoolean(false)),
+                            _ => return Err(incomplete()),
+                        }
+                    } else {
+                        return Err(incomplete());
+                    }
+                }
+                _ => return Err(incomplete()),
+            }
+        }
         let parameters = ast.items.mathematical_parameters(definition.parameters);
         let actual = ast.expressions.expression_handles(call.arguments);
         if actual.len() != parameters.len() {
@@ -718,16 +821,28 @@ impl<'a> Scope<'a> {
             else {
                 return Err(incomplete());
             };
-            let TypeReferenceNode::Named(name) = ast.type_references.type_reference(*reference)
-            else {
-                return Err(incomplete());
-            };
             let (value, carrier) = self.operand(declarations, argument)?;
-            let expected = match name.as_str(ast) {
-                "address" => OperandType::Address,
-                "bool" => OperandType::Boolean,
-                "u64" => OperandType::Integer(LandedIntegerType::U64),
-                _ => return Err(incomplete()),
+            let expected = match ast.type_references.type_reference(*reference) {
+                TypeReferenceNode::Named(name) => {
+                    if let Some(type_param_index) = type_parameters.iter().position(|tp| {
+                        matches!(tp.kind, TypeParameterKind::Type)
+                            && tp.name.as_str(ast) == name.as_str(ast)
+                    }) {
+                        let static_arg = &call_static_arguments[type_param_index];
+                        if static_arg.type_reference.is_valid() {
+                            comparison_scalar(declarations, static_arg.type_reference)?
+                        } else if let [ident] = static_arg.path.as_ref()
+                            && let Some(scalar) = primitive_operand_type(ident.as_str(ast))
+                        {
+                            scalar
+                        } else {
+                            return Err(incomplete());
+                        }
+                    } else {
+                        comparison_scalar(declarations, *reference)?
+                    }
+                }
+                _ => comparison_scalar(declarations, *reference)?,
             };
             if !carrier.compatible(expected) {
                 return Err(unavailable("a predicate whose clause operand types differ"));
@@ -744,10 +859,10 @@ impl<'a> Scope<'a> {
             &path,
             files.toolchain_source_identities().map_err(unavailable)?,
         )?;
-        Ok(Fact::Expression(Expression::Call {
+        Ok(Some(Expression::Call {
             receiver: None,
             target: PackageReviewContractCallTarget::Nominal(identity),
-            static_arguments: Vec::new(),
+            static_arguments,
             evidence_arguments: Vec::new(),
             arguments,
         }))
@@ -1902,6 +2017,16 @@ fn comparison_binding(
             )
         },
     )
+}
+
+fn primitive_operand_type(name: &str) -> Option<OperandType> {
+    match name {
+        "bool" => Some(OperandType::Boolean),
+        "address" => Some(OperandType::Address),
+        "f32" => Some(OperandType::Float(numeric_literals::FloatFormat::F32)),
+        "f64" => Some(OperandType::Float(numeric_literals::FloatFormat::F64)),
+        _ => LandedIntegerType::from_name(name).map(OperandType::Integer),
+    }
 }
 
 fn comparison_scalar(
