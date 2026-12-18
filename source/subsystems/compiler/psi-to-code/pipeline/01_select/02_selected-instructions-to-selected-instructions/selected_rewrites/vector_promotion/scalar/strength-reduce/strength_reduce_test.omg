@@ -1,12 +1,12 @@
 // Functional tests for constant multiply/divide strength reduction, range-check folding,
 // fallthrough-forest invariants, and shifted-ALU / ubfx fusion.
 
-use mul_div_model.omg as md;
-use range_and_shift.omg as rs;
-use conditional_select.omg as cs;
-use divisibility.omg as div;
-use shifted_word_and_flags.omg as swf;
-use strength_reduce_entrypoints.omg as sre;
+use analysis/mul_div_model.omg as md;
+use analysis/range_and_shift.omg as rs;
+use rewrites/conditional_select.omg as cs;
+use rewrites/divisibility.omg as div;
+use analysis/shifted_word_and_flags.omg as swf;
+use strength_reduce.omg as sre;
 
 public data TestBufs {
     dead_blocks: [u8; 8];

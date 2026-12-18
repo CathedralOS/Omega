@@ -1,6 +1,6 @@
 // AArch64 CSEL arithmetic-arm alternatives (#11396). The operand and constant
 // facts describe producers in the same pure expression region as the select.
-use range_and_shift.omg as rs;
+use analysis/range_and_shift.omg as rs;
 
 public const ARM_PLAIN: u8 = 0u8;
 public const ARM_ADD: u8 = 1u8;

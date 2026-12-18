@@ -21,9 +21,9 @@ use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
 use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
 use {address_mode_fold}/common_base.omg as amf_cb;
 use {address_mode_fold}/x86_memory_alu_fold.omg as amf_x86;
-use {selected_strength_reduce}/conditional_select.omg as sr_cs;
-use {selected_strength_reduce}/divisibility.omg as sr_div;
-use {selected_strength_reduce}/range_and_shift.omg as sr_rs;
+use {selected_strength_reduce}/rewrites/conditional_select.omg as sr_cs;
+use {selected_strength_reduce}/rewrites/divisibility.omg as sr_div;
+use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
 use {vector_promotion}/vzeroupper_and_movemask.omg as vp_vz;
 
 public trait SelectedRewritesTests {
