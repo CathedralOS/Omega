@@ -44,11 +44,21 @@ pub(super) fn trait_shape(
     let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
     let mut type_parameters = Vec::with_capacity(raw_parameters.len());
     for parameter in raw_parameters {
-        let TypeParameterKind::Type = parameter.kind else {
-            return Err(incomplete());
+        let kind = match parameter.kind {
+            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+            TypeParameterKind::Const { type_reference } => {
+                let canonical = callables::declared_type(
+                    declarations,
+                    files,
+                    type_reference,
+                    Some(&identity.path),
+                )?;
+                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+            }
+            _ => return Err(incomplete()),
         };
         type_parameters.push(PackagePolicyTypeParameter {
-            kind: PackagePolicyTypeParameterKind::Type,
+            kind,
             bounds: PackageReviewDataProperties {
                 multiplicity: parameter.bounds.multiplicity,
             },
@@ -213,8 +223,14 @@ fn trait_requirement(
         return Err(incomplete());
     }
     let published_crash = if signature.contract_axes.crashes.is_open() {
-        if !super::contracts::requirement_crash_routes(declarations, files, signature, &owner.path)?
-            .is_empty()
+        if !super::contracts::requirement_crash_routes(
+            declarations,
+            files,
+            owner_parameters,
+            signature,
+            &owner.path,
+        )?
+        .is_empty()
         {
             return Err(incomplete());
         }
@@ -223,6 +239,7 @@ fn trait_requirement(
         Some(super::contracts::requirement_crash_routes(
             declarations,
             files,
+            owner_parameters,
             signature,
             &owner.path,
         )?)
@@ -248,6 +265,7 @@ fn trait_requirement(
         contracts: super::contracts::requirement_clauses(
             declarations,
             files,
+            owner_parameters,
             signature,
             &owner.path,
         )?,
@@ -264,7 +282,7 @@ fn trait_requirement(
     })
 }
 
-fn resolved_public_service_reach(
+pub(super) fn resolved_public_service_reach(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     reference: TypeReferenceHandle,
@@ -322,13 +340,13 @@ fn resolved_public_service_reach(
     })
 }
 
-struct TraitRegions<'a> {
-    names: &'a [syntax_trees::identifier::Identifier],
-    count: usize,
+pub(super) struct TraitRegions<'a> {
+    pub(super) names: &'a [syntax_trees::identifier::Identifier],
+    pub(super) count: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trait_member_type(
+pub(super) fn trait_member_type(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     owner_parameters: &[TypeParameter],
