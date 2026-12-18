@@ -5,7 +5,7 @@
 // recursion, and proved `terminates by` bounds).
 
 use {wire}/hashes/digest_encoder.omg as de;
-use identity_and_unoptimized.omg as iu;
+use identity/identity_and_unoptimized.omg as iu;
 
 // --- Scalar & Float wire tags (carrier_encoding.rs, proposition_encoding.rs) ---
 public const SCALAR_BOOL: u8 = 0u8;

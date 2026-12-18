@@ -1,4 +1,4 @@
-use {native_optimization_unit}/proof_and_graph.omg as proof;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use native_geometry_and_bindings.omg as geometry_bindings;
 use legalization_and_projection.omg as legalization_projection;

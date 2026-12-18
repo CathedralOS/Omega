@@ -5,8 +5,8 @@
 // allocation and proved `terminates by` bounds.
 
 use {wire}/hashes/digest_encoder.omg as de;
-use identity_and_unoptimized.omg as iu;
-use proposition_identity.omg as pi;
+use identity/identity_and_unoptimized.omg as iu;
+use identity/proposition_identity.omg as pi;
 
 // --- MemoryOrdering & Atomic wire tags (atomic.rs:16-172) ---
 public const MEM_ORD_NONE: u8 = 1u8;
