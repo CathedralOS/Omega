@@ -280,3 +280,378 @@ public machine test_projection_scope_and_dormant_validation()
     let p_over: |oe|::ProjectionOutcome = |oe|::project_for_machines(@table, @bundle, @sel_all[..], 3, false);
     require_true(p_over.validation.status == |oe|::VALIDATE_CAPACITY_EXCEEDED && !p_over.reused_all);
 }
+
+public machine test_unbounded_obligation_evidence_csr_slices()
+    satisfies ObligationEvidenceTests::run
+    crashes? Trap
+    reaches none
+{
+    // Build 40 machines (> MAX_MACHINES = 32) in reverse machine_id order:
+    // machine slot 0 has machine_id = 1040 with 80 sites & 80 goals (> 64 each),
+    // machine slots 1..39 have machine_id = 1039..1001 with 2 sites & 2 goals each.
+    // Total sites = 158, total goals = 158, total seals = 158 (> MAX_SEALS = 128).
+    mutable machines: [|oe|::MachineEvidenceSpan; 40];
+    mutable sites: [|oe|::ExecutionSite; 158];
+    mutable goals: [|oe|::ExecutionEvidenceGoal; 158];
+    mutable seals: [|oe|::ObligationEvidenceSeal; 160];
+
+    machines[0] = |oe|::MachineEvidenceSpan {
+        machine_id: 1040,
+        site_start: 0,
+        site_count: 80,
+        goal_start: 0,
+        goal_count: 80
+    };
+    fill_big_machine_reverse(@mutable sites[..], @mutable goals[..], 0);
+    |oe|::normalize_sites_slice(@mutable sites[0..80], 80);
+    |oe|::normalize_goals_slice(@mutable goals[0..80], 80);
+    require_true(|oe|::names_one_site_slice(@sites[0..80], 80, |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 75 }));
+    require_true(|oe|::unique_goal_index_slice(@goals[0..80], 80, 750) == 75);
+
+    fill_small_machines(@mutable machines[..], @mutable sites[..], @mutable goals[..], 1);
+    fill_seals_reverse(@mutable seals[..], 0);
+
+    // 1. Weighted seal ranges over 160 seals (> MAX_SEALS = 128).
+    seals[158] = make_seal(1001, 9001, 1, 5, 5, 1, 1);
+    seals[159] = make_seal(1001, 9002, 1, 5, 5, 1, 1);
+    mutable ranges: [|oe|::SealRange; 160];
+    let range_count: u64 = |oe|::weighted_seal_ranges_slice(@seals[..], 160, 4, @mutable ranges[..]);
+    require_true(range_count >= 3 && range_count <= 160);
+    verify_contiguous_ranges(@ranges[..], range_count, 0, 0);
+
+    // 2. Validate 158 reverse-ordered seals across 40 machines using pre-dirtied scratch slices.
+    mutable seal_order_scratch: [u64; 160];
+    mutable machine_order_scratch: [u64; 40];
+    fill_dirty(@mutable seal_order_scratch[..], 0);
+    fill_dirty(@mutable machine_order_scratch[..], 0);
+
+    let ok_val: |oe|::ValidationOutcome = |oe|::validate_all_seals_slice(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..158],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..]
+    );
+    require_true(ok_val.status == |oe|::VALIDATE_OK);
+
+    // 3. Fingerprint lookup on goal 75 of machine 1040 (index 75 > 64) and on machine 1001 (slot 39 > 32).
+    let hit_big: |oe|::FingerprintLookup = |oe|::lookup_fingerprint_slice(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..158],
+        1040,
+        |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 75 },
+        750,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..]
+    );
+    require_true(hit_big.status == |oe|::VALIDATE_OK && hit_big.found && hit_big.fingerprint == 7500);
+
+    let hit_tail: |oe|::FingerprintLookup = |oe|::lookup_fingerprint_slice(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..158],
+        1001,
+        |oe|::ExecutionSite { kind: |oe|::SITE_BLOCK, id: 1 },
+        2,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..]
+    );
+    require_true(hit_tail.status == |oe|::VALIDATE_OK && hit_tail.found && hit_tail.fingerprint == 100102);
+
+    // 4. Project for 36 selected machines (> MAX_MACHINES = 32, with duplicates) -> 80 + 35*2 = 150 seals.
+    mutable selected_36: [u64; 38];
+    fill_selected_36(@mutable selected_36[..], 0);
+    selected_36[36] = 1040;
+    selected_36[37] = 1005;
+    mutable available_scratch: [u64; 40];
+    mutable selected_scratch: [u64; 40];
+    mutable projected_indices: [u64; 158];
+    let proj_36: |oe|::ProjectionHeader = |oe|::project_for_machines_slice(
+        777,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        777,
+        @seals[0..158],
+        @selected_36[..],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..],
+        @mutable available_scratch[..],
+        @mutable selected_scratch[..],
+        @mutable projected_indices[..]
+    );
+    require_true(proj_36.validation.status == |oe|::VALIDATE_OK && !proj_36.reused_all && proj_36.projected_count == 150);
+
+    // Project for all 40 machines -> reused_all == true and projected_count == 158.
+    mutable selected_all: [u64; 40];
+    fill_selected_all(@mutable selected_all[..], 0);
+    let proj_all: |oe|::ProjectionHeader = |oe|::project_for_machines_slice(
+        777,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        777,
+        @seals[0..158],
+        @selected_all[..],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..],
+        @mutable available_scratch[..],
+        @mutable selected_scratch[..],
+        @mutable projected_indices[..]
+    );
+    require_true(proj_all.validation.status == |oe|::VALIDATE_OK && proj_all.reused_all && proj_all.projected_count == 158);
+
+    // 5. Fail-closed negative twins:
+    // (a) Undersized seal_order_scratch (< 158) fails closed with VALIDATE_CAPACITY_EXCEEDED.
+    let small_scratch_val: |oe|::ValidationOutcome = |oe|::validate_all_seals_slice(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..158],
+        false,
+        @mutable seal_order_scratch[0..157],
+        @mutable machine_order_scratch[..]
+    );
+    require_true(small_scratch_val.status == |oe|::VALIDATE_CAPACITY_EXCEEDED);
+
+    // (b) Undersized out_projected_indices fails closed with VALIDATE_CAPACITY_EXCEEDED.
+    let small_out_proj: |oe|::ProjectionHeader = |oe|::project_for_machines_slice(
+        777,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        777,
+        @seals[0..158],
+        @selected_36[..],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..],
+        @mutable available_scratch[..],
+        @mutable selected_scratch[..],
+        @mutable projected_indices[0..157]
+    );
+    require_true(small_out_proj.validation.status == |oe|::VALIDATE_CAPACITY_EXCEEDED && !small_out_proj.reused_all);
+
+    // (c) Duplicate seal at index 158 (> MAX_SEALS) fails closed with VALIDATE_DUPLICATE_SEAL.
+    seals[158] = seals[0];
+    let dup_val: |oe|::ValidationOutcome = |oe|::validate_all_seals_slice(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..159],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..]
+    );
+    require_true(dup_val.status == |oe|::VALIDATE_DUPLICATE_SEAL);
+
+    // (d) Tampered dormant seal (machine 1001, not in selected_36) still fails project_for_machines_slice.
+    seals[0].goal_digest = 999999;
+    let bad_dormant: |oe|::ProjectionHeader = |oe|::project_for_machines_slice(
+        777,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        777,
+        @seals[0..158],
+        @selected_36[..],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..],
+        @mutable available_scratch[..],
+        @mutable selected_scratch[..],
+        @mutable projected_indices[..]
+    );
+    require_true(bad_dormant.validation.status == |oe|::VALIDATE_SEAL_MISMATCH && bad_dormant.validation.machine_id == 1001);
+    seals[0].goal_digest = 10012;
+
+    // (e) Out-of-bounds MachineEvidenceSpan fails closed with VALIDATE_CAPACITY_EXCEEDED.
+    machines[39].goal_count = 10;
+    let bad_span: |oe|::ValidationOutcome = |oe|::validate_all_seals_slice(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..158],
+        false,
+        @mutable seal_order_scratch[..],
+        @mutable machine_order_scratch[..]
+    );
+    require_true(bad_span.status == |oe|::VALIDATE_CAPACITY_EXCEEDED && bad_span.machine_id == 1001);
+
+    machine fill_big_machine_reverse(
+        sites: @mutable [|oe|::ExecutionSite],
+        goals: @mutable [|oe|::ExecutionEvidenceGoal],
+        i: u64
+    )
+        requires sites.length >= 80, goals.length >= 80, i <= 80
+        terminates by 80u64 - i
+        reaches none
+    {
+        transition i < 80 {
+            true -> {
+                let rev: u64 = 79 - i;
+                sites[i] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: rev };
+                goals[i] = |oe|::ExecutionEvidenceGoal {
+                    site: |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: rev },
+                    obligation_id: rev * 10,
+                    has_proposition: true,
+                    proposition_digest: 5000 + rev
+                };
+                fill_big_machine_reverse(sites, goals, i + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_small_machines(
+        machines: @mutable [|oe|::MachineEvidenceSpan],
+        sites: @mutable [|oe|::ExecutionSite],
+        goals: @mutable [|oe|::ExecutionEvidenceGoal],
+        slot: u64
+    )
+        requires machines.length == 40, sites.length == 158, goals.length == 158, slot >= 1, slot <= 40
+        terminates by 40u64 - slot
+        reaches none
+    {
+        transition slot < 40 {
+            true -> {
+                let mid: u64 = 1040 - slot;
+                let base: u64 = 80 + (slot - 1) * 2;
+                machines[slot] = |oe|::MachineEvidenceSpan {
+                    machine_id: mid,
+                    site_start: base,
+                    site_count: 2,
+                    goal_start: base,
+                    goal_count: 2
+                };
+                sites[base] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 };
+                sites[base + 1] = |oe|::ExecutionSite { kind: |oe|::SITE_BLOCK, id: 1 };
+                goals[base] = |oe|::ExecutionEvidenceGoal {
+                    site: |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 },
+                    obligation_id: 1,
+                    has_proposition: true,
+                    proposition_digest: mid * 10 + 1
+                };
+                goals[base + 1] = |oe|::ExecutionEvidenceGoal {
+                    site: |oe|::ExecutionSite { kind: |oe|::SITE_BLOCK, id: 1 },
+                    obligation_id: 2,
+                    has_proposition: true,
+                    proposition_digest: mid * 10 + 2
+                };
+                fill_small_machines(machines, sites, goals, slot + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_seals_reverse(
+        seals: @mutable [|oe|::ObligationEvidenceSeal],
+        idx: u64
+    )
+        requires seals.length >= 158, idx <= 158
+        terminates by 158u64 - idx
+        reaches none
+    {
+        transition idx < 158 {
+            true -> {
+                let rev: u64 = 157 - idx;
+                match rev < 80 {
+                    true -> {
+                        seals[idx] = make_seal(1040, rev * 10, 5000 + rev, 1, 0, rev * 100, rev * 100);
+                    },
+                    _ -> {
+                        let rel: u64 = rev - 80;
+                        let slot: u64 = 1 + rel / 2;
+                        let mid: u64 = 1040 - slot;
+                        let ob: u64 = 1 + rel % 2;
+                        let fp: u64 = mid * 100 + ob;
+                        seals[idx] = make_seal(mid, ob, mid * 10 + ob, 0, 1, fp, fp);
+                    }
+                };
+                fill_seals_reverse(seals, idx + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_dirty(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+        reaches none
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 999999;
+                fill_dirty(buf, i + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_contiguous_ranges(
+        ranges: @[|oe|::SealRange],
+        count: u64,
+        i: u64,
+        expected_start: u64
+    )
+        crashes? Trap
+        requires count <= ranges.length, i <= count
+        terminates by count - i
+        reaches none
+    {
+        transition i < count {
+            true -> {
+                let r: |oe|::SealRange = ranges[i];
+                require_true(r.start == expected_start && r.end > r.start && r.end - r.start <= |oe|::MAX_SEALS_PER_CHUNK);
+                verify_contiguous_ranges(ranges, count, i + 1, r.end)
+            },
+            _ -> {
+                require_true(expected_start == 160);
+            }
+        }
+    }
+
+    machine fill_selected_36(
+        dst: @mutable [u64],
+        i: u64
+    )
+        requires dst.length >= 36, i <= 36
+        terminates by 36u64 - i
+        reaches none
+    {
+        transition i < 36 {
+            true -> {
+                dst[i] = 1005 + i;
+                fill_selected_36(dst, i + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_selected_all(
+        dst: @mutable [u64],
+        i: u64
+    )
+        requires dst.length == 40, i <= 40
+        terminates by 40u64 - i
+        reaches none
+    {
+        transition i < 40 {
+            true -> {
+                dst[i] = 1001 + i;
+                fill_selected_all(dst, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
