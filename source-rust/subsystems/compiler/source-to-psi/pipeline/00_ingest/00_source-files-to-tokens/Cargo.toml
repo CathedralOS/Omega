@@ -40,6 +40,10 @@ path = "tests/token_boundaries.rs"
 name = "lexing_simd_equivalence"
 path = "tests/simd_equivalence.rs"
 
+[[test]]
+name = "lexing_utf8_escapes_torture"
+path = "tests/utf8_escapes_torture.rs"
+
 [[bench]]
 name = "stage1_scan"
 path = "benchmarks/stage1_scan.rs"

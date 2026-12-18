@@ -58,7 +58,7 @@ pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Resul
                 (message, span)
             }
         };
-        format_diagnostic(None, source.as_bytes(), span.start, span.end, &message)
+        crate::format_source_diagnostic(None, source.as_bytes(), span.start, span.end, &message)
     })?;
     let formatter_tokens =
         stream::FormatterTokenStream::from_source_tokens(source, &parsed_source.tokens);
@@ -107,7 +107,7 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
             .map_or(source_bytes.len(), |invalid_byte_count| {
                 invalid_start_offset + invalid_byte_count
             });
-        format_diagnostic(
+        crate::format_source_diagnostic(
             Some(path),
             &source_bytes,
             invalid_start_offset,
@@ -122,7 +122,7 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
                 (message, span)
             }
         };
-        format_diagnostic(Some(path), &source_bytes, span.start, span.end, &message)
+        crate::format_source_diagnostic(Some(path), &source_bytes, span.start, span.end, &message)
     })?;
 
     let formatter_tokens =
@@ -216,34 +216,6 @@ fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Resu
         }
     }
     Ok(())
-}
-
-fn format_diagnostic(
-    path: Option<&Path>,
-    bytes: &[u8],
-    start_byte_offset: usize,
-    end_byte_offset: usize,
-    message: &str,
-) -> String {
-    let bytes_before_error = &bytes[..start_byte_offset.min(bytes.len())];
-    let mut line_number = 1usize;
-    let mut last_line_start = 0usize;
-    for (index, &byte) in bytes_before_error.iter().enumerate() {
-        if byte == b'\n' {
-            line_number += 1;
-            last_line_start = index + 1;
-        }
-    }
-    let byte_column = 1 + (bytes_before_error.len() - last_line_start);
-    match path {
-        Some(path) => format!(
-            "{}:{line_number}:{byte_column}: {message} (bytes {start_byte_offset}..{end_byte_offset})",
-            path.display()
-        ),
-        None => format!(
-            "{line_number}:{byte_column}: {message} (bytes {start_byte_offset}..{end_byte_offset})"
-        ),
-    }
 }
 
 #[cfg(test)]
