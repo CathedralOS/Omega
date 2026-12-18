@@ -359,23 +359,32 @@ public data HypothesisHeader [copy] {
     proof_param_count: u32;
 }
 
+public data ReadHypothesisHeader [copy] {
+    code: u32;
+    offset: u64;
+    param_count: u32;
+    subject_count: u64;
+    requires_count: u32;
+    ensures_count: u32;
+}
+
 machine write_subjects_loop(
     buf: @mutable [u8],
     offset: u64,
     subjects: @[DataSubjectRow],
-    idx: u64,
+    subject_index: u64,
     end: u64
 ) -> WireCursor
     requires offset <= buf.length
-    requires idx <= end
+    requires subject_index <= end
     requires end <= subjects.length
     ensures result.offset <= buf.length
-    terminates by end - idx
+    terminates by end - subject_index
 {
-    match idx == end {
+    match subject_index == end {
         true -> WireCursor { code: OK, offset: offset },
         _ -> {
-            let subject: DataSubjectRow = subjects[idx];
+            let subject: DataSubjectRow = subjects[subject_index];
             let c1: WireCursor = write_id(buf, offset, subject.place);
             match c1.code != OK {
                 true -> c1,
@@ -383,7 +392,193 @@ machine write_subjects_loop(
                     let c2: WireCursor = write_id(buf, c1.offset, subject.structural_type);
                     match c2.code != OK {
                         true -> c2,
-                        _ -> write_subjects_loop(buf, c2.offset, subjects, idx + 1u64, end)
+                        _ -> write_subjects_loop(buf, c2.offset, subjects, subject_index + 1u64, end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_subjects_loop(
+    buf: @[u8],
+    len: u64,
+    offset: u64,
+    out_subjects: @mutable [DataSubjectRow],
+    subject_index: u64,
+    subject_count: u64
+) -> WireCursor
+    requires len <= buf.length
+    requires offset <= len
+    requires subject_index <= subject_count
+    requires subject_count <= out_subjects.length
+    ensures result.offset <= len
+    terminates by subject_count - subject_index
+{
+    match subject_index == subject_count {
+        true -> WireCursor { code: OK, offset: offset },
+        _ -> {
+            let place_read: ReadU64 = read_id(buf, len, offset);
+            match place_read.code != OK {
+                true -> WireCursor { code: place_read.code, offset: place_read.offset },
+                _ -> {
+                    let type_read: ReadU64 = read_id(buf, len, place_read.offset);
+                    match type_read.code != OK {
+                        true -> WireCursor { code: type_read.code, offset: type_read.offset },
+                        _ -> {
+                            out_subjects[subject_index] = DataSubjectRow { place: place_read.value, structural_type: type_read.value };
+                            read_subjects_loop(buf, len, type_read.offset, out_subjects, subject_index + 1u64, subject_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write_hypothesis_header_slice(
+    buf: @mutable [u8],
+    offset: u64,
+    param_count: u32,
+    subjects: @[DataSubjectRow],
+    requires_count: u32,
+    ensures_count: u32,
+    proof_param_count: u32
+) -> WireCursor
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
+{
+    // A hypothesis (proof parameter) cannot carry nested proof parameters.
+    match proof_param_count != 0u32 {
+        true -> WireCursor { code: ERR_NESTED_PROOF_PARAMS, offset: offset },
+        _ ->
+            match subjects.length > 4294967295u64 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c0: WireCursor = write_u32_le(buf, offset, param_count);
+                    match c0.code != OK {
+                        true -> c0,
+                        _ -> {
+                            let c1: WireCursor = write_u32_le(buf, c0.offset, subjects.length as u32);
+                            match c1.code != OK {
+                                true -> c1,
+                                _ -> {
+                                    let c2: WireCursor = write_subjects_loop(buf, c1.offset, subjects, 0u64, subjects.length);
+                                    match c2.code != OK {
+                                        true -> c2,
+                                        _ -> {
+                                            let c3: WireCursor = write_u32_le(buf, c2.offset, requires_count);
+                                            match c3.code != OK {
+                                                true -> c3,
+                                                _ -> write_u32_le(buf, c3.offset, ensures_count)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine read_hypothesis_header_into(
+    buf: @[u8],
+    len: u64,
+    offset: u64,
+    out_subjects: @mutable [DataSubjectRow]
+) -> ReadHypothesisHeader
+    requires len <= buf.length
+    requires offset <= len
+    ensures result.offset <= len
+{
+    let param_read: ReadU32 = read_u32_le(buf, len, offset);
+    match param_read.code != OK {
+        true ->
+            ReadHypothesisHeader {
+                code: param_read.code,
+                offset: param_read.offset,
+                param_count: 0u32,
+                subject_count: 0u64,
+                requires_count: 0u32,
+                ensures_count: 0u32
+            },
+        _ -> {
+            let count_read: ReadU32 = read_u32_le(buf, len, param_read.offset);
+            match count_read.code != OK {
+                true ->
+                    ReadHypothesisHeader {
+                        code: count_read.code,
+                        offset: count_read.offset,
+                        param_count: 0u32,
+                        subject_count: 0u64,
+                        requires_count: 0u32,
+                        ensures_count: 0u32
+                    },
+                _ -> {
+                    let subject_count: u64 = count_read.value as u64;
+                    match subject_count > out_subjects.length {
+                        true ->
+                            ReadHypothesisHeader {
+                                code: ERR_LIST_TOO_LONG,
+                                offset: count_read.offset,
+                                param_count: 0u32,
+                                subject_count: 0u64,
+                                requires_count: 0u32,
+                                ensures_count: 0u32
+                            },
+                        _ -> {
+                            let subjects_cursor: WireCursor = read_subjects_loop(buf, len, count_read.offset, out_subjects, 0u64, subject_count);
+                            match subjects_cursor.code != OK {
+                                true ->
+                                    ReadHypothesisHeader {
+                                        code: subjects_cursor.code,
+                                        offset: subjects_cursor.offset,
+                                        param_count: 0u32,
+                                        subject_count: 0u64,
+                                        requires_count: 0u32,
+                                        ensures_count: 0u32
+                                    },
+                                _ -> {
+                                    let req_read: ReadU32 = read_u32_le(buf, len, subjects_cursor.offset);
+                                    match req_read.code != OK {
+                                        true ->
+                                            ReadHypothesisHeader {
+                                                code: req_read.code,
+                                                offset: req_read.offset,
+                                                param_count: 0u32,
+                                                subject_count: 0u64,
+                                                requires_count: 0u32,
+                                                ensures_count: 0u32
+                                            },
+                                        _ -> {
+                                            let ens_read: ReadU32 = read_u32_le(buf, len, req_read.offset);
+                                            match ens_read.code != OK {
+                                                true ->
+                                                    ReadHypothesisHeader {
+                                                        code: ens_read.code,
+                                                        offset: ens_read.offset,
+                                                        param_count: 0u32,
+                                                        subject_count: 0u64,
+                                                        requires_count: 0u32,
+                                                        ensures_count: 0u32
+                                                    },
+                                                _ ->
+                                                    ReadHypothesisHeader {
+                                                        code: OK,
+                                                        offset: ens_read.offset,
+                                                        param_count: param_read.value,
+                                                        subject_count: subject_count,
+                                                        requires_count: req_read.value,
+                                                        ensures_count: ens_read.value
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -400,35 +595,7 @@ public machine write_hypothesis_header(
     requires h.subject_count <= MAX_LIST
     ensures result.offset <= buf.length
 {
-    // A hypothesis (proof parameter) cannot carry nested proof parameters.
-    match h.proof_param_count != 0u32 {
-        true -> WireCursor { code: ERR_NESTED_PROOF_PARAMS, offset: offset },
-        _ -> {
-            let c0: WireCursor = write_u32_le(buf, offset, h.param_count);
-            match c0.code != OK {
-                true -> c0,
-                _ -> {
-                    let c1: WireCursor = write_u32_le(buf, c0.offset, h.subject_count as u32);
-                    match c1.code != OK {
-                        true -> c1,
-                        _ -> {
-                            let c2: WireCursor = write_subjects_loop(buf, c1.offset, @h.subjects[..], 0u64, h.subject_count);
-                            match c2.code != OK {
-                                true -> c2,
-                                _ -> {
-                                    let c3: WireCursor = write_u32_le(buf, c2.offset, h.requires_count);
-                                    match c3.code != OK {
-                                        true -> c3,
-                                        _ -> write_u32_le(buf, c3.offset, h.ensures_count)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    write_hypothesis_header_slice(buf, offset, h.param_count, @h.subjects[0u64..h.subject_count], h.requires_count, h.ensures_count, h.proof_param_count)
 }
 
 // ---------------------------------------------------------------------------
