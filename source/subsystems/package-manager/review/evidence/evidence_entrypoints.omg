@@ -259,6 +259,42 @@ public machine ev_dir_is_power_of_two_u64(
     |dir_car|::is_power_of_two_u64(value)
 }
 
+public machine ev_dir_validate_shape_graph_into(
+    shapes: @[|dir_car|::BoundaryShape],
+    fields: @[|dir_car|::BoundaryShapeField],
+    param_roots: @[u16],
+    has_result: bool,
+    result_root: u16,
+    colors: @mutable [u8],
+    occupied: @mutable [|dir_car|::ByteSpan],
+    stack_node: @mutable [u16],
+    stack_child: @mutable [u16]
+) -> u8 {
+    |dir_car|::validate_shape_graph_into(shapes, fields, param_roots, has_result, result_root, colors, occupied, stack_node, stack_child)
+}
+
+public machine ev_dir_validate_calling_native_formal_correspondence_into(
+    target: |dir_car|::RepresentationTarget,
+    shapes: @[|dir_car|::BoundaryShape],
+    semantic_formals: @[|dir_car|::SemanticFormalSummary],
+    native_params: @[|dir_car|::NativeParamSummary],
+    callback_binder_count: u64,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    formal_counts: @mutable [u16]
+) -> u8 {
+    |dir_car|::validate_calling_native_formal_correspondence_into(
+        target,
+        shapes,
+        semantic_formals,
+        native_params,
+        callback_binder_count,
+        has_dispatch_only,
+        dispatch_only_formal,
+        formal_counts
+    )
+}
+
 public machine ev_dir_writer_new(
     byte_limit: u64,
     max_nesting_depth: u64

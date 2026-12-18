@@ -9,6 +9,7 @@ use recovery/recovery_policy_components.omg as rpc;
 use encoding/record_contracts_and_expressions.omg as rce;
 use encoding/record_policy_records_and_signatures.omg as rps;
 use encoding/framing_and_operator_policy.omg as fop;
+use encoding/calling_and_representation.omg as car;
 use encoding/policy_rows.omg as pr;
 use validation/permission_acceptance.omg as pa;
 use validation/public_and_callable_validation.omg as pcv;
@@ -1080,4 +1081,224 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
         64u64,
         4096u64
     ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+}
+
+machine init_car_shapes_and_fields_loop(
+    shapes: @mutable [|car|::BoundaryShape],
+    fields: @mutable [|car|::BoundaryShapeField],
+    idx: u64
+)
+    requires shapes.length == 300u64 && fields.length == 280u64 && idx <= 299u64
+    terminates by 299u64 - idx
+{
+    transition idx < 299u64 {
+        false -> {},
+        true -> {
+            shapes[idx] = |car|::BoundaryShape {
+                class: |car|::SHAPE_INTEGER,
+                byte_size: 2u16,
+                alignment: 2u16,
+                child_or_first_field: 0u16,
+                length_or_field_count: 0u16
+            };
+            match idx < 280u64 {
+                true -> {
+                    // Store fields in reverse byte-offset order to exercise heapsort on 280 intervals (> 256).
+                    let rev_off: u16 = ((279u64 - idx) * 2u64) as u16;
+                    fields[idx] = |car|::BoundaryShapeField { shape: idx as u16, byte_offset: rev_off };
+                },
+                false -> {}
+            };
+            init_car_shapes_and_fields_loop(shapes, fields, idx + 1u64)
+        }
+    }
+}
+
+machine init_car_formals_and_params_loop(
+    formals: @mutable [|car|::SemanticFormalSummary],
+    params: @mutable [|car|::NativeParamSummary],
+    dirty_counts: @mutable [u16],
+    idx: u64
+)
+    requires formals.length == 280u64 && params.length == 279u64 && dirty_counts.length == 280u64 && idx <= 280u64
+    terminates by 280u64 - idx
+{
+    transition idx < 280u64 {
+        false -> {},
+        true -> {
+            let h: u64 = 1000u64 + idx;
+            formals[idx] = |car|::SemanticFormalSummary { shape_root: idx as u16, name_hash: h };
+            dirty_counts[idx] = 99u16;
+            // Formal 279 is dispatch-only; formals 0..278 map 1:1 to native params in reverse order.
+            match idx < 279u64 {
+                true -> {
+                    let rev: u64 = 278u64 - idx;
+                    params[rev] = |car|::NativeParamSummary {
+                        name_hash: h,
+                        formal_or_binder_index: idx as u32,
+                        physical_byte_size: 2u32,
+                        shape_root: idx as u16,
+                        byte_size: 2u16,
+                        alignment: 2u16,
+                        physical_alignment: 2u16,
+                        origin_kind: |car|::NATIVE_ORIGIN_SEMANTIC_FORMAL
+                    };
+                },
+                false -> {}
+            };
+            init_car_formals_and_params_loop(formals, params, dirty_counts, idx + 1u64)
+        }
+    }
+}
+
+machine init_car_reverse_ranges_loop(
+    ranges: @mutable [|car|::CallbackRange],
+    idx: u64
+)
+    requires ranges.length == 300u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 299u64 - idx;
+            let ord: u32 = match rev < 150u64 {
+                true -> 0u32,
+                false -> 1u32
+            };
+            let start: u64 = rev * 8u64;
+            ranges[idx] = |car|::CallbackRange { native_ordinal: ord, start: start, end: start + 8u64 };
+            init_car_reverse_ranges_loop(ranges, idx + 1u64)
+        }
+    }
+}
+
+public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and_fail_closed()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    // 1. Shape graph with 300 shapes and a 280-field reverse-ordered record (> 256 legacy cap).
+    mutable shapes: [|car|::BoundaryShape; 300];
+    mutable fields: [|car|::BoundaryShapeField; 280];
+    init_car_shapes_and_fields_loop(@mutable shapes[..], @mutable fields[..], 0u64);
+    shapes[299u64] = |car|::BoundaryShape {
+        class: |car|::SHAPE_RECORD,
+        byte_size: 560u16,
+        alignment: 2u16,
+        child_or_first_field: 0u16,
+        length_or_field_count: 280u16
+    };
+    let param_roots: [u16; 2] = [0u16, 299u16];
+    mutable colors: [u8; 300];
+    mutable occupied: [|car|::ByteSpan; 280];
+    mutable stack_node: [u16; 300];
+    mutable stack_child: [u16; 300];
+
+    assert_true(|ee|::ev_dir_validate_shape_graph_into(
+        @shapes[..],
+        @fields[..],
+        @param_roots[..],
+        true,
+        299u16,
+        @mutable colors[..],
+        @mutable occupied[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..]
+    ) == |car|::CALL_OK);
+
+    // Legacy 256-shape wrapper and undersized colors/stack/occupied slices all fail closed.
+    mutable legacy_ws: |car|::ShapeGraphWorkspace;
+    assert_true(|car|::validate_shape_graph(@shapes[..], @fields[..], @param_roots[..], true, 299u16, @mutable legacy_ws) == |car|::CALL_ERR_SHAPE_CAPACITY);
+    assert_true(|ee|::ev_dir_validate_shape_graph_into(
+        @shapes[..],
+        @fields[..],
+        @param_roots[..],
+        true,
+        299u16,
+        @mutable colors[0u64..299u64],
+        @mutable occupied[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..]
+    ) == |car|::CALL_ERR_SHAPE_CAPACITY);
+    assert_true(|ee|::ev_dir_validate_shape_graph_into(
+        @shapes[..],
+        @fields[..],
+        @param_roots[..],
+        true,
+        299u16,
+        @mutable colors[..],
+        @mutable occupied[0u64..279u64],
+        @mutable stack_node[..],
+        @mutable stack_child[..]
+    ) == |car|::CALL_ERR_SHAPE_CAPACITY);
+    assert_true(|ee|::ev_dir_validate_shape_graph_into(
+        @shapes[..],
+        @fields[..],
+        @param_roots[..],
+        true,
+        299u16,
+        @mutable colors[..],
+        @mutable occupied[..],
+        @mutable stack_node[0u64..299u64],
+        @mutable stack_child[..]
+    ) == |car|::CALL_ERR_SHAPE_CAPACITY);
+
+    // Overlap among 280 reverse-ordered record fields is detected after heapsort.
+    fields[140u64].byte_offset = fields[141u64].byte_offset;
+    assert_true(|ee|::ev_dir_validate_shape_graph_into(
+        @shapes[..],
+        @fields[..],
+        @param_roots[..],
+        true,
+        299u16,
+        @mutable colors[..],
+        @mutable occupied[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..]
+    ) == |car|::CALL_ERR_RECORD_FIELD_OVERLAP);
+
+    // 2. Formal correspondence with 280 formals (> 256 legacy cap), dirty scratch, and 1 dispatch-only formal.
+    let target: |car|::RepresentationTarget = |car|::RepresentationTarget {
+        profile: |car|::REPR_PROFILE_LINUX_ARM64,
+        architecture: |car|::REPR_ARCH_AARCH64,
+        object_format: |car|::REPR_FMT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    mutable formals: [|car|::SemanticFormalSummary; 280];
+    mutable params: [|car|::NativeParamSummary; 279];
+    mutable formal_counts: [u16; 280];
+    init_car_formals_and_params_loop(@mutable formals[..], @mutable params[..], @mutable formal_counts[..], 0u64);
+    assert_true(|ee|::ev_dir_validate_calling_native_formal_correspondence_into(
+        target,
+        @shapes[..],
+        @formals[..],
+        @params[..],
+        0u64,
+        true,
+        279u32,
+        @mutable formal_counts[..]
+    ) == |car|::CALL_OK);
+    assert_true(|car|::validate_calling_native_formal_correspondence(target, @shapes[..], @formals[..], @params[..], 0u64, true, 279u32) == |car|::CALL_ERR_SHAPE_CAPACITY);
+    assert_true(|ee|::ev_dir_validate_calling_native_formal_correspondence_into(
+        target,
+        @shapes[..],
+        @formals[..],
+        @params[..],
+        0u64,
+        true,
+        279u32,
+        @mutable formal_counts[0u64..279u64]
+    ) == |car|::CALL_ERR_SHAPE_CAPACITY);
+
+    // 3. Heapsort disjointness validation on 300 reverse-ordered callback ranges plus overlap detection.
+    mutable ranges: [|car|::CallbackRange; 300];
+    init_car_reverse_ranges_loop(@mutable ranges[..], 0u64);
+    assert_true(|car|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |car|::CALL_OK);
+    assert_true(ranges[0u64].start == 0u64 && ranges[299u64].start == 2392u64);
+    // Already-sorted fast path also succeeds.
+    assert_true(|car|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |car|::CALL_OK);
+    // Inject overlap on ordinal 0 -> detected cleanly.
+    ranges[10u64].end = ranges[11u64].end;
+    assert_true(|car|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |car|::CALL_ERR_CALLBACK_OVERLAP);
 }
