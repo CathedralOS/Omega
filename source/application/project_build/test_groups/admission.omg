@@ -91,10 +91,11 @@ data Projection [copy] {
 machine select(
     session: @|installed|::Session,
     index: u64,
-    pool: @[u8],
+    build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -129,7 +130,7 @@ machine select(
             let result: |declarations|::Selection = match projected {
                 Projection::Skip -> |declarations|::Selection::Refused,
                 Projection::Selected { root as declaration } -> {
-                    |declarations|::select(
+                    |declarations|::select_pools(
                         session,
                         index,
                         build,
@@ -138,7 +139,8 @@ machine select(
                         roots.tables.text.sources[0].generation,
                         @roots.imports[..imports],
                         @roots.members[..members],
-                        pool,
+                        build_pool,
+                        product_pool,
                         file,
                         @product.resolved,
                         @product.typed,
@@ -154,7 +156,8 @@ machine select(
             transition result {
                 |declarations|::Selection::Requirement { symbol,.. } -> symbol,
                 |declarations|::Selection::Fixture { symbol } -> symbol,
-                |declarations|::Selection::Refused -> select(session, index, pool, build, roots, resolved, file, product, binding, root + 1, required)
+                |declarations|::Selection::Refused ->
+                    select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, root + 1, required)
             }
         }
     }
@@ -243,6 +246,25 @@ public machine admit(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
+    admit_pools(session, pool, build, roots, resolved, typed, pool, file, product, binding, page, output)
+}
+
+// The live CLI retains the Build and captured Product in separate pools.
+// Each source span belongs to exactly one of them.
+public machine admit_pools(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
     mutable rows: [|policy|::AuthoredFormationRow; 512];
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     let n: u64 = session.groups.count;
@@ -251,7 +273,7 @@ public machine admit(
         n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
             refused(|policy|::DECL_FORMATION_MISSING),
-        !same_entry(pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
+        !same_entry(product_pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
         binding.source_id != file.source_id.index || binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 ->
             refused(|policy|::DECL_OPERAND_INVALID),
         page.source_id != binding.source_id || page.module_scope != binding.module_scope || page.generation != binding.generation ->
@@ -259,7 +281,21 @@ public machine admit(
         product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != page.generation ->
             refused(|policy|::DECL_OPERAND_INVALID),
         _ -> {
-            let status: u8 = collect(session, pool, build, roots, resolved, typed, file, product, binding, @mutable rows[..n], @mutable events[..n], 0);
+            let status: u8 = collect(
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                @mutable rows[..n],
+                @mutable events[..n],
+                0
+            );
             transition status == |policy|::DECL_OK {
                 false -> refused(status),
                 true -> {
@@ -281,11 +317,12 @@ public machine admit(
 
 machine collect(
     session: @|installed|::Session,
-    pool: @[u8],
+    build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -302,11 +339,11 @@ machine collect(
         _ -> {
             let row: |returned|::Registration = session.groups.rows[index];
             let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
-            let issuer: u32 = author(pool, build, resolved, row.selecting_machine);
+            let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
             let fixture: bool = row.request.provider.name != 0;
-            let requirement: u32 = select(session, index, pool, build, roots, resolved, file, product, binding, 0, true);
+            let requirement: u32 = select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, 0, true);
             let adapter: u32 = match fixture {
-                true -> select(session, index, pool, build, roots, resolved, file, product, binding, 0, false),
+                true -> select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, 0, false),
                 false -> 0
             };
             transition {
@@ -347,7 +384,7 @@ machine collect(
                         has_evaluated_configuration: index < session.host.roots.group_count,
                         ..
                     };
-                    collect(session, pool, build, roots, resolved, typed, file, product, binding, rows, events, index + 1)
+                    collect(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, rows, events, index + 1)
                 }
             }
         }

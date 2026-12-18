@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CLI_PACKAGES = (
     ('omega', 'source/application', 0),
     ('application_source_to_native', 'source/application/project_build/source_to_native', 0),
+    ('application_test_groups', 'source/application/project_build/test_groups', 0),
     ('build_entry', 'source/application/project_build/entry', 0),
     ('omega_source', 'source/subsystems/source', 0),
     ('compiler_hash_table', 'source/subsystems/compiler/foundation/hash-table', 0),
@@ -1020,7 +1021,7 @@ CLI_DEPENDENCIES = {
     'omega': ('backend_target', 'build_input_trees', 'build_inputs_declarations_and_library',
         'compiler_build_inputs_build_observations', 'build_inputs_source_snapshot',
         'build_filesystem_authority', 'package_manager_source_acquisition_local',
-        'application_source_to_native', 'build_entry', 'build_host_requests', 'compiler_build_manifest_planner', 'product_publication',
+        'application_source_to_native', 'application_test_groups', 'build_entry', 'build_host_requests', 'compiler_build_manifest_planner', 'product_publication',
         'build_evaluation_result', 'build_evaluation_host_results',
         'psi_tokens', 'syntax_trees_text', 'stage01_data_and_domain_declarations',
         'psi_declaration_encoding', 'psi_wire_structural_field_wire', 'psi_wire_structural_type_wire',
@@ -1053,6 +1054,16 @@ CLI_DEPENDENCIES = {
         'psi_verify', 'wire',
         'checked_program', 'typed_trees_type_system_indices',
         'lowered_program_names', 'prepared_source',
+    ),
+    'application_test_groups': (
+        'build_entry', 'compiler_source_to_psi', 'compiler_driver_product_declarations',
+        'symbol_table', 'typed_trees_type_system_indices', 'syntax_trees_text',
+        'source_admission', 'build_evaluation_host_results', 'build_evaluation_result',
+        'compiler_foundation', 'checked_program_to_psi', 'omega_source_text',
+        'build_host_requests', 'stage01_data_and_domain_declarations',
+        'psi_artifact_codec', 'omega_interpreter', 'psi_tokens',
+        'build_host_native_bindings', 'prepared_source', 'lowered_program_names',
+        'checked_program', 'psi_artifact_wire',
     ),
     'build_entry': (
         'psi_service_surface',

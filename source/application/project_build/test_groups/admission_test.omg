@@ -297,6 +297,36 @@ machine check_entries(
         @mutable vm
     );
     check(outcome in |engine|::RunEvent::CompleteUnit);
+    let summary: |entries|::GroupRunResult = |entries|::execute_page_groups(
+        session,
+        pool,
+        @build.file,
+        @build.workspace.parsed.roots,
+        @build.workspace.resolved,
+        @build.workspace.typed,
+        pool,
+        @product.file,
+        @product.workspace,
+        @product.binding,
+        @product.page[0],
+        2,
+        @mutable workspace,
+        @mutable bytes[..],
+        10000,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable metadata,
+        @mutable tables,
+        @mutable vm
+    );
+    match summary {
+        |entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups,.. } -> {
+            check(admitted_groups == 2 && executed_tests == 2 && failed_tests == 0 && skipped_groups == 0);
+        },
+        _ -> {
+            check(false);
+        }
+    };
     let owner: u32 = product.binding.type_syms[0];
     check(owner != 0);
     product.binding.type_syms[0] = 0;
