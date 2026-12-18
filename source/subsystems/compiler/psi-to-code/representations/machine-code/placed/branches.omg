@@ -91,31 +91,32 @@ public machine sort_branch_spans_by_instruction(
     machine sift_down(
         buf: @mutable [CheckedBranchSpan],
         heap_len: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_len <= buf.length && root_index < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root_index
     {
-        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_len - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = (root_index * 2u64) + 1u64;
-                transition left_child < heap_len && left_child < buf.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let largest_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < buf.length && buf[right_child].instruction > buf[left_child].instruction {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match buf[right_child].instruction > buf[left_child].instruction {
                             true -> right_child,
                             false -> left_child
-                        };
-                        transition largest_child < heap_len && largest_child < buf.length && buf[largest_child].instruction > buf[root_index].instruction {
-                            true -> {
-                                let tmp: CheckedBranchSpan = buf[root_index];
-                                buf[root_index] = buf[largest_child];
-                                buf[largest_child] = tmp;
-                                sift_down(buf, heap_len, largest_child, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && buf[largest_child].instruction > buf[root_index].instruction {
+                    true -> {
+                        let tmp: CheckedBranchSpan = buf[root_index];
+                        buf[root_index] = buf[largest_child];
+                        buf[largest_child] = tmp;
+                        sift_down(buf, heap_len, largest_child)
                     },
                     _ -> {}
                 }
@@ -135,7 +136,7 @@ public machine sort_branch_spans_by_instruction(
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down(buf, count, node_index, count);
+                sift_down(buf, count, node_index);
                 build_heap(buf, count, node_index)
             },
             _ -> {}
@@ -155,7 +156,7 @@ public machine sort_branch_spans_by_instruction(
                 let top_row: CheckedBranchSpan = buf[0u64];
                 buf[0u64] = buf[last_index];
                 buf[last_index] = top_row;
-                sift_down(buf, last_index, 0u64, last_index);
+                sift_down(buf, last_index, 0u64);
                 extract_heap(buf, last_index)
             },
             _ -> {}
@@ -201,10 +202,10 @@ public machine checked_branches_contains(
                 true -> {
                     transition rows[instruction].instruction == instruction {
                         true -> true,
-                        _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
+                        _ -> bsearch(rows, instruction, 0u64, rows.length)
                     }
                 },
-                _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
+                _ -> bsearch(rows, instruction, 0u64, rows.length)
             }
         }
     }
@@ -213,25 +214,31 @@ public machine checked_branches_contains(
         buf: @[CheckedBranchSpan],
         target: u64,
         lo: u64,
-        hi: u64,
-        remaining: u64
+        span: u64
     ) -> bool
-        requires lo <= hi
-        requires hi <= buf.length
-        terminates by remaining
+        requires lo <= buf.length
+        requires span <= buf.length - lo
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u64 = buf[mid].instruction;
-                transition cur == target {
-                    true -> true,
-                    _ -> {
-                        transition cur < target {
-                            true -> bsearch(buf, target, mid + 1u64, hi, remaining - 1u64),
-                            _ -> bsearch(buf, target, lo, mid, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < buf.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: u64 = buf[mid].instruction;
+                        transition cur == target {
+                            true -> true,
+                            _ -> {
+                                transition cur < target {
+                                    true -> bsearch(buf, target, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch(buf, target, lo, half)
+                                }
+                            }
                         }
-                    }
+                    },
+                    _ -> false
                 }
             },
             _ -> false
