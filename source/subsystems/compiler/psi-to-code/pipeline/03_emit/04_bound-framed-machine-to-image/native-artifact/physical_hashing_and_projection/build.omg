@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_artifact_physical_hashing_and_projection" };
-    _ = builder.tests.group::<|phptest|::PhysicalHashingAndProjectionTests::run>();
+    _ = builder.tests.group::<|phptest|::PhysicalHashingAndProjectionTests::run, |phptest|::run_physical_hashing_and_projection_test>();
 }

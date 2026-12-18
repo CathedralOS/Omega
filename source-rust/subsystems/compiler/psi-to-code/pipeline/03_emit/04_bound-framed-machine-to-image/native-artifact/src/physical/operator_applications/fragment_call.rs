@@ -104,15 +104,26 @@ pub(crate) fn validate_object_destination(
     }
     let text = object.text_bytes();
     let functions = object.functions();
+    let functions_sorted = functions.is_sorted_by_key(|candidate| candidate.text_offset);
     let mut current = callee;
     for _ in 0..functions.len() {
         let Some(next_offset) = pure_tail_jump_destination(architecture, text, current) else {
             break;
         };
-        let Some(next) = functions
-            .iter()
-            .find(|candidate| candidate.text_offset as i128 == next_offset)
-        else {
+        let Ok(next_offset_usize) = usize::try_from(next_offset) else {
+            break;
+        };
+        let Some(next) = (if functions_sorted {
+            let start =
+                functions.partition_point(|candidate| candidate.text_offset < next_offset_usize);
+            functions
+                .get(start)
+                .filter(|candidate| candidate.text_offset == next_offset_usize)
+        } else {
+            functions
+                .iter()
+                .find(|candidate| candidate.text_offset == next_offset_usize)
+        }) else {
             break;
         };
         if next.machine == current.machine {

@@ -6,6 +6,15 @@ public trait ProvisionsAndFragmentsTests {
         reaches none;
 }
 
+public data ProvisionsAndFragmentsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_provisions_and_fragments_test<const Test: ProvisionsAndFragmentsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -44,17 +53,8 @@ public machine test_fragment_publication_and_settlement_framing()
     require_true(|paf|::validate_cohort_fragment_request(true, false) == |paf|::ERR_COHORT_ENTRY_FORBIDDEN);
 
     // Access-view custody checks (including >16-element slice coverage).
-    let loans: [|paf|::AccessViewLoanRow; 1] = [
-        |paf|::AccessViewLoanRow {
-            input_id: 7u64,
-            referent_type: 42u64,
-            path_empty: true,
-            quals_empty: true
-        }
-    ];
-    let recipes: [|paf|::PrivateRamRecipeRow; 1] = [
-        |paf|::PrivateRamRecipeRow { input_id: 7u64, schema_type: 42u64 }
-    ];
+    let loans: [|paf|::AccessViewLoanRow; 1] = [|paf|::AccessViewLoanRow { input_id: 7u64, referent_type: 42u64, path_empty: true, quals_empty: true }];
+    let recipes: [|paf|::PrivateRamRecipeRow; 1] = [|paf|::PrivateRamRecipeRow { input_id: 7u64, schema_type: 42u64 }];
     require_true(|paf|::validate_access_view_custody(@loans[..], @recipes[..], true, true) == |paf|::ERR_OK);
     require_true(|paf|::validate_access_view_custody(@loans[..], @recipes[..], false, true) == |paf|::ERR_ACCESS_VIEW_CUSTODY);
 
@@ -65,15 +65,45 @@ public machine test_fragment_publication_and_settlement_framing()
         quals_empty: true
     };
     let wide_loans: [|paf|::AccessViewLoanRow; 18] = [
-        wide_loan, wide_loan, wide_loan, wide_loan, wide_loan, wide_loan,
-        wide_loan, wide_loan, wide_loan, wide_loan, wide_loan, wide_loan,
-        wide_loan, wide_loan, wide_loan, wide_loan, wide_loan, wide_loan
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan,
+        wide_loan
     ];
     let wide_rec: |paf|::PrivateRamRecipeRow = |paf|::PrivateRamRecipeRow { input_id: 7u64, schema_type: 42u64 };
     let wide_recipes: [|paf|::PrivateRamRecipeRow; 18] = [
-        wide_rec, wide_rec, wide_rec, wide_rec, wide_rec, wide_rec,
-        wide_rec, wide_rec, wide_rec, wide_rec, wide_rec, wide_rec,
-        wide_rec, wide_rec, wide_rec, wide_rec, wide_rec, wide_rec
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec,
+        wide_rec
     ];
     require_true(|paf|::validate_access_view_custody(@wide_loans[..], @wide_recipes[..], true, true) == |paf|::ERR_OK);
 
@@ -130,14 +160,44 @@ public machine test_fragment_publication_and_settlement_framing()
     // >16 foreign call plans work via slice API.
     let p_ok: |paf|::ForeignCallPlanRow = |paf|::ForeignCallPlanRow { span_valid: true, placed_fingerprint: 777u64 };
     let wide_plans: [|paf|::ForeignCallPlanRow; 18] = [
-        p_ok, p_ok, p_ok, p_ok, p_ok, p_ok,
-        p_ok, p_ok, p_ok, p_ok, p_ok, p_ok,
-        p_ok, p_ok, p_ok, p_ok, p_ok, p_ok
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok,
+        p_ok
     ];
     let wide_expected: [u64; 18] = [
-        777u64, 777u64, 777u64, 777u64, 777u64, 777u64,
-        777u64, 777u64, 777u64, 777u64, 777u64, 777u64,
-        777u64, 777u64, 777u64, 777u64, 777u64, 777u64
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64,
+        777u64
     ];
     require_true(|paf|::replay_foreign_call_custody(@wide_plans[..], @wide_expected[..]) == |paf|::ERR_OK);
 
@@ -163,9 +223,7 @@ public machine test_runtime_provisions_and_component_imports()
         authority_id: 4u64
     };
     let components: [|paf|::ComponentProductRow; 1] = [prod0];
-    let receipts: [|paf|::ComponentReceiptRow; 1] = [
-        |paf|::ComponentReceiptRow { product: prod0, parent_dir_id: 77u64, contents_valid: true }
-    ];
+    let receipts: [|paf|::ComponentReceiptRow; 1] = [|paf|::ComponentReceiptRow { product: prod0, parent_dir_id: 77u64, contents_valid: true }];
 
     require_true(|paf|::record_component_publications(false, @receipts[..], @components[..]) == |paf|::ERR_OK);
     // Double-recording is rejected.
@@ -183,11 +241,11 @@ public machine test_runtime_provisions_and_component_imports()
     let imports: [u64; 1] = [500u64];
     let calls: [u64; 1] = [800u64];
     let host: [u64; 2] = [800u64, 801u64];
-    require_true(|paf|::validate_component_imports(10u64, @imports[..], @calls[..], @host[..], @components[..]) == |paf|::ERR_OK);
+    require_true(|paf|::validate_component_imports(10u64, @imports[..], @calls[..], @host [..], @components[..]) == |paf|::ERR_OK);
     // Wrong receiver_psi fails unique product check.
-    require_true(|paf|::validate_component_imports(11u64, @imports[..], @calls[..], @host[..], @components[..]) == |paf|::ERR_COMPONENT_IMPORT_NON_UNIQUE);
+    require_true(|paf|::validate_component_imports(11u64, @imports[..], @calls[..], @host [..], @components[..]) == |paf|::ERR_COMPONENT_IMPORT_NON_UNIQUE);
     // Missing host settlement fails call check.
-    require_true(|paf|::validate_component_imports(10u64, @imports[..], @calls[..], @host[0u64..0u64], @components[..]) == |paf|::ERR_COMPONENT_CALL_UNSETTLED);
+    require_true(|paf|::validate_component_imports(10u64, @imports[..], @calls[..], @host [0u64..0u64], @components[..]) == |paf|::ERR_COMPONENT_CALL_UNSETTLED);
 
     // Process input directory adjacency check and zero-component stray receipt rejection.
     require_true(|paf|::validate_component_process_inputs(1u64, @receipts[..], 77u64) == |paf|::ERR_OK);

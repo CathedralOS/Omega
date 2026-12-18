@@ -441,3 +441,158 @@ public machine verify_span_bytes(
             }
     }
 }
+
+public data FunctionOffsetLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine offsets_sorted_soa_loop(
+    offsets: @[u64],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= offsets.length
+    terminates by offsets.length - idx
+{
+    transition idx < offsets.length {
+        false -> true,
+        true ->
+            match offsets[idx - 1u64] <= offsets[idx] {
+                false -> false,
+                true -> offsets_sorted_soa_loop(offsets, idx + 1u64)
+            }
+    }
+}
+
+public machine function_offsets_sorted_soa(
+    offsets: @[u64]
+) -> bool {
+    match offsets.length < 2u64 {
+        true -> true,
+        false -> offsets_sorted_soa_loop(offsets, 1u64)
+    }
+}
+
+machine lower_bound_u64_loop(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= values.length && span <= values.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] < target {
+                        true -> lower_bound_u64_loop(values, target, mid + 1u64, span - half - 1u64),
+                        false -> lower_bound_u64_loop(values, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_offset_linear_loop(
+    offsets: @[u64],
+    target: u64,
+    idx: u64
+) -> FunctionOffsetLookup
+    requires idx <= offsets.length
+    terminates by offsets.length - idx
+{
+    transition idx < offsets.length {
+        false -> FunctionOffsetLookup { found: false, index: 0u64 },
+        true ->
+            match offsets[idx] == target {
+                true -> FunctionOffsetLookup { found: true, index: idx },
+                false -> find_offset_linear_loop(offsets, target, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors Rust `fragment_call.rs::validate_object_destination`: O(log F) partition-point
+// lookup when function text offsets are sorted, falling back to linear scan otherwise.
+public machine find_function_by_text_offset_soa(
+    offsets: @[u64],
+    target: u64,
+    is_sorted: bool
+) -> FunctionOffsetLookup {
+    match is_sorted {
+        true -> {
+            let slot: u64 = lower_bound_u64_loop(offsets, target, 0u64, offsets.length);
+            match slot < offsets.length {
+                false -> FunctionOffsetLookup { found: false, index: 0u64 },
+                true ->
+                    match offsets[slot] == target {
+                        true -> FunctionOffsetLookup { found: true, index: slot },
+                        false -> FunctionOffsetLookup { found: false, index: 0u64 }
+                    }
+            }
+        },
+        false -> find_offset_linear_loop(offsets, target, 0u64)
+    }
+}
+
+machine advance_roster_loop(
+    roster: @[u64],
+    want: u64,
+    roster_idx: u64
+) -> u64
+    requires roster_idx <= roster.length
+    ensures result <= roster.length
+    terminates by roster.length - roster_idx
+{
+    transition roster_idx < roster.length {
+        false -> roster_idx,
+        true ->
+            match roster[roster_idx] < want {
+                true -> advance_roster_loop(roster, want, roster_idx + 1u64),
+                false -> roster_idx
+            }
+    }
+}
+
+machine sorted_roster_merge_loop(
+    originals: @[u64],
+    roster: @[u64],
+    orig_idx: u64,
+    roster_idx: u64
+) -> bool
+    requires orig_idx <= originals.length && roster_idx <= roster.length
+    terminates by originals.length - orig_idx
+{
+    transition orig_idx < originals.length {
+        false -> true,
+        true -> {
+            let want: u64 = originals[orig_idx];
+            let next_roster_idx: u64 = advance_roster_loop(roster, want, roster_idx);
+            match next_roster_idx < roster.length {
+                false -> false,
+                true ->
+                    match roster[next_roster_idx] == want {
+                        true -> sorted_roster_merge_loop(originals, roster, orig_idx + 1u64, next_roster_idx),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `originals.rs::roster_covers_sorted`: O(N + M) sorted two-pointer merge.
+public machine sorted_roster_covers_soa(
+    sorted_originals: @[u64],
+    sorted_roster: @[u64]
+) -> bool {
+    match function_offsets_sorted_soa(sorted_originals) && function_offsets_sorted_soa(sorted_roster) {
+        false -> false,
+        true -> sorted_roster_merge_loop(sorted_originals, sorted_roster, 0u64, 0u64)
+    }
+}
