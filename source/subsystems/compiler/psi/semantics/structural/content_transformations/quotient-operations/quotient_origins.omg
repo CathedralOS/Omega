@@ -148,82 +148,31 @@ public machine active_push(
     }
 }
 
-machine active_pop(
-    active: ActiveSet
-) -> ActiveSet
-    requires active.len <= 16u64
-    ensures result.len <= 16u64
-{
-    transition (active.len == 0u64) {
-        true -> active,
-        false -> ActiveSet { len: active.len - 1u64, items: active.items }
-    }
-}
+public const MAX_UNBOUNDED_ORIGIN_WORK: u64 = 1048576u64;
+public const MAX_UNBOUNDED_ORIGIN_NODES: u64 = 1048576u64;
 
-data WorkItem [copy] {
+public data OriginWorkItem [copy] {
     is_pop: bool;
     id: u64;
 }
 
-data WorkStack [copy] {
-    len: u64;
-    items: [WorkItem; 32];
-}
-
-machine empty_work_stack(
-) -> WorkStack
-    ensures result.len <= 32u64
+machine u64_prefix_contains_loop(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    item_cursor: u64
+) -> bool
+    requires count <= items.length
+    requires item_cursor <= count
+    terminates by count - item_cursor
 {
-    let zero: WorkItem = WorkItem { is_pop: false, id: 0u64 };
-    mutable arr: [WorkItem; 32];
-    arr[0u64] = zero;
-    arr[1u64] = zero;
-    arr[2u64] = zero;
-    arr[3u64] = zero;
-    arr[4u64] = zero;
-    arr[5u64] = zero;
-    arr[6u64] = zero;
-    arr[7u64] = zero;
-    arr[8u64] = zero;
-    arr[9u64] = zero;
-    arr[10u64] = zero;
-    arr[11u64] = zero;
-    arr[12u64] = zero;
-    arr[13u64] = zero;
-    arr[14u64] = zero;
-    arr[15u64] = zero;
-    arr[16u64] = zero;
-    arr[17u64] = zero;
-    arr[18u64] = zero;
-    arr[19u64] = zero;
-    arr[20u64] = zero;
-    arr[21u64] = zero;
-    arr[22u64] = zero;
-    arr[23u64] = zero;
-    arr[24u64] = zero;
-    arr[25u64] = zero;
-    arr[26u64] = zero;
-    arr[27u64] = zero;
-    arr[28u64] = zero;
-    arr[29u64] = zero;
-    arr[30u64] = zero;
-    arr[31u64] = zero;
-    WorkStack { len: 0u64, items: arr }
-}
-
-machine stack_push(
-    st: WorkStack,
-    item: WorkItem
-) -> WorkStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (st.len >= 32u64) {
-        true -> st,
+    transition (item_cursor >= count) {
+        true -> false,
         false -> {
-            mutable arr: [WorkItem; 32] = st.items;
-            arr[st.len] = item;
-            WorkStack { len: st.len + 1u64, items: arr }
+            transition (items[item_cursor] == target) {
+                true -> true,
+                false -> u64_prefix_contains_loop(items, count, target, item_cursor + 1u64)
+            }
         }
     }
 }
@@ -346,44 +295,64 @@ machine find_block_scalar_param_loop(
     }
 }
 
-data PushEdgesResult [copy] {
+data PushSliceResult [copy] {
     ok: bool;
-    count: u64;
-    stack: WorkStack;
+    stack_len: u64;
 }
 
-machine push_whole_incoming_loop(
+machine push_whole_incoming_slice_loop(
     params: @[StructuralParam],
     ops: @[ProducingOp],
     edges: @[ForwardedEdgeArg],
     target_block: u64,
     position: u64,
     expected_ty: u64,
-    idx: u64,
-    count: u64,
-    st: WorkStack
-) -> PushEdgesResult
-    requires idx <= edges.length
-    requires st.len <= 32u64
-    ensures result.stack.len <= 32u64
-    terminates by edges.length - idx
+    edge_cursor: u64,
+    found_any: bool,
+    work_stack: @mutable [OriginWorkItem],
+    stack_len: u64
+) -> PushSliceResult
+    requires edge_cursor <= edges.length
+    requires stack_len <= work_stack.length
+    ensures result.stack_len <= work_stack.length
+    terminates by edges.length - edge_cursor
 {
-    transition (idx >= edges.length) {
-        true -> PushEdgesResult { ok: count > 0u64, count: count, stack: st },
+    transition (edge_cursor >= edges.length) {
+        true -> PushSliceResult { ok: found_any, stack_len: stack_len },
         false -> {
-            let e: ForwardedEdgeArg = edges[idx];
-            transition ((!e.is_scalar) && e.target_block == target_block && e.position == position) {
-                false -> push_whole_incoming_loop(params, ops, edges, target_block, position, expected_ty, idx + 1u64, count, st),
+            let edge: ForwardedEdgeArg = edges[edge_cursor];
+            transition ((!edge.is_scalar) && edge.target_block == target_block && edge.position == position) {
+                false ->
+                    push_whole_incoming_slice_loop(
+                        params,
+                        ops,
+                        edges,
+                        target_block,
+                        position,
+                        expected_ty,
+                        edge_cursor + 1u64,
+                        found_any,
+                        work_stack,
+                        stack_len
+                    ),
                 true -> {
-                    let ty: MaybeU64 = quotient_place_type(params, ops, e.actual_id);
-                    transition (e.path_empty && ty.present && ty.value == expected_ty && st.len < 32u64) {
-                        false -> PushEdgesResult { ok: false, count: count, stack: st },
+                    let ty: MaybeU64 = quotient_place_type(params, ops, edge.actual_id);
+                    transition (edge.path_empty && ty.present && ty.value == expected_ty && stack_len < work_stack.length) {
+                        false -> PushSliceResult { ok: false, stack_len: stack_len },
                         true -> {
-                            let next_st: WorkStack = stack_push(st, WorkItem { is_pop: false, id: e.actual_id });
-                            transition (count < 1000u64) {
-                                true -> push_whole_incoming_loop(params, ops, edges, target_block, position, expected_ty, idx + 1u64, count + 1u64, next_st),
-                                false -> push_whole_incoming_loop(params, ops, edges, target_block, position, expected_ty, idx + 1u64, count, next_st)
-                            }
+                            work_stack[stack_len] = OriginWorkItem { is_pop: false, id: edge.actual_id };
+                            push_whole_incoming_slice_loop(
+                                params,
+                                ops,
+                                edges,
+                                target_block,
+                                position,
+                                expected_ty,
+                                edge_cursor + 1u64,
+                                true,
+                                work_stack,
+                                stack_len + 1u64
+                            )
                         }
                     }
                 }
@@ -392,46 +361,88 @@ machine push_whole_incoming_loop(
     }
 }
 
-machine whole_dfs_loop(
+machine whole_dfs_slice_loop(
     params: @[StructuralParam],
     ops: @[ProducingOp],
     bparams: @[BlockStructuralParam],
     edges: @[ForwardedEdgeArg],
-    st: WorkStack,
-    active: ActiveSet,
-    done: ActiveSet,
+    work_stack: @mutable [OriginWorkItem],
+    stack_stride: u64,
+    stack_len: u64,
+    active: @mutable [u64],
+    active_len: u64,
+    done: @mutable [u64],
+    done_len: u64,
     resolved: MaybeU64,
-    rem_fresh: u64
+    remaining_fresh: u64
 ) -> MaybeU64
-    requires st.len <= 32u64
-    requires active.len <= 16u64
-    requires done.len <= 16u64
-    requires rem_fresh <= 16u64
-    terminates by 33u64 * rem_fresh + st.len
+    requires work_stack.length <= MAX_UNBOUNDED_ORIGIN_WORK
+    requires stack_stride == work_stack.length + 1u64
+    requires stack_len <= work_stack.length
+    requires active_len <= active.length
+    requires done_len <= done.length
+    requires remaining_fresh <= MAX_UNBOUNDED_ORIGIN_NODES
+    terminates by stack_stride * remaining_fresh + stack_len
 {
-    transition (st.len == 0u64) {
+    transition (stack_len == 0u64) {
         true -> resolved,
         false -> {
-            let top_idx: u64 = st.len - 1u64;
-            let item: WorkItem = st.items[top_idx];
-            let popped_st: WorkStack = WorkStack { len: top_idx, items: st.items };
+            let top_idx: u64 = stack_len - 1u64;
+            let item: OriginWorkItem = work_stack[top_idx];
             transition (item.is_pop) {
-                true -> whole_dfs_loop(params, ops, bparams, edges, popped_st, active_pop(active), active_push(done, item.id), resolved, rem_fresh),
-                false -> {
-                    transition (active_contains(active, item.id) || active.len >= 16u64 || popped_st.len >= 32u64) {
+                true -> {
+                    transition (active_len == 0u64 || done_len >= done.length) {
                         true -> none_u64(),
                         false -> {
-                            transition (active_contains(done, item.id)) {
-                                true -> whole_dfs_loop(params, ops, bparams, edges, popped_st, active, done, resolved, rem_fresh),
+                            done[done_len] = item.id;
+                            whole_dfs_slice_loop(
+                                params,
+                                ops,
+                                bparams,
+                                edges,
+                                work_stack,
+                                stack_stride,
+                                top_idx,
+                                active,
+                                active_len - 1u64,
+                                done,
+                                done_len + 1u64,
+                                resolved,
+                                remaining_fresh
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition (u64_prefix_contains_loop(@active[..], active_len, item.id, 0u64)) {
+                        true -> none_u64(),
+                        false -> {
+                            transition (u64_prefix_contains_loop(@done[..], done_len, item.id, 0u64)) {
+                                true ->
+                                    whole_dfs_slice_loop(
+                                        params,
+                                        ops,
+                                        bparams,
+                                        edges,
+                                        work_stack,
+                                        stack_stride,
+                                        top_idx,
+                                        active,
+                                        active_len,
+                                        done,
+                                        done_len,
+                                        resolved,
+                                        remaining_fresh
+                                    ),
                                 false -> {
                                     let bp: MaybeU64 = find_block_structural_param_loop(bparams, item.id, 0u64);
                                     transition (bp.present) {
                                         true -> {
-                                            transition (bp.value < bparams.length && rem_fresh > 0u64) {
+                                            transition (bp.value < bparams.length && active_len < active.length && remaining_fresh > 0u64) {
                                                 false -> none_u64(),
                                                 true -> {
-                                                    let st_with_pop: WorkStack = stack_push(popped_st, WorkItem { is_pop: true, id: item.id });
-                                                    let pushed: PushEdgesResult = push_whole_incoming_loop(
+                                                    work_stack[top_idx] = OriginWorkItem { is_pop: true, id: item.id };
+                                                    let pushed: PushSliceResult = push_whole_incoming_slice_loop(
                                                         params,
                                                         ops,
                                                         edges,
@@ -439,24 +450,31 @@ machine whole_dfs_loop(
                                                         bparams[bp.value].position,
                                                         bparams[bp.value].structural_type,
                                                         0u64,
-                                                        0u64,
-                                                        st_with_pop
+                                                        false,
+                                                        work_stack,
+                                                        top_idx + 1u64
                                                     );
-                                                    let next_rem: u64 = rem_fresh - 1u64;
-                                                    transition (pushed.ok && 33u64 * next_rem + pushed.stack.len < 33u64 * rem_fresh + st.len) {
+                                                    let next_rem: u64 = remaining_fresh - 1u64;
+                                                    transition (pushed.ok && stack_stride * next_rem + pushed.stack_len < stack_stride * remaining_fresh + stack_len) {
                                                         false -> none_u64(),
-                                                        true ->
-                                                            whole_dfs_loop(
+                                                        true -> {
+                                                            active[active_len] = item.id;
+                                                            whole_dfs_slice_loop(
                                                                 params,
                                                                 ops,
                                                                 bparams,
                                                                 edges,
-                                                                pushed.stack,
-                                                                active_push(active, item.id),
+                                                                work_stack,
+                                                                stack_stride,
+                                                                pushed.stack_len,
+                                                                active,
+                                                                active_len + 1u64,
                                                                 done,
+                                                                done_len,
                                                                 resolved,
                                                                 next_rem
                                                             )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -473,29 +491,36 @@ machine whole_dfs_loop(
                                                             let src_ty: MaybeU64 = quotient_place_type(params, ops, op.source_place);
                                                             transition (is_copy_or_move && op.source_path_empty && src_ty.present && src_ty.value == op.result_structural_type) {
                                                                 true -> {
-                                                                    transition (rem_fresh > 0u64) {
+                                                                    transition (active_len < active.length && remaining_fresh > 0u64 && top_idx + 1u64 < work_stack.length) {
                                                                         false -> none_u64(),
                                                                         true -> {
-                                                                            let st1: WorkStack = stack_push(popped_st, WorkItem { is_pop: true, id: item.id });
-                                                                            let st2: WorkStack = stack_push(
-                                                                                st1,
-                                                                                WorkItem { is_pop: false, id: op.source_place }
-                                                                            );
-                                                                            let next_rem: u64 = rem_fresh - 1u64;
-                                                                            transition (33u64 * next_rem + st2.len < 33u64 * rem_fresh + st.len) {
+                                                                            let next_stack_len: u64 = top_idx + 2u64;
+                                                                            let next_rem: u64 = remaining_fresh - 1u64;
+                                                                            transition (stack_stride * next_rem + next_stack_len < stack_stride * remaining_fresh + stack_len) {
                                                                                 false -> none_u64(),
-                                                                                true ->
-                                                                                    whole_dfs_loop(
+                                                                                true -> {
+                                                                                    work_stack[top_idx] = OriginWorkItem { is_pop: true, id: item.id };
+                                                                                    work_stack[top_idx + 1u64] = OriginWorkItem {
+                                                                                        is_pop: false,
+                                                                                        id: op.source_place
+                                                                                    };
+                                                                                    active[active_len] = item.id;
+                                                                                    whole_dfs_slice_loop(
                                                                                         params,
                                                                                         ops,
                                                                                         bparams,
                                                                                         edges,
-                                                                                        st2,
-                                                                                        active_push(active, item.id),
+                                                                                        work_stack,
+                                                                                        stack_stride,
+                                                                                        next_stack_len,
+                                                                                        active,
+                                                                                        active_len + 1u64,
                                                                                         done,
+                                                                                        done_len,
                                                                                         resolved,
                                                                                         next_rem
                                                                                     )
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
@@ -504,16 +529,20 @@ machine whole_dfs_loop(
                                                                     transition (resolved.present && resolved.value != item.id) {
                                                                         true -> none_u64(),
                                                                         false ->
-                                                                            whole_dfs_loop(
+                                                                            whole_dfs_slice_loop(
                                                                                 params,
                                                                                 ops,
                                                                                 bparams,
                                                                                 edges,
-                                                                                popped_st,
+                                                                                work_stack,
+                                                                                stack_stride,
+                                                                                top_idx,
                                                                                 active,
+                                                                                active_len,
                                                                                 done,
+                                                                                done_len,
                                                                                 some_u64(item.id),
-                                                                                rem_fresh
+                                                                                remaining_fresh
                                                                             )
                                                                     }
                                                                 }
@@ -525,7 +554,21 @@ machine whole_dfs_loop(
                                                     transition (resolved.present && resolved.value != item.id) {
                                                         true -> none_u64(),
                                                         false ->
-                                                            whole_dfs_loop(params, ops, bparams, edges, popped_st, active, done, some_u64(item.id), rem_fresh)
+                                                            whole_dfs_slice_loop(
+                                                                params,
+                                                                ops,
+                                                                bparams,
+                                                                edges,
+                                                                work_stack,
+                                                                stack_stride,
+                                                                top_idx,
+                                                                active,
+                                                                active_len,
+                                                                done,
+                                                                done_len,
+                                                                some_u64(item.id),
+                                                                remaining_fresh
+                                                            )
                                                     }
                                                 }
                                             }
@@ -541,6 +584,27 @@ machine whole_dfs_loop(
     }
 }
 
+// Caller-owned scratch variant of `whole_origin` removing the legacy 16-node / 32-work caps.
+// Fails closed (`none_u64()`) when scratch slices are undersized or exceed `MAX_UNBOUNDED_*`.
+public machine whole_origin_with_scratch(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    bparams: @[BlockStructuralParam],
+    edges: @[ForwardedEdgeArg],
+    place: u64,
+    work_stack: @mutable [OriginWorkItem],
+    active: @mutable [u64],
+    done: @mutable [u64]
+) -> MaybeU64 {
+    transition (work_stack.length == 0u64 || work_stack.length > MAX_UNBOUNDED_ORIGIN_WORK || active.length == 0u64 || done.length == 0u64 || done.length > MAX_UNBOUNDED_ORIGIN_NODES) {
+        true -> none_u64(),
+        false -> {
+            work_stack[0u64] = OriginWorkItem { is_pop: false, id: place };
+            whole_dfs_slice_loop(params, ops, bparams, edges, work_stack, work_stack.length + 1u64, 1u64, active, 0u64, done, 0u64, none_u64(), done.length)
+        }
+    }
+}
+
 public machine whole_origin(
     params: @[StructuralParam],
     ops: @[ProducingOp],
@@ -548,38 +612,38 @@ public machine whole_origin(
     edges: @[ForwardedEdgeArg],
     place: u64
 ) -> MaybeU64 {
-    let st0: WorkStack = stack_push(empty_work_stack(), WorkItem { is_pop: false, id: place });
-    whole_dfs_loop(params, ops, bparams, edges, st0, empty_active_set(), empty_active_set(), none_u64(), 16u64)
+    mutable work_stack: [OriginWorkItem; 32];
+    mutable active: [u64; 16];
+    mutable done: [u64; 16];
+    whole_origin_with_scratch(params, ops, bparams, edges, place, @mutable work_stack[..], @mutable active[..], @mutable done[..])
 }
 
-machine push_scalar_incoming_loop(
+machine push_scalar_incoming_slice_loop(
     edges: @[ForwardedEdgeArg],
     target_block: u64,
     position: u64,
-    idx: u64,
-    count: u64,
-    st: WorkStack
-) -> PushEdgesResult
-    requires idx <= edges.length
-    requires st.len <= 32u64
-    ensures result.stack.len <= 32u64
-    terminates by edges.length - idx
+    edge_cursor: u64,
+    found_any: bool,
+    work_stack: @mutable [OriginWorkItem],
+    stack_len: u64
+) -> PushSliceResult
+    requires edge_cursor <= edges.length
+    requires stack_len <= work_stack.length
+    ensures result.stack_len <= work_stack.length
+    terminates by edges.length - edge_cursor
 {
-    transition (idx >= edges.length) {
-        true -> PushEdgesResult { ok: count > 0u64, count: count, stack: st },
+    transition (edge_cursor >= edges.length) {
+        true -> PushSliceResult { ok: found_any, stack_len: stack_len },
         false -> {
-            let e: ForwardedEdgeArg = edges[idx];
-            transition (e.is_scalar && e.target_block == target_block && e.position == position) {
-                false -> push_scalar_incoming_loop(edges, target_block, position, idx + 1u64, count, st),
+            let edge: ForwardedEdgeArg = edges[edge_cursor];
+            transition (edge.is_scalar && edge.target_block == target_block && edge.position == position) {
+                false -> push_scalar_incoming_slice_loop(edges, target_block, position, edge_cursor + 1u64, found_any, work_stack, stack_len),
                 true -> {
-                    transition (st.len < 32u64) {
-                        false -> PushEdgesResult { ok: false, count: count, stack: st },
+                    transition (stack_len < work_stack.length) {
+                        false -> PushSliceResult { ok: false, stack_len: stack_len },
                         true -> {
-                            let next_st: WorkStack = stack_push(st, WorkItem { is_pop: false, id: e.actual_id });
-                            transition (count < 1000u64) {
-                                true -> push_scalar_incoming_loop(edges, target_block, position, idx + 1u64, count + 1u64, next_st),
-                                false -> push_scalar_incoming_loop(edges, target_block, position, idx + 1u64, count, next_st)
-                            }
+                            work_stack[stack_len] = OriginWorkItem { is_pop: false, id: edge.actual_id };
+                            push_scalar_incoming_slice_loop(edges, target_block, position, edge_cursor + 1u64, true, work_stack, stack_len + 1u64)
                         }
                     }
                 }
@@ -588,70 +652,133 @@ machine push_scalar_incoming_loop(
     }
 }
 
-machine scalar_dfs_loop(
+machine scalar_dfs_slice_loop(
     params: @[StructuralParam],
     ops: @[ProducingOp],
     sbparams: @[BlockStructuralParam],
     vbparams: @[BlockScalarParam],
     edges: @[ForwardedEdgeArg],
-    st: WorkStack,
-    active: ActiveSet,
-    done: ActiveSet,
+    scalar_work_stack: @mutable [OriginWorkItem],
+    stack_stride: u64,
+    stack_len: u64,
+    scalar_active: @mutable [u64],
+    active_len: u64,
+    scalar_done: @mutable [u64],
+    done_len: u64,
+    whole_work_stack: @mutable [OriginWorkItem],
+    whole_active: @mutable [u64],
+    whole_done: @mutable [u64],
     resolved: MaybeU64,
-    rem_fresh: u64
+    remaining_fresh: u64
 ) -> MaybeU64
-    requires st.len <= 32u64
-    requires active.len <= 16u64
-    requires done.len <= 16u64
-    requires rem_fresh <= 16u64
-    terminates by 33u64 * rem_fresh + st.len
+    requires scalar_work_stack.length <= MAX_UNBOUNDED_ORIGIN_WORK
+    requires stack_stride == scalar_work_stack.length + 1u64
+    requires stack_len <= scalar_work_stack.length
+    requires active_len <= scalar_active.length
+    requires done_len <= scalar_done.length
+    requires remaining_fresh <= MAX_UNBOUNDED_ORIGIN_NODES
+    terminates by stack_stride * remaining_fresh + stack_len
 {
-    transition (st.len == 0u64) {
+    transition (stack_len == 0u64) {
         true -> resolved,
         false -> {
-            let top_idx: u64 = st.len - 1u64;
-            let item: WorkItem = st.items[top_idx];
-            let popped_st: WorkStack = WorkStack { len: top_idx, items: st.items };
+            let top_idx: u64 = stack_len - 1u64;
+            let item: OriginWorkItem = scalar_work_stack[top_idx];
             transition (item.is_pop) {
-                true -> scalar_dfs_loop(params, ops, sbparams, vbparams, edges, popped_st, active_pop(active), active_push(done, item.id), resolved, rem_fresh),
-                false -> {
-                    transition (active_contains(active, item.id) || active.len >= 16u64 || popped_st.len >= 32u64) {
+                true -> {
+                    transition (active_len == 0u64 || done_len >= scalar_done.length) {
                         true -> none_u64(),
                         false -> {
-                            transition (active_contains(done, item.id)) {
-                                true -> scalar_dfs_loop(params, ops, sbparams, vbparams, edges, popped_st, active, done, resolved, rem_fresh),
+                            scalar_done[done_len] = item.id;
+                            scalar_dfs_slice_loop(
+                                params,
+                                ops,
+                                sbparams,
+                                vbparams,
+                                edges,
+                                scalar_work_stack,
+                                stack_stride,
+                                top_idx,
+                                scalar_active,
+                                active_len - 1u64,
+                                scalar_done,
+                                done_len + 1u64,
+                                whole_work_stack,
+                                whole_active,
+                                whole_done,
+                                resolved,
+                                remaining_fresh
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition (u64_prefix_contains_loop(@scalar_active[..], active_len, item.id, 0u64)) {
+                        true -> none_u64(),
+                        false -> {
+                            transition (u64_prefix_contains_loop(@scalar_done[..], done_len, item.id, 0u64)) {
+                                true ->
+                                    scalar_dfs_slice_loop(
+                                        params,
+                                        ops,
+                                        sbparams,
+                                        vbparams,
+                                        edges,
+                                        scalar_work_stack,
+                                        stack_stride,
+                                        top_idx,
+                                        scalar_active,
+                                        active_len,
+                                        scalar_done,
+                                        done_len,
+                                        whole_work_stack,
+                                        whole_active,
+                                        whole_done,
+                                        resolved,
+                                        remaining_fresh
+                                    ),
                                 false -> {
                                     let bp: MaybeU64 = find_block_scalar_param_loop(vbparams, item.id, 0u64);
                                     transition (bp.present) {
                                         true -> {
-                                            transition (bp.value < vbparams.length && rem_fresh > 0u64) {
+                                            transition (bp.value < vbparams.length && active_len < scalar_active.length && remaining_fresh > 0u64) {
                                                 false -> none_u64(),
                                                 true -> {
-                                                    let st_with_pop: WorkStack = stack_push(popped_st, WorkItem { is_pop: true, id: item.id });
-                                                    let pushed: PushEdgesResult = push_scalar_incoming_loop(
+                                                    scalar_work_stack[top_idx] = OriginWorkItem { is_pop: true, id: item.id };
+                                                    let pushed: PushSliceResult = push_scalar_incoming_slice_loop(
                                                         edges,
                                                         vbparams[bp.value].block_id,
                                                         vbparams[bp.value].position,
                                                         0u64,
-                                                        0u64,
-                                                        st_with_pop
+                                                        false,
+                                                        scalar_work_stack,
+                                                        top_idx + 1u64
                                                     );
-                                                    let next_rem: u64 = rem_fresh - 1u64;
-                                                    transition (pushed.ok && 33u64 * next_rem + pushed.stack.len < 33u64 * rem_fresh + st.len) {
+                                                    let next_rem: u64 = remaining_fresh - 1u64;
+                                                    transition (pushed.ok && stack_stride * next_rem + pushed.stack_len < stack_stride * remaining_fresh + stack_len) {
                                                         false -> none_u64(),
-                                                        true ->
-                                                            scalar_dfs_loop(
+                                                        true -> {
+                                                            scalar_active[active_len] = item.id;
+                                                            scalar_dfs_slice_loop(
                                                                 params,
                                                                 ops,
                                                                 sbparams,
                                                                 vbparams,
                                                                 edges,
-                                                                pushed.stack,
-                                                                active_push(active, item.id),
-                                                                done,
+                                                                scalar_work_stack,
+                                                                stack_stride,
+                                                                pushed.stack_len,
+                                                                scalar_active,
+                                                                active_len + 1u64,
+                                                                scalar_done,
+                                                                done_len,
+                                                                whole_work_stack,
+                                                                whole_active,
+                                                                whole_done,
                                                                 resolved,
                                                                 next_rem
                                                             )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -670,25 +797,42 @@ machine scalar_dfs_loop(
                                                                     transition (resolved.present && resolved.value != item.id) {
                                                                         true -> none_u64(),
                                                                         false ->
-                                                                            scalar_dfs_loop(
+                                                                            scalar_dfs_slice_loop(
                                                                                 params,
                                                                                 ops,
                                                                                 sbparams,
                                                                                 vbparams,
                                                                                 edges,
-                                                                                popped_st,
-                                                                                active,
-                                                                                done,
+                                                                                scalar_work_stack,
+                                                                                stack_stride,
+                                                                                top_idx,
+                                                                                scalar_active,
+                                                                                active_len,
+                                                                                scalar_done,
+                                                                                done_len,
+                                                                                whole_work_stack,
+                                                                                whole_active,
+                                                                                whole_done,
                                                                                 some_u64(item.id),
-                                                                                rem_fresh
+                                                                                remaining_fresh
                                                                             )
                                                                     }
                                                                 },
                                                                 true -> {
-                                                                    transition (op.source_path_empty && rem_fresh > 0u64) {
+                                                                    transition (op.source_path_empty && active_len < scalar_active.length && remaining_fresh > 0u64
+                                                                            && top_idx + 1u64 < scalar_work_stack.length) {
                                                                         false -> none_u64(),
                                                                         true -> {
-                                                                            let src_orig: MaybeU64 = whole_origin(params, ops, sbparams, edges, op.source_place);
+                                                                            let src_orig: MaybeU64 = whole_origin_with_scratch(
+                                                                                params,
+                                                                                ops,
+                                                                                sbparams,
+                                                                                edges,
+                                                                                op.source_place,
+                                                                                whole_work_stack,
+                                                                                whole_active,
+                                                                                whole_done
+                                                                            );
                                                                             transition (src_orig.present) {
                                                                                 false -> none_u64(),
                                                                                 true -> {
@@ -702,33 +846,40 @@ machine scalar_dfs_loop(
                                                                                                     transition (ops[p_idx.value].kind == 4u64) {
                                                                                                         false -> none_u64(),
                                                                                                         true -> {
-                                                                                                            let st1: WorkStack = stack_push(
-                                                                                                                popped_st,
-                                                                                                                WorkItem { is_pop: true, id: item.id }
-                                                                                                            );
-                                                                                                            let st2: WorkStack = stack_push(
-                                                                                                                st1,
-                                                                                                                WorkItem {
-                                                                                                                    is_pop: false,
-                                                                                                                    id: ops[p_idx.value].source_value
-                                                                                                                }
-                                                                                                            );
-                                                                                                            let next_rem: u64 = rem_fresh - 1u64;
-                                                                                                            transition (33u64 * next_rem + st2.len < 33u64 * rem_fresh + st.len) {
+                                                                                                            let next_stack_len: u64 = top_idx + 2u64;
+                                                                                                            let next_rem: u64 = remaining_fresh - 1u64;
+                                                                                                            transition (stack_stride * next_rem + next_stack_len < stack_stride * remaining_fresh + stack_len) {
                                                                                                                 false -> none_u64(),
-                                                                                                                true ->
-                                                                                                                    scalar_dfs_loop(
+                                                                                                                true -> {
+                                                                                                                    scalar_work_stack[top_idx] = OriginWorkItem {
+                                                                                                                        is_pop: true,
+                                                                                                                        id: item.id
+                                                                                                                    };
+                                                                                                                    scalar_work_stack[top_idx + 1u64] = OriginWorkItem {
+                                                                                                                        is_pop: false,
+                                                                                                                        id: ops[p_idx.value].source_value
+                                                                                                                    };
+                                                                                                                    scalar_active[active_len] = item.id;
+                                                                                                                    scalar_dfs_slice_loop(
                                                                                                                         params,
                                                                                                                         ops,
                                                                                                                         sbparams,
                                                                                                                         vbparams,
                                                                                                                         edges,
-                                                                                                                        st2,
-                                                                                                                        active_push(active, item.id),
-                                                                                                                        done,
+                                                                                                                        scalar_work_stack,
+                                                                                                                        stack_stride,
+                                                                                                                        next_stack_len,
+                                                                                                                        scalar_active,
+                                                                                                                        active_len + 1u64,
+                                                                                                                        scalar_done,
+                                                                                                                        done_len,
+                                                                                                                        whole_work_stack,
+                                                                                                                        whole_active,
+                                                                                                                        whole_done,
                                                                                                                         resolved,
                                                                                                                         next_rem
                                                                                                                     )
+                                                                                                                }
                                                                                                             }
                                                                                                         }
                                                                                                     }
@@ -758,6 +909,50 @@ machine scalar_dfs_loop(
     }
 }
 
+// Caller-owned scratch variant of `scalar_origin` removing the legacy 16-node / 32-work caps.
+// Fails closed (`none_u64()`) when scratch slices are undersized or exceed `MAX_UNBOUNDED_*`.
+public machine scalar_origin_with_scratch(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    sbparams: @[BlockStructuralParam],
+    vbparams: @[BlockScalarParam],
+    edges: @[ForwardedEdgeArg],
+    value_id: u64,
+    scalar_work_stack: @mutable [OriginWorkItem],
+    scalar_active: @mutable [u64],
+    scalar_done: @mutable [u64],
+    whole_work_stack: @mutable [OriginWorkItem],
+    whole_active: @mutable [u64],
+    whole_done: @mutable [u64]
+) -> MaybeU64 {
+    transition (scalar_work_stack.length == 0u64 || scalar_work_stack.length > MAX_UNBOUNDED_ORIGIN_WORK || scalar_active.length == 0u64 || scalar_done.length == 0u64
+            || scalar_done.length > MAX_UNBOUNDED_ORIGIN_NODES) {
+        true -> none_u64(),
+        false -> {
+            scalar_work_stack[0u64] = OriginWorkItem { is_pop: false, id: value_id };
+            scalar_dfs_slice_loop(
+                params,
+                ops,
+                sbparams,
+                vbparams,
+                edges,
+                scalar_work_stack,
+                scalar_work_stack.length + 1u64,
+                1u64,
+                scalar_active,
+                0u64,
+                scalar_done,
+                0u64,
+                whole_work_stack,
+                whole_active,
+                whole_done,
+                none_u64(),
+                scalar_done.length
+            )
+        }
+    }
+}
+
 public machine scalar_origin(
     params: @[StructuralParam],
     ops: @[ProducingOp],
@@ -766,6 +961,24 @@ public machine scalar_origin(
     edges: @[ForwardedEdgeArg],
     value_id: u64
 ) -> MaybeU64 {
-    let st0: WorkStack = stack_push(empty_work_stack(), WorkItem { is_pop: false, id: value_id });
-    scalar_dfs_loop(params, ops, sbparams, vbparams, edges, st0, empty_active_set(), empty_active_set(), none_u64(), 16u64)
+    mutable scalar_work_stack: [OriginWorkItem; 32];
+    mutable scalar_active: [u64; 16];
+    mutable scalar_done: [u64; 16];
+    mutable whole_work_stack: [OriginWorkItem; 32];
+    mutable whole_active: [u64; 16];
+    mutable whole_done: [u64; 16];
+    scalar_origin_with_scratch(
+        params,
+        ops,
+        sbparams,
+        vbparams,
+        edges,
+        value_id,
+        @mutable scalar_work_stack[..],
+        @mutable scalar_active[..],
+        @mutable scalar_done[..],
+        @mutable whole_work_stack[..],
+        @mutable whole_active[..],
+        @mutable whole_done[..]
+    )
 }

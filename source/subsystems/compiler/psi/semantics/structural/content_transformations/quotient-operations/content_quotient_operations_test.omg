@@ -536,3 +536,177 @@ public machine test_quotient_operations_entrypoints_wiring()
     let no_prod: [|origins|::ProducingOp; 0] = [];
     assert_true(!|ep|::quotient_adaptation_source_is_clean(@no_params[..], @no_prod[..], 1u64));
 }
+
+machine populate_deep_copy_chain_step(
+    ops: @mutable [|origins|::ProducingOp],
+    step_cursor: u64,
+    chain_depth: u64
+)
+    requires step_cursor <= chain_depth
+    requires chain_depth <= 24u64
+    requires ops.length >= 26u64
+    terminates by chain_depth - step_cursor
+{
+    transition (step_cursor == chain_depth) {
+        true -> {},
+        false -> {
+            // Place (101 + step_cursor) is a StructuralLeafCopy of Place (100 + step_cursor).
+            ops[step_cursor + 1u64] = mk_op(
+                step_cursor + 2u64,
+                1u64,
+                true,
+                101u64 + step_cursor,
+                100u64,
+                true,
+                true,
+                false,
+                0u64,
+                0u64,
+                100u64 + step_cursor,
+                0u64,
+                true,
+                0u64,
+                100u64 + step_cursor,
+                0u64
+            );
+            populate_deep_copy_chain_step(ops, step_cursor + 1u64, chain_depth)
+        }
+    }
+}
+
+machine populate_deep_scalar_forward_chain_step(
+    vbparams: @mutable [|origins|::BlockScalarParam],
+    edges: @mutable [|origins|::ForwardedEdgeArg],
+    step_cursor: u64,
+    chain_depth: u64
+)
+    requires step_cursor <= chain_depth
+    requires chain_depth <= 24u64
+    requires vbparams.length >= 24u64
+    requires edges.length >= 24u64
+    terminates by chain_depth - step_cursor
+{
+    transition (step_cursor == chain_depth) {
+        true -> {},
+        false -> {
+            // Scalar value (501 + step_cursor) is forwarded from (500 + step_cursor).
+            vbparams[step_cursor] = |origins|::BlockScalarParam {
+                block_id: 200u64 + step_cursor,
+                position: 0u64,
+                value_id: 501u64 + step_cursor
+            };
+            edges[step_cursor] = |origins|::ForwardedEdgeArg {
+                target_block: 200u64 + step_cursor,
+                position: 0u64,
+                is_scalar: true,
+                actual_id: 500u64 + step_cursor,
+                path_empty: true
+            };
+            populate_deep_scalar_forward_chain_step(vbparams, edges, step_cursor + 1u64, chain_depth)
+        }
+    }
+}
+
+public machine test_quotient_origins_unbounded_scratch_past_caps()
+    satisfies ContentQuotientOperationsTests::run
+    crashes? Trap
+{
+    let params: [|origins|::StructuralParam; 0] = [];
+    let sbparams: [|origins|::BlockStructuralParam; 0] = [];
+
+    // ops[0]: EstablishPrimitiveLocal producing place 100 from scalar value 42.
+    // ops[1..=24]: 24-deep StructuralLeafCopy chain 100 -> 101 -> ... -> 124.
+    // ops[25]: PrimitiveScalarRead producing scalar value 500 from place 124.
+    // ops[26]: Non-read producer of scalar value 42 (root scalar).
+    mutable ops: [|origins|::ProducingOp; 27];
+    ops[0u64] = mk_op(1u64, 4u64, true, 100u64, 100u64, true, true, false, 0u64, 0u64, 0u64, 42u64, true, 0u64, 0u64, 0u64);
+    populate_deep_copy_chain_step(@mutable ops[..], 0u64, 24u64);
+    ops[25u64] = mk_op(26u64, 3u64, false, 0u64, 0u64, true, true, true, 500u64, 10u64, 124u64, 0u64, true, 0u64, 124u64, 0u64);
+    ops[26u64] = mk_op(27u64, 0u64, false, 0u64, 0u64, true, true, true, 42u64, 10u64, 0u64, 0u64, true, 0u64, 0u64, 0u64);
+
+    // 24-deep scalar block-param chain: 524 -> 523 -> ... -> 500 -> (read place 124 -> ... -> place 100) -> 42.
+    mutable vbparams: [|origins|::BlockScalarParam; 24];
+    mutable edges: [|origins|::ForwardedEdgeArg; 24];
+    populate_deep_scalar_forward_chain_step(@mutable vbparams[..], @mutable edges[..], 0u64, 24u64);
+
+    mutable whole_work: [|origins|::OriginWorkItem; 64];
+    mutable whole_active: [u64; 32];
+    mutable whole_done: [u64; 32];
+    mutable scalar_work: [|origins|::OriginWorkItem; 64];
+    mutable scalar_active: [u64; 32];
+    mutable scalar_done: [u64; 32];
+
+    // 1. Legacy 16-node whole_origin fails closed on the 24-deep chain; unbounded scratch resolves place 100.
+    let legacy_whole: |origins|::MaybeU64 = |ep|::quotient_whole_origin(@params[..], @ops[..], @sbparams[..], @edges[..], 124u64);
+    assert_true(!legacy_whole.present);
+    let wide_whole: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @edges[..],
+        124u64,
+        @mutable whole_work[..],
+        @mutable whole_active[..],
+        @mutable whole_done[..]
+    );
+    assert_true(wide_whole.present && wide_whole.value == 100u64);
+
+    // 2. Legacy scalar_origin fails closed on the 24-deep scalar + 24-deep structural chain; unbounded scratch resolves 42.
+    let legacy_scalar: |origins|::MaybeU64 = |ep|::quotient_scalar_origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], 524u64);
+    assert_true(!legacy_scalar.present);
+    let wide_scalar: |origins|::MaybeU64 = |ep|::quotient_scalar_origin_with_scratch(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @edges[..],
+        524u64,
+        @mutable scalar_work[..],
+        @mutable scalar_active[..],
+        @mutable scalar_done[..],
+        @mutable whole_work[..],
+        @mutable whole_active[..],
+        @mutable whole_done[..]
+    );
+    assert_true(wide_scalar.present && wide_scalar.value == 42u64);
+
+    // 3. Undersized scratch fails closed cleanly.
+    mutable empty_work: [|origins|::OriginWorkItem; 0];
+    mutable small_active: [u64; 10];
+    let bad_work: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @edges[..],
+        124u64,
+        @mutable empty_work[..],
+        @mutable whole_active[..],
+        @mutable whole_done[..]
+    );
+    assert_true(!bad_work.present);
+    let bad_active: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @edges[..],
+        124u64,
+        @mutable whole_work[..],
+        @mutable small_active[..],
+        @mutable whole_done[..]
+    );
+    assert_true(!bad_active.present);
+
+    // 4. Closing a 24-node structural cycle (100 -> 124) is rejected via active cycle detection.
+    ops[0u64] = mk_op(1u64, 1u64, true, 100u64, 100u64, true, true, false, 0u64, 0u64, 124u64, 0u64, true, 0u64, 124u64, 0u64);
+    let cyc_whole: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @edges[..],
+        124u64,
+        @mutable whole_work[..],
+        @mutable whole_active[..],
+        @mutable whole_done[..]
+    );
+    assert_true(!cyc_whole.present);
+}

@@ -33,3 +33,67 @@ public machine quotient_adaptation_source_is_clean(
 ) -> bool {
     |qops|::adaptation_source_is_clean(params, ops, source_place)
 }
+
+public machine quotient_whole_origin(
+    params: @[|origins|::StructuralParam],
+    ops: @[|origins|::ProducingOp],
+    bparams: @[|origins|::BlockStructuralParam],
+    edges: @[|origins|::ForwardedEdgeArg],
+    place: u64
+) -> |origins|::MaybeU64 {
+    |origins|::whole_origin(params, ops, bparams, edges, place)
+}
+
+public machine quotient_whole_origin_with_scratch(
+    params: @[|origins|::StructuralParam],
+    ops: @[|origins|::ProducingOp],
+    bparams: @[|origins|::BlockStructuralParam],
+    edges: @[|origins|::ForwardedEdgeArg],
+    place: u64,
+    work_stack: @mutable [|origins|::OriginWorkItem],
+    active: @mutable [u64],
+    done: @mutable [u64]
+) -> |origins|::MaybeU64 {
+    |origins|::whole_origin_with_scratch(params, ops, bparams, edges, place, work_stack, active, done)
+}
+
+public machine quotient_scalar_origin(
+    params: @[|origins|::StructuralParam],
+    ops: @[|origins|::ProducingOp],
+    sbparams: @[|origins|::BlockStructuralParam],
+    vbparams: @[|origins|::BlockScalarParam],
+    edges: @[|origins|::ForwardedEdgeArg],
+    value_id: u64
+) -> |origins|::MaybeU64 {
+    |origins|::scalar_origin(params, ops, sbparams, vbparams, edges, value_id)
+}
+
+public machine quotient_scalar_origin_with_scratch(
+    params: @[|origins|::StructuralParam],
+    ops: @[|origins|::ProducingOp],
+    sbparams: @[|origins|::BlockStructuralParam],
+    vbparams: @[|origins|::BlockScalarParam],
+    edges: @[|origins|::ForwardedEdgeArg],
+    value_id: u64,
+    scalar_work_stack: @mutable [|origins|::OriginWorkItem],
+    scalar_active: @mutable [u64],
+    scalar_done: @mutable [u64],
+    whole_work_stack: @mutable [|origins|::OriginWorkItem],
+    whole_active: @mutable [u64],
+    whole_done: @mutable [u64]
+) -> |origins|::MaybeU64 {
+    |origins|::scalar_origin_with_scratch(
+        params,
+        ops,
+        sbparams,
+        vbparams,
+        edges,
+        value_id,
+        scalar_work_stack,
+        scalar_active,
+        scalar_done,
+        whole_work_stack,
+        whole_active,
+        whole_done
+    )
+}
