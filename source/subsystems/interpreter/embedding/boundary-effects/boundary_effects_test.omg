@@ -2257,9 +2257,9 @@ machine fill_processor_state_32_loop(
                 1000u64 + rev
             );
             require_true(st_sys == |pss|::STATE_OK);
-            let st_msr: u8 = |pss|::processor_state_header_with_msr_slice(hdr, msrs, (200u64 + rev) as u32, 2000u64 + rev);
+            let st_msr: u8 = |bee|::be_processor_state_header_with_msr_slice(hdr, msrs, (200u64 + rev) as u32, 2000u64 + rev);
             require_true(st_msr == |pss|::STATE_OK);
-            let st_port: u8 = |pss|::processor_state_header_with_port_input_slice(hdr, ports, (300u64 + rev) as u16, (rev & 255u64) as u8);
+            let st_port: u8 = |bee|::be_processor_state_header_with_port_input_slice(hdr, ports, (300u64 + rev) as u16, (rev & 255u64) as u8);
             require_true(st_port == |pss|::STATE_OK);
             fill_processor_state_32_loop(hdr, sys_regs, msrs, ports, idx + 1u64)
         }
@@ -2300,6 +2300,24 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
         @mutable truth80[..],
         @nodes80[..]
     ) == |bp|::PRED_STATUS_OK);
+    let unit_scalar: |bp|::ScalarArgumentSummary = zero_value::<|bp|::ScalarArgumentSummary>();
+    require_true(|bee|::be_validate_output_guarantees_with_scratch(
+        @roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_UNIT,
+        unit_scalar,
+        no_agg,
+        @mutable bound_scratch[..],
+        @mutable truth80[..],
+        @nodes80[..]
+    ) == |bp|::PRED_STATUS_OK);
     nodes80[0u64].kind = |bp|::PROP_FALSEHOOD;
     require_true(|bee|::be_validate_input_requirements_with_scratch(
         @roots[..],
@@ -2313,6 +2331,33 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
         @mutable truth80[..],
         @nodes80[..]
     ) == |bp|::PRED_ERR_INPUT_REQUIREMENT_FALSE);
+    require_true(|bee|::be_validate_output_guarantees_with_scratch(
+        @roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_UNIT,
+        unit_scalar,
+        no_agg,
+        @mutable bound_scratch[..],
+        @mutable truth80[..],
+        @nodes80[..]
+    ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
+
+    let path_pool: [|os|::CanonicalPathSegment; 4] = [
+        |os|::CanonicalPathSegment { segment_kind: 1u8, segment_value: 10u64 },
+        |os|::CanonicalPathSegment { segment_kind: 1u8, segment_value: 20u64 },
+        |os|::CanonicalPathSegment { segment_kind: 1u8, segment_value: 10u64 },
+        |os|::CanonicalPathSegment { segment_kind: 1u8, segment_value: 25u64 }
+    ];
+    require_true(|bee|::be_compare_path_slices(@path_pool[..], 0u64, 2u64, @path_pool[..], 2u64, 2u64) == |os|::PATH_CMP_LESS);
+    require_true(|bee|::be_compare_path_slices(@path_pool[..], 0u64, 2u64, @path_pool[..], 0u64, 2u64) == |os|::PATH_CMP_EQUAL);
+    require_true(|bee|::be_compare_path_slices(@path_pool[..], 2u64, 2u64, @path_pool[..], 0u64, 2u64) == |os|::PATH_CMP_GREATER);
 
     // 2. 32 system registers, 32 MSRs, and 32 port inputs (> legacy 16-entry cap)
     mutable hdr: |pss|::ProcessorStateHeader = |pss|::processor_state_header_x86_64();
@@ -2327,16 +2372,16 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
     // O(log N) lookups at slot 29 (> cap 16) + CR0/CR4 write invalidating cpu_features + table-full fail-closed
     let sys_hit: |pss|::SortedRegisterLookup = |bee|::be_processor_state_header_system_register_slice(@hdr, @sys_regs32[..], 129u32);
     require_true(sys_hit.found && sys_hit.register_value == 1029u64);
-    require_true(|pss|::processor_state_header_write_system_register_slice(@mutable hdr, @mutable sys_regs32[..], 129u32, true, true, 9999u64));
+    require_true(|bee|::be_processor_state_header_write_system_register_slice(@mutable hdr, @mutable sys_regs32[..], 129u32, true, true, 9999u64));
     require_true(!hdr.has_cpu_features && |bee|::be_processor_state_header_system_register_slice(@hdr, @sys_regs32[..], 129u32).register_value == 9999u64);
     require_true(|bee|::be_processor_state_header_with_system_register_slice(@mutable hdr, @mutable sys_regs32[..], 999u32, |pss|::TARGET_X86_64, false, 1u64) == |pss|::STATE_ERR_TABLE_FULL);
 
-    let msr_hit: |pss|::SortedRegisterLookup = |pss|::processor_state_header_msr_slice(@hdr, @msrs32[..], 231u32);
+    let msr_hit: |pss|::SortedRegisterLookup = |bee|::be_processor_state_header_msr_slice(@hdr, @msrs32[..], 231u32);
     require_true(msr_hit.found && msr_hit.register_value == 2031u64);
-    require_true(|pss|::processor_state_header_write_msr_slice(@mutable hdr, @mutable msrs32[..], 231u32, 8888u64));
-    require_true(|pss|::processor_state_header_msr_slice(@hdr, @msrs32[..], 231u32).register_value == 8888u64);
+    require_true(|bee|::be_processor_state_header_write_msr_slice(@mutable hdr, @mutable msrs32[..], 231u32, 8888u64));
+    require_true(|bee|::be_processor_state_header_msr_slice(@hdr, @msrs32[..], 231u32).register_value == 8888u64);
 
-    let port_hit: |pss|::PortInputLookup = |pss|::processor_state_header_read_port_input_slice(@hdr, @ports32[..], 330u16);
+    let port_hit: |pss|::PortInputLookup = |bee|::be_processor_state_header_read_port_input_slice(@hdr, @ports32[..], 330u16);
     require_true(port_hit.found && port_hit.value == 30u8);
-    require_true(!|pss|::processor_state_header_read_port_input_slice(@hdr, @ports32[..], 999u16).found);
+    require_true(!|bee|::be_processor_state_header_read_port_input_slice(@hdr, @ports32[..], 999u16).found);
 }

@@ -116,3 +116,132 @@ public machine be_processor_state_header_system_register_slice(
 ) -> |pss|::SortedRegisterLookup {
     |pss|::processor_state_header_system_register_slice(hdr, system_registers, register_key)
 }
+
+public machine be_validate_output_guarantees_with_scratch(
+    guarantee_roots: @[u64],
+    guarantee_count: u64,
+    within_resource_limit: bool,
+    parameter_type_tags: @[u64],
+    parameter_count: u64,
+    arguments: @[|bp|::ScalarArgumentSummary],
+    argument_count: u64,
+    has_scalar_result_contract: bool,
+    scalar_result_type_tag: u64,
+    returned_kind: u8,
+    returned_scalar: |bp|::ScalarArgumentSummary,
+    returned_aggregate: |bp|::ReturnedAggregateObservation,
+    bound_scratch: @mutable [|bp|::BoundScalarEntry],
+    truth_scratch: @mutable [u8],
+    nodes: @[|bp|::PropositionNode]
+) -> u8
+    requires guarantee_count <= guarantee_roots.length
+    requires parameter_count <= parameter_type_tags.length
+    requires argument_count <= arguments.length
+{
+    |bp|::validate_output_guarantees_with_scratch(
+        guarantee_roots,
+        guarantee_count,
+        within_resource_limit,
+        parameter_type_tags,
+        parameter_count,
+        arguments,
+        argument_count,
+        has_scalar_result_contract,
+        scalar_result_type_tag,
+        returned_kind,
+        returned_scalar,
+        returned_aggregate,
+        bound_scratch,
+        truth_scratch,
+        nodes
+    )
+}
+
+public machine be_compare_path_slices(
+    first_pool: @[|os|::CanonicalPathSegment],
+    first_start: u64,
+    first_len: u64,
+    second_pool: @[|os|::CanonicalPathSegment],
+    second_start: u64,
+    second_len: u64
+) -> u8
+    requires first_start <= first_pool.length
+    requires first_len <= first_pool.length - first_start
+    requires second_start <= second_pool.length
+    requires second_len <= second_pool.length - second_start
+{
+    |os|::compare_path_slices(first_pool, first_start, first_len, second_pool, second_start, second_len)
+}
+
+public machine be_processor_state_header_write_system_register_slice(
+    hdr: @mutable |pss|::ProcessorStateHeader,
+    system_registers: @mutable [|pss|::SortedRegisterEntry],
+    register_key: u32,
+    has_write_intrinsic: bool,
+    invalidates_cpu_features_cr0_or_cr4: bool,
+    value: u64
+) -> bool
+    reaches none
+{
+    |pss|::processor_state_header_write_system_register_slice(
+        hdr,
+        system_registers,
+        register_key,
+        has_write_intrinsic,
+        invalidates_cpu_features_cr0_or_cr4,
+        value
+    )
+}
+
+public machine be_processor_state_header_with_msr_slice(
+    hdr: @mutable |pss|::ProcessorStateHeader,
+    msrs: @mutable [|pss|::SortedRegisterEntry],
+    index: u32,
+    value: u64
+) -> u8
+    reaches none
+{
+    |pss|::processor_state_header_with_msr_slice(hdr, msrs, index, value)
+}
+
+public machine be_processor_state_header_msr_slice(
+    hdr: @|pss|::ProcessorStateHeader,
+    msrs: @[|pss|::SortedRegisterEntry],
+    index: u32
+) -> |pss|::SortedRegisterLookup
+    reaches none
+{
+    |pss|::processor_state_header_msr_slice(hdr, msrs, index)
+}
+
+public machine be_processor_state_header_write_msr_slice(
+    hdr: @mutable |pss|::ProcessorStateHeader,
+    msrs: @mutable [|pss|::SortedRegisterEntry],
+    index: u32,
+    value: u64
+) -> bool
+    reaches none
+{
+    |pss|::processor_state_header_write_msr_slice(hdr, msrs, index, value)
+}
+
+public machine be_processor_state_header_with_port_input_slice(
+    hdr: @mutable |pss|::ProcessorStateHeader,
+    port_inputs: @mutable [|pss|::SortedRegisterEntry],
+    port: u16,
+    value: u8
+) -> u8
+    reaches none
+{
+    |pss|::processor_state_header_with_port_input_slice(hdr, port_inputs, port, value)
+}
+
+public machine be_processor_state_header_read_port_input_slice(
+    hdr: @|pss|::ProcessorStateHeader,
+    port_inputs: @[|pss|::SortedRegisterEntry],
+    port: u16
+) -> |pss|::PortInputLookup
+    reaches none
+{
+    |pss|::processor_state_header_read_port_input_slice(hdr, port_inputs, port)
+}
