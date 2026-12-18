@@ -8,6 +8,7 @@ use binary/leb128.omg as leb;
 use binary/memory_arena_and_validator.omg as mav;
 use binary/module_codec.omg as mc;
 use binary/validator_binary.omg as vb;
+use binary/validator_body.omg as vbody;
 use binary/validator_sections.omg as vs;
 use components/cabi_realloc.omg as cabi;
 use components/component_model.omg as cm;
@@ -1542,4 +1543,84 @@ public machine wasm_decode_data_section(
     ensures result.next_cursor <= end
 {
     |vs|::decode_data_section(bytes, cursor, end, state, expect_memory64, globals)
+}
+
+public machine wasm_validate_function_body(
+    bytes: @[u8],
+    body_start: u64,
+    body_end: u64,
+    sig: |vs|::FuncTypeSpan,
+    mod_state: |vs|::ModuleSectionState,
+    has_data_count: bool,
+    data_count: u32,
+    expect_memory64: bool,
+    types: @[|vs|::FuncTypeSpan],
+    val_type_pool: @[u8],
+    imported_func_types: @[u32],
+    defined_func_types: @[u32],
+    table_elem_types: @[u8],
+    globals: @[|vs|::DecodedGlobal],
+    locals_scratch: @mutable [u8],
+    val_stack: @mutable [u8],
+    ctrl_stack: @mutable [|vbody|::BodyControlFrame],
+    br_table_scratch: @mutable [u32]
+) -> |vbody|::BodyValidateResult
+    requires body_end <= bytes.length && body_start <= body_end
+{
+    |vbody|::validate_function_body(
+        bytes,
+        body_start,
+        body_end,
+        sig,
+        mod_state,
+        has_data_count,
+        data_count,
+        expect_memory64,
+        types,
+        val_type_pool,
+        imported_func_types,
+        defined_func_types,
+        table_elem_types,
+        globals,
+        locals_scratch,
+        val_stack,
+        ctrl_stack,
+        br_table_scratch
+    )
+}
+
+public machine wasm_validate_binary_full(
+    bytes: @[u8],
+    byte_length: u64,
+    expect_memory64: bool,
+    expected_imported_func_count: u64,
+    types: @mutable [|vs|::FuncTypeSpan],
+    val_type_pool: @mutable [u8],
+    imported_func_types: @mutable [u32],
+    defined_func_types: @mutable [u32],
+    table_elem_types: @mutable [u8],
+    globals: @mutable [|vs|::DecodedGlobal],
+    export_spans: @mutable [|vs|::ExportNameSpan],
+    locals_scratch: @mutable [u8],
+    val_stack: @mutable [u8],
+    ctrl_stack: @mutable [|vbody|::BodyControlFrame],
+    br_table_scratch: @mutable [u32]
+) -> |vbody|::ModuleValidateResult {
+    |vbody|::validate_wasm_binary(
+        bytes,
+        byte_length,
+        expect_memory64,
+        expected_imported_func_count,
+        types,
+        val_type_pool,
+        imported_func_types,
+        defined_func_types,
+        table_elem_types,
+        globals,
+        export_spans,
+        locals_scratch,
+        val_stack,
+        ctrl_stack,
+        br_table_scratch
+    )
 }
