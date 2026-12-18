@@ -955,3 +955,275 @@ public machine retained_review_insert(
         false -> res.status
     }
 }
+
+machine retained_slot_less(
+    a: @RetainedReviewSlot,
+    b: @RetainedReviewSlot
+) -> bool
+    reaches none
+{
+    let cmp: i8 = digest32_cmp(@a.key, @b.key);
+    match cmp < 0i8 {
+        true -> true,
+        false ->
+            match cmp > 0i8 {
+                true -> false,
+                false -> a.record_handle < b.record_handle
+            }
+    }
+}
+
+machine retained_review_compact_in_place(
+    slots: @mutable [RetainedReviewSlot],
+    count: u64
+) -> u64
+    requires count <= slots.length
+    ensures result <= count
+    reaches none
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match is_strictly_ascending_keys(@slots[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    heapify_slots(slots, count / 2u64, count);
+                    drain_slots(slots, count);
+                    dedup_last_wins(slots, count, 1u64, 1u64)
+                }
+            }
+    }
+
+    machine is_strictly_ascending_keys(
+        arr: @[RetainedReviewSlot],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= arr.length && idx >= 1u64 && idx <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> true,
+            true ->
+                match digest32_cmp(@arr[idx - 1u64].key, @arr[idx].key) < 0i8 {
+                    true -> is_strictly_ascending_keys(arr, n, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine sift_down_slot(
+        arr: @mutable [RetainedReviewSlot],
+        root: u64,
+        end: u64,
+        steps: u64
+    )
+        requires end <= arr.length && root <= end
+        reaches none
+        terminates by steps
+    {
+        transition steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end && root < end && left < 18446744073709551615u64 {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match retained_slot_less(@arr[root], @arr[left]) {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match retained_slot_less(@arr[best_left], @arr[right]) {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        match best != root && best < end {
+                            true -> {
+                                let tmp: RetainedReviewSlot = arr[root];
+                                arr[root] = arr[best];
+                                arr[best] = tmp;
+                                sift_down_slot(arr, best, end, steps - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_slots(
+        arr: @mutable [RetainedReviewSlot],
+        rem: u64,
+        n: u64
+    )
+        requires n <= arr.length && rem <= n
+        reaches none
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> {},
+            true -> {
+                let root: u64 = rem - 1u64;
+                sift_down_slot(arr, root, n, 64u64);
+                heapify_slots(arr, root, n)
+            }
+        }
+    }
+
+    machine drain_slots(
+        arr: @mutable [RetainedReviewSlot],
+        end: u64
+    )
+        requires end <= arr.length
+        reaches none
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let top: RetainedReviewSlot = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = top;
+                sift_down_slot(arr, 0u64, last, 64u64);
+                drain_slots(arr, last)
+            }
+        }
+    }
+
+    machine dedup_last_wins(
+        arr: @mutable [RetainedReviewSlot],
+        n: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires n <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= n
+        ensures result <= n
+        reaches none
+        terminates by n - read_idx
+    {
+        transition read_idx < n {
+            false -> write_idx,
+            true -> {
+                let cur: RetainedReviewSlot = arr[read_idx];
+                match digest32_cmp(@arr[write_idx - 1u64].key, @cur.key) == 0i8 {
+                    true -> {
+                        arr[write_idx - 1u64] = cur;
+                        dedup_last_wins(arr, n, read_idx + 1u64, write_idx)
+                    },
+                    false -> {
+                        arr[write_idx] = cur;
+                        dedup_last_wins(arr, n, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// In-place O(N log N) 64-step heapsort + O(N) deduplication (keeping the
+// highest `record_handle` on duplicate keys, with an O(N) strictly-ascending
+// fast path) for bulk-loading `RetainedReviewSlot` slices without quadratic shifts.
+public machine retained_review_build_sorted_slice(
+    slots: @mutable [RetainedReviewSlot],
+    count: u64
+) -> RetainedInsertResult
+    ensures result.count <= slots.length
+    reaches none
+{
+    match count > slots.length {
+        true -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: 0u64 },
+        false -> {
+            let unique_count: u64 = retained_review_compact_in_place(slots, count);
+            RetainedInsertResult { status: REVIEW_STORE_OK, count: unique_count }
+        }
+    }
+}
+
+// Bulk O((N + M) log(N + M)) merge of `additions` into a sorted `slots[0..current_count]`
+// slice using free-tail buffering + compact-on-full heapsort dedup, preserving the
+// sorted unique destination invariant even on `REVIEW_STORE_ERR_CAPACITY`.
+public machine retained_review_merge_sorted_slice(
+    slots: @mutable [RetainedReviewSlot],
+    current_count: u64,
+    additions: @[RetainedReviewSlot]
+) -> RetainedInsertResult
+    ensures result.count <= slots.length
+    reaches none
+{
+    match current_count > slots.length {
+        true -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: 0u64 },
+        false ->
+            match additions.length == 0u64 {
+                true -> RetainedInsertResult { status: REVIEW_STORE_OK, count: current_count },
+                false -> {
+                    let init_count: u64 = retained_review_compact_in_place(slots, current_count);
+                    merge_loop(slots, init_count, additions, 0u64, false)
+                }
+            }
+    }
+
+    machine merge_loop(
+        dst: @mutable [RetainedReviewSlot],
+        len: u64,
+        src: @[RetainedReviewSlot],
+        idx: u64,
+        dirty: bool
+    ) -> RetainedInsertResult
+        requires len <= dst.length && idx <= src.length
+        ensures result.count <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            false ->
+                match dirty {
+                    true -> {
+                        let final_len: u64 = retained_review_compact_in_place(dst, len);
+                        RetainedInsertResult { status: REVIEW_STORE_OK, count: final_len }
+                    },
+                    false -> RetainedInsertResult { status: REVIEW_STORE_OK, count: len }
+                },
+            true -> {
+                let item: RetainedReviewSlot = src[idx];
+                match len < dst.length {
+                    true -> {
+                        let next_dirty: bool = dirty || (len > 0u64 && digest32_cmp(@dst[len - 1u64].key, @item.key) >= 0i8);
+                        dst[len] = item;
+                        merge_loop(dst, len + 1u64, src, idx + 1u64, next_dirty)
+                    },
+                    false -> {
+                        let compacted: u64 = match dirty {
+                            true -> retained_review_compact_in_place(dst, len),
+                            false -> len
+                        };
+                        match compacted < dst.length {
+                            true -> {
+                                let next_dirty: bool = compacted > 0u64 && digest32_cmp(@dst[compacted - 1u64].key, @item.key) >= 0i8;
+                                dst[compacted] = item;
+                                merge_loop(dst, compacted + 1u64, src, idx + 1u64, next_dirty)
+                            },
+                            false -> {
+                                let lu: RetainedLookupResult = retained_review_lookup_slice(@dst[..], compacted, @item.key);
+                                match lu.found && lu.slot_index < dst.length {
+                                    true -> {
+                                        dst[lu.slot_index] = item;
+                                        merge_loop(dst, compacted, src, idx + 1u64, false)
+                                    },
+                                    false -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: compacted }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

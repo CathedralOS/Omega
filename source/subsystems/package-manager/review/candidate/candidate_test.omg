@@ -1986,3 +1986,90 @@ public machine test_unbounded_candidate_two_pass_review_slices(
     assert_true(hit_last.found && hit_last.group_index == 19u64);
     assert_true(!miss.found);
 }
+
+public machine test_retained_review_store_heapsort_build_and_merge(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    assert_true(bufs.inputs.length == 16u64);
+
+    // 1. In-place O(N log N) heapsort + dedup on 80 reverse-ordered duplicate slots (40 unique keys).
+    mutable bulk_slots: [|brs|::RetainedReviewSlot; 80] = zero_value::<[|brs|::RetainedReviewSlot; 80]>();
+    seed_rev_dup_80(@mutable bulk_slots[..], 0u64, 40u64);
+    let built: |brs|::RetainedInsertResult = |ce|::cand_retained_review_build_sorted_slice(@mutable bulk_slots[..], 80u64);
+    assert_true(built.status == |brs|::REVIEW_STORE_OK && built.count == 40u64);
+    verify_40_sorted(@bulk_slots[..], 0u64, 40u64, 2000u64);
+
+    // 2. Bulk merge of 80 reverse-ordered duplicate slots into an exact 40-slot destination slice.
+    mutable raw_additions: [|brs|::RetainedReviewSlot; 80] = zero_value::<[|brs|::RetainedReviewSlot; 80]>();
+    seed_rev_dup_80(@mutable raw_additions[..], 0u64, 40u64);
+    mutable exact_dst: [|brs|::RetainedReviewSlot; 40] = zero_value::<[|brs|::RetainedReviewSlot; 40]>();
+    let m1: |brs|::RetainedInsertResult = |ce|::cand_retained_review_merge_sorted_slice(@mutable exact_dst[..], 0u64, @raw_additions[..]);
+    assert_true(m1.status == |brs|::REVIEW_STORE_OK && m1.count == 40u64);
+    verify_40_sorted(@exact_dst[..], 0u64, 40u64, 2000u64);
+
+    // Overwriting an existing key at exact capacity succeeds.
+    let update_one: [|brs|::RetainedReviewSlot; 1] = [|brs|::RetainedReviewSlot { key: cand_make_digest32(25u8), record_handle: 9999u64, policy_bytes: 128u64, policy_commitment: cand_make_digest32(25u8) }];
+    let m2: |brs|::RetainedInsertResult = |ce|::cand_retained_review_merge_sorted_slice(@mutable exact_dst[..], 40u64, @update_one[..]);
+    assert_true(m2.status == |brs|::REVIEW_STORE_OK && m2.count == 40u64);
+    let k25: [u8; 32] = cand_make_digest32(25u8);
+    let lu25: |brs|::RetainedLookupResult = |ce|::cand_retained_review_lookup_slice(@exact_dst[..], 40u64, @k25);
+    assert_true(lu25.found && lu25.slot_index == 24u64 && lu25.record_handle == 9999u64);
+
+    // Negative twin: 41st distinct key fails closed while keeping exact_dst[0..40] sorted.
+    let overflow_add: [|brs|::RetainedReviewSlot; 1] = [|brs|::RetainedReviewSlot { key: cand_make_digest32(200u8), record_handle: 5555u64, policy_bytes: 64u64, policy_commitment: cand_make_digest32(200u8) }];
+    let m3: |brs|::RetainedInsertResult = |ce|::cand_retained_review_merge_sorted_slice(@mutable exact_dst[..], 40u64, @overflow_add[..]);
+    assert_true(m3.status == |brs|::REVIEW_STORE_ERR_CAPACITY && m3.count == 40u64);
+    assert_true(exact_dst[0u64].key[0u64] == 1u8 && exact_dst[39u64].key[0u64] == 40u8);
+
+    machine seed_rev_dup_80(
+        dst: @mutable [|brs|::RetainedReviewSlot],
+        i: u64,
+        n: u64
+    )
+        requires n <= 40u64 && i <= n && dst.length >= 80u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let tag: u8 = (40u64 - i) as u8;
+                dst[i * 2u64] = |brs|::RetainedReviewSlot {
+                    key: cand_make_digest32(tag),
+                    record_handle: 1000u64 + (tag as u64),
+                    policy_bytes: 64u64,
+                    policy_commitment: cand_make_digest32(tag)
+                };
+                dst[i * 2u64 + 1u64] = |brs|::RetainedReviewSlot {
+                    key: cand_make_digest32(tag),
+                    record_handle: 2000u64 + (tag as u64),
+                    policy_bytes: 64u64,
+                    policy_commitment: cand_make_digest32(tag)
+                };
+                seed_rev_dup_80(dst, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_40_sorted(
+        arr: @[|brs|::RetainedReviewSlot],
+        i: u64,
+        n: u64,
+        base_handle: u64
+    )
+        requires n <= 40u64 && i <= n && arr.length >= 40u64 && base_handle <= 10000u64
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let expected_tag: u64 = i + 1u64;
+                assert_true(arr[i].key[0u64] == (expected_tag as u8) && arr[i].record_handle == base_handle + expected_tag);
+                verify_40_sorted(arr, i + 1u64, n, base_handle)
+            }
+        }
+    }
+}

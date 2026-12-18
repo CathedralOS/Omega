@@ -370,3 +370,24 @@ public machine cand_review_resolved_packages_two_pass_slices(
         audit_summaries_scratch
     )
 }
+
+public machine cand_retained_review_build_sorted_slice(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    count: u64
+) -> |brs|::RetainedInsertResult
+    ensures result.count <= slots.length
+    reaches none
+{
+    |brs|::retained_review_build_sorted_slice(slots, count)
+}
+
+public machine cand_retained_review_merge_sorted_slice(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    current_count: u64,
+    additions: @[|brs|::RetainedReviewSlot]
+) -> |brs|::RetainedInsertResult
+    ensures result.count <= slots.length
+    reaches none
+{
+    |brs|::retained_review_merge_sorted_slice(slots, current_count, additions)
+}
