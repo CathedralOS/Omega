@@ -603,3 +603,32 @@ public machine test_array_initialization_csr_24_and_coverage_96()
     let cov_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 96u64, 96u64, @mutable seen96[..]);
     assert_true(cov_oob.malformed && !cov_oob.covered);
 }
+
+machine verify_all_binary16_subnormals_loop(
+    frac: u32
+)
+    requires frac >= 1u32 && frac <= 1024u32
+    terminates by 1024u32 - frac
+    crashes? Trap
+{
+    match frac < 1024u32 {
+        false -> {},
+        true -> {
+            let h: u16 = frac as u16;
+            let f32_bits: u32 = |f16|::half_to_single_bits(h);
+            // Round-trip every single positive & negative binary16 subnormal (1..1023) through binary32!
+            assert_true(|f16|::single_to_half_bits(f32_bits) == h);
+            let neg_h: u16 = h | 0x8000u16;
+            let neg_f32: u32 = |f16|::half_to_single_bits(neg_h);
+            assert_true(|f16|::single_to_half_bits(neg_f32) == neg_h);
+            verify_all_binary16_subnormals_loop(frac + 1u32)
+        }
+    }
+}
+
+public machine test_binary16_all_1023_subnormals_round_trip()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+{
+    verify_all_binary16_subnormals_loop(1u32);
+}

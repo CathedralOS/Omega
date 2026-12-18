@@ -120,3 +120,80 @@ public machine test_interpreter_envelope_all_43_wired()
     let bad_target_res: |env|::InterpreterEnvelopeResult = |env|::admit_interpreter_closure(bad_target);
     require_ok(bad_target_res.status == |env|::INTERP_ENVELOPE_ERR_VM_AND_RUNTIME && bad_target_res.checked_subpackages == 36u64);
 }
+
+machine verify_128bit_ctz_clz_loop(
+    bit: u64
+)
+    requires bit <= 128u64
+    terminates by 128u64 - bit
+    crashes? Trap
+{
+    transition bit < 128u64 {
+        false -> {},
+        true -> {
+            let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
+            let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: unsigned,
+                width_bits: 64u16,
+                contract_id: 0u64
+            };
+            let lo: u64 = match bit < 64u64 {
+                true -> 1u64 << bit,
+                false -> 0u64
+            };
+            let hi: u64 = match bit >= 64u64 {
+                true -> 1u64 << (bit - 64u64),
+                false -> 0u64
+            };
+            let v: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, lo, hi);
+            let r_ctz: |vals|::ArithResult = |vals|::int_bit_op(0u8, v, res_ty);
+            let r_clz: |vals|::ArithResult = |vals|::int_bit_op(1u8, v, res_ty);
+            require_ok(r_ctz.status == |vals|::ARITH_OK && r_ctz.val.lo == bit);
+            require_ok(r_clz.status == |vals|::ARITH_OK && r_clz.val.lo == 127u64 - bit);
+            verify_128bit_ctz_clz_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
+    satisfies ValueTests::run
+    crashes? Trap
+{
+    let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
+    let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: unsigned,
+        width_bits: 64u16,
+        contract_id: 0u64
+    };
+
+    // Zero at widths 7, 64, 70, 128 -> ctz == clz == width.
+    let z7: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 7u16, 0u64, 0u64);
+    require_ok(|vals|::int_bit_op(0u8, z7, res_ty).val.lo == 7u64);
+    require_ok(|vals|::int_bit_op(1u8, z7, res_ty).val.lo == 7u64);
+
+    let z64: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64u16, 0u64, 0u64);
+    require_ok(|vals|::int_bit_op(0u8, z64, res_ty).val.lo == 64u64);
+    require_ok(|vals|::int_bit_op(1u8, z64, res_ty).val.lo == 64u64);
+
+    let z70: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 0u64, 0u64);
+    require_ok(|vals|::int_bit_op(0u8, z70, res_ty).val.lo == 70u64);
+    require_ok(|vals|::int_bit_op(1u8, z70, res_ty).val.lo == 70u64);
+
+    let z128: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, 0u64, 0u64);
+    require_ok(|vals|::int_bit_op(0u8, z128, res_ty).val.lo == 128u64);
+    require_ok(|vals|::int_bit_op(1u8, z128, res_ty).val.lo == 128u64);
+
+    // Non-power-of-two width 70: bit 66 set -> ctz=66, clz=3; bit 0 set -> ctz=0, clz=69.
+    let w70_hi: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 0u64, 4u64);
+    require_ok(|vals|::int_bit_op(0u8, w70_hi, res_ty).val.lo == 66u64);
+    require_ok(|vals|::int_bit_op(1u8, w70_hi, res_ty).val.lo == 3u64);
+
+    let w70_lo: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 1u64, 0u64);
+    require_ok(|vals|::int_bit_op(0u8, w70_lo, res_ty).val.lo == 0u64);
+    require_ok(|vals|::int_bit_op(1u8, w70_lo, res_ty).val.lo == 69u64);
+
+    // Exhaustive all 128 single-bit positions in u128.
+    verify_128bit_ctz_clz_loop(0u64);
+}

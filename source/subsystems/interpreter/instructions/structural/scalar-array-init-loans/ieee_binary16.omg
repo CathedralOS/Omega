@@ -4,21 +4,42 @@
 // Ported from:
 //   - source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/packed_ternary_widen.rs
 
-machine highest_set_bit_u16_loop(
-    fraction_bits: u32,
-    bit_index: u32
+machine highest_set_bit_low10(
+    fraction_bits: u32
 ) -> u32
-    requires bit_index <= 9u32
     ensures result <= 9u32
-    terminates by bit_index
 {
-    match ((fraction_bits >> bit_index) & 1u32) != 0u32 {
-        true -> bit_index,
-        false ->
-            match bit_index == 0u32 {
-                true -> 0u32,
-                false -> highest_set_bit_u16_loop(fraction_bits, bit_index - 1u32)
+    let m0: u32 = fraction_bits & 0x03ffu32;
+    match (m0 & 0x0300u32) != 0u32 {
+        true ->
+            match (m0 & 0x0200u32) != 0u32 {
+                true -> 9u32,
+                false -> 8u32
+            },
+        false -> {
+            let hi4: bool = (m0 & 0x00f0u32) != 0u32;
+            let m1: u32 = match hi4 {
+                true -> m0 >> 4u32,
+                false -> m0
+            };
+            let b1: u32 = match hi4 {
+                true -> 4u32,
+                false -> 0u32
+            };
+            let hi2: bool = (m1 & 0x000cu32) != 0u32;
+            let m2: u32 = match hi2 {
+                true -> m1 >> 2u32,
+                false -> m1
+            };
+            let b2: u32 = match hi2 {
+                true -> b1 + 2u32,
+                false -> b1
+            };
+            match (m2 & 0x0002u32) != 0u32 {
+                true -> b2 + 1u32,
+                false -> b2
             }
+        }
     }
 }
 
@@ -62,7 +83,7 @@ public machine half_to_single_bits(
             match fraction_bits == 0u32 {
                 true -> sign_bit,
                 false -> {
-                    let top_bit_index: u32 = highest_set_bit_u16_loop(fraction_bits, 9u32);
+                    let top_bit_index: u32 = highest_set_bit_low10(fraction_bits);
                     let normalized_exponent: u32 = (103u32 + top_bit_index) << 23u32;
                     let normalized_fraction: u32 = (((fraction_bits as u64) << ((23u32 - top_bit_index) as u64)) & 0x007f_ffffu64) as u32;
                     sign_bit | normalized_exponent | normalized_fraction

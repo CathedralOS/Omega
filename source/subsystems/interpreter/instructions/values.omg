@@ -938,57 +938,205 @@ public machine int_bitwise(
     normalize_int(sign, w, lo, hi)
 }
 
-machine ctz_loop(
-    v_lo: u64,
-    v_hi: u64,
-    idx: u16,
-    limit: u16
+machine ctz64(
+    x: u64
 ) -> u64
-    requires idx <= limit, limit <= 128u16
-    terminates by limit - idx
+    ensures result <= 64u64
 {
-    transition idx >= limit {
-        true -> limit as u64,
+    match x == 0u64 {
+        true -> 64u64,
         false -> {
-            let bit: u64 = match idx >= 64u16 {
-                true -> wshr64(v_hi, (idx - 64u16) as u8) & 1u64,
-                false -> wshr64(v_lo, idx as u8) & 1u64
+            let z32: bool = (x & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 {
+                true -> x >> 32u64,
+                false -> x
             };
-            match bit != 0u64 {
-                true -> idx as u64,
-                false -> ctz_loop(v_lo, v_hi, idx + 1u16, limit)
+            let b1: u64 = match z32 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let m2: u64 = match z16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u64 = match z16 {
+                true -> b1 + 16u64,
+                false -> b1
+            };
+            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let m3: u64 = match z8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u64 = match z8 {
+                true -> b2 + 8u64,
+                false -> b2
+            };
+            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let m4: u64 = match z4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u64 = match z4 {
+                true -> b3 + 4u64,
+                false -> b3
+            };
+            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let m5: u64 = match z2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u64 = match z2 {
+                true -> b4 + 2u64,
+                false -> b4
+            };
+            match (m5 & 0x1u64) == 0u64 {
+                true -> b5 + 1u64,
+                false -> b5
             }
         }
     }
 }
 
-machine clz_loop(
+machine msb64(
+    x: u64
+) -> u64
+    ensures result <= 63u64
+{
+    match x == 0u64 {
+        true -> 0u64,
+        false -> {
+            let hi32: bool = (x & 0xffffffff00000000u64) != 0u64;
+            let m1: u64 = match hi32 {
+                true -> x >> 32u64,
+                false -> x
+            };
+            let b1: u64 = match hi32 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let m2: u64 = match hi16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u64 = match hi16 {
+                true -> b1 + 16u64,
+                false -> b1
+            };
+            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let m3: u64 = match hi8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u64 = match hi8 {
+                true -> b2 + 8u64,
+                false -> b2
+            };
+            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let m4: u64 = match hi4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u64 = match hi4 {
+                true -> b3 + 4u64,
+                false -> b3
+            };
+            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let m5: u64 = match hi2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u64 = match hi2 {
+                true -> b4 + 2u64,
+                false -> b4
+            };
+            match (m5 & 0x2u64) != 0u64 {
+                true -> b5 + 1u64,
+                false -> b5
+            }
+        }
+    }
+}
+
+machine ctz128(
     v_lo: u64,
     v_hi: u64,
-    rem: u16,
-    seen: u64
+    limit: u16
 ) -> u64
-    requires rem <= 128u16, seen <= 128u64
-    terminates by rem
+    requires limit <= 128u16
+    ensures result <= 128u64
 {
-    transition rem == 0u16 {
-        true -> seen,
-        false -> {
-            let idx: u16 = rem - 1u16;
-            let bit: u64 = match idx >= 64u16 {
-                true -> wshr64(v_hi, (idx - 64u16) as u8) & 1u64,
-                false -> wshr64(v_lo, idx as u8) & 1u64
-            };
-            match bit != 0u64 {
-                true -> seen,
+    let lim: u64 = limit as u64;
+    match lim <= 64u64 {
+        true -> {
+            let tz: u64 = ctz64(v_lo);
+            match tz < lim {
+                true -> tz,
+                false -> lim
+            }
+        },
+        false ->
+            match v_lo != 0u64 {
+                true -> ctz64(v_lo),
                 false -> {
-                    transition seen < 128u64 {
-                        true -> clz_loop(v_lo, v_hi, idx, seen + 1u64),
-                        false -> seen
+                    let hi_lim: u64 = lim - 64u64;
+                    let tz_hi: u64 = ctz64(v_hi);
+                    match tz_hi < hi_lim {
+                        true -> 64u64 + tz_hi,
+                        false -> lim
                     }
                 }
             }
-        }
+    }
+}
+
+machine clz128(
+    v_lo: u64,
+    v_hi: u64,
+    width: u16
+) -> u64
+    requires width <= 128u16
+    ensures result <= 128u64
+{
+    let w64: u64 = width as u64;
+    match w64 >= 1u64 {
+        false -> 0u64,
+        true ->
+            match w64 <= 64u64 {
+                true -> {
+                    let lo_m: u64 = v_lo & (18446744073709551615u64 >>(64u64 - w64));
+                    match lo_m == 0u64 {
+                        true -> w64,
+                        false -> {
+                            let top: u64 = msb64(lo_m);
+                            match top < w64 {
+                                true -> (w64 - 1u64) - top,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let hi_w: u64 = w64 - 64u64;
+                    let hi_m: u64 = v_hi & (18446744073709551615u64 >>(64u64 - hi_w));
+                    match hi_m != 0u64 {
+                        true -> {
+                            let top_hi: u64 = msb64(hi_m);
+                            match top_hi < hi_w {
+                                true -> (hi_w - 1u64) - top_hi,
+                                false -> 0u64
+                            }
+                        },
+                        false ->
+                            match v_lo != 0u64 {
+                                true -> hi_w + (63u64 - msb64(v_lo)),
+                                false -> w64
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -1035,14 +1183,14 @@ public machine int_bit_op(
     let rw: u16 = effective_width(res_ty.sub_tag, res_ty.width_bits);
     match op {
         0u8 -> {
-            let c: u64 = ctz_loop(v.lo, v.hi, 0u16, w);
+            let c: u64 = ctz128(v.lo, v.hi, w);
             ArithResult {
                 status: ARITH_OK,
                 val: normalize_int(res_ty.sub_tag, rw, c, 0u64)
             }
         },
         1u8 -> {
-            let c: u64 = clz_loop(v.lo, v.hi, w, 0u64);
+            let c: u64 = clz128(v.lo, v.hi, w);
             ArithResult {
                 status: ARITH_OK,
                 val: normalize_int(res_ty.sub_tag, rw, c, 0u64)
