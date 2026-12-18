@@ -40,9 +40,9 @@ public machine find_scalar_block_index(
                 true ->
                     match blocks[probe_index].block_id == target_block_id {
                         true -> ScalarBlockLookup { found: true, block_index: probe_index },
-                        false -> binary_search_block(blocks, target_block_id, 0u64, blocks.length, blocks.length)
+                        false -> binary_search_block(blocks, target_block_id, 0u64, blocks.length)
                     },
-                false -> binary_search_block(blocks, target_block_id, 0u64, blocks.length, blocks.length)
+                false -> binary_search_block(blocks, target_block_id, 0u64, blocks.length)
             }
         }
     }
@@ -51,26 +51,33 @@ public machine find_scalar_block_index(
         blocks: @[ScalarBlockHeader],
         target_block_id: u64,
         low: u64,
-        high: u64,
-        remaining_steps: u64
+        span: u64
     ) -> ScalarBlockLookup
-        requires low <= high
-        requires high <=
+        requires low <=
         blocks.length
-        terminates by remaining_steps
+        requires span <=
+        blocks.length - low
+        terminates by span
     {
-        transition low < high && remaining_steps > 0u64 {
+        transition span > 0u64 {
             false -> ScalarBlockLookup { found: false, block_index: 0u64 },
             true -> {
-                let middle: u64 = low + (high - low) / 2u64;
-                let entry_id: u64 = blocks[middle].block_id;
-                match entry_id == target_block_id {
-                    true -> ScalarBlockLookup { found: true, block_index: middle },
-                    false ->
-                        match entry_id < target_block_id {
-                            true -> binary_search_block(blocks, target_block_id, middle + 1u64, high, remaining_steps - 1u64),
-                            false -> binary_search_block(blocks, target_block_id, low, middle, remaining_steps - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < blocks.length - low {
+                    false -> ScalarBlockLookup { found: false, block_index: 0u64 },
+                    true -> {
+                        let middle: u64 = low + half;
+                        let entry_id: u64 = blocks[middle].block_id;
+                        match entry_id == target_block_id {
+                            true -> ScalarBlockLookup { found: true, block_index: middle },
+                            false ->
+                                match entry_id < target_block_id {
+                                    true -> binary_search_block(blocks, target_block_id, middle + 1u64, span_m1 - half),
+                                    false -> binary_search_block(blocks, target_block_id, low, half)
+                                }
                         }
+                    }
                 }
             }
         }

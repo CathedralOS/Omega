@@ -231,38 +231,35 @@ public machine sort_structural_producers(
     machine heap_sift_down(
         rows: @mutable [StructuralProducer],
         root_index: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= rows.length && root_index < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_len - root_index;
+        transition tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < rows.length {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_len && right_child < rows.length {
-                            true ->
-                                match rows[left_child].place_id < rows[right_child].place_id {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match rows[left_child].place_id < rows[right_child].place_id {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match rows[root_index].place_id < rows[best_child].place_id {
-                            true -> {
-                                let tmp: StructuralProducer = rows[root_index];
-                                rows[root_index] = rows[best_child];
-                                rows[best_child] = tmp;
-                                heap_sift_down(rows, best_child, heap_len, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition best_child > root_index && heap_len - best_child < heap_len - root_index && rows[root_index].place_id < rows[best_child].place_id {
+                    true -> {
+                        let tmp: StructuralProducer = rows[root_index];
+                        rows[root_index] = rows[best_child];
+                        rows[best_child] = tmp;
+                        heap_sift_down(rows, best_child, heap_len)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -280,7 +277,7 @@ public machine sort_structural_producers(
             true -> {},
             false -> {
                 let parent_index: u64 = remaining_parents - 1u64;
-                heap_sift_down(rows, parent_index, len, len);
+                heap_sift_down(rows, parent_index, len);
                 heap_build(rows, len, parent_index)
             }
         }
@@ -300,7 +297,7 @@ public machine sort_structural_producers(
                 let max_row: StructuralProducer = rows[0u64];
                 rows[0u64] = rows[last_index];
                 rows[last_index] = max_row;
-                heap_sift_down(rows, 0u64, last_index, last_index);
+                heap_sift_down(rows, 0u64, last_index);
                 heap_extract(rows, last_index)
             }
         }
@@ -318,14 +315,9 @@ public machine find_structural_producers_range(
     transition len <= 1u64 || rows_nondecreasing(rows, len, 1u64) {
         false -> ProducerRange { start: 0u64, len: 0u64 },
         _ -> {
-            let first: u64 = lower_bound(rows, 0u64, len, place_id, len);
-            transition first > len {
-                true -> ProducerRange { start: 0u64, len: 0u64 },
-                _ -> {
-                    let count: u64 = count_matching(rows, len, place_id, first, 0u64);
-                    ProducerRange { start: first, len: count }
-                }
-            }
+            let first: u64 = lower_bound(rows, len, 0u64, len, place_id);
+            let count: u64 = count_matching(rows, len, place_id, first, 0u64);
+            ProducerRange { start: first, len: count }
         }
     }
 
@@ -350,20 +342,28 @@ public machine find_structural_producers_range(
 
     machine lower_bound(
         rows: @[StructuralProducer],
+        limit: u64,
         lo: u64,
-        hi: u64,
-        target: u64,
-        remaining: u64
+        span: u64,
+        target: u64
     ) -> u64
-        requires lo <= hi && hi <= rows.length
-        terminates by remaining
+        requires limit <= rows.length && lo <= limit && span <= limit - lo
+        ensures result <= limit
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition rows[mid].place_id < target {
-                    true -> lower_bound(rows, mid + 1u64, hi, target, remaining - 1u64),
-                    _ -> lower_bound(rows, lo, mid, target, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < limit - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        transition rows[mid].place_id < target {
+                            true -> lower_bound(rows, limit, mid + 1u64, span_m1 - half, target),
+                            _ -> lower_bound(rows, limit, lo, half, target)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
