@@ -8,8 +8,8 @@
 // end-to-end with zero heap allocations and provably terminating loops.
 
 use {wire}/hashes/digest_encoder.omg as de;
-use package_wasm_and_dynamic_elf.omg as pwd;
-use publication_and_identities.omg as pi;
+use publication/package_wasm_and_dynamic_elf.omg as pwd;
+use publication/publication_and_identities.omg as pi;
 
 // ---------------------------------------------------------------------------
 // Status codes

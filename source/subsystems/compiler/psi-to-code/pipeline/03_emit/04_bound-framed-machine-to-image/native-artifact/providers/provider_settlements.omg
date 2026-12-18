@@ -6,7 +6,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
-use hosted_builtins_and_settlement_identity.omg as hbsi;
+use providers/hosted_builtins_and_settlement_identity.omg as hbsi;
 
 // Execution record kinds (`BoundaryExecutionRecord`).
 public const EXEC_RECORD_OTHER: u8 = 0u8;

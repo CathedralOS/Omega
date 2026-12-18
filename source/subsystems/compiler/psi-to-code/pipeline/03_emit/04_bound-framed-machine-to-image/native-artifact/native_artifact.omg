@@ -1,9 +1,20 @@
-// Canonical Stage 04 `native-artifact` validation and admission pipeline
-// mirroring `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/lib.rs`.
-// Composes ABI validation, artifact emission coverage, foreign-call span checks,
-// internal/fragment custody, operator application relocations, physical
-// originals uniqueness, provider port custody, provider replay stack checks,
-// and component product/receipt validation across all 9 modular sub-packages.
+// Canonical Stage 04 `native-artifact` entry point, validation pipeline, and
+// package facade mirroring
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/lib.rs`.
+//
+// Directory map:
+// - `layout_and_identity/`: `artifact_identity_v20`, `component_description`,
+//   `evidence`, `runtime_layout`
+// - `providers/`: `hosted_builtins_and_settlement_identity`,
+//   `native_artifact_replay`, `provider_execution`, `provider_settlements`
+// - `publication/`: `alpha`, `fragment_and_receipt_publication`,
+//   `package_publication`, `package_wasm_and_dynamic_elf`,
+//   `publication_and_identities`
+// - Sub-packages: `abi_and_artifact_validation/`,
+//   `artifact_emission_and_identity/`, `foreign_calls/`,
+//   `internal_and_fragment_custody/`, `operator_applications/`,
+//   `physical_hashing_and_projection/`, `provider_custody/`,
+//   `provider_replay_and_scope/`, `provisions_and_fragments/`
 
 use {backend_target}/target_profile.omg;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
@@ -16,19 +27,19 @@ use {native_artifact_provider_custody}/provider_custody.omg as prov_cust;
 use {native_artifact_provider_replay_and_scope}/provider_replay_and_scope.omg as prov_replay;
 use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
 use {wire}/hashes/digest_encoder.omg as na_de;
-use alpha.omg as na_alpha;
-use artifact_identity_v20.omg as na_aid;
-use component_description.omg as na_cd;
-use evidence.omg as na_ev;
-use fragment_and_receipt_publication.omg as na_frp;
-use hosted_builtins_and_settlement_identity.omg as na_hbsi;
-use native_artifact_replay.omg as na_nar;
-use package_publication.omg as na_pkgpub;
-use package_wasm_and_dynamic_elf.omg as na_pwd;
-use provider_execution.omg as na_pe;
-use provider_settlements.omg as na_ps;
-use publication_and_identities.omg as na_pi;
-use runtime_layout.omg as na_rl;
+use layout_and_identity/artifact_identity_v20.omg as na_aid;
+use layout_and_identity/component_description.omg as na_cd;
+use layout_and_identity/evidence.omg as na_ev;
+use layout_and_identity/runtime_layout.omg as na_rl;
+use providers/hosted_builtins_and_settlement_identity.omg as na_hbsi;
+use providers/native_artifact_replay.omg as na_nar;
+use providers/provider_execution.omg as na_pe;
+use providers/provider_settlements.omg as na_ps;
+use publication/alpha.omg as na_alpha;
+use publication/fragment_and_receipt_publication.omg as na_frp;
+use publication/package_publication.omg as na_pkgpub;
+use publication/package_wasm_and_dynamic_elf.omg as na_pwd;
+use publication/publication_and_identities.omg as na_pi;
 
 public const ARTIFACT_OK: u64 = 0u64;
 public const ARTIFACT_ERR_ABI_MISMATCH: u64 = 1u64;
@@ -320,6 +331,67 @@ public machine na_validate_unique_root_descriptors(
     rows: @[|na_rl|::RootDescriptorKey]
 ) -> bool {
     |na_rl|::validate_unique_root_descriptors(rows)
+}
+
+public machine validate_exact_physical_child_coordinates(
+    projection_id: u64,
+    expected: @[|na_ev|::PhysicalOccurrence],
+    children: @[|na_ev|::PhysicalChildCoord],
+    seen: @mutable [u8]
+) -> u8
+    requires expected.length <= seen.length
+{
+    |na_ev|::validate_exact_physical_child_coordinates(projection_id, expected, children, seen)
+}
+
+public machine validate_exact_physical_child_coordinates_indexed(
+    projection_id: u64,
+    expected: @[|na_ev|::PhysicalOccurrence],
+    children: @[|na_ev|::PhysicalChildCoord],
+    order_scratch: @mutable [u64],
+    seen: @mutable [u8]
+) -> u8
+    requires expected.length <= order_scratch.length
+    requires expected.length <= seen.length
+{
+    |na_ev|::validate_exact_physical_child_coordinates_indexed(projection_id, expected, children, order_scratch, seen)
+}
+
+public machine validate_provider_execution_reports(
+    plans: @[|na_ev|::SelectedPlanRow],
+    reported: @[|na_ev|::ProviderExecutionRow],
+    required: @[|na_ev|::ProviderExecutionRow]
+) -> u8 {
+    |na_ev|::validate_provider_execution_reports(plans, reported, required)
+}
+
+public machine build_sealed_provider_table_slice(
+    src: @[|na_pi|::SealedProviderEntry],
+    dst: @mutable [|na_pi|::SealedProviderEntry]
+) -> |na_pi|::SealedTableBuildResult {
+    |na_pi|::build_sealed_provider_table_slice(src, dst)
+}
+
+public machine lookup_sealed_provider_slice(
+    entries: @[|na_pi|::SealedProviderEntry],
+    count: u64,
+    req_hash: u64
+) -> |na_pi|::SealLookup {
+    |na_pi|::lookup_sealed_provider_slice(entries, count, req_hash)
+}
+
+public machine read_runtime_code_layout_slices(
+    text_address: u64,
+    text_len: u64,
+    data_address: u64,
+    data: @[u8],
+    machine_id: u64,
+    offset: u64,
+    out_header: @mutable |na_rl|::RuntimeCodeLayoutHeader,
+    out_region_bases: @mutable [u64],
+    out_region_lengths: @mutable [u64]
+) -> bool {
+    |na_rl|::read_runtime_code_layout_slices(text_address, text_len, data_address, data, machine_id, offset, out_header, out_region_bases, out_region_lengths)
 }
 
 // The relocation field follows the opcode on x86 and includes it on Arm.

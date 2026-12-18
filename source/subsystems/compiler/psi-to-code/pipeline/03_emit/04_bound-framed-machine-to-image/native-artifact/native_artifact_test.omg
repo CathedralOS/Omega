@@ -1,20 +1,19 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
-use alpha.omg as alpha_art;
-use artifact_identity_v20.omg as aid;
-use component_description.omg as cd;
-use evidence.omg as ev;
-use fragment_and_receipt_publication.omg as frp;
-use hosted_builtins_and_settlement_identity.omg as hbsi;
-use provider_execution.omg as pe;
-use provider_settlements.omg as ps;
-use publication_and_identities.omg as pi;
-use package_publication.omg as pkgpub;
-use runtime_layout.omg as rl;
-use package_wasm_and_dynamic_elf.omg as pwd;
+use layout_and_identity/artifact_identity_v20.omg as aid;
+use layout_and_identity/component_description.omg as cd;
+use layout_and_identity/evidence.omg as ev;
+use layout_and_identity/runtime_layout.omg as rl;
 use native_artifact.omg as na;
-use native_artifact_entrypoints.omg as naep;
-use native_artifact_replay.omg as nar;
+use providers/hosted_builtins_and_settlement_identity.omg as hbsi;
+use providers/native_artifact_replay.omg as nar;
+use providers/provider_execution.omg as pe;
+use providers/provider_settlements.omg as ps;
+use publication/alpha.omg as alpha_art;
+use publication/fragment_and_receipt_publication.omg as frp;
+use publication/package_publication.omg as pkgpub;
+use publication/package_wasm_and_dynamic_elf.omg as pwd;
+use publication/publication_and_identities.omg as pi;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
 use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
@@ -3504,6 +3503,9 @@ public machine test_wired_all_native_artifact_direct_modules(
     let d1: [u8; 32] = |na|::na_foreign_call_custody_digest(@mutable bufs.enc, @empty_fc[..], "");
     let d2: [u8; 32] = |na|::na_foreign_call_custody_digest(@mutable bufs.enc, @empty_fc[..], "");
     require_ok(|na|::na_bytes32_eq(d1, d2));
+    mutable d3: [u8; 32] = d1;
+    d3[0u64] = d3[0u64] ^ 1u8;
+    require_ok(!|na|::na_bytes32_eq(d1, d3));
 
     // 2. component_description + evidence + fragment_and_receipt_publication
     let called: [u64; 1] = [42u64];
@@ -3564,85 +3566,6 @@ public machine test_wired_all_native_artifact_direct_modules(
     ];
     require_ok(|na|::na_validate_unique_root_descriptors(@uniq_roots[..]));
     require_ok(!|na|::na_validate_unique_root_descriptors(@dup_roots[..]));
-}
-
-public machine test_native_artifact_entrypoints_facade(
-    bufs: @mutable NaTestBufs
-)
-    satisfies NativeArtifactTests::run
-    crashes? Trap
-{
-    // alpha + native_artifact + artifact_identity_v20 + publication_and_identities
-    let t1: [u8; 18] = |naep|::alpha_tape_file_name();
-    let t2: [u8; 18] = |naep|::na_alpha_tape_file_name();
-    require_ok(t1[0u64] == 111u8 && t2[0u64] == 111u8);
-    let empty_fc: [|aid|::ForeignCallCustodyRow; 0] = [];
-    let d1: [u8; 32] = |naep|::foreign_call_custody_digest(@mutable bufs.enc, @empty_fc[..], "");
-    let d2: [u8; 32] = |naep|::foreign_call_custody_digest(@mutable bufs.enc, @empty_fc[..], "");
-    require_ok(|naep|::bytes32_eq(d1, d2));
-    mutable d3: [u8; 32] = d1;
-    d3[0u64] = d3[0u64] ^ 1u8;
-    require_ok(!|naep|::bytes32_eq(d1, d3));
-
-    // component_description + evidence + fragment_and_receipt_publication
-    let called: [u64; 1] = [42u64];
-    let empty_cands: [|cd|::ProviderCandidateRow; 0] = [];
-    require_ok(|naep|::component_references_requirement(@called[..], @empty_cands[..], 1u64, 42u64));
-    require_ok(!|naep|::component_references_requirement(@called[..], @empty_cands[..], 1u64, 99u64));
-    let sk: |ev|::SettlementKey = |ev|::SettlementKey {
-        machine: 1u64,
-        site_kind: 2u8,
-        site_id: 3u64,
-        boundary: 4u64,
-        operation_ordinal: 5u64
-    };
-    let sk2: |ev|::SettlementKey = |ev|::SettlementKey {
-        machine: 1u64,
-        site_kind: 2u8,
-        site_id: 9u64,
-        boundary: 4u64,
-        operation_ordinal: 5u64
-    };
-    require_ok(|naep|::settlement_key_eq(sk, sk));
-    require_ok(!|naep|::settlement_key_eq(sk, sk2));
-    require_ok(|naep|::is_local_single_component_filename("component.o"));
-    require_ok(!|naep|::is_local_single_component_filename("sub/component.o"));
-
-    // hosted_builtins_and_settlement_identity + native_artifact_replay
-    let tgt_bad: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
-        architecture: 255u8,
-        object_format: 255u8,
-        pointer_size: 8u64,
-        pointer_alignment: 8u64
-    };
-    require_ok(!|naep|::hosted_builtin_supports_target(tgt_bad));
-    let psi1: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 7u64, program_fingerprint: d1 };
-    let psi2: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 8u64, program_fingerprint: d1 };
-    require_ok(|naep|::terminal_psi_id_eq(psi1, psi1));
-    require_ok(!|naep|::terminal_psi_id_eq(psi1, psi2));
-
-    // package_publication + package_wasm_and_dynamic_elf
-    require_ok(|naep|::package_root_basename_matches("/tmp/demo.app", "demo"));
-    require_ok(!|naep|::package_root_basename_matches("/tmp/other.app", "demo"));
-    let bad_wasm: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    require_ok(|naep|::validate_wasm_artifact_contents(true, false, "app.wasm", @bad_wasm[..]) != 0u8);
-
-    // provider_execution + provider_settlements + runtime_layout
-    let span_a: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 3u64 };
-    let span_b: |pe|::ReqSpan = |pe|::ReqSpan { start: 3u64, len: 3u64 };
-    require_ok(|naep|::req_spans_eq(span_a, span_b, "abcabc"));
-    require_ok(!|naep|::req_spans_eq(span_a, span_b, "abcdef"));
-    require_ok(!|naep|::is_supported_inplace_realization(255u8));
-    let uniq_roots: [|rl|::RootDescriptorKey; 2] = [
-        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 0u64 },
-        |rl|::RootDescriptorKey { machine_id: 2u64, data_offset: 8u64 }
-    ];
-    let dup_roots: [|rl|::RootDescriptorKey; 2] = [
-        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 0u64 },
-        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 8u64 }
-    ];
-    require_ok(|naep|::validate_unique_root_descriptors(@uniq_roots[..]));
-    require_ok(!|naep|::validate_unique_root_descriptors(@dup_roots[..]));
 }
 
 machine encode_unbounded_layout_regions(
@@ -3713,7 +3636,7 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
     mutable lengths: [u64; 24];
 
     // Negative twin: bases or lengths slice too small (23 < 24) fails closed.
-    require_ok(!|naep|::read_runtime_code_layout_slices(
+    require_ok(!|na|::read_runtime_code_layout_slices(
         65536u64,
         4096u64,
         131072u64,
@@ -3724,7 +3647,7 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
         @mutable bases[0u64..23u64],
         @mutable lengths[..]
     ));
-    require_ok(!|naep|::read_runtime_code_layout_slices(
+    require_ok(!|na|::read_runtime_code_layout_slices(
         65536u64,
         4096u64,
         131072u64,
@@ -3737,7 +3660,7 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
     ));
 
     // Positive: unbounded slice decode succeeds for 24 regions.
-    require_ok(|naep|::read_runtime_code_layout_slices(
+    require_ok(|na|::read_runtime_code_layout_slices(
         65536u64,
         4096u64,
         131072u64,
@@ -3754,7 +3677,7 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
 
     // Negative twin: touching/overlapping region at index 23 (past old 16 cap) fails closed.
     put_u64_le(@mutable desc[..], 24u64 + 23u64 * 16u64, 65536u64 + 22u64 * 64u64 + 32u64);
-    require_ok(!|naep|::read_runtime_code_layout_slices(
+    require_ok(!|na|::read_runtime_code_layout_slices(
         65536u64,
         4096u64,
         131072u64,
@@ -3775,25 +3698,25 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
 
     mutable seal_dst: [|pi|::SealedProviderEntry; 48];
     // Negative twin: caller slice too small (47 < 48) fails closed.
-    let small_res: |pi|::SealedTableBuildResult = |naep|::build_sealed_provider_table_slice(@seal_src[..], @mutable seal_dst[0u64..47u64]);
+    let small_res: |pi|::SealedTableBuildResult = |na|::build_sealed_provider_table_slice(@seal_src[..], @mutable seal_dst[0u64..47u64]);
     require_ok(!small_res.ok && small_res.count == 0u64);
 
     // Positive: slice build sorts, deduplicates first-wins to 40 unique entries, and binary search finds all bounds.
-    let built: |pi|::SealedTableBuildResult = |naep|::build_sealed_provider_table_slice(@seal_src[..], @mutable seal_dst[..]);
+    let built: |pi|::SealedTableBuildResult = |na|::build_sealed_provider_table_slice(@seal_src[..], @mutable seal_dst[..]);
     require_ok(built.ok && built.count == 40u64);
 
     // Lowest key (100 -> original index 39 -> dig[0] == 40).
-    let lk_min: |pi|::SealLookup = |naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 100u64);
+    let lk_min: |pi|::SealLookup = |na|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 100u64);
     require_ok(lk_min.found && lk_min.plan_digest[0u64] == 40u8);
     // Highest key (4000 -> duplicated at index 0 with dig[0]==1 and index 40 with dig[0]==41; first-wins keeps 1).
-    let lk_max: |pi|::SealLookup = |naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4000u64);
+    let lk_max: |pi|::SealLookup = |na|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4000u64);
     require_ok(lk_max.found && lk_max.plan_digest[0u64] == 1u8);
     // Mid duplicated key (3300 -> index 7 with dig[0]==8 vs index 47 with dig[0]==48; first-wins keeps 8).
-    let lk_mid: |pi|::SealLookup = |naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 3300u64);
+    let lk_mid: |pi|::SealLookup = |na|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 3300u64);
     require_ok(lk_mid.found && lk_mid.plan_digest[0u64] == 8u8);
     // Negative twins: missing key and out-of-bounds count both fail closed.
-    require_ok(!|naep|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4100u64).found);
-    require_ok(!|naep|::lookup_sealed_provider_slice(@seal_dst[..], 49u64, 4000u64).found);
+    require_ok(!|na|::lookup_sealed_provider_slice(@seal_dst[..], built.count, 4100u64).found);
+    require_ok(!|na|::lookup_sealed_provider_slice(@seal_dst[..], 49u64, 4000u64).found);
 }
 
 machine fill_reverse_called_reqs(
@@ -4088,20 +4011,20 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     mutable rev_order: [u64; 150];
     init_reversed_occurrences_loop(@mutable rev_expected[..], @mutable rev_children[..], @mutable rev_seen[..], 0u64);
 
-    let r_idx: u8 = |naep|::validate_exact_physical_child_coordinates_indexed(
+    let r_idx: u8 = |na|::validate_exact_physical_child_coordinates_indexed(
         42u64,
         @rev_expected[..],
         @rev_children[..],
         @mutable rev_order[..],
         @mutable rev_seen[..]
     );
-    let r_dir: u8 = |naep|::validate_exact_physical_child_coordinates(42u64, @rev_expected[..], @rev_children[..], @mutable rev_seen[..]);
+    let r_dir: u8 = |na|::validate_exact_physical_child_coordinates(42u64, @rev_expected[..], @rev_children[..], @mutable rev_seen[..]);
     require_ok(r_idx == |ev|::EVIDENCE_OK && r_dir == |ev|::EVIDENCE_OK);
 
     // Negative twins on indexed & direct child coordinate validators.
     let saved_child: |ev|::PhysicalChildCoord = rev_children[75u64];
     rev_children[75u64].projection_id = 41u64;
-    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+    require_ok(|na|::validate_exact_physical_child_coordinates_indexed(
         42u64,
         @rev_expected[..],
         @rev_children[..],
@@ -4110,7 +4033,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     ) == |ev|::EVIDENCE_DETACHED_PROJECTION);
     rev_children[75u64] = saved_child;
     rev_children[75u64].parent_role = 99u8;
-    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+    require_ok(|na|::validate_exact_physical_child_coordinates_indexed(
         42u64,
         @rev_expected[..],
         @rev_children[..],
@@ -4118,7 +4041,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
         @mutable rev_seen[..]
     ) == |ev|::EVIDENCE_ROLE_MISMATCH);
     rev_children[75u64] = rev_children[74u64];
-    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+    require_ok(|na|::validate_exact_physical_child_coordinates_indexed(
         42u64,
         @rev_expected[..],
         @rev_children[..],
@@ -4126,7 +4049,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
         @mutable rev_seen[..]
     ) == |ev|::EVIDENCE_DUP_OBSERVED);
     rev_children[75u64] = saved_child;
-    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+    require_ok(|na|::validate_exact_physical_child_coordinates_indexed(
         42u64,
         @rev_expected[..],
         @rev_children[..149u64],
@@ -4135,7 +4058,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     ) == |ev|::EVIDENCE_MISSING_OCCURRENCE);
     let saved_exp: |ev|::PhysicalOccurrence = rev_expected[120u64];
     rev_expected[120u64] = rev_expected[10u64];
-    require_ok(|naep|::validate_exact_physical_child_coordinates_indexed(
+    require_ok(|na|::validate_exact_physical_child_coordinates_indexed(
         42u64,
         @rev_expected[..],
         @rev_children[..],
@@ -4149,7 +4072,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     mutable big_children: [|ev|::PhysicalChildCoord; 4200];
     mutable big_seen: [u8; 4200];
     init_sorted_4200_occurrences_loop(@mutable big_expected[..], @mutable big_children[..], @mutable big_seen[..], 0u64);
-    require_ok(|naep|::validate_exact_physical_child_coordinates(99u64, @big_expected[..], @big_children[..], @mutable big_seen[..]) == |ev|::EVIDENCE_OK);
+    require_ok(|na|::validate_exact_physical_child_coordinates(99u64, @big_expected[..], @big_children[..], @mutable big_seen[..]) == |ev|::EVIDENCE_OK);
 
     // 3. 200 sorted SelectedPlanRow + 100 ProviderExecutionRow via O(log P) binary search.
     mutable plans: [|ev|::SelectedPlanRow; 200];
@@ -4157,20 +4080,20 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     mutable required: [|ev|::ProviderExecutionRow; 100];
     init_200_plans_loop(@mutable plans[..], 0u64);
     init_100_reports_loop(@mutable reported[..], @mutable required[..], 0u64);
-    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_OK);
+    require_ok(|na|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_OK);
 
     // Negative twin: unselected plan id.
     let saved_rep: |ev|::ProviderExecutionRow = reported[50u64];
     reported[50u64].plan_report_id = 9999u64;
-    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_UNSELECTED_PLAN);
+    require_ok(|na|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_UNSELECTED_PLAN);
 
     // Negative twin: selected plan id exists, but (plan_id, req_id) pair is absent.
     reported[50u64] = saved_rep;
     reported[50u64].plan_report_id = 10u64;
-    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_ABSENT_REQ);
+    require_ok(|na|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_ABSENT_REQ);
 
     // Negative twin: mismatch vs required slice.
     reported[50u64] = saved_rep;
     required[50u64].exec_fingerprint = 0u64;
-    require_ok(|naep|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_REPORT_MISMATCH);
+    require_ok(|na|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_REPORT_MISMATCH);
 }

@@ -733,7 +733,10 @@ public machine build_sealed_provider_table_slice_with_scratch(
                     extract_seal_order_heap(src, order_scratch, n);
                     match scatter_seals_by_order_loop(src, dst, @order_scratch[..], n, 0u64) {
                         false -> SealedTableBuildResult { ok: false, count: 0u64 },
-                        true -> SealedTableBuildResult { ok: true, count: dedup_seals_first_wins_slice(dst, 0u64, 0u64, n) }
+                        true -> SealedTableBuildResult {
+                                ok: true,
+                                count: dedup_seals_first_wins_slice(dst, 0u64, 0u64, n)
+                            }
                     }
                 }
             }
