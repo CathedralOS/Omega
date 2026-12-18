@@ -33,6 +33,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
         return Ok(());
     }
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    let mut view_content_color = Vec::new();
     let mut previous = None;
     for (position, plan) in module.access.access_lifecycle_plans.iter().enumerate() {
         let key = (
@@ -238,7 +239,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
         }
         validate_storage_with(module, plan, boundary, &type_index)?;
         if plan.operation == TerminalAccessLifecycleOperation::View {
-            validate_access_view_content_with(&type_index, plan)?;
+            validate_access_view_content_with(&type_index, plan, &mut view_content_color)?;
         }
         result_contract::access_result_contract_with(module, plan, boundary, &type_index)?;
         validate_image_fields_with(module, plan, &type_index)?;
@@ -300,13 +301,27 @@ pub fn validate_access_view_content(
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
 ) -> Result<(), &'static str> {
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-    validate_access_view_content_with(&type_index, plan)
+    let mut color = Vec::new();
+    validate_access_view_content_with(&type_index, plan, &mut color)
 }
 
 fn validate_access_view_content_with(
     type_index: &StructuralTypeIndex<'_>,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
+    color: &mut Vec<u8>,
 ) -> Result<(), &'static str> {
+    validate_access_view_schema_with(type_index, plan.schema, color)
+}
+
+fn validate_access_view_schema_with(
+    type_index: &StructuralTypeIndex<'_>,
+    schema: semantic_vocabulary::StructuralTypeId,
+    color: &mut Vec<u8>,
+) -> Result<(), &'static str> {
+    const WHITE: u8 = 0;
+    const GRAY: u8 = 1;
+    const BLACK: u8 = 2;
+
     fn scalar(value: semantic_vocabulary::ScalarType) -> Result<(), &'static str> {
         match value {
             // Every bit pattern of an integer or inert `address` is a valid
@@ -315,17 +330,21 @@ fn validate_access_view_content_with(
             _ => Err("nonresident access View requires total scalar decoding evidence"),
         }
     }
+
     fn visit(
         type_index: &StructuralTypeIndex<'_>,
         identity: semantic_vocabulary::StructuralTypeId,
-        active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+        color: &mut [u8],
     ) -> Result<(), &'static str> {
-        if active.contains(&identity) {
-            return Err("nonresident access View cannot decode cyclic inline content");
-        }
-        let declaration = type_index
-            .find(identity)
+        let position = type_index
+            .position(identity)
             .ok_or("nonresident access View lost its exact content declaration")?;
+        match color[position] {
+            BLACK => return Ok(()),
+            GRAY => return Err("nonresident access View cannot decode cyclic inline content"),
+            _ => {}
+        }
+        let declaration = type_index.get(position);
         if declaration.multiplicity == StructuralMultiplicity::Linear
             || declaration.owns_linear_claim
             || declaration.quotient_carrier.is_some()
@@ -334,18 +353,20 @@ fn validate_access_view_content_with(
             return Err("nonresident access View requires content validity or custody evidence");
         }
         if let StructuralTypeShape::PrimitiveScalar(value) = declaration.shape {
-            return scalar(value);
+            scalar(value)?;
+            color[position] = BLACK;
+            return Ok(());
         }
-        active.push(identity);
+        color[position] = GRAY;
         match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(_) => unreachable!(),
-            StructuralTypeShape::FixedArray { element, .. } => visit(type_index, *element, active)?,
+            StructuralTypeShape::FixedArray { element, .. } => visit(type_index, *element, color)?,
             StructuralTypeShape::Record { fields, .. } => {
                 for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
                     match field.field_type {
                         StructuralFieldType::Scalar(value) => scalar(value)?,
                         StructuralFieldType::IeeeFloat(_) => {}
-                        StructuralFieldType::Structural(child) => visit(type_index, child, active)?,
+                        StructuralFieldType::Structural(child) => visit(type_index, child, color)?,
                         _ => {
                             return Err(
                                 "nonresident access View requires total field decoding evidence",
@@ -360,10 +381,15 @@ fn validate_access_view_content_with(
                 );
             }
         }
-        active.pop();
+        color[position] = BLACK;
         Ok(())
     }
-    visit(type_index, plan.schema, &mut Vec::new())
+
+    if color.len() != type_index.len() {
+        color.clear();
+        color.resize(type_index.len(), WHITE);
+    }
+    visit(type_index, schema, color)
 }
 
 struct LifecycleTargetStorage<'module> {
@@ -650,4 +676,106 @@ fn validate_storage_with(
         return Err("placement extent input does not retain its exact grant and content");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, ScalarType, StructuralFieldId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralRecordStorage,
+        StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn test_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn structural_field(id: u64, child: u64) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(StructuralTypeId::new(child).unwrap()),
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn validate_access_view_schema_memoizes_deep_diamond_dag_and_rejects_faults() {
+        // 32-level diamond DAG (2^32 paths from root id=33 down to leaf id=1):
+        // without 3-color memoization this takes O(2^32) work.
+        let mut types = Vec::with_capacity(33);
+        types.push(test_type(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            )),
+        ));
+        for level in 2u64..=33u64 {
+            types.push(test_type(
+                level,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        structural_field(1, level - 1),
+                        structural_field(2, level - 1),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ));
+        }
+        let root = StructuralTypeId::new(33).unwrap();
+        let type_index = StructuralTypeIndex::new(&types);
+        let mut color = Vec::new();
+        assert_eq!(
+            validate_access_view_schema_with(&type_index, root, &mut color),
+            Ok(())
+        );
+        // Reusing color across another plan in the same module returns immediately.
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                StructuralTypeId::new(16).unwrap(),
+                &mut color
+            ),
+            Ok(())
+        );
+
+        // Negative twin 1: non-total bool leaf rejected across the DAG.
+        types[0].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+        let non_total_index = StructuralTypeIndex::new(&types);
+        assert_eq!(
+            validate_access_view_schema_with(&non_total_index, root, &mut Vec::new()),
+            Err("nonresident access View requires total scalar decoding evidence")
+        );
+
+        // Negative twin 2: cyclic record back-edge rejected cleanly.
+        types[0].shape = StructuralTypeShape::Record {
+            fields: vec![structural_field(1, 33)],
+            storage: StructuralRecordStorage::Packed,
+        };
+        let cyclic_index = StructuralTypeIndex::new(&types);
+        assert_eq!(
+            validate_access_view_schema_with(&cyclic_index, root, &mut Vec::new()),
+            Err("nonresident access View cannot decode cyclic inline content")
+        );
+    }
 }
