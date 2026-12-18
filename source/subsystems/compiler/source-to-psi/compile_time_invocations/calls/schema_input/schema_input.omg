@@ -414,7 +414,7 @@ machine check_clauses_loop(
     }
 }
 
-data WorkEntry [copy] {
+public data WorkEntry [copy] {
     ty_id: u32;
     val_idx: u32;
 }
@@ -438,8 +438,8 @@ machine push_array_runs_loop(
     w_len: u64,
     skipped: u64
 ) -> PushArrayResult
-    requires idx <= end && end <= items.length && 64u64 <= work.length && w_len <= 64u64 && skipped <= 65536u64
-    ensures result.next_w <= 64u64
+    requires idx <= end && end <= items.length && w_len <= work.length
+    ensures result.next_w <= work.length
     reaches none
     terminates by end - idx
 {
@@ -458,14 +458,14 @@ machine push_array_runs_loop(
                     let h: u64 = values[v_u64].content_hash;
                     match has_prev && h == prev_hash {
                         true -> {
-                            let next_sk: u64 = match skipped < 65536u64 {
+                            let next_sk: u64 = match skipped < 18446744073709551615u64 {
                                 true -> skipped + 1u64,
                                 false -> skipped
                             };
                             push_array_runs_loop(elem_ty, items, values, idx + 1u64, end, true, h, work, w_len, next_sk)
                         },
                         false ->
-                            match w_len >= 64u64 {
+                            match w_len >= work.length {
                                 true -> PushArrayResult { error: SCHEMA_ERR_CAPACITY, next_w: w_len, skipped: skipped },
                                 false -> {
                                     work[w_len] = WorkEntry { ty_id: elem_ty, val_idx: v_idx };
@@ -500,9 +500,8 @@ machine check_fields_loop(
         && b_start <= bindings.length
         && len <= bindings.length - b_start
         && offset <= len
-        && 64u64 <= work.length
-        && w_len <= 64u64
-    ensures result.next_w <= 64u64
+        && w_len <= work.length
+    ensures result.next_w <= work.length
     reaches none
     terminates by len - offset
 {
@@ -520,7 +519,7 @@ machine check_fields_loop(
                         false ->
                             match f.field_type_kind {
                                 0u8 ->
-                                    match w_len >= 64u64 {
+                                    match w_len >= work.length {
                                         true -> CheckFieldsResult { error: SCHEMA_ERR_CAPACITY, next_w: w_len },
                                         false -> {
                                             work[w_len] = WorkEntry { ty_id: f.structural_type, val_idx: b.value_idx };
@@ -561,8 +560,8 @@ machine check_one_node(
     work: @mutable [WorkEntry],
     pop_w: u64
 ) -> CheckOneStep
-    requires 64u64 <= work.length && pop_w <= 64u64
-    ensures result.next_w <= 64u64
+    requires pop_w <= work.length
+    ensures result.next_w <= work.length
     reaches none
 {
     let t_u64: u64 = ty_id as u64;
@@ -961,6 +960,33 @@ machine check_one_node(
     }
 }
 
+machine clear_visited_loop(
+    visited: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= visited.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            visited[idx] = false;
+            clear_visited_loop(visited, idx + 1u64, count)
+        }
+    }
+}
+
+machine compute_admit_step_budget(
+    values_len: u64,
+    work_len: u64
+) -> u64
+    reaches none
+{
+    1u64 +| (values_len *| work_len)
+}
+
 machine check_worklist_loop(
     types: @[SchemaTypeDecl],
     cases: @[SchemaCaseDecl],
@@ -972,14 +998,14 @@ machine check_worklist_loop(
     work: @mutable [WorkEntry],
     work_len: u64,
     visited: @mutable [bool],
-    rem_unvisited: u64,
+    steps_remaining: u64,
     checked_nodes: u64,
     skipped_runs: u64,
     eval_clauses: u64
 ) -> SchemaAdmitOutcome
-    requires 64u64 <= work.length && work_len <= 64u64 && 64u64 <= visited.length && rem_unvisited <= 64u64
+    requires work_len <= work.length && values.length <= visited.length
     reaches none
-    terminates by 65u64 * rem_unvisited + work_len
+    terminates by steps_remaining
 {
     match work_len == 0u64 {
         true -> SchemaAdmitOutcome {
@@ -988,49 +1014,47 @@ machine check_worklist_loop(
                 skipped_array_runs: skipped_runs,
                 evaluated_clauses: eval_clauses
             },
-        false -> {
-            let pop_w: u64 = work_len - 1u64;
-            let entry: WorkEntry = work[pop_w];
-            let v_u64: u64 = entry.val_idx as u64;
-            match v_u64 >= 64u64 || v_u64 >= values.length {
-                true ->
-                    SchemaAdmitOutcome {
-                        error: SCHEMA_ERR_SHAPE_MISMATCH,
+        false ->
+            match steps_remaining == 0u64 {
+                true -> SchemaAdmitOutcome {
+                        error: SCHEMA_ERR_CAPACITY,
                         checked_nodes: checked_nodes,
                         skipped_array_runs: skipped_runs,
                         evaluated_clauses: eval_clauses
                     },
-                false ->
-                    match visited[v_u64] {
+                false -> {
+                    let pop_w: u64 = work_len - 1u64;
+                    let entry: WorkEntry = work[pop_w];
+                    let v_u64: u64 = entry.val_idx as u64;
+                    match v_u64 >= values.length {
                         true ->
-                            check_worklist_loop(
-                                types,
-                                cases,
-                                fields,
-                                clauses,
-                                values,
-                                array_items,
-                                field_bindings,
-                                work,
-                                pop_w,
-                                visited,
-                                rem_unvisited,
-                                checked_nodes,
-                                skipped_runs,
-                                eval_clauses
-                            ),
+                            SchemaAdmitOutcome {
+                                error: SCHEMA_ERR_SHAPE_MISMATCH,
+                                checked_nodes: checked_nodes,
+                                skipped_array_runs: skipped_runs,
+                                evaluated_clauses: eval_clauses
+                            },
                         false ->
-                            match rem_unvisited == 0u64 {
+                            match visited[v_u64] {
                                 true ->
-                                    SchemaAdmitOutcome {
-                                        error: SCHEMA_ERR_CAPACITY,
-                                        checked_nodes: checked_nodes,
-                                        skipped_array_runs: skipped_runs,
-                                        evaluated_clauses: eval_clauses
-                                    },
+                                    check_worklist_loop(
+                                        types,
+                                        cases,
+                                        fields,
+                                        clauses,
+                                        values,
+                                        array_items,
+                                        field_bindings,
+                                        work,
+                                        pop_w,
+                                        visited,
+                                        steps_remaining - 1u64,
+                                        checked_nodes,
+                                        skipped_runs,
+                                        eval_clauses
+                                    ),
                                 false -> {
                                     visited[v_u64] = true;
-                                    let next_rem: u64 = rem_unvisited - 1u64;
                                     let step: CheckOneStep = check_one_node(
                                         types,
                                         cases,
@@ -1065,46 +1089,37 @@ machine check_worklist_loop(
                                                 skipped_array_runs: next_skipped,
                                                 evaluated_clauses: next_clauses
                                             },
-                                        false -> {
-                                            let next_w: u64 = step.next_w;
-                                            match 65u64 * next_rem + next_w < 65u64 * rem_unvisited + work_len {
-                                                false ->
-                                                    SchemaAdmitOutcome {
-                                                        error: SCHEMA_ERR_CAPACITY,
-                                                        checked_nodes: next_checked,
-                                                        skipped_array_runs: next_skipped,
-                                                        evaluated_clauses: next_clauses
-                                                    },
-                                                true ->
-                                                    check_worklist_loop(
-                                                        types,
-                                                        cases,
-                                                        fields,
-                                                        clauses,
-                                                        values,
-                                                        array_items,
-                                                        field_bindings,
-                                                        work,
-                                                        next_w,
-                                                        visited,
-                                                        next_rem,
-                                                        next_checked,
-                                                        next_skipped,
-                                                        next_clauses
-                                                    )
-                                            }
-                                        }
+                                        false ->
+                                            check_worklist_loop(
+                                                types,
+                                                cases,
+                                                fields,
+                                                clauses,
+                                                values,
+                                                array_items,
+                                                field_bindings,
+                                                work,
+                                                step.next_w,
+                                                visited,
+                                                steps_remaining - 1u64,
+                                                next_checked,
+                                                next_skipped,
+                                                next_clauses
+                                            )
                                     }
                                 }
                             }
                     }
+                }
             }
-        }
     }
 }
 
-// 1:1 port of `schema_input.rs::admit`.
-public machine admit_schema_input(
+// Unbounded scratch-backed port of `schema_input.rs::admit`. Clears
+// `visited[0..values.length]` on entry so caller scratch can be reused across
+// calls, and fails closed with `SCHEMA_ERR_CAPACITY` if `work` is empty or
+// `visited.length < values.length`.
+public machine admit_schema_input_with_scratch(
     formals: @[EntryFormalParam],
     types: @[SchemaTypeDecl],
     cases: @[SchemaCaseDecl],
@@ -1113,7 +1128,9 @@ public machine admit_schema_input(
     values: @[SchemaValueNode],
     array_items: @[u32],
     field_bindings: @[SchemaFieldBinding],
-    root_value_idx: u32
+    root_value_idx: u32,
+    work: @mutable [WorkEntry],
+    visited: @mutable [bool]
 ) -> SchemaAdmitOutcome
     reaches none
 {
@@ -1134,32 +1151,68 @@ public machine admit_schema_input(
                         skipped_array_runs: 0u64,
                         evaluated_clauses: 0u64
                     },
-                false -> {
-                    mutable work: [WorkEntry; 64];
-                    mutable visited: [bool; 64] = zero_value::<[bool; 64]>();
-                    work[0u64] = WorkEntry { ty_id: formal.structural_type, val_idx: root_value_idx };
-                    let rem: u64 = match values.length <= 64u64 {
-                        true -> values.length,
-                        false -> 64u64
-                    };
-                    check_worklist_loop(
-                        types,
-                        cases,
-                        fields,
-                        clauses,
-                        values,
-                        array_items,
-                        field_bindings,
-                        @mutable work[..],
-                        1u64,
-                        @mutable visited[..],
-                        rem,
-                        0u64,
-                        0u64,
-                        0u64
-                    )
-                }
+                false ->
+                    match work.length >= 1u64 && values.length <= visited.length {
+                        false -> SchemaAdmitOutcome {
+                                error: SCHEMA_ERR_CAPACITY,
+                                checked_nodes: 0u64,
+                                skipped_array_runs: 0u64,
+                                evaluated_clauses: 0u64
+                            },
+                        true -> {
+                            clear_visited_loop(visited, 0u64, values.length);
+                            work[0u64] = WorkEntry { ty_id: formal.structural_type, val_idx: root_value_idx };
+                            let budget: u64 = compute_admit_step_budget(values.length, work.length);
+                            check_worklist_loop(
+                                types,
+                                cases,
+                                fields,
+                                clauses,
+                                values,
+                                array_items,
+                                field_bindings,
+                                work,
+                                1u64,
+                                visited,
+                                budget,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
             }
         }
     }
+}
+
+// 1:1 port of `schema_input.rs::admit` (legacy 64-node fixed-stack wrapper).
+public machine admit_schema_input(
+    formals: @[EntryFormalParam],
+    types: @[SchemaTypeDecl],
+    cases: @[SchemaCaseDecl],
+    fields: @[SchemaFieldDecl],
+    clauses: @[SchemaClause],
+    values: @[SchemaValueNode],
+    array_items: @[u32],
+    field_bindings: @[SchemaFieldBinding],
+    root_value_idx: u32
+) -> SchemaAdmitOutcome
+    reaches none
+{
+    mutable work: [WorkEntry; 64];
+    mutable visited: [bool; 64];
+    admit_schema_input_with_scratch(
+        formals,
+        types,
+        cases,
+        fields,
+        clauses,
+        values,
+        array_items,
+        field_bindings,
+        root_value_idx,
+        @mutable work[..],
+        @mutable visited[..]
+    )
 }

@@ -329,3 +329,207 @@ public machine test_admit_refusals()
     );
     require_true(r2.error == |si|::SCHEMA_ERR_CLAUSE_FALSE);
 }
+
+machine fill_array_values_loop(
+    values: @mutable [|si|::SchemaValueNode],
+    items: @mutable [u32],
+    idx: u64,
+    count: u64
+)
+    requires count <= 128u64 && count + 1u64 <= values.length && count <= items.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let val_idx: u64 = idx + 1u64;
+            let elem_bits: i64 = idx as i64;
+            values[val_idx] = |si|::SchemaValueNode {
+                kind: |si|::VAL_INT,
+                int_bits: elem_bits,
+                variant_identity: 0u64,
+                child_start: 0u64,
+                child_len: 0u64,
+                content_hash: val_idx
+            };
+            items[idx] = val_idx as u32;
+            fill_array_values_loop(values, items, idx + 1u64, count)
+        }
+    }
+}
+
+machine dirty_visited_loop(
+    visited: @mutable [bool],
+    idx: u64
+)
+    requires idx <= visited.length
+    terminates by visited.length - idx
+{
+    transition idx < visited.length {
+        false -> {},
+        true -> {
+            visited[idx] = true;
+            dirty_visited_loop(visited, idx + 1u64)
+        }
+    }
+}
+
+public machine test_admit_unbounded_array_and_scratch_reuse()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap
+{
+    let u8_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 8u8 };
+    let formals: [|si|::EntryFormalParam; 1] = [
+        |si|::EntryFormalParam {
+            position: 0u32,
+            access: |si|::ACCESS_OWNED,
+            structural_type: 0u32,
+            qualifications_len: 0u32,
+            projected_qualifications_len: 0u32,
+            additional_input_qualifications_len: 0u32
+        }
+    ];
+    let types: [|si|::SchemaTypeDecl; 2] = [
+        |si|::SchemaTypeDecl {
+            identity: 1u64,
+            has_quotient_carrier: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_scalar_restriction: false,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY,
+            array_element_type: 1u32,
+            array_has_literal_len: true,
+            array_literal_len: 100u64,
+            prim_int_spec: u8_spec,
+            field_start: 0u64,
+            field_len: 0u64,
+            case_start: 0u64,
+            case_len: 0u64,
+            requires_start: 0u64,
+            requires_len: 0u64
+        },
+        |si|::SchemaTypeDecl {
+            identity: 2u64,
+            has_quotient_carrier: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_scalar_restriction: false,
+            shape_kind: |si|::SHAPE_PRIMITIVE_INT,
+            array_element_type: 0u32,
+            array_has_literal_len: false,
+            array_literal_len: 0u64,
+            prim_int_spec: u8_spec,
+            field_start: 0u64,
+            field_len: 0u64,
+            case_start: 0u64,
+            case_len: 0u64,
+            requires_start: 0u64,
+            requires_len: 0u64
+        }
+    ];
+    let cases: [|si|::SchemaCaseDecl; 1] = [|si|::SchemaCaseDecl { identity: 0u64, field_start: 0u64, field_len: 0u64 }];
+    let fields: [|si|::SchemaFieldDecl; 1] = [|si|::SchemaFieldDecl { field_id: 0u32, identity: 0u64, is_erased: false, field_type_kind: |si|::FIELD_TYPE_SCALAR_INT, structural_type: 0u32, int_spec: u8_spec }];
+    let clauses: [|si|::SchemaClause; 1] = [|si|::SchemaClause { op: |si|::CLAUSE_EQ, uses_machine_value: false, uses_case_observation: false, lhs_version: |si|::VERSION_CURRENT, lhs_root: 0u32, lhs_seg_count: 0u8, lhs_field_id: 0u32, lhs_int_spec: u8_spec, rhs_is_field: false, rhs_version: |si|::VERSION_CURRENT, rhs_root: 0u32, rhs_seg_count: 0u8, rhs_field_id: 0u32, rhs_int_spec: u8_spec, rhs_const_val: 0i64 }];
+    let bindings: [|si|::SchemaFieldBinding; 1] = [|si|::SchemaFieldBinding { label_identity: 0u64, value_idx: 0u32 }];
+
+    // 101 value nodes (root array + 100 distinct u8 elements > old 64-node cap).
+    mutable values: [|si|::SchemaValueNode; 101];
+    values[0u64] = |si|::SchemaValueNode {
+        kind: |si|::VAL_ARRAY,
+        int_bits: 0i64,
+        variant_identity: 0u64,
+        child_start: 0u64,
+        child_len: 100u64,
+        content_hash: 9999u64
+    };
+    mutable items: [u32; 100];
+    fill_array_values_loop(@mutable values[..], @mutable items[..], 0u64, 100u64);
+
+    mutable work: [|si|::WorkEntry; 101];
+    mutable visited: [bool; 101];
+    dirty_visited_loop(@mutable visited[..], 0u64);
+
+    let ok_wide: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+        @formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[0u64..0u64],
+        @clauses[0u64..0u64],
+        @values[..],
+        @items[..],
+        @bindings[0u64..0u64],
+        0u32,
+        @mutable work[..],
+        @mutable visited[..]
+    );
+    require_true(ok_wide.error == |si|::SCHEMA_OK);
+    require_true(ok_wide.checked_nodes == 101u64);
+    require_true(ok_wide.skipped_array_runs == 0u64);
+
+    // Negative twin 1: out-of-range u8 at element 99 (past 64) is genuinely rejected.
+    values[100u64].int_bits = 256i64;
+    let bad_elem: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+        @formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[0u64..0u64],
+        @clauses[0u64..0u64],
+        @values[..],
+        @items[..],
+        @bindings[0u64..0u64],
+        0u32,
+        @mutable work[..],
+        @mutable visited[..]
+    );
+    require_true(bad_elem.error == |si|::SCHEMA_ERR_SHAPE_MISMATCH);
+    values[100u64].int_bits = 99i64;
+
+    // Negative twin 2: undersized worklist fails closed with SCHEMA_ERR_CAPACITY.
+    let small_work: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+        @formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[0u64..0u64],
+        @clauses[0u64..0u64],
+        @values[..],
+        @items[..],
+        @bindings[0u64..0u64],
+        0u32,
+        @mutable work[0u64..80u64],
+        @mutable visited[..]
+    );
+    require_true(small_work.error == |si|::SCHEMA_ERR_CAPACITY);
+
+    // Negative twin 3: undersized visited scratch fails closed with SCHEMA_ERR_CAPACITY.
+    let small_visited: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+        @formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[0u64..0u64],
+        @clauses[0u64..0u64],
+        @values[..],
+        @items[..],
+        @bindings[0u64..0u64],
+        0u32,
+        @mutable work[..],
+        @mutable visited[0u64..100u64]
+    );
+    require_true(small_visited.error == |si|::SCHEMA_ERR_CAPACITY);
+
+    // Legacy 64-node wrapper fails closed on the 101-node input.
+    let legacy_over: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
+        @formals[..],
+        @types[..],
+        @cases[0u64..0u64],
+        @fields[0u64..0u64],
+        @clauses[0u64..0u64],
+        @values[..],
+        @items[..],
+        @bindings[0u64..0u64],
+        0u32
+    );
+    require_true(legacy_over.error == |si|::SCHEMA_ERR_CAPACITY);
+}
+
