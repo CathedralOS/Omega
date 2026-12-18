@@ -71,97 +71,129 @@ pub(crate) fn default_domain_clause(
 pub(super) fn zero_defaults_supported(
     types: &[StructuralTypeDeclaration],
     carrier: StructuralTypeId,
-    active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if active.contains(&carrier) {
-        return false;
-    }
-    let Ok(position) = types.binary_search_by_key(&carrier, |row| row.id) else {
-        return false;
-    };
-    let (common, payload) = match &types[position].shape {
-        StructuralTypeShape::PrimitiveScalar(_) => return true,
-        StructuralTypeShape::AtomicCell(cell) if cell.bounds().is_none() => return true,
-        shape
-            if shape.is_shared_readable_byte_view()
-                || matches!(
-                    shape,
-                    StructuralTypeShape::ElementView {
-                        access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
-                        ..
-                    }
-                ) =>
-        {
-            return true;
+    const WHITE: u8 = 0;
+    const GRAY: u8 = 1;
+    const BLACK: u8 = 2;
+
+    fn visit(
+        types: &[StructuralTypeDeclaration],
+        carrier: StructuralTypeId,
+        color: &mut [u8],
+    ) -> bool {
+        let Ok(position) = types.binary_search_by_key(&carrier, |row| row.id) else {
+            return false;
+        };
+        match color[position] {
+            BLACK => return true,
+            GRAY => return false,
+            _ => {}
         }
-        StructuralTypeShape::FixedArray {
-            element,
-            length: terminal_psi::ArrayExtent::Literal(length),
-        } => {
-            if *length == 0 {
+        let (common, payload) = match &types[position].shape {
+            StructuralTypeShape::PrimitiveScalar(_) => {
+                color[position] = BLACK;
                 return true;
             }
-            active.push(carrier);
-            let supported = zero_defaults_supported(types, *element, active);
-            active.pop();
-            return supported;
-        }
-        StructuralTypeShape::FixedArray {
-            element,
-            length:
-                terminal_psi::ArrayExtent::Parameter { .. } | terminal_psi::ArrayExtent::Application(_),
-        } => {
-            return types
-                .binary_search_by_key(element, |row| row.id)
-                .ok()
-                .map(|position| &types[position])
-                .is_some_and(|element| {
-                    element.requires.is_empty()
-                        && element.scalar_restriction.is_none()
-                        && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(_))
-                });
-        }
-        StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
-        shape @ terminal_psi::sum_or_mixed_shape_pattern!() => {
-            let Some((selected, _)) = shape.zero_case() else {
-                return false;
-            };
-            (
-                shape.direct_fields().unwrap_or(&[]),
-                selected.fields.as_slice(),
-            )
-        }
-        _ => return false,
-    };
-    active.push(carrier);
-    let supported = common
-        .iter()
-        .chain(payload)
-        .all(|field| match &field.field_type {
-            terminal_psi::StructuralFieldType::Scalar(_)
-            | terminal_psi::StructuralFieldType::Atomic(_) => true,
-            terminal_psi::StructuralFieldType::Structural(nested) => {
-                zero_defaults_supported(types, *nested, active)
+            StructuralTypeShape::AtomicCell(cell) if cell.bounds().is_none() => {
+                color[position] = BLACK;
+                return true;
             }
-            field => {
-                let predicates_hold = match field {
-                    terminal_psi::StructuralFieldType::ByteSequence(_) => true,
-                    terminal_psi::StructuralFieldType::PredicateByteSequence {
-                        predicates, ..
-                    } => predicates.holds_for(&[]),
-                    _ => false,
+            shape
+                if shape.is_shared_readable_byte_view()
+                    || matches!(
+                        shape,
+                        StructuralTypeShape::ElementView {
+                            access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                            ..
+                        }
+                    ) =>
+            {
+                color[position] = BLACK;
+                return true;
+            }
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => {
+                if *length == 0 {
+                    color[position] = BLACK;
+                    return true;
+                }
+                color[position] = GRAY;
+                let supported = visit(types, *element, color);
+                if supported {
+                    color[position] = BLACK;
+                }
+                return supported;
+            }
+            StructuralTypeShape::FixedArray {
+                element,
+                length:
+                    terminal_psi::ArrayExtent::Parameter { .. }
+                    | terminal_psi::ArrayExtent::Application(_),
+            } => {
+                let supported = types
+                    .binary_search_by_key(element, |row| row.id)
+                    .ok()
+                    .map(|position| &types[position])
+                    .is_some_and(|element| {
+                        element.requires.is_empty()
+                            && element.scalar_restriction.is_none()
+                            && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(_))
+                    });
+                if supported {
+                    color[position] = BLACK;
+                }
+                return supported;
+            }
+            StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
+            shape @ terminal_psi::sum_or_mixed_shape_pattern!() => {
+                let Some((selected, _)) = shape.zero_case() else {
+                    return false;
                 };
-                predicates_hold
-                    && matches!(
-                        field.byte_sequence_carrier(),
-                        Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                        })
-                    )
+                (
+                    shape.direct_fields().unwrap_or(&[]),
+                    selected.fields.as_slice(),
+                )
             }
-        });
-    active.pop();
-    supported
+            _ => return false,
+        };
+        color[position] = GRAY;
+        let supported = common
+            .iter()
+            .chain(payload)
+            .all(|field| match &field.field_type {
+                terminal_psi::StructuralFieldType::Scalar(_)
+                | terminal_psi::StructuralFieldType::Atomic(_) => true,
+                terminal_psi::StructuralFieldType::Structural(nested) => {
+                    visit(types, *nested, color)
+                }
+                field => {
+                    let predicates_hold = match field {
+                        terminal_psi::StructuralFieldType::ByteSequence(_) => true,
+                        terminal_psi::StructuralFieldType::PredicateByteSequence {
+                            predicates,
+                            ..
+                        } => predicates.holds_for(&[]),
+                        _ => false,
+                    };
+                    predicates_hold
+                        && matches!(
+                            field.byte_sequence_carrier(),
+                            Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                            })
+                        )
+                }
+            });
+        if supported {
+            color[position] = BLACK;
+        }
+        supported
+    }
+
+    let mut color = vec![WHITE; types.len()];
+    visit(types, carrier, &mut color)
 }
 
 pub(crate) fn compute_type_defaults(
@@ -680,5 +712,86 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
             ),
             case,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, TerminalIdentityIndex,
+    };
+
+    fn test_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn structural_field(id: u64, child: u64) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(StructuralTypeId::new(child).unwrap()),
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn zero_defaults_supported_memoizes_deep_diamond_dag_and_rejects_cycles() {
+        // 32-level diamond DAG (2^32 paths from root id=33 down to leaf id=1):
+        // without 3-color memoization this takes O(2^32) work.
+        let mut types = Vec::with_capacity(33);
+        types.push(test_type(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            )),
+        ));
+        for level in 2u64..=33u64 {
+            types.push(test_type(
+                level,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        structural_field(1, level - 1),
+                        structural_field(2, level - 1),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ));
+        }
+        let root = StructuralTypeId::new(33).unwrap();
+        assert!(zero_defaults_supported(&types, root));
+
+        // Negative twin 1: making the shared leaf unsupported fails closed across the DAG.
+        types[0].shape = StructuralTypeShape::Reference {
+            referent: root,
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+        };
+        assert!(!zero_defaults_supported(&types, root));
+
+        // Negative twin 2: a direct cycle back from leaf to root fails closed.
+        types[0].shape = StructuralTypeShape::Record {
+            fields: vec![structural_field(1, 33)],
+            storage: StructuralRecordStorage::Packed,
+        };
+        assert!(!zero_defaults_supported(&types, root));
     }
 }

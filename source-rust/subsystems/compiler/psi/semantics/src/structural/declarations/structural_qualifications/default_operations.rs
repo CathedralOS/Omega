@@ -972,7 +972,7 @@ impl<'a> DefaultRequirements<'a> {
                     .result
                     .structural()
                     .ok_or_else(|| self.error("a zero establishment produces no storage"))?;
-                if !zero_defaults_supported(self.types, produced.structural_type, &mut Vec::new()) {
+                if !zero_defaults_supported(self.types, produced.structural_type) {
                     return Err(self.error("zero storage has no supported default inventory"));
                 }
                 self.walk(
