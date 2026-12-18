@@ -323,14 +323,14 @@ machine push_reach_edges_loop(
         && edge_end <= edges.length
         && od_start <= od_end
         && od_end <= only_described.length
-        && pending.length <= 128u64
-        && described.length <= 128u64
+        && pending.length <= 1048576u64
+        && described.length <= 1048576u64
         && pending_len <= pending.length
         && described_len <= described.length
     ensures result.next_pending <= pending.length
         && result.next_described <= described.length
-        && result.next_pending <= 128u64
-        && result.next_described <= 128u64
+        && result.next_pending <= 1048576u64
+        && result.next_described <= 1048576u64
     reaches none
     terminates by edge_end - edge_idx
 {
@@ -432,28 +432,27 @@ machine visit_one_reach_node(
     exec_cap: u64,
     exec_len: u64
 ) -> VisitStep
-    requires pending.length <= 128u64
-        && described.length <= 128u64
+    requires rows.length <= 1048576u64
+        && pending.length <= 1048576u64
+        && described.length <= 1048576u64
         && pop_pending <= pending.length
         && pop_described <= described.length
-        && pop_pending <= 128u64
-        && pop_described <= 128u64
-        && 64u64 <= visited.length
-        && rem_unvisited <= 64u64
+        && rows.length <= visited.length
+        && rem_unvisited <= rows.length
         && src_cap <= out_source.length
         && src_len <= src_cap
         && exec_cap <= out_executed.length
         && exec_len <= exec_cap
     ensures result.next_pending <= pending.length
         && result.next_described <= described.length
-        && result.next_pending <= 128u64
-        && result.next_described <= 128u64
+        && result.next_pending <= 1048576u64
+        && result.next_described <= 1048576u64
         && result.next_src <= src_cap
         && result.next_exec <= exec_cap
     reaches none
 {
     let raw_idx: u64 = raw_sym.arena_index as u64;
-    match raw_idx >= rows.length || raw_idx >= 64u64 || !rows[raw_idx].valid {
+    match raw_idx >= rows.length || !rows[raw_idx].valid {
         true ->
             VisitStep {
                 overflow: false,
@@ -466,7 +465,7 @@ machine visit_one_reach_node(
         false -> {
             let sym: |order|::SymbolKey = rows[raw_idx].refusal_target;
             let idx: u64 = sym.arena_index as u64;
-            match idx >= rows.length || idx >= 64u64 || !rows[idx].valid || visited[idx] {
+            match idx >= rows.length || !rows[idx].valid || visited[idx] {
                 true ->
                     VisitStep {
                         overflow: false,
@@ -562,21 +561,20 @@ machine computation_reach_loop(
     exec_cap: u64,
     exec_len: u64
 ) -> ReachSummary
-    requires pending.length <= 128u64
-        && described.length <= 128u64
+    requires rows.length <= 1048576u64
+        && pending.length <= 1048576u64
+        && described.length <= 1048576u64
         && pending_len <= pending.length
         && described_len <= described.length
-        && pending_len <= 128u64
-        && described_len <= 128u64
-        && 64u64 <= visited.length
-        && rem_unvisited <= 64u64
+        && rows.length <= visited.length
+        && rem_unvisited <= rows.length
         && src_cap <= out_source.length
         && src_len <= src_cap
         && exec_cap <= out_executed.length
         && exec_len <= exec_cap
     ensures result.source_len <= src_cap && result.executed_len <= exec_cap
     reaches none
-    terminates by 257u64 * rem_unvisited + pending_len + described_len
+    terminates by 2097153u64 * rem_unvisited + pending_len + described_len
 {
     match pending_len > 0u64 {
         true -> {
@@ -612,7 +610,7 @@ machine computation_reach_loop(
                         true -> {
                             let next_p: u64 = step.next_pending;
                             let next_d: u64 = step.next_described;
-                            match rem_unvisited == 0u64 || 257u64 * (rem_unvisited - 1u64) + next_p + next_d >= 257u64 * rem_unvisited + pending_len + described_len {
+                            match rem_unvisited == 0u64 || 2097153u64 * (rem_unvisited - 1u64) + next_p + next_d >= 2097153u64 * rem_unvisited + pending_len + described_len {
                                 true -> ReachSummary {
                                         source_len: step.next_src,
                                         executed_len: step.next_exec,
@@ -695,7 +693,7 @@ machine computation_reach_loop(
                                 true -> {
                                     let next_p: u64 = step.next_pending;
                                     let next_d: u64 = step.next_described;
-                                    match rem_unvisited == 0u64 || 257u64 * (rem_unvisited - 1u64) + next_p + next_d >= 257u64 * rem_unvisited + pending_len + described_len {
+                                    match rem_unvisited == 0u64 || 2097153u64 * (rem_unvisited - 1u64) + next_p + next_d >= 2097153u64 * rem_unvisited + pending_len + described_len {
                                         true -> ReachSummary {
                                                 source_len: step.next_src,
                                                 executed_len: step.next_exec,
@@ -746,7 +744,26 @@ machine computation_reach_loop(
     }
 }
 
-// 1:1 port of `demanded_values.rs::computation_reach`.
+machine zero_visited_bools(
+    visited: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires len <= visited.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {},
+        false -> {
+            visited[idx] = false;
+            zero_visited_bools(visited, idx + 1u64, len)
+        }
+    }
+}
+
+// 1:1 port of `demanded_values.rs::computation_reach` using a legacy
+// 64-symbol / 128-stack wrapper over `computation_reach_with_scratch`.
 public machine computation_reach(
     rows: @[SymbolDependencyRow],
     edges: @[|order|::SymbolKey],
@@ -758,29 +775,55 @@ public machine computation_reach(
     ensures result.source_len <= out_source.length && result.executed_len <= out_executed.length
     reaches none
 {
-    match start.length > MAX_STACK {
+    mutable pending: [|order|::SymbolKey; 128];
+    mutable described: [|order|::SymbolKey; 128];
+    mutable visited: [bool; 64] = zero_value::<[bool; 64]>();
+    computation_reach_with_scratch(
+        rows,
+        edges,
+        only_described,
+        start,
+        @mutable pending[..],
+        @mutable described[..],
+        @mutable visited[..],
+        out_source,
+        out_executed
+    )
+}
+
+// 1:1 port of `demanded_values.rs::computation_reach` with caller-supplied
+// `pending`, `described`, and `visited` scratch slices up to `1048576` symbols.
+public machine computation_reach_with_scratch(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    start: @[|order|::SymbolKey],
+    pending: @mutable [|order|::SymbolKey],
+    described: @mutable [|order|::SymbolKey],
+    visited: @mutable [bool],
+    out_source: @mutable [|order|::SymbolKey],
+    out_executed: @mutable [|order|::SymbolKey]
+) -> ReachSummary
+    ensures result.source_len <= out_source.length && result.executed_len <= out_executed.length
+    reaches none
+{
+    match rows.length > 1048576u64 || pending.length > 1048576u64 || described.length > 1048576u64 || start.length > pending.length || visited.length < rows.length {
         true -> ReachSummary { source_len: 0u64, executed_len: 0u64, overflow: true },
         false -> {
-            mutable pending: [|order|::SymbolKey; 128];
-            mutable described: [|order|::SymbolKey; 128];
-            mutable visited: [bool; 64] = zero_value::<[bool; 64]>();
-            let init_pending: u64 = copy_start_to_pending_loop(start, 0u64, @mutable pending[..]);
-            let rem: u64 = match rows.length <= MAX_SYMBOLS {
-                true -> rows.length,
-                false -> MAX_SYMBOLS
-            };
+            zero_visited_bools(visited, 0u64, rows.length);
+            let init_pending: u64 = copy_start_to_pending_loop(start, 0u64, pending);
             let src_cap: u64 = out_source.length;
             let exec_cap: u64 = out_executed.length;
             let res: ReachSummary = computation_reach_loop(
                 rows,
                 edges,
                 only_described,
-                @mutable pending[..],
+                pending,
                 init_pending,
-                @mutable described[..],
+                described,
                 0u64,
-                @mutable visited[..],
-                rem,
+                visited,
+                rows.length,
                 out_source,
                 src_cap,
                 0u64,
