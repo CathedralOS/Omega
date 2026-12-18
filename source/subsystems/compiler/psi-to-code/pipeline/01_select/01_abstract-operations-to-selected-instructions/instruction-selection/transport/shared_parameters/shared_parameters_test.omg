@@ -1192,3 +1192,162 @@ public machine test_inline_copy_keeps_a_mutable_call_argument_private()
     original.words[5u64] = 23u64;
     require_true(preserve_inline_record(original, 2u64));
 }
+
+machine fill_160_slot_sharing_fixture(
+    slots: @mutable [|dss|::SlotLayoutInfo],
+    roots: @mutable [|sp|::RootLatticeValue],
+    slot_index: u64
+)
+    requires slots.length == 160u64 && roots.length == 160u64 && slot_index <= 160u64
+    terminates by 160u64 - slot_index
+{
+    transition slot_index < 160u64 {
+        false -> {},
+        true -> {
+            let sid: u32 = (1000u64 + slot_index) as u32;
+            match slot_index < 80u64 {
+                true -> {
+                    let block_id: u32 = match slot_index == 1u64 {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                        slot_id: sid,
+                        block_index: block_id,
+                        byte_size: 16u32,
+                        alignment: 8u16,
+                        structural_type_id: 7u32,
+                        access_kind: |sp|::StructuralAccessKind::Owned,
+                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                        address_promotable: false
+                    };
+                    roots[slot_index] = |sp|::RootLatticeValue {
+                        tag: |sp|::LATTICE_INVARIANT,
+                        root_id: (79u64 - slot_index) as u32
+                    };
+                },
+                false ->
+                    match slot_index < 156u64 {
+                        true -> {
+                            let base_idx: u64 = slot_index - 80u64;
+                            let kind_disc: u8 = match slot_index == 155u64 {
+                                true -> |dss|::SLOT_KIND_ADDRESS,
+                                false -> |dss|::SLOT_KIND_WHOLE_VALUE
+                            };
+                            slots[slot_index] = |dss|::SlotLayoutInfo {
+                                slot_id: sid,
+                                block_index: 1u32,
+                                byte_size: 16u32,
+                                alignment: 8u16,
+                                structural_type_id: 7u32,
+                                access_kind: |sp|::StructuralAccessKind::Owned,
+                                kind_discriminant: kind_disc,
+                                address_promotable: false
+                            };
+                            roots[slot_index] = |sp|::RootLatticeValue {
+                                tag: |sp|::LATTICE_INVARIANT,
+                                root_id: (79u64 - base_idx) as u32
+                            };
+                        },
+                        false ->
+                            match slot_index == 156u64 {
+                                true -> {
+                                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                                        slot_id: sid,
+                                        block_index: 0u32,
+                                        byte_size: 16u32,
+                                        alignment: 8u16,
+                                        structural_type_id: 7u32,
+                                        access_kind: |sp|::StructuralAccessKind::Owned,
+                                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                        address_promotable: true
+                                    };
+                                    roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 999u32 };
+                                },
+                                false ->
+                                    match slot_index == 157u64 {
+                                        true -> {
+                                            slots[slot_index] = |dss|::SlotLayoutInfo {
+                                                slot_id: sid,
+                                                block_index: 1u32,
+                                                byte_size: 16u32,
+                                                alignment: 8u16,
+                                                structural_type_id: 7u32,
+                                                access_kind: |sp|::StructuralAccessKind::Owned,
+                                                kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                                address_promotable: false
+                                            };
+                                            roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 0u32 };
+                                        },
+                                        false ->
+                                            match slot_index == 158u64 {
+                                                true -> {
+                                                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                                                        slot_id: sid,
+                                                        block_index: 2u32,
+                                                        byte_size: 16u32,
+                                                        alignment: 8u16,
+                                                        structural_type_id: 7u32,
+                                                        access_kind: |sp|::StructuralAccessKind::Owned,
+                                                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                                        address_promotable: false
+                                                    };
+                                                    roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 1u32 };
+                                                },
+                                                false -> {
+                                                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                                                        slot_id: sid,
+                                                        block_index: 1u32,
+                                                        byte_size: 16u32,
+                                                        alignment: 8u16,
+                                                        structural_type_id: 7u32,
+                                                        access_kind: |sp|::StructuralAccessKind::Owned,
+                                                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                                        address_promotable: false
+                                                    };
+                                                    roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 156u32 };
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            fill_160_slot_sharing_fixture(slots, roots, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_slot_sharing_euler_nlogn_canonical_index_above_64_slots()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    mutable slots: [|dss|::SlotLayoutInfo; 160];
+    mutable roots: [|sp|::RootLatticeValue; 160];
+    fill_160_slot_sharing_fixture(@mutable slots[..], @mutable roots[..], 0u64);
+
+    // Block 0 dominates blocks 1 and 2; blocks 1 and 2 are incomparable siblings.
+    let dom_tin: [u32; 3] = [1u32, 2u32, 4u32];
+    let dom_tout: [u32; 3] = [6u32, 3u32, 5u32];
+
+    mutable canonical_table: [|dss|::CanonicalInvariantEntry; 160];
+    mutable promoted_out: [bool; 160];
+    mutable renames_out: [|dss|::SlotRenamePair; 160];
+
+    let plan: |dss|::SharePlanResult = |ep|::shared_params_plan_slot_sharing_and_promotions_euler(
+        @slots[..],
+        @roots[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable canonical_table[..],
+        @mutable promoted_out[..],
+        @mutable renames_out[..]
+    );
+    // 1 promoted slot (156); 75 matching invariant merges (80..154) + 1 dominated anchor merge (157 -> 0) = 76.
+    // Slot 155 (kind mismatch), 158 (non-dominated sibling anchor), and 159 (promoted anchor) must NOT merge.
+    require_true(plan.promoted_slot_count == 1u64 && promoted_out[156u64] && !promoted_out[0u64]);
+    require_true(plan.rename_count == 76u64);
+    require_true(renames_out[0u64].from_slot_id == 1080u32 && renames_out[0u64].to_slot_id == 1000u32);
+    require_true(renames_out[37u64].from_slot_id == 1117u32 && renames_out[37u64].to_slot_id == 1037u32);
+    require_true(renames_out[74u64].from_slot_id == 1154u32 && renames_out[74u64].to_slot_id == 1074u32);
+    require_true(renames_out[75u64].from_slot_id == 1157u32 && renames_out[75u64].to_slot_id == 1000u32);
+}

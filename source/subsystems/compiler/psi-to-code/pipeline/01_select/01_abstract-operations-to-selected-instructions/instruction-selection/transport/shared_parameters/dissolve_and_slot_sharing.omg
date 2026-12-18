@@ -143,35 +143,342 @@ machine mark_slot_promotions(
     }
 }
 
-machine find_canonical_invariant_entry(
-    table: @[CanonicalInvariantEntry],
-    table_count: u64,
-    invariant_id: u32,
-    slot: SlotLayoutInfo,
-    entry_index: u64
-) -> CanonicalLookupResult
-    requires table_count <= table.length && entry_index <= table_count
-    terminates by table_count - entry_index
-{
-    transition (entry_index < table_count) {
-        false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
-        true -> {
-            let entry: CanonicalInvariantEntry = table[entry_index];
-            let matches_key: bool = entry.invariant_id == invariant_id && entry.byte_size == slot.byte_size && entry.alignment == slot.alignment
-                && entry.structural_type_id == slot.structural_type_id && access_kinds_equal(entry.access_kind, slot.access_kind);
-            match matches_key {
-                true -> CanonicalLookupResult {
-                        found: true,
-                        canonical_slot_index: entry.canonical_slot_index
+const KEY_CMP_LESS: u8 = 0u8;
+const KEY_CMP_EQUAL: u8 = 1u8;
+const KEY_CMP_GREATER: u8 = 2u8;
+
+machine canonical_entry_key_compare(
+    left: CanonicalInvariantEntry,
+    right: CanonicalInvariantEntry
+) -> u8 {
+    match left.invariant_id != right.invariant_id {
+        true ->
+            match left.invariant_id < right.invariant_id {
+                true -> KEY_CMP_LESS,
+                false -> KEY_CMP_GREATER
+            },
+        false ->
+            match left.byte_size != right.byte_size {
+                true ->
+                    match left.byte_size < right.byte_size {
+                        true -> KEY_CMP_LESS,
+                        false -> KEY_CMP_GREATER
                     },
-                false -> find_canonical_invariant_entry(table, table_count, invariant_id, slot, entry_index + 1u64)
+                false ->
+                    match left.alignment != right.alignment {
+                        true ->
+                            match left.alignment < right.alignment {
+                                true -> KEY_CMP_LESS,
+                                false -> KEY_CMP_GREATER
+                            },
+                        false ->
+                            match left.structural_type_id != right.structural_type_id {
+                                true ->
+                                    match left.structural_type_id < right.structural_type_id {
+                                        true -> KEY_CMP_LESS,
+                                        false -> KEY_CMP_GREATER
+                                    },
+                                false -> {
+                                    let left_tag: u8 = |sp|::structural_access_tag(left.access_kind);
+                                    let right_tag: u8 = |sp|::structural_access_tag(right.access_kind);
+                                    match left_tag != right_tag {
+                                        true ->
+                                            match left_tag < right_tag {
+                                                true -> KEY_CMP_LESS,
+                                                false -> KEY_CMP_GREATER
+                                            },
+                                        false -> KEY_CMP_EQUAL
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine canonical_entry_sort_less(
+    left: CanonicalInvariantEntry,
+    right: CanonicalInvariantEntry
+) -> bool {
+    let key_cmp: u8 = canonical_entry_key_compare(left, right);
+    match key_cmp == KEY_CMP_LESS {
+        true -> true,
+        false ->
+            match key_cmp == KEY_CMP_GREATER {
+                true -> false,
+                false -> left.canonical_slot_index < right.canonical_slot_index
+            }
+    }
+}
+
+machine build_sorted_canonical_invariant_index(
+    slots: @[SlotLayoutInfo],
+    roots: @[|sp|::RootLatticeValue],
+    promoted: @[bool],
+    canonical_table: @mutable [CanonicalInvariantEntry]
+) -> u64
+    requires roots.length == slots.length && promoted.length == slots.length
+    requires slots.length <= canonical_table.length
+    ensures result <= canonical_table.length
+{
+    let collected: u64 = collect_entries(slots, roots, promoted, canonical_table, 0u64, 0u64);
+    transition collected <= 1u64 {
+        true -> collected,
+        false -> {
+            match is_sorted(@canonical_table[..], collected, 1u64) {
+                true -> {},
+                false -> {
+                    build_max_heap(canonical_table, collected, collected / 2u64);
+                    drain_max_heap(canonical_table, collected);
+                }
+            };
+            dedup_first_per_key(canonical_table, collected, 1u64, 1u64)
+        }
+    }
+
+    machine collect_entries(
+        slots: @[SlotLayoutInfo],
+        roots: @[|sp|::RootLatticeValue],
+        promoted: @[bool],
+        table: @mutable [CanonicalInvariantEntry],
+        slot_index: u64,
+        out_count: u64
+    ) -> u64
+        requires roots.length == slots.length && promoted.length == slots.length
+        requires slots.length <= table.length
+        requires slot_index <= slots.length && out_count <= slot_index
+        ensures result <= table.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            false -> out_count,
+            true -> {
+                let slot: SlotLayoutInfo = slots[slot_index];
+                let root: |sp|::RootLatticeValue = roots[slot_index];
+                match !promoted[slot_index] && root.tag == |sp|::LATTICE_INVARIANT {
+                    true -> {
+                        table[out_count] = CanonicalInvariantEntry {
+                            invariant_id: root.root_id,
+                            byte_size: slot.byte_size,
+                            alignment: slot.alignment,
+                            structural_type_id: slot.structural_type_id,
+                            access_kind: slot.access_kind,
+                            canonical_slot_index: slot_index
+                        };
+                        collect_entries(slots, roots, promoted, table, slot_index + 1u64, out_count + 1u64)
+                    },
+                    false -> collect_entries(slots, roots, promoted, table, slot_index + 1u64, out_count)
+                }
+            }
+        }
+    }
+
+    machine is_sorted(
+        table: @[CanonicalInvariantEntry],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= table.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match canonical_entry_sort_less(table[index], table[index - 1u64]) {
+                    true -> false,
+                    false -> is_sorted(table, count, index + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [CanonicalInvariantEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match canonical_entry_sort_less(heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match canonical_entry_sort_less(heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: CanonicalInvariantEntry = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [CanonicalInvariantEntry],
+        heap_size: u64,
+        remaining_roots: u64
+    )
+        requires heap_size <= heap.length && remaining_roots <= heap_size
+        terminates by remaining_roots
+    {
+        transition remaining_roots > 0u64 {
+            false -> {},
+            true -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down(heap, heap_size, root_index, 64u64);
+                build_max_heap(heap, heap_size, root_index)
+            }
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [CanonicalInvariantEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: CanonicalInvariantEntry = heap[0u64];
+                heap[0u64] = heap[last_index];
+                heap[last_index] = saved;
+                sift_down(heap, last_index, 0u64, 64u64);
+                drain_max_heap(heap, last_index)
+            }
+        }
+    }
+
+    machine dedup_first_per_key(
+        table: @mutable [CanonicalInvariantEntry],
+        count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires count <= table.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
+        ensures result <= table.length
+        terminates by count - read_index
+    {
+        transition read_index < count {
+            false -> write_index,
+            true -> {
+                let prev: CanonicalInvariantEntry = table[write_index - 1u64];
+                let cur: CanonicalInvariantEntry = table[read_index];
+                match canonical_entry_key_compare(prev, cur) == KEY_CMP_EQUAL {
+                    true -> dedup_first_per_key(table, count, read_index + 1u64, write_index),
+                    false -> {
+                        table[write_index] = cur;
+                        dedup_first_per_key(table, count, read_index + 1u64, write_index + 1u64)
+                    }
+                }
             }
         }
     }
 }
 
+machine lookup_sorted_canonical_invariant(
+    table: @[CanonicalInvariantEntry],
+    table_count: u64,
+    invariant_id: u32,
+    slot: SlotLayoutInfo
+) -> CanonicalLookupResult
+    requires table_count <= table.length
+{
+    let needle: CanonicalInvariantEntry = CanonicalInvariantEntry {
+        invariant_id: invariant_id,
+        byte_size: slot.byte_size,
+        alignment: slot.alignment,
+        structural_type_id: slot.structural_type_id,
+        access_kind: slot.access_kind,
+        canonical_slot_index: 0u64
+    };
+    bsearch(table, table_count, needle, 0u64, table_count, 64u64)
+
+    machine bsearch(
+        table: @[CanonicalInvariantEntry],
+        count: u64,
+        needle: CanonicalInvariantEntry,
+        low: u64,
+        high: u64,
+        remaining_depth: u64
+    ) -> CanonicalLookupResult
+        requires count <= table.length
+        requires low <= high
+        requires high <= count
+        terminates by remaining_depth
+    {
+        transition low == high || remaining_depth == 0u64 {
+            true -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
+            false -> {
+                let half: u64 = (high - low) / 2u64;
+                transition half < high - low {
+                    false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
+                    true -> {
+                        let mid: u64 = low + half;
+                        let entry: CanonicalInvariantEntry = table[mid];
+                        let cmp: u8 = canonical_entry_key_compare(entry, needle);
+                        match cmp == KEY_CMP_EQUAL {
+                            true -> CanonicalLookupResult {
+                                    found: true,
+                                    canonical_slot_index: entry.canonical_slot_index
+                                },
+                            false ->
+                                match cmp == KEY_CMP_LESS {
+                                    true -> bsearch(table, count, needle, mid + 1u64, high, remaining_depth - 1u64),
+                                    false -> bsearch(table, count, needle, low, mid, remaining_depth - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine maybe_append_rename(
+    renames_out: @mutable [SlotRenamePair],
+    rename_count: u64,
+    should_append: bool,
+    from_slot_id: u32,
+    to_slot_id: u32
+) -> u64
+    requires rename_count <= renames_out.length
+    ensures result <= renames_out.length
+{
+    transition should_append && rename_count < renames_out.length {
+        true -> {
+            renames_out[rename_count] = SlotRenamePair { from_slot_id: from_slot_id, to_slot_id: to_slot_id };
+            rename_count + 1u64
+        },
+        false -> rename_count
+    }
+}
+
 // Unbounded 1:1 port of `share` Phase 1 (address promotion selection) and Phase 2
-// (canonical invariant slot merging + Euler-tour dominated `AnchorSlot` sharing).
+// (O(S log S) canonical invariant slot merging + Euler-tour dominated `AnchorSlot` sharing).
 // Removes both the 64-slot and 64-block ceilings of `plan_slot_sharing_and_promotions`.
 public machine plan_slot_sharing_and_promotions_euler(
     slots: @[SlotLayoutInfo],
@@ -188,7 +495,19 @@ public machine plan_slot_sharing_and_promotions_euler(
     requires dom_tin.length == dom_tout.length
 {
     let promoted_count: u64 = mark_slot_promotions(slots, roots, promoted_out, 0u64, 0u64);
-    let rename_count: u64 = collect_renames_euler(slots, roots, dom_tin, dom_tout, @promoted_out[..], canonical_table, 0u64, renames_out, 0u64, 0u64);
+    let canonical_count: u64 = build_sorted_canonical_invariant_index(slots, roots, @promoted_out[..], canonical_table);
+    let rename_count: u64 = collect_renames_euler(
+        slots,
+        roots,
+        dom_tin,
+        dom_tout,
+        @promoted_out[..],
+        @canonical_table[..],
+        canonical_count,
+        renames_out,
+        0u64,
+        0u64
+    );
     SharePlanResult {
         promoted_slot_count: promoted_count,
         rename_count: rename_count
@@ -200,7 +519,7 @@ public machine plan_slot_sharing_and_promotions_euler(
         dom_tin: @[u32],
         dom_tout: @[u32],
         promoted: @[bool],
-        canonical_table: @mutable [CanonicalInvariantEntry],
+        canonical_table: @[CanonicalInvariantEntry],
         canonical_count: u64,
         renames_out: @mutable [SlotRenamePair],
         rename_count: u64,
@@ -213,7 +532,7 @@ public machine plan_slot_sharing_and_promotions_euler(
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
     {
-        transition (slot_index < slots.length) {
+        transition slot_index < slots.length {
             false -> rename_count,
             true -> {
                 match promoted[slot_index] {
@@ -235,70 +554,26 @@ public machine plan_slot_sharing_and_promotions_euler(
                         let root: |sp|::RootLatticeValue = roots[slot_index];
                         match root.tag == |sp|::LATTICE_INVARIANT {
                             true -> {
-                                let lookup: CanonicalLookupResult = find_canonical_invariant_entry(
-                                    @canonical_table[..],
+                                let lookup: CanonicalLookupResult = lookup_sorted_canonical_invariant(canonical_table, canonical_count, root.root_id, slot);
+                                let canon_idx: u64 = lookup.canonical_slot_index;
+                                let can_merge: bool = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
+                                let target_slot_id: u32 = match can_merge && canon_idx < slots.length {
+                                    true -> slots[canon_idx].slot_id,
+                                    false -> 0u32
+                                };
+                                let next_renames: u64 = maybe_append_rename(renames_out, rename_count, can_merge, slot.slot_id, target_slot_id);
+                                collect_renames_euler(
+                                    slots,
+                                    roots,
+                                    dom_tin,
+                                    dom_tout,
+                                    promoted,
+                                    canonical_table,
                                     canonical_count,
-                                    root.root_id,
-                                    slot,
-                                    0u64
-                                );
-                                match lookup.found {
-                                    true -> {
-                                        let canon_idx: u64 = lookup.canonical_slot_index;
-                                        let can_merge: bool = canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant
-                                            && rename_count < renames_out.length;
-                                        let next_renames: u64 = match can_merge {
-                                            true -> {
-                                                renames_out[rename_count] = SlotRenamePair {
-                                                    from_slot_id: slot.slot_id,
-                                                    to_slot_id: slots[canon_idx].slot_id
-                                                };
-                                                rename_count + 1u64
-                                            },
-                                            false -> rename_count
-                                        };
-                                        collect_renames_euler(
-                                            slots,
-                                            roots,
-                                            dom_tin,
-                                            dom_tout,
-                                            promoted,
-                                            canonical_table,
-                                            canonical_count,
-                                            renames_out,
-                                            next_renames,
-                                            slot_index + 1u64
-                                        )
-                                    },
-                                    false -> {
-                                        let next_canon: u64 = match canonical_count < canonical_table.length {
-                                            true -> {
-                                                canonical_table[canonical_count] = CanonicalInvariantEntry {
-                                                    invariant_id: root.root_id,
-                                                    byte_size: slot.byte_size,
-                                                    alignment: slot.alignment,
-                                                    structural_type_id: slot.structural_type_id,
-                                                    access_kind: slot.access_kind,
-                                                    canonical_slot_index: slot_index
-                                                };
-                                                canonical_count + 1u64
-                                            },
-                                            false -> canonical_count
-                                        };
-                                        collect_renames_euler(
-                                            slots,
-                                            roots,
-                                            dom_tin,
-                                            dom_tout,
-                                            promoted,
-                                            canonical_table,
-                                            next_canon,
-                                            renames_out,
-                                            rename_count,
-                                            slot_index + 1u64
-                                        )
-                                    }
-                                }
+                                    renames_out,
+                                    next_renames,
+                                    slot_index + 1u64
+                                )
                             },
                             false ->
                                 match root.tag == |sp|::LATTICE_ANCHOR {
@@ -329,16 +604,11 @@ public machine plan_slot_sharing_and_promotions_euler(
                                                 ) && |sp|::dominates_euler(dom_tin, dom_tout, anchor.block_index as u64, slot.block_index as u64)
                                             }
                                         };
-                                        let next_renames: u64 = match can_share_anchor && rename_count < renames_out.length && anchor_idx < slots.length {
-                                            true -> {
-                                                renames_out[rename_count] = SlotRenamePair {
-                                                    from_slot_id: slot.slot_id,
-                                                    to_slot_id: slots[anchor_idx].slot_id
-                                                };
-                                                rename_count + 1u64
-                                            },
-                                            false -> rename_count
+                                        let anchor_slot_id: u32 = match can_share_anchor && anchor_idx < slots.length {
+                                            true -> slots[anchor_idx].slot_id,
+                                            false -> 0u32
                                         };
+                                        let next_renames: u64 = maybe_append_rename(renames_out, rename_count, can_share_anchor, slot.slot_id, anchor_slot_id);
                                         collect_renames_euler(
                                             slots,
                                             roots,
@@ -378,14 +648,15 @@ public machine plan_slot_sharing_and_promotions(
 {
     let promoted_count: u64 = mark_slot_promotions(slots, roots, promoted_out, 0u64, 0u64);
     mutable canonical_table: [CanonicalInvariantEntry; 64];
+    let canonical_count: u64 = build_sorted_canonical_invariant_index(slots, roots, @promoted_out[..], @mutable canonical_table[..]);
     let rename_count: u64 = collect_renames(
         slots,
         roots,
         reachable_blocks,
         dom_bits,
         @promoted_out[..],
-        @mutable canonical_table[..],
-        0u64,
+        @canonical_table[..],
+        canonical_count,
         renames_out,
         0u64,
         0u64
@@ -401,13 +672,12 @@ public machine plan_slot_sharing_and_promotions(
         reachable_blocks: @[bool],
         dom_bits: @[u64],
         promoted: @[bool],
-        canonical_table: @mutable [CanonicalInvariantEntry],
+        canonical_table: @[CanonicalInvariantEntry],
         canonical_count: u64,
         renames_out: @mutable [SlotRenamePair],
         rename_count: u64,
         slot_index: u64
     ) -> u64
-        requires slots.length <= 64u64
         requires roots.length == slots.length && promoted.length == slots.length
         requires reachable_blocks.length == dom_bits.length
         requires canonical_count <= canonical_table.length
@@ -415,7 +685,7 @@ public machine plan_slot_sharing_and_promotions(
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
     {
-        transition (slot_index < slots.length) {
+        transition slot_index < slots.length {
             false -> rename_count,
             true -> {
                 match promoted[slot_index] {
@@ -437,70 +707,26 @@ public machine plan_slot_sharing_and_promotions(
                         let root: |sp|::RootLatticeValue = roots[slot_index];
                         match root.tag == |sp|::LATTICE_INVARIANT {
                             true -> {
-                                let lookup: CanonicalLookupResult = find_canonical_invariant_entry(
-                                    @canonical_table[..],
+                                let lookup: CanonicalLookupResult = lookup_sorted_canonical_invariant(canonical_table, canonical_count, root.root_id, slot);
+                                let canon_idx: u64 = lookup.canonical_slot_index;
+                                let can_merge: bool = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
+                                let target_slot_id: u32 = match can_merge && canon_idx < slots.length {
+                                    true -> slots[canon_idx].slot_id,
+                                    false -> 0u32
+                                };
+                                let next_renames: u64 = maybe_append_rename(renames_out, rename_count, can_merge, slot.slot_id, target_slot_id);
+                                collect_renames(
+                                    slots,
+                                    roots,
+                                    reachable_blocks,
+                                    dom_bits,
+                                    promoted,
+                                    canonical_table,
                                     canonical_count,
-                                    root.root_id,
-                                    slot,
-                                    0u64
-                                );
-                                match lookup.found {
-                                    true -> {
-                                        let canon_idx: u64 = lookup.canonical_slot_index;
-                                        let can_merge: bool = canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant
-                                            && rename_count < renames_out.length;
-                                        let next_renames: u64 = match can_merge {
-                                            true -> {
-                                                renames_out[rename_count] = SlotRenamePair {
-                                                    from_slot_id: slot.slot_id,
-                                                    to_slot_id: slots[canon_idx].slot_id
-                                                };
-                                                rename_count + 1u64
-                                            },
-                                            false -> rename_count
-                                        };
-                                        collect_renames(
-                                            slots,
-                                            roots,
-                                            reachable_blocks,
-                                            dom_bits,
-                                            promoted,
-                                            canonical_table,
-                                            canonical_count,
-                                            renames_out,
-                                            next_renames,
-                                            slot_index + 1u64
-                                        )
-                                    },
-                                    false -> {
-                                        let next_canon: u64 = match canonical_count < canonical_table.length {
-                                            true -> {
-                                                canonical_table[canonical_count] = CanonicalInvariantEntry {
-                                                    invariant_id: root.root_id,
-                                                    byte_size: slot.byte_size,
-                                                    alignment: slot.alignment,
-                                                    structural_type_id: slot.structural_type_id,
-                                                    access_kind: slot.access_kind,
-                                                    canonical_slot_index: slot_index
-                                                };
-                                                canonical_count + 1u64
-                                            },
-                                            false -> canonical_count
-                                        };
-                                        collect_renames(
-                                            slots,
-                                            roots,
-                                            reachable_blocks,
-                                            dom_bits,
-                                            promoted,
-                                            canonical_table,
-                                            next_canon,
-                                            renames_out,
-                                            rename_count,
-                                            slot_index + 1u64
-                                        )
-                                    }
-                                }
+                                    renames_out,
+                                    next_renames,
+                                    slot_index + 1u64
+                                )
                             },
                             false ->
                                 match root.tag == |sp|::LATTICE_ANCHOR {
@@ -536,16 +762,11 @@ public machine plan_slot_sharing_and_promotions(
                                                 )
                                             }
                                         };
-                                        let next_renames: u64 = match can_share_anchor && rename_count < renames_out.length && anchor_idx < slots.length {
-                                            true -> {
-                                                renames_out[rename_count] = SlotRenamePair {
-                                                    from_slot_id: slot.slot_id,
-                                                    to_slot_id: slots[anchor_idx].slot_id
-                                                };
-                                                rename_count + 1u64
-                                            },
-                                            false -> rename_count
+                                        let anchor_slot_id: u32 = match can_share_anchor && anchor_idx < slots.length {
+                                            true -> slots[anchor_idx].slot_id,
+                                            false -> 0u32
                                         };
+                                        let next_renames: u64 = maybe_append_rename(renames_out, rename_count, can_share_anchor, slot.slot_id, anchor_slot_id);
                                         collect_renames(
                                             slots,
                                             roots,
