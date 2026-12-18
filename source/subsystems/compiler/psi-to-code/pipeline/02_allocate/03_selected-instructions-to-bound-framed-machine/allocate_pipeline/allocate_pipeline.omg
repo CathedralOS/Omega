@@ -988,34 +988,41 @@ machine scan_reverse(
             };
         },
         true -> {
-            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start + (remaining - 1u64)];
-            let destination: u64 = inst.destination_vreg;
-            let high: u64 = inst.high_result_vreg;
+            let idx: u64 = start + (remaining - 1u64);
+            let op: u8 = program.instructions[idx].opcode;
+            let destination: u64 = program.instructions[idx].destination_vreg;
+            let high: u64 = program.instructions[idx].high_result_vreg;
             let low_bit: u64 = domain_bit(state, destination, word);
             let high_bit: u64 = domain_bit(state, high, word);
             let written: u64 = low_bit | high_bit;
             let through: u64 = live & (~written);
-            let call: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            let span: |selected_ir|::CallArgumentSpan = inst.arguments;
-            let first: u64 = span.start;
-            let count: u64 = span.count;
-            let arguments: u64 = match {
-                !call || first > program.arguments.vregs.length || count > program.arguments.vregs.length - first -> 0,
-                _ -> call_operand_bits(state, word, @program.arguments.vregs[first..first + count], 0, 0)
+            let call: bool = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            let arguments: u64 = match call {
+                false -> 0u64,
+                true -> {
+                    let span: |selected_ir|::CallArgumentSpan = program.instructions[idx].arguments;
+                    let first: u64 = span.start;
+                    let count: u64 = span.count;
+                    match first <= program.arguments.vregs.length && count <= program.arguments.vregs.length - first {
+                        true -> call_operand_bits(state, word, @program.arguments.vregs[first..first + count], 0, 0),
+                        false -> 0u64
+                    }
+                }
             };
-            let reads: u64 = arguments | domain_bit(state, inst.source_left_vreg, word) | domain_bit(state, inst.source_right_vreg, word);
-            let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |selected_ir|::word_division(inst.opcode);
-            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (word_pair || inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER
-                    || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
+            let left_v: u64 = program.instructions[idx].source_left_vreg;
+            let right_v: u64 = program.instructions[idx].source_right_vreg;
+            let reads: u64 = arguments | domain_bit(state, left_v, word) | domain_bit(state, right_v, word);
+            let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |selected_ir|::word_division(op);
+            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (word_pair || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
                 true -> {
                     let layout: |selected_ir|::IntegerRegisters = |selected_ir|::integer_registers(
                         program.target_arch,
-                        inst.opcode,
-                        inst.trapping.form,
-                        inst.saturating
+                        op,
+                        program.instructions[idx].trapping.form,
+                        program.instructions[idx].saturating
                     );
                     let lhs: u64 = pinned_mask(state, layout.left, 0);
-                    let fixed: u64 = match inst.source_right_vreg == 0 {
+                    let fixed: u64 = match right_v == 0 {
                         true ->
                             match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                                 true -> lhs,
@@ -1024,8 +1031,8 @@ machine scan_reverse(
                         false -> lhs | pinned_mask(state, layout.right, 0) | pinned_mask(state, layout.scratch, 0)
                     };
                     let second: u64 = match layout.fixed_pair {
-                        true -> domain_bit(state, inst.source_left_vreg, word),
-                        false -> domain_bit(state, inst.source_right_vreg, word)
+                        true -> domain_bit(state, left_v, word),
+                        false -> domain_bit(state, right_v, word)
                     };
                     let first_mask: u64 = match layout.fixed_pair {
                         true -> pinned_mask(state, layout.right, 0),
@@ -1043,7 +1050,7 @@ machine scan_reverse(
             };
             // The byte loop needs its scratch even when the pointer
             // or value dies here. Protect both operands and the result.
-            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |selected_ir|::packed_memory(inst.opcode, inst.memory_width_bytes) {
+            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |selected_ir|::packed_memory(op, program.instructions[idx].memory_width_bytes) {
                 true -> {
                     let scratch: u64 = pinned_mask(state, state.spills.right, 0);
                     state.has_fixed_registers = true;
@@ -1078,9 +1085,8 @@ machine scan_reverse(
                     match domain < 128u64 {
                         true -> {
                             let row: u64 = domain * 2u64 + word;
-                            let source: u64 = inst.source_left_vreg;
-                            match word == 0u64 && inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && inst.source_right_vreg == 0u64 && source > 0u64
-                                    && source < MAX_TRACKED_VREGS {
+                            let source: u64 = left_v;
+                            match word == 0u64 && op == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 && source > 0u64 && source < MAX_TRACKED_VREGS {
                                 true -> {
                                     let peer: u64 = state.domain_of[source];
                                     let vote: u64 = state.problem.copies_len;
@@ -1102,7 +1108,7 @@ machine scan_reverse(
                                 },
                                 false -> {}
                             };
-                            let blocked: u64 = match inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && inst.source_right_vreg == 0u64 {
+                            let blocked: u64 = match op == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 {
                                 true -> through,
                                 false -> through | reads
                             };
@@ -1757,22 +1763,26 @@ public machine allocate_selected_instructions(
             transition ioffset < ilen {
                 true -> {
                     let islot: u64 = istart + ioffset;
-                    let inst: |selected_ir|::SelectedInstructionEntry = src_prog.instructions[islot];
-                    record_definition(vstate, inst.destination_vreg, false);
-                    match inst.high_result_vreg != 0 {
-                        true -> record_definition(vstate, inst.high_result_vreg, false),
+                    let dst_v: u64 = src_prog.instructions[islot].destination_vreg;
+                    let high_v: u64 = src_prog.instructions[islot].high_result_vreg;
+                    let op: u8 = src_prog.instructions[islot].opcode;
+                    record_definition(vstate, dst_v, false);
+                    match high_v != 0 {
+                        true -> record_definition(vstate, high_v, false),
                         false -> {}
                     };
-                    match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                    match op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.has_calls = true;
-                            match inst.result_storage_bytes > vstate.result_storage_bytes {
+                            let res_bytes: u16 = src_prog.instructions[islot].result_storage_bytes;
+                            match res_bytes > vstate.result_storage_bytes {
                                 true -> {
-                                    vstate.result_storage_bytes = inst.result_storage_bytes;
+                                    vstate.result_storage_bytes = res_bytes;
                                 },
                                 false -> {}
                             };
-                            match inst.arguments.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, inst.arguments) {
+                            let args: |selected_ir|::CallArgumentSpan = src_prog.instructions[islot].arguments;
+                            match args.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, args) {
                                 true -> {
                                     vstate.problem.domain_count = 1025u64;
                                 },
@@ -1850,19 +1860,27 @@ public machine allocate_selected_instructions(
                                 };
                                 let count: u64 = span.count;
                                 let offset: u64 = span.start;
-                                transition first > out_prog.arguments.rows.length || count > out_prog.arguments.rows.length - first || offset > src.arguments.vregs.length
-                                        || count > src.arguments.vregs.length - offset || !place_inputs(
-                                        out_prog.abi,
-                                        |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
-                                        inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
-                                        @src.arguments.parameter_bits[offset..offset + count],
-                                        @mutable state.outgoing
-                                    ) || !bind_call_arguments(
-                                        state,
-                                        @src.arguments.vregs[offset..offset + count],
-                                        @mutable out_prog.arguments.rows[first..first + count],
-                                        0
-                                    ) {
+                                let args_ok: bool = match count == 0u64 {
+                                    true -> {
+                                        state.outgoing.stack_bytes = 0;
+                                        true
+                                    },
+                                    false ->
+                                        first <= out_prog.arguments.rows.length && count <= out_prog.arguments.rows.length - first && offset <= src.arguments.vregs.length
+                                            && count <= src.arguments.vregs.length - offset && place_inputs(
+                                            out_prog.abi,
+                                            |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
+                                            inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
+                                            @src.arguments.parameter_bits[offset..offset + count],
+                                            @mutable state.outgoing
+                                        ) && bind_call_arguments(
+                                            state,
+                                            @src.arguments.vregs[offset..offset + count],
+                                            @mutable out_prog.arguments.rows[first..first + count],
+                                            0
+                                        )
+                                };
+                                transition !args_ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
                                         let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);

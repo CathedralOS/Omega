@@ -154,17 +154,23 @@ machine reset_block_local_state(
     state: @mutable BlockSelectionState,
     owner: u64
 ) {
-    clear_local_loop(state, owner, 0u64);
+    let vreg_limit: u64 = match
+    state.highest_vreg <= MAX_TRACKED_VREGS {
+        true -> state.highest_vreg, false -> MAX_TRACKED_VREGS
+    }
+    ;
+    clear_local_loop(state, owner, 0u64, vreg_limit);
 
     machine clear_local_loop(
         target_state: @mutable BlockSelectionState,
         local_owner: u64,
-        vreg_index: u64
+        vreg_index: u64,
+        limit: u64
     )
-        requires vreg_index <= MAX_TRACKED_VREGS
-        terminates by MAX_TRACKED_VREGS - vreg_index
+        requires vreg_index <= limit && limit <= MAX_TRACKED_VREGS
+        terminates by limit - vreg_index
     {
-        transition vreg_index < MAX_TRACKED_VREGS {
+        transition vreg_index < limit {
             true -> {
                 target_state.is_constant[vreg_index] = false;
                 target_state.constant_negative[vreg_index] = false;
@@ -175,7 +181,7 @@ machine reset_block_local_state(
                     false -> 0
                 };
                 target_state.use_summaries[vreg_index] = |branch_plan|::empty_value_use_summary();
-                clear_local_loop(target_state, local_owner, vreg_index + 1u64)
+                clear_local_loop(target_state, local_owner, vreg_index + 1u64, limit)
             },
             false -> {}
         }
@@ -959,6 +965,51 @@ machine select_single_operation(
                 !note_vreg_defined(state, operation.result_value_id, false, false, 0) || !|word|::append(out_selected, |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS, register_class: |selected_ir|::SEL_REG_CLASS_GPR64, destination_vreg: operation.result_value_id, local_storage_bytes: operation.local_storage_bytes,.. }) ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
                 _ -> |selected_ir|::SELECT_OK
+            }
+        },
+        operation.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || operation.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD -> {
+            let op_kind: u8 = operation.operation_kind;
+            let emit_pos: u64 = out_selected.instruction_count;
+            let base_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
+            let value_ok: bool = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
+                true -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos),
+                false -> true
+            };
+            match base_ok && value_ok {
+                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                true -> {
+                    let offset_encodable: bool = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                        true -> |slp_vec|::encodable_offset(operation.storage_byte_offset),
+                        false -> true
+                    };
+                    let mem_opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
+                        true -> |selected_ir|::SEL_OP_LOAD_MEM,
+                        false -> |selected_ir|::SEL_OP_STORE_MEM
+                    };
+                    let emitted: bool = |word|::append(
+                        out_selected,
+                        |selected_ir|::SelectedInstructionEntry {
+                            opcode: mem_opcode,
+                            register_class: operation.register_class,
+                            destination_vreg: operation.result_value_id,
+                            source_left_vreg: operation.left_value_id,
+                            source_right_vreg: operation.right_value_id,
+                            memory_offset: operation.storage_byte_offset,
+                            memory_width_bytes: operation.storage_access_bytes,
+                            memory_direct_offset_required: operation.storage_direct_offset_required,
+                            memory_offset_folded: offset_encodable,
+                            ..
+                        }
+                    );
+                    let def_ok: bool = match op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
+                        true -> note_vreg_defined(state, operation.result_value_id, false, false, 0u64),
+                        false -> true
+                    };
+                    match emitted && def_ok {
+                        true -> |selected_ir|::SELECT_OK,
+                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                    }
+                }
             }
         },
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
@@ -2043,9 +2094,9 @@ machine probe_slp_adjacent_loads(
     {
         transition offset < limit && found_count < 16u64 {
             true -> {
-                let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
-                match inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM {
+                match source_selected.instructions[start_pos + offset].opcode == |selected_ir|::SEL_OP_LOAD_MEM {
                     true -> {
+                        let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
                         target_scratch.slp_nodes[found_count] = |slp_vec|::TreeNode {
                             op: |slp_vec|::LOAD,
                             left: 0u64,
@@ -2130,32 +2181,35 @@ machine collect_use_owners(
     {
         transition remaining != 0 && index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
             true -> {
-                let op: |abstract_ir|::AbstractOperationEntry = program.operations[index];
+                let res_id: u64 = program.operations[index].result_value_id;
+                let res_fields: u64 = program.operations[index].result_field_count;
+                let op_kind: u8 = program.operations[index].operation_kind;
                 // Reserve the full function's register interval before the
                 // first edge can allocate scratch for a cycle.
-                let width: u64 = match op.result_field_count > 1 {
-                    true -> op.result_field_count,
+                let width: u64 = match res_fields > 1 {
+                    true -> res_fields,
                     false -> 1
                 };
-                match op.result_value_id < MAX_TRACKED_VREGS && width <= MAX_TRACKED_VREGS - op.result_value_id && op.result_value_id + width > state.highest_vreg {
+                match res_id < MAX_TRACKED_VREGS && width <= MAX_TRACKED_VREGS - res_id && res_id + width > state.highest_vreg {
                     true -> {
-                        state.highest_vreg = op.result_value_id + width;
+                        state.highest_vreg = res_id + width;
                     },
                     false -> {}
                 };
                 match {
-                    op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
-                        let start: u64 = op.arguments.start;
-                        let count: u64 = op.arguments.count;
-                        match |abstract_ir|::contains_arguments(@program.arguments, op.arguments) {
+                    op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
+                        let span: |abstract_ir|::CallArgumentSpan = program.operations[index].arguments;
+                        let start: u64 = span.start;
+                        let count: u64 = span.count;
+                        match |abstract_ir|::contains_arguments(@program.arguments, span) {
                             true -> reserve_arguments(state, owner, @program.arguments.values[start..start + count], 0),
                             false -> {}
                         };
                     },
-                    |abstract_ir|::scalar_constant(op.operation_kind) -> {},
+                    |abstract_ir|::scalar_constant(op_kind) -> {},
                     _ -> {
-                        reserve(state, owner, op.left_value_id);
-                        reserve(state, owner, op.right_value_id);
+                        reserve(state, owner, program.operations[index].left_value_id);
+                        reserve(state, owner, program.operations[index].right_value_id);
                     }
                 };
                 visit(program, state, owner, index + 1, remaining - 1)
@@ -2193,6 +2247,12 @@ machine collect_use_owners(
                 state.use_owner[value] = match previous == 0 || previous == owner {
                     true -> owner,
                     false -> |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1
+                };
+                match value + 1u64 > state.highest_vreg {
+                    true -> {
+                        state.highest_vreg = value + 1u64;
+                    },
+                    false -> {}
                 };
             },
             false -> {}
