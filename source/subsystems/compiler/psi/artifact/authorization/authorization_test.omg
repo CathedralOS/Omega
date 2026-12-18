@@ -556,3 +556,415 @@ public machine test_wired_authorization_entrypoints(
     |sq|::packet_init(@mutable bufs.packet);
     require_true(|ep|::authorization_validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_OK);
 }
+
+machine fill_unbounded_schema_fixture(
+    schema_reqs: @mutable [|sq|::SchemaRequestInfo],
+    module_pool: @mutable [u8],
+    module_pool_len: @mutable u64,
+    decls: @mutable [|sq|::SelectionDeclaration],
+    packet_pool: @mutable [u8],
+    packet_pool_len: @mutable u64,
+    owner_custody: |ds|::DeclarationCustody,
+    total_rows: u64,
+    idx: u64
+)
+    requires total_rows <= schema_reqs.length && total_rows <= decls.length && total_rows <= 200u64 && idx <= total_rows
+    terminates by total_rows - idx
+{
+    transition idx < total_rows {
+        true -> {
+            // Insert schema requests in reverse identity order to exercise binary-search insertion across >32 rows.
+            let rev: u64 = total_rows - 1u64 - idx;
+            let name_bytes: [u8; 3] = [
+                83u8,
+                (48u64 + (rev / 10u64)) as u8,
+                (48u64 + (rev % 10u64)) as u8
+            ];
+            let m_span: |sq|::TextSpan = |sq|::push_bytes_slice(module_pool, module_pool_len, @name_bytes[..]);
+            let p_span: |sq|::TextSpan = |sq|::push_bytes_slice(packet_pool, packet_pool_len, @name_bytes[..]);
+            schema_reqs[idx] = |sq|::SchemaRequestInfo {
+                identity_index: (100u64 + rev) as u32,
+                identity_text: m_span,
+                is_calling_policy: true,
+                is_entry: (rev % 2u64) == 0u64
+            };
+            decls[idx] = |sq|::SelectionDeclaration {
+                id: 1u64 + idx,
+                identity: p_span,
+                has_callable_identity: false,
+                callable_identity: |sq|::text_span_empty(),
+                purpose: |sq|::PURPOSE_PRODUCT,
+                custody: owner_custody
+            };
+            fill_unbounded_schema_fixture(schema_reqs, module_pool, module_pool_len, decls, packet_pool, packet_pool_len, owner_custody, total_rows, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_selection_fixture(
+    machines: @mutable [|sq|::EmittedMachineInfo],
+    boundaries: @mutable [|sq|::EmittedBoundaryInfo],
+    calls: @mutable [|sq|::EmittedCallInfo],
+    module_pool: @mutable [u8],
+    module_pool_len: @mutable u64,
+    decls: @mutable [|sq|::SelectionDeclaration],
+    questions: @mutable [|sq|::SelectionQuestion],
+    joins: @mutable [|sq|::SelectionJoin],
+    packet_pool: @mutable [u8],
+    packet_pool_len: @mutable u64,
+    allowed_questions: @mutable [u64],
+    item_count: u64,
+    idx: u64
+)
+    requires item_count <= 99u64
+        && item_count <= machines.length
+        && item_count <= boundaries.length
+        && item_count <= calls.length
+        && item_count <= decls.length
+        && item_count <= questions.length
+        && item_count <= allowed_questions.length
+        && item_count * 3u64 <= joins.length
+        && idx <= item_count
+    terminates by item_count - idx
+{
+    transition idx < item_count {
+        true -> {
+            let name_bytes: [u8; 3] = [
+                68u8,
+                (48u64 + (idx / 10u64)) as u8,
+                (48u64 + (idx % 10u64)) as u8
+            ];
+            let m_span: |sq|::TextSpan = |sq|::push_bytes_slice(module_pool, module_pool_len, @name_bytes[..]);
+            let p_span: |sq|::TextSpan = |sq|::push_bytes_slice(packet_pool, packet_pool_len, @name_bytes[..]);
+            let id_num: u64 = 1u64 + idx;
+            let entry_block: u64 = 1000u64 + idx;
+            let site_id: u64 = 2000u64 + idx;
+            let b_id: u64 = 3000u64 + idx;
+
+            machines[idx] = |sq|::EmittedMachineInfo { id: id_num, entry: entry_block, semantic_declaration: m_span };
+            boundaries[idx] = |sq|::EmittedBoundaryInfo {
+                id: b_id,
+                semantic_declaration: m_span,
+                is_generated_accessor: false
+            };
+            calls[idx] = |sq|::EmittedCallInfo {
+                machine: id_num,
+                site_kind: |sq|::SITE_INVOCATION,
+                site_id: site_id,
+                site_ordinal: 0u32,
+                target_kind: |sq|::CALL_TARGET_BOUNDARY,
+                target_id: b_id,
+                contract_identity: m_span
+            };
+            decls[idx] = |sq|::SelectionDeclaration {
+                id: id_num,
+                identity: p_span,
+                has_callable_identity: true,
+                callable_identity: p_span,
+                purpose: |sq|::PURPOSE_BUILD,
+                custody: |ds|::custody_kind(|ds|::CUSTODY_UNOWNED_USER)
+            };
+            mutable q: |sq|::SelectionQuestion;
+            q.id = id_num;
+            q.lexical_owner = id_num;
+            q.node_kind = |sq|::NODE_EXPRESSION;
+            q.node_index = (1u64 + idx) as u32;
+            q.node_generation = 1u32;
+            q.purpose = |sq|::PURPOSE_BUILD;
+            q.form = |sq|::FORM_PUBLISHED;
+            q.role = |sq|::ROLE_EXECUTABLE;
+            q.ref_kind = |sq|::REF_DECLARATION;
+            q.ref_decl = id_num;
+            questions[idx] = q;
+            allowed_questions[idx] = id_num;
+
+            let j_base: u64 = idx * 3u64;
+            match j_base < joins.length && j_base + 1u64 < joins.length && j_base + 2u64 < joins.length {
+                true -> {
+                    mutable j_m: |sq|::SelectionJoin;
+                    j_m.kind = |sq|::JOIN_MACHINE;
+                    j_m.declaration = id_num;
+                    j_m.
+                    machine = id_num;
+                    j_m.block_or_head = entry_block;
+                    joins[j_base] = j_m;
+
+                    mutable j_b: |sq|::SelectionJoin;
+                    j_b.kind = |sq|::JOIN_BOUNDARY;
+                    j_b.declaration = id_num;
+                    j_b.target_id = b_id;
+                    joins[j_base + 1u64] = j_b;
+
+                    mutable j_c: |sq|::SelectionJoin;
+                    j_c.kind = |sq|::JOIN_INVOCATION;
+                    j_c.question = id_num;
+                    j_c.declaration = id_num;
+                    j_c.
+                    machine = id_num;
+                    j_c.site_kind = |sq|::SITE_INVOCATION;
+                    j_c.site_id = site_id;
+                    j_c.site_ordinal = 0u32;
+                    j_c.target_kind = |sq|::CALL_TARGET_BOUNDARY;
+                    j_c.target_id = b_id;
+                    joins[j_base + 2u64] = j_c;
+                },
+                _ -> {}
+            };
+
+            fill_unbounded_selection_fixture(
+                machines,
+                boundaries,
+                calls,
+                module_pool,
+                module_pool_len,
+                decls,
+                questions,
+                joins,
+                packet_pool,
+                packet_pool_len,
+                allowed_questions,
+                item_count,
+                idx + 1u64
+            )
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_selection_questions_slices(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    |ds|::scope_clear(@mutable bufs.build_scope);
+    |ds|::scope_clear(@mutable bufs.product_scope);
+    let art_a: |auth|::TerminalArtifactIdentity = make_id32(7u8);
+    let pkg_a: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(11u8) };
+    let cust_a: |ds|::DeclarationCustody = |ds|::custody_package(pkg_a);
+
+    // 1. ProductSchemaCustody over 40 distinct schemas (> fixed 32 cap), inserted out of order.
+    mutable schema_reqs: [|sq|::SchemaRequestInfo; 40];
+    mutable schema_decls: [|sq|::SelectionDeclaration; 40];
+    mutable schema_m_pool: [u8; 256];
+    mutable schema_m_len: u64 = 0u64;
+    mutable schema_p_pool: [u8; 256];
+    mutable schema_p_len: u64 = 0u64;
+    fill_unbounded_schema_fixture(
+        @mutable schema_reqs[..],
+        @mutable schema_m_pool[..],
+        @mutable schema_m_len,
+        @mutable schema_decls[..],
+        @mutable schema_p_pool[..],
+        @mutable schema_p_len,
+        cust_a,
+        40u64,
+        0u64
+    );
+
+    mutable out_rows: [|sq|::SchemaDeclarationRow; 40];
+    mutable row_texts: [|sq|::TextSpan; 40];
+    mutable out_count: u64 = 0u64;
+    let build_ok: u8 = |sq|::product_schema_custody_build_slice(
+        @schema_reqs[..],
+        40u64,
+        @schema_m_pool[..],
+        @schema_decls[..],
+        40u64,
+        @schema_p_pool[..],
+        @mutable out_rows[..],
+        @mutable row_texts[..],
+        @mutable out_count
+    );
+    require_true(build_ok == |sq|::SQ_OK && out_count == 40u64);
+    let hit_mid: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 138u32, true);
+    require_true(hit_mid.status == |sq|::SQ_OK && hit_mid.custody.kind == |ds|::CUSTODY_PACKAGE);
+    let miss_odd_entry: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 139u32, true);
+    require_true(miss_odd_entry.status == |sq|::SQ_ERR_CUSTODY_REFUSED);
+    let hit_odd_policy: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 139u32, false);
+    require_true(hit_odd_policy.status == |sq|::SQ_OK);
+
+    // Negative twin: undersized out_rows returns SQ_ERR_CAPACITY instead of silently truncating.
+    mutable short_rows: [|sq|::SchemaDeclarationRow; 32];
+    mutable short_texts: [|sq|::TextSpan; 32];
+    let build_cap: u8 = |sq|::product_schema_custody_build_slice(
+        @schema_reqs[..],
+        40u64,
+        @schema_m_pool[..],
+        @schema_decls[..],
+        40u64,
+        @schema_p_pool[..],
+        @mutable short_rows[..],
+        @mutable short_texts[..],
+        @mutable out_count
+    );
+    require_true(build_cap == |sq|::SQ_ERR_CAPACITY);
+
+    // 2. Unbounded validate & admit over 70 machines/boundaries/calls/decls/questions/consents (>32/64) and 210 joins (>128).
+    mutable machines: [|sq|::EmittedMachineInfo; 70];
+    mutable boundaries: [|sq|::EmittedBoundaryInfo; 70];
+    mutable calls: [|sq|::EmittedCallInfo; 70];
+    mutable descs: [|sq|::EmittedDescriptorInfo; 1];
+    mutable edges: [|sq|::EmittedEdgeInfo; 1];
+    mutable m_pool: [u8; 512];
+    mutable m_pool_len: u64 = 0u64;
+    mutable decls: [|sq|::SelectionDeclaration; 70];
+    mutable questions: [|sq|::SelectionQuestion; 70];
+    mutable joins: [|sq|::SelectionJoin; 210];
+    mutable p_pool: [u8; 512];
+    mutable p_pool_len: u64 = 0u64;
+    mutable allowed_q: [u64; 70];
+    let allowed_s: [u64; 1] = [0u64];
+
+    fill_unbounded_selection_fixture(
+        @mutable machines[..],
+        @mutable boundaries[..],
+        @mutable calls[..],
+        @mutable m_pool[..],
+        @mutable m_pool_len,
+        @mutable decls[..],
+        @mutable questions[..],
+        @mutable joins[..],
+        @mutable p_pool[..],
+        @mutable p_pool_len,
+        @mutable allowed_q[..],
+        70u64,
+        0u64
+    );
+
+    mutable counts: |sq|::ValidateScratchCounts;
+    mutable covered_calls: [bool; 70];
+    mutable covered_descs: [bool; 1];
+    mutable joined_questions: [u64; 70];
+    mutable origin_machine: [u64; 70];
+    mutable origin_decl: [u64; 70];
+    mutable origin_head: [u64; 70];
+    mutable borigin_boundary: [u64; 70];
+    mutable borigin_decl: [u64; 70];
+    mutable folded_machine: [u64; 1];
+    mutable folded_edge: [u64; 1];
+
+    let admit_ok: u8 = |sq|::admit_selection_questions_with_consent_slice(
+        true,
+        @machines[..],
+        70u64,
+        @boundaries[..],
+        70u64,
+        @calls[..],
+        70u64,
+        @descs[..],
+        0u64,
+        @edges[..],
+        0u64,
+        @m_pool[..],
+        @decls[..],
+        70u64,
+        @questions[..],
+        70u64,
+        @joins[..],
+        210u64,
+        @p_pool[..],
+        false,
+        @bufs.build_scope,
+        false,
+        @bufs.product_scope,
+        true,
+        @allowed_q[..],
+        70u64,
+        @allowed_s[..],
+        0u64,
+        @mutable counts,
+        @mutable covered_calls[..],
+        @mutable covered_descs[..],
+        @mutable joined_questions[..],
+        @mutable origin_machine[..],
+        @mutable origin_decl[..],
+        @mutable origin_head[..],
+        @mutable borigin_boundary[..],
+        @mutable borigin_decl[..],
+        @mutable folded_machine[..],
+        @mutable folded_edge[..]
+    );
+    require_true(admit_ok == |sq|::SQ_OK);
+    require_true(counts.origin_count == 70u64 && counts.borigin_count == 70u64 && counts.joined_q_count == 70u64);
+
+    // Negative twin: undersized joined_questions scratch returns SQ_ERR_CAPACITY instead of silently dropping entries.
+    mutable short_joined: [u64; 64];
+    let join_cap: u8 = |sq|::validate_selection_questions_slice(
+        @machines[..],
+        70u64,
+        @boundaries[..],
+        70u64,
+        @calls[..],
+        70u64,
+        @descs[..],
+        0u64,
+        @edges[..],
+        0u64,
+        @m_pool[..],
+        @decls[..],
+        70u64,
+        @questions[..],
+        70u64,
+        @joins[..],
+        210u64,
+        @p_pool[..],
+        @mutable counts,
+        @mutable covered_calls[..],
+        @mutable covered_descs[..],
+        @mutable short_joined[..],
+        @mutable origin_machine[..],
+        @mutable origin_decl[..],
+        @mutable origin_head[..],
+        @mutable borigin_boundary[..],
+        @mutable borigin_decl[..],
+        @mutable folded_machine[..],
+        @mutable folded_edge[..]
+    );
+    require_true(join_cap == |sq|::SQ_ERR_CAPACITY);
+
+    // Negative twin: omitting the 70th question from invocation consent refuses admission.
+    let admit_refused: u8 = |sq|::admit_selection_questions_with_consent_slice(
+        true,
+        @machines[..],
+        70u64,
+        @boundaries[..],
+        70u64,
+        @calls[..],
+        70u64,
+        @descs[..],
+        0u64,
+        @edges[..],
+        0u64,
+        @m_pool[..],
+        @decls[..],
+        70u64,
+        @questions[..],
+        70u64,
+        @joins[..],
+        210u64,
+        @p_pool[..],
+        false,
+        @bufs.build_scope,
+        false,
+        @bufs.product_scope,
+        true,
+        @allowed_q[..],
+        69u64,
+        @allowed_s[..],
+        0u64,
+        @mutable counts,
+        @mutable covered_calls[..],
+        @mutable covered_descs[..],
+        @mutable joined_questions[..],
+        @mutable origin_machine[..],
+        @mutable origin_decl[..],
+        @mutable origin_head[..],
+        @mutable borigin_boundary[..],
+        @mutable borigin_decl[..],
+        @mutable folded_machine[..],
+        @mutable folded_edge[..]
+    );
+    require_true(admit_refused == |sq|::SQ_ERR_CUSTODY_REFUSED);
+}
