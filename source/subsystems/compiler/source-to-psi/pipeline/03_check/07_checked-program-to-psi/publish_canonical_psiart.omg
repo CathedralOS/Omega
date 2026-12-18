@@ -9,6 +9,7 @@ use production/boolean_edges.omg;
 use cleanup.omg;
 use production/boundary_calls.omg;
 use production/provider_candidates.omg;
+use production/selected_providers.omg;
 use production/call_arguments.omg;
 use production/callbacks.omg;
 use production/collection_views.omg;
@@ -119,6 +120,7 @@ public data CanonicalPsiPublishWorkspace {
     ownership: |cleanup|::ParameterFlow;
     storage_types: |storage|::TypeMap;
     boundaries: |boundary_calls|::Catalog;
+    providers: |selected_providers|::Workspace;
     callbacks: |callbacks|::Bindings;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
@@ -3231,7 +3233,7 @@ machine publish_selected(
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
                                                 !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
-                                                !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], @mutable workspace.input) ->
+                                                !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
                                                 workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || !allows_requirements(purpose, @workspace.boundaries)) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
@@ -3259,6 +3261,7 @@ machine publish_selected(
                                                                     workspace.input.service_count,
                                                                     workspace.input.boundary_machine_count,
                                                                     workspace.input.candidate_count,
+                                                                    workspace.input.interfaces.provider_count,
                                                                     @mutable workspace.reopen
                                                                 ) {
                                                                 |report|::ReopenedPublication::Refused ->

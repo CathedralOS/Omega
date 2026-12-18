@@ -297,3 +297,29 @@ public machine selection_purpose_for_declaring_package(
         _ -> SEL_PURPOSE_PRODUCT
     }
 }
+
+// TargetProfile::identity_tag is the deployed profile in publication
+// custody. Its tags are distinct from the Build ProductTarget codes above.
+// Keep the spelling shared by publication and native entry selection.
+public machine profile_target_name(
+    profile: u8
+) -> @[u8] {
+    match profile {
+        1u8 -> "linux_arm64",
+        2u8 -> "linux_x86_64",
+        3u8 -> "macos_arm64",
+        9u8 -> "macos_x86_64",
+        4u8 -> "windows_x86_64",
+        10u8 -> "windows_arm64",
+        5u8 -> "uefi_x86_64",
+        6u8 -> "cross_platform_cli",
+        7u8 -> "local_unchecked",
+        8u8 -> "alpha_bootstrap",
+        11u8 -> "wasm32_wasi",
+        12u8 -> "wasm32_freestanding",
+        13u8 -> "wasm32_wasi_p2",
+        14u8 -> "wasm64_wasi",
+        15u8 -> "wasm64_freestanding",
+        _ -> ""
+    }
+}

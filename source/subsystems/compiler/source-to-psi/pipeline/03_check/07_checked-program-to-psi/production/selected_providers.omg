@@ -1,0 +1,331 @@
+// compile_product::prepare_product and side_table_lowering::attach_provider_contracts.
+// The declaration list includes uncalled methods. The reachable boundary
+// applications contribute candidates separately, never the schema shape.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as product;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/provider_surface.omg as surface;
+use {psi_publication_records}/published_entry.omg as owners;
+use {psi_service_surface}/commitment.omg;
+use {psi_service_surface}/identities.omg as ids;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Workspace {
+    text: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
+    used: u64;
+    methods: [|surface|::Method; |ids|::MAX_PROVIDER_IDENTITIES];
+    count: u64;
+    parameters: [|commitment|::TextSpan; |types|::MAX_TYPE_ARGS];
+    indices: [u32; |types|::MAX_TYPE_ARGS];
+    arity: u64;
+    encoded: [u8; |codec|::CANONICAL_MAX_NAMES];
+}
+
+machine name(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> @[u8] {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> @resolved.names.bytes[..0],
+        _ -> {
+            let id: u32 = resolved.symbol_name[slot];
+            let index: u64 = (id as u64) -| 1;
+            transition {
+                id == 0 || id > resolved.names.count || index >= resolved.names.starts.length || index >= resolved.names.lengths.length ->
+                    @resolved.names.bytes[..0],
+                _ -> {
+                    let start: u64 = resolved.names.starts[index] as u64;
+                    let end: u64 = start + (resolved.names.lengths[index] as u64);
+                    transition end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
+                        true -> @resolved.names.bytes[start..end],
+                        false -> @resolved.names.bytes[..0]
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only builtin type IDs with an exact declaration spelling are closed here.
+// A nominal or applied type needs its authored identity, not its storage type.
+machine operand(
+    id: u32,
+    work: @mutable Workspace
+) -> |commitment|::TextSpan {
+    let spelling: @[u8] = match id {
+        |types|::TYPE_BOOL -> "bool",
+        |types|::TYPE_U8 -> "u8",
+        |types|::TYPE_U16 -> "u16",
+        |types|::TYPE_U32 -> "u32",
+        |types|::TYPE_U64 -> "u64",
+        |types|::TYPE_I8 -> "i8",
+        |types|::TYPE_I16 -> "i16",
+        |types|::TYPE_I32 -> "i32",
+        |types|::TYPE_I64 -> "i64",
+        |types|::TYPE_F32 -> "f32",
+        |types|::TYPE_F64 -> "f64",
+        _ -> ""
+    };
+    let start: u64 = work.used;
+    let next: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, spelling);
+    transition next.ok {
+        false -> |commitment|::TextSpan { .. },
+        true -> {
+            work.used = next.next_pos;
+            |commitment|::TextSpan { start: start, len: spelling.length }
+        }
+    }
+}
+
+machine arguments(
+    args: @[u32],
+    work: @mutable Workspace,
+    index: u64
+) -> bool
+    requires index <= args.length
+    terminates by args.length - index
+{
+    let slot: u64 = work.arity;
+    transition {
+        index == args.length -> true,
+        slot >= work.parameters.length -> false,
+        _ -> {
+            let text: |commitment|::TextSpan = operand(args[index], work);
+            work.parameters[slot] = text;
+            work.arity = slot + 1;
+            transition {
+                text.len == 0 -> false,
+                _ -> arguments(args, work, index + 1)
+            }
+        }
+    }
+}
+
+machine method(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    member: u32,
+    owner: u32,
+    work: @mutable Workspace
+) -> bool {
+    let signature: u32 = |types|::boundary_signature(typed, member);
+    let offset: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+    let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
+    let result: u32 = |types|::type_data_c(@typed.pool, signature);
+    let index: u64 = work.count;
+    let start: u64 = work.used;
+    let first: u64 = work.arity;
+    let label: @[u8] = name(resolved, member);
+    transition {
+        index >= work.methods.length || label.length == 0 || signature == |types|::TYPE_NONE -> false,
+        offset > typed.pool.args.length || count > typed.pool.args.length - offset || offset + count >(typed.pool.args_count as u64) -> false,
+        _ -> {
+            let prefix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, name(resolved, owner));
+            let sep: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], prefix.next_pos, "::");
+            let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], sep.next_pos, label);
+            work.used = end.next_pos;
+            transition {
+                !prefix.ok || !sep.ok || !end.ok || end.next_pos <= start -> false,
+                !arguments(@typed.pool.args[offset..offset + count], work, 0) -> false,
+                _ -> {
+                    let output: |commitment|::TextSpan = match result == |types|::TYPE_UNIT {
+                        true -> |commitment|::TextSpan { .. },
+                        false -> operand(result, work)
+                    };
+                    work.methods[index] = |surface|::Method {
+                        requirement: |commitment|::TextSpan { start: start, len: end.next_pos - start },
+                        first: first,
+                        count: count,
+                        result: output,
+                        ..
+                    };
+                    work.count = index + 1;
+                    result == |types|::TYPE_UNIT || output.len != 0
+                }
+            }
+        }
+    }
+}
+
+machine provider_of(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    member: u32,
+    machine_id: u32
+) -> u32 {
+    let index: u64 = (machine_id as u64) -| 1;
+    let slot: u64 = (member as u64) -| 1;
+    transition {
+        machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length || index >= program.machine_requirement.length -> 0,
+        member == 0 || slot >= resolved.symbol_name.length || slot >= typed.sym_types.length || program.machine_requirement[index] != member -> 0,
+        _ -> {
+            let implementation: u32 = program.machines[index].sym_id;
+            let body: u64 = (implementation as u64) -| 1;
+            transition {
+                implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> 0,
+                body >= resolved.symbol_name.length || resolved.symbol_name[body] != resolved.symbol_name[slot] || typed.sym_types[body] != typed.sym_types[slot] ->
+                    0,
+                _ -> resolved.symbol_parent[body]
+            }
+        }
+    }
+}
+
+machine members(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    by_member: @[u32],
+    owner: u32,
+    provider: u32,
+    work: @mutable Workspace,
+    member: u32,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    let slot: u64 = (member as u64) -| 1;
+    transition {
+        member == 0 -> work.count != 0,
+        remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= by_member.length -> false,
+        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && (slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != owner || provider_of(program, resolved, typed, member, by_member[slot]) != provider || !method(resolved, typed, member, owner, work)) ->
+            false,
+        _ -> members(program, resolved, typed, by_member, owner, provider, work, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
+    }
+}
+
+machine publish_one(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    by_member: @[u32],
+    owner: u32,
+    provider: u32,
+    target: @[u8],
+    key: [u8; 32],
+    work: @mutable Workspace,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let slot: u64 = (provider as u64) -| 1;
+    work.count = 0;
+    work.arity = 0;
+    work.used = 0;
+    transition {
+        provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
+        !members(program, resolved, typed, by_member, owner, provider, work, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) -> false,
+        work.arity > work.parameters.length || work.used > work.text.length || work.count > work.methods.length -> false,
+        _ -> {
+            let trait_name: @[u8] = name(resolved, owner);
+            let used: u64 = |surface|::encode(
+                @mutable work.encoded[..],
+                trait_name,
+                key,
+                @work.text[..work.used],
+                @work.parameters[..work.arity],
+                @mutable work.indices[..],
+                @work.methods[..work.count]
+            );
+            transition {
+                used == 0 || used > work.encoded.length -> false,
+                _ -> |codec|::append_fused_provider(input, target, trait_name, @work.encoded[..used], name(resolved, provider), |owners|::custody_package(key))
+            }
+        }
+    }
+}
+
+public machine publish(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    by_member: @[u32],
+    target: u32,
+    key: [u8; 32],
+    work: @mutable Workspace,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    mutable seen: [bool; |symbols|::MAX_SYMBOLS];
+    transition {
+        target > 255 || program.boundary_provider_selection_count > program.boundary_provider_selections.length -> false,
+        _ -> {
+            let platform: @[u8] = |product|::profile_target_name(target as u8);
+            transition {
+                platform.length == 0 -> false,
+                _ ->
+                    visit(
+                        @program.boundary_provider_selections[..program.boundary_provider_selection_count],
+                        program,
+                        resolved,
+                        typed,
+                        by_member,
+                        platform,
+                        key,
+                        work,
+                        input,
+                        @mutable seen[..],
+                        0
+                    )
+            }
+        }
+    }
+
+    machine visit(
+        rows: @[|ir|::BoundaryProviderSelection],
+        program: @|ir|::LoweredProgram,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        by_member: @[u32],
+        target: @[u8],
+        key: [u8; 32],
+        work: @mutable Workspace,
+        input: @mutable |codec|::CanonicalPublishInput,
+        seen: @mutable [bool],
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> true,
+            _ -> {
+                let row: |ir|::BoundaryProviderSelection = rows[index];
+                let member: u64 = (row.requirement_member as u64) -| 1;
+                transition {
+                    row.requirement_member == 0 || member >= typed.boundary_owner.length -> false,
+                    _ -> {
+                        let owner: u32 = typed.boundary_owner[member];
+                        let slot: u64 = (owner as u64) -| 1;
+                        transition {
+                            member >= resolved.symbol_parent.length || resolved.symbol_parent[member] != owner || member >= resolved.symbol_kind.length || resolved.symbol_kind[member] != |symbols|::KIND_STATE ->
+                                false,
+                            owner == 0 || slot >= seen.length || slot >= resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[slot] ->
+                                false,
+                            _ -> {
+                                let ok: bool = seen[slot] || publish_one(
+                                    program,
+                                    resolved,
+                                    typed,
+                                    by_member,
+                                    owner,
+                                    provider_of(program, resolved, typed, row.requirement_member, row.provider_machine),
+                                    target,
+                                    key,
+                                    work,
+                                    input
+                                );
+                                seen[slot] = true;
+                                transition ok {
+                                    false -> false,
+                                    true -> visit(rows, program, resolved, typed, by_member, target, key, work, input, seen, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -90,7 +90,10 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
     |checked|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     verdict.checked_machine_count = 3;
-    let custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    // Linux x86-64 has TargetProfile identity tag 2 but ProductTarget code 1.
+    custody.requested_target_id = 2;
+    custody.selection_target_id = 2;
     let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
         @resolved,
         @typed,
@@ -117,12 +120,33 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
     |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].source_candidate_identity, "Actual::read"));
     |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].provider_declaration, "side_table::provider::Actual"));
     |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].provider_identity, "Actual"));
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_selections[0].provider_identity == bufs.workspace.reopen.tables.provider_candidates[0].provider_identity);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_selections[0].provider_declaration == bufs.workspace.reopen.tables.provider_candidates[0].provider_declaration);
+    |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_selections[0].schema_declaration, "Console"));
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_selections[0].schema_application == bufs.workspace.reopen.tables.provider_selections[0].schema_declaration);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_selections[0].has_provider_package);
+    let position: u64 = bufs.workspace.reopen.tables.provider_selections[0].target_start;
+    let size: u64 = bufs.workspace.reopen.tables.provider_selections[0].target_length;
+    let end: u64 = position +| size;
+    |fixtures|::require_ok(position < end && end <= semantic.length && |fixtures|::slices_equal(@semantic[position..end], "linux_x86_64"));
     |fixtures|::require_ok(!|fixtures|::local_admission(bytes, @published.closed_module.identity, published.result.entry_machine_id, 3));
     |fixtures|::require_ok(|report|::reopen_publication_in(
         bytes,
         @published.closed_module.identity,
         published.result.entry_machine_id,
         3,
+        1,
+        1,
+        0,
+        1,
+        @mutable bufs.workspace.reopen
+    ) in |report|::ReopenedPublication::Refused);
+    |fixtures|::require_ok(|report|::reopen_publication_in(
+        bytes,
+        @published.closed_module.identity,
+        published.result.entry_machine_id,
+        3,
+        1,
         1,
         1,
         0,

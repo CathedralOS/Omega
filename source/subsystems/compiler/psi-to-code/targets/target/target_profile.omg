@@ -5,6 +5,7 @@
 // and `src/lib.rs` (`ApplicationIdentifier`, `HostedApplicationIntent`) 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 
 public const CASE_TAG_BYTE_SIZE: u64 = 4u64;
 public const CASE_TAG_BYTE_ALIGNMENT: u64 = 4u64;
@@ -359,24 +360,7 @@ public machine profile_identity(
 public machine profile_target_name(
     profile: u8
 ) -> @[u8] {
-    match profile {
-        1u8 -> "linux_arm64",
-        2u8 -> "linux_x86_64",
-        3u8 -> "macos_arm64",
-        9u8 -> "macos_x86_64",
-        4u8 -> "windows_x86_64",
-        10u8 -> "windows_arm64",
-        5u8 -> "uefi_x86_64",
-        6u8 -> "cross_platform_cli",
-        7u8 -> "local_unchecked",
-        8u8 -> "alpha_bootstrap",
-        11u8 -> "wasm32_wasi",
-        12u8 -> "wasm32_freestanding",
-        13u8 -> "wasm32_wasi_p2",
-        14u8 -> "wasm64_wasi",
-        15u8 -> "wasm64_freestanding",
-        _ -> ""
-    }
+    |selections|::profile_target_name(profile)
 }
 
 public machine profile_build_case_name(
