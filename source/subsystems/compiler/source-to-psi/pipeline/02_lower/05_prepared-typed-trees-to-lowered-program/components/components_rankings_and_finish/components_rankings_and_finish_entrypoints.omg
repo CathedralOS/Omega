@@ -29,6 +29,50 @@ public machine needs_scalar_activation_identities(
     |fin|::needs_scalar_activation_identities(caller_entry_count, plans)
 }
 
+public machine empty_closure_counters(
+    initial_symbols: u64
+) -> |fin|::ClosureCounters {
+    |fin|::empty_closure_counters(initial_symbols)
+}
+
+public machine run_finish_closure_with_slices(
+    state: @mutable |fin|::ClosureCounters,
+    bodies_present: @mutable [bool],
+    bodies_stubbed: @mutable [bool],
+    can_stub: @[bool],
+    is_prepared_activation: @[bool],
+    extra_symbols_on_read: @[u64],
+    allow_retry_without_stubs: bool
+) -> bool {
+    |fin|::run_finish_closure_with_slices(
+        state,
+        bodies_present,
+        bodies_stubbed,
+        can_stub,
+        is_prepared_activation,
+        extra_symbols_on_read,
+        allow_retry_without_stubs
+    )
+}
+
+public machine clear_requirement_envelopes_with_scratch(
+    envelopes: @mutable [|fin|::MachineEnvelopeSlot],
+    envelope_count: u64,
+    requirements: @[u64],
+    req_len: u64,
+    scratch_sorted: @mutable [u64]
+) -> |fin|::ClearEnvelopesResult {
+    |fin|::clear_requirement_envelopes_with_scratch(envelopes, envelope_count, requirements, req_len, scratch_sorted)
+}
+
+public machine collect_static_interrupt_install_work_csr(
+    boundaries: @[|fin|::StaticInterruptBoundarySpan],
+    bindings: @[|fin|::StaticInterruptBinding],
+    out_pairs: @mutable [|fin|::InterruptInstallPair]
+) -> |fin|::CollectInterruptsResult {
+    |fin|::collect_static_interrupt_install_work_csr(boundaries, bindings, out_pairs)
+}
+
 public machine empty_signature(
 ) -> |rank|::RankSignature {
     |rank|::empty_signature()
