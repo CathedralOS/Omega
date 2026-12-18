@@ -40,3 +40,20 @@ public machine cmd_init_agg_state(
 ) -> |aal|::AggState {
     |aal|::init_agg_state(caps)
 }
+
+public machine cmd_emit_aggregate_argument_into(
+    st: @mutable |aal|::AggState,
+    insts: @mutable [|aal|::AggInst],
+    regs: @mutable [|aal|::AggRegRecord],
+    mems: @mutable [|aal|::AggMemAccess],
+    out_slots: @mutable [|aal|::AggOutgoingSlot],
+    local_slots: @[|aal|::AggLocalSlot],
+    pointers: @[|aal|::AggPlacePointer],
+    fragments: @[|aal|::AggFragment],
+    spec: |aal|::AggregateArgSpec,
+    locations: @[|aal|::AggLocationSpec],
+    out_regs: @mutable [u64],
+    planned_scratch: @mutable [|aal|::PlannedArgFragment]
+) -> |aal|::AggregateArgResult {
+    |aal|::emit_aggregate_argument_into(st, insts, regs, mems, out_slots, local_slots, pointers, fragments, spec, locations, out_regs, planned_scratch)
+}
