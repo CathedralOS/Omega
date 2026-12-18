@@ -1,3 +1,5 @@
+// Lowers `StructuralCaseMembership` checks by reading the sum discriminant from memory or a register fragment and comparing it against `case_tag`.
+
 use super::super::runtime_address::{cross_references, projection_origin, scale};
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
@@ -91,6 +93,8 @@ pub(crate) fn observe(
                 ),
             )?;
         }
+        // Zero-sentinel sums encode case 0 as all-zero bits and case 1 as any
+        // nonzero value (`0 < tag` unsigned).
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
             let zero = transport_register(builder, place, 0)?;
             builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, Default::default())?;

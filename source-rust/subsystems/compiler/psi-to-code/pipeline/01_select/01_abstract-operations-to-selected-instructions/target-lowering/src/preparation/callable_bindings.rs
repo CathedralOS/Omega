@@ -1,4 +1,6 @@
-//! Connect lowered target boundary calls to the machines selected for this native program.
+// Connects lowered target boundary calls to their admitted private entry roots
+// and selected checked-body machines for callable-invocation analysis.
+
 use target_operations::TargetOperationPlan;
 use terminal_semantics::callable_values::{
     CallableBoundaryImplementation, CallableInvocationRoots,
@@ -7,8 +9,8 @@ use verified_optimization_input::AdmittedLoweringFacts;
 
 #[derive(Debug, Default)]
 pub struct NativeCallableBindings {
-    private_entries: CallableInvocationRoots,
-    checked_bodies: Vec<CallableBoundaryImplementation>,
+    private_entries: CallableInvocationRoots, // Host-entered callbacks and interrupt roots installed by machines in the target plan.
+    checked_bodies: Vec<CallableBoundaryImplementation>, // Sorted, deduplicated `(boundary, machine)` pairs for admitted checked-body calls.
 }
 
 impl NativeCallableBindings {

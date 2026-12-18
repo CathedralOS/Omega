@@ -1,18 +1,25 @@
-use crate::target_lowering::dense_id_map::DenseIdMap;
-/*
-  Function signature preparation (`prepare_function_signature`,
-  `PreparedFunctionSignature`), scalar ABI derivation (`scalar_abi`), structural
-  call signatures (`structural_signature`), borrowed storage provenance
-  (`borrowed_storage`), and structural type lookup (`StructuralTypeLookup`).
+// Function signature preparation lives here and in its submodules
+// (`scalar_abi`, `structural_signature`, `structural_type_lookup`). Given an
+// `AbstractFunction`, a `NativeTarget`, and a `StructuralTypeLookup`,
+// `prepare_function_signature` computes `ValueShape`s for every scalar
+// parameter, structural parameter, and return value, then either binds a
+// pre-derived `ScalarFunctionAbi` or evaluates a fresh `StructuralCallPlan`
+// through `calling_conventions`. Owned structural parameters keep their
+// internal owned value shape, while borrowed formals become pointer-sized
+// borrowed-reference descriptors.
 
-  Evaluates target calling plans for function parameters and results, separates
-  owned value placements from `BorrowedReference` descriptors, and binds fixed
-  scalar and mixed structural-scalar calling conventions.
-*/
+// This module derives target calling plans and lookup caches for stage 01
+// selection; it does not emit prologue/epilogue moves or validate foreign
+// boundary ABI compatibility beyond shape agreement.
+
+// Unit tests for opaque borrow transport, extended AArch64 register inputs,
+// and native region geometry live in `native_region_geometry_tests.rs`.
+
 use super::control_flow::aggregate_results::result_home_layout;
 use super::structural_signature::{StructuralCallPlan, StructuralCallSignature};
 use super::unit::known_integers::KnownUnitInteger;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractFunctionResult};
 use calling_conventions::ValueShape;
@@ -47,7 +54,7 @@ pub(crate) fn integer_parameters(
 }
 
 pub(crate) struct PreparedFunctionSignature {
-    pub(crate) call_plan: StructuralCallPlan,
+    pub(crate) call_plan: StructuralCallPlan, // `parameters` holds `scalar_parameters` first, followed by structural `parameters` in order.
     pub(crate) scalar_parameters: Vec<ScalarAbiValue>,
     pub(crate) parameters: Vec<TargetStructuralParameter>,
 }

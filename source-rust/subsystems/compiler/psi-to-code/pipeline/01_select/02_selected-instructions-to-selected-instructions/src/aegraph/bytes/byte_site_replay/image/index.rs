@@ -1,5 +1,5 @@
-//! Decode the producers of non-byte array indices. A masked index can
-//! survive a diamond, whereas a signed index may be spilled and reloaded.
+// Support for `image`: verifies decoded x86-64 index producers for 4-byte
+// biased-difference loads and 8-byte masked word-array loads.
 #[path = "index/address.rs"]
 mod address;
 #[path = "index/input.rs"]
@@ -11,9 +11,9 @@ use iced_x86::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) enum Inputs {
-    Joined { fallback: u32, lane: u8 },
-    Row { lane: u8 },
-    // Each bit names one scalar formal in a sum without repeated terms.
+    Joined { fallback: u32, lane: u8 }, // Guarded byte-or-fallback join on row `lane`
+    Row { lane: u8 },                   // Direct adjacent-row byte pair on `lane`
+    // Each bit in `terms` names one scalar formal in a sum without repeated terms.
     Loop { scalars: u8, terms: u8 },
 }
 
@@ -60,10 +60,10 @@ pub(in crate::aegraph::byte_site_replay) enum Calculation {
 
 pub(super) struct Flow<'rows> {
     rows: &'rows [Instruction],
-    invariants: Vec<(usize, address::State, address::State)>,
-    differences: Vec<(usize, usize)>,
-    joined: Vec<(usize, usize, usize)>,
-    branches: Vec<(u64, usize)>,
+    invariants: Vec<(usize, address::State, address::State)>, // Cached `(header, seed, stable)` loop invariants
+    differences: Vec<(usize, usize)>, // Sorted `(load_pos, sub_pos)` enforcing monotonic order
+    joined: Vec<(usize, usize, usize)>, // Sorted `(sub_pos, constant_pos, byte_pos)` triples
+    branches: Vec<(u64, usize)>,      // Sorted `(target_ip, branch_pos)` for reverse CFG lookup
 }
 
 impl<'rows> Flow<'rows> {

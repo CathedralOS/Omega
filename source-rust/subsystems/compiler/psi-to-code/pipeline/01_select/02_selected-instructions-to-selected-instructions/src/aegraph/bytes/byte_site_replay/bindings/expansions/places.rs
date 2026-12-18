@@ -1,20 +1,21 @@
-//! Check selected pointer provenance and folded descriptor loads.
+// Support for `bindings::expansions`: verifies selected pointer provenance and
+// folded byte-view descriptor loads when a leaf body is expanded into a caller.
 use super::{Graph, Input, Mapping, scalar_copy, tag};
 pub(in crate::aegraph::byte_site_replay) struct Place {
-    pub(in crate::aegraph::byte_site_replay) slot: usize,
-    pub(in crate::aegraph::byte_site_replay) register: u32,
-    pub(in crate::aegraph::byte_site_replay) formal: u64,
-    pub(in crate::aegraph::byte_site_replay) parent: u64,
-    pub(in crate::aegraph::byte_site_replay) home: u64,
-    pub(in crate::aegraph::byte_site_replay) writer: u64,
-    pub(in crate::aegraph::byte_site_replay) size: u64,
-    pub(in crate::aegraph::byte_site_replay) alignment: u64,
-    pub(in crate::aegraph::byte_site_replay) view: bool,
-    pub(in crate::aegraph::byte_site_replay) image: bool,
+    pub(in crate::aegraph::byte_site_replay) slot: usize, // Leaf structural parameter index
+    pub(in crate::aegraph::byte_site_replay) register: u32, // Expected x86-64 `RegisterViewId`
+    pub(in crate::aegraph::byte_site_replay) formal: u64, // Leaf formal `PlaceId`
+    pub(in crate::aegraph::byte_site_replay) parent: u64, // Helper structural parameter `PlaceId`
+    pub(in crate::aegraph::byte_site_replay) home: u64,   // Root caller storage `PlaceId`
+    pub(in crate::aegraph::byte_site_replay) writer: u64, // Root caller producing `OperationId`
+    pub(in crate::aegraph::byte_site_replay) size: u64,   // Byte size of the root home slot
+    pub(in crate::aegraph::byte_site_replay) alignment: u64, // Byte alignment of the root home slot
+    pub(in crate::aegraph::byte_site_replay) view: bool,  // True for 16-byte borrowed byte views
+    pub(in crate::aegraph::byte_site_replay) image: bool, // True when backed by a read-only `ByteLiteral`
 }
 
 pub(super) enum Pointer {
-    Input(String),
+    Input(String), // Entry `StructuralParameter` formatted as `origin~binding`
     Copy {
         place: u64,
         source: usize,
@@ -28,7 +29,7 @@ pub(super) enum Pointer {
         position: usize,
         kind: String,
     },
-    Load,
+    Load, // Scratch register holding a folded `Load64` / `Load64Frame` descriptor word
 }
 pub(super) fn pointer(input: &Input, index: usize, declaration: &str) -> Option<Pointer> {
     let register = &input.registers[index];
@@ -245,6 +246,8 @@ impl Graph {
                 }
                 offsets.push(offset);
             }
+            // Either the pointer is forwarded once as a single copy, or a
+            // 16-byte borrowed view is folded into both 8-byte word loads (0 and 8).
             if !matches!((outputs, offsets.len()), (1, 0) | (0, 2)) {
                 return None;
             }

@@ -1,3 +1,7 @@
+// Support test suite for `call_inlining`: exercises acyclic inlining, tail-call
+// demotion, provenance splitting, stack-slot remapping, CFG cleanup, and the
+// independent `copied_calls` witness verifier.
+
 use super::inline_and_simplify;
 use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
 use operation_evidence::provenance::{EffectLink, PsiProvenance, WorkSettlement};

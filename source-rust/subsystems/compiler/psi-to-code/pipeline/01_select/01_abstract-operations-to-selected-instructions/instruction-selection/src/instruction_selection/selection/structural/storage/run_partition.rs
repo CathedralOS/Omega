@@ -1,3 +1,5 @@
+// Lowers branchless run-partition operations (SplitRun, MergeRun, InitializeByteRun, EstablishRunSlice) into local descriptor slots.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
     VirtualRegisterId, provenance, transport_register,
@@ -80,6 +82,8 @@ pub(crate) fn emit(
             let base = load_field(builder, row, result.place, src_ptr, *source_base_offset)?;
             let length = load_field(builder, row, result.place, src_ptr, *source_length_offset)?;
             let count = load_field(builder, row, result.place, src_ptr, *source_count_offset)?;
+            // ORing `is_count_zero` into `count` turns 0 into 1 so the trapping u64
+            // divide cannot fault on an empty run (where `length` and `cut` are 0).
             let is_count_zero = is_zero_flag(builder, row, result.place, count)?;
             let safe_count = super::super::fragmented_scalar::binary(
                 builder,
@@ -132,6 +136,8 @@ pub(crate) fn emit(
                 count,
                 cut_reg,
             )?;
+            // When the right half is empty (`right_len == 0`), mask `left_len` to 0
+            // so `right_base` stays at `base` instead of pointing past the run.
             let is_right_zero = is_zero_flag(builder, row, result.place, right_len)?;
             let one = super::super::fragmented_scalar::constant(builder, row, result.place, 1)?;
             let right_nonzero_mask = super::super::fragmented_scalar::binary(
@@ -235,6 +241,8 @@ pub(crate) fn emit(
                 left_len,
                 right_len,
             )?;
+            // Branchless select: use `right_base` when `left_len == 0`, else `left_base`,
+            // so an empty left half does not pin the merged run to a stale pointer.
             let zero = super::super::fragmented_scalar::constant(builder, row, result.place, 0)?;
             let is_left_zero = is_zero_flag(builder, row, result.place, left_len)?;
             let mask = super::super::fragmented_scalar::binary(
@@ -371,6 +379,8 @@ pub(crate) fn emit(
                 } else {
                     size_ok
                 };
+                // Multiplying `elem_size` by `ok` (0 or 1) makes the zero-fill a
+                // no-op when size or alignment fails, while storing `ok` as the count.
                 if elem_size > 0 {
                     let zero_count = super::super::fragmented_scalar::binary(
                         builder,

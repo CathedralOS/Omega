@@ -1,13 +1,13 @@
-//! Decode the captured canonical Psi once. A substitution needs a typed
-//! identity chain, independently of selected register and contract labels.
+// Lazily decodes the captured canonical Psi module for `byte_site_replay` so
+// scalar substitutions can be checked against typed value identity chains.
 use semantic_vocabulary::ValueId;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 
 #[derive(Default)]
 pub(in crate::aegraph::byte_site_replay) struct Source {
-    decoded: std::cell::OnceCell<(TerminalModule, [u8; 32])>,
-    length: Option<usize>,
-    bytes: Vec<u8>,
+    decoded: std::cell::OnceCell<(TerminalModule, [u8; 32])>, // Cached decoded module and its encoded fingerprint.
+    length: Option<usize>, // Expected total byte length from `DAGPSI1`; must match `bytes.len()`.
+    bytes: Vec<u8>,        // Reassembled canonical Psi wire bytes from `DAGPSICHUNK1` records.
 }
 
 impl Source {

@@ -1,28 +1,23 @@
-/*
-We run the whole-program `SelectedLowering` rewrites a build selects, before
-liveness is staged and the pair-rule literal folds start:
-`SelectedAcyclicCallInlining`, `SelectedPackedVectorPromotion`, then
-`SelectedReductionReassociation` and `SelectedPressureAwareScheduling`.
-The last two share a reduction certificate but make separate decisions.
-Every target lowers a program without these rules. A build that does not
-name them in `builder.optimizations` never runs them
-([exact selection](../../../../../../../../wiki/spec/build/optimizations.md#exact-selection)).
+// We run the whole-program `SelectedLowering` rewrites a build selects, before liveness is
+// staged and the pair-rule literal folds start: `SelectedAcyclicCallInlining`,
+// `SelectedPackedVectorPromotion`, `GraphSearch`, `SelectedReductionReassociation`, and
+// `SelectedPressureAwareScheduling`. The last two share a reduction certificate but make
+// separate decisions. Every target lowers a program without these rules; a build that does
+// not name them in `builder.optimizations` never runs them
+// ([exact selection](../../../../../../../../wiki/spec/build/optimizations.md#exact-selection)).
 
+// The catalog row (`SELECTED_LOWERING_RULE_CATALOG`) names each rewrite, so this
+// coordinator reads the selected rows rather than maintaining its own name table.
+// Promotion needs the target's 128-bit packed register forms (supplied by both x86-64 and
+// AArch64), and a build selecting it for a target lacking those forms is refused by name
+// before any rewrite runs.
 
-The catalog row (`SELECTED_LOWERING_RULE_CATALOG`) names the rewrite, so this
-coordinator reads the selected rows rather than its own name table. Promotion
-needs the target's 128-bit packed register forms (supplied by both x86-64 and
-AArch64), and a build selecting it for a target lacking those forms is refused
-by name before any rewrite runs.
+// These rewrites do not need the pair-rule fixed point, which still refuses many program
+// shapes, so selecting only them never starts it. The run records the program it ended
+// with as the selected-lowering output in the program's `SelectedOptimizationRecord`; a
+// pair-rule run that follows replaces it with its own and keeps this run as its source.
 
-These rewrites do not need the pair-rule fixed point, which still refuses
-many program shapes, so selecting only them never starts it. The run records
-the program it ended with as the selected-lowering output in the program's
-`SelectedOptimizationRecord`; a pair-rule run that follows replaces it with its
-own and keeps this run as its source.
-
-Tests check repeatability and each rewrite's postconditions.
-*/
+// Test-only repeatability and postcondition checks live in `checks.rs` and `tests.rs`.
 
 use crate::selected_rewrites::rewrites::SELECTED_LOWERING_RULE_CATALOG;
 use optimization_core::{Optimization, OptimizationExecutionPhase, OptimizationSelections};

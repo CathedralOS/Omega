@@ -1,3 +1,6 @@
+// Lowers structural field moves and stores through owned or borrowed window
+// projections while validating loan authority and relocating reference custody.
+
 use super::references::{window_projection, window_storage};
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
@@ -135,8 +138,9 @@ pub(crate) fn store_field(
         path,
         disposition.required_access(),
     )?;
-    // Whole record assignment replaces an owned local's discardable
-    // contents just as construction fills its vacancy.
+    // Whole-record assignment replaces an owned local's discardable contents
+    // just as construction fills its vacancy, so we bypass the sub-field loan
+    // check when writing the entire owned place.
     let whole_owned_store = path.is_empty() && field.is_none() && destination.parameter().is_none();
     if !window_root(
         function,

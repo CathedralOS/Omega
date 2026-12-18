@@ -1,6 +1,6 @@
-//! Independently check the liveness conditions for dropping internal bodies.
-//! A body that is not needed as a call target can still have unproved
-//! inlined copies. This check gives no credit for those copies.
+// Support for `origins`: checks body-omission liveness (acyclicity, protection
+// flags, and direct-caller coverage), accounts for unselected Psi operations in
+// omitted bodies, and dispatches single-level expansion checks.
 #[path = "bodies/branches.rs"]
 mod branches;
 #[path = "bodies/places.rs"]
@@ -152,19 +152,18 @@ fn add_occurrences(total: &mut u64, paths: u64, count: usize) {
         .expect("too many operation occurrences");
 }
 
-// These structural operations can lack an instruction reference. Keep
-// every such absence outstanding. All other missing forms need review
-// before their inventories can be used for expansion accounting.
+// These structural operations can lack an instruction reference; keep every
+// such absence accounted for, and fail on any other unselected Psi operation.
 #[derive(Default)]
 struct Unselected {
-    reads: usize,
-    writes: usize,
-    scalars: usize,
-    pairs: usize,
-    transfers: usize,
-    lengths: usize,
-    copies: usize,
-    releases: usize,
+    reads: usize,     // `ByteSequenceLength` consumed by `ByteSequenceRead`
+    writes: usize,    // `ByteSequenceLength` consumed by `ByteSequenceWrite`
+    scalars: usize,   // `ByteSequenceLength` consumed by a scalar comparison/subtract
+    pairs: usize,     // `StructuralLeafCopy` paired with a call + `ReleaseReference`
+    transfers: usize, // `StructuralLeafCopy` forwarded across a block edge
+    lengths: usize,   // Total unselected `ByteSequenceLength` ops (`reads + writes + scalars`)
+    copies: usize,    // Total unselected `StructuralLeafCopy` ops (`pairs + transfers`)
+    releases: usize,  // Total unselected `ReleaseReference` ops (must equal `pairs`)
 }
 
 impl Unselected {

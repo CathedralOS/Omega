@@ -1,11 +1,23 @@
-/*
-  Scalar expression, integer arithmetic/bitwise/shift, byte-view, element-view,
-  and descriptor-operand lowering (`try_lower_integer_operation`, `byte_views`,
-  `element_views`, `descriptor_operands`).
+// This module lowers scalar expressions, integer operations, and byte/element
+// view observations into `TargetScalarExpression`, `TargetIntegerExpression`,
+// `TargetBooleanExpression`, and resolved view descriptors for the target
+// control-flow graph. Pure constant folding and boolean algebraic identities
+// are gated behind `allow_scalar_cleanup` so disabled scalar cleanup preserves
+// explicit runtime expressions, while proof-bearing operations always stay
+// runtime nodes to retain their obligations.
+//
+// Submodules split along value kind: `expressions`, `integer_binary`,
+// `integer_operation`, and `shift` handle scalar types, placements, and
+// integer/boolean ops; `descriptor_operands`, `byte_views`, and
+// `element_views` resolve view descriptors, bounds-checked length provenance,
+// and element offsets.
 
-  Resolves scalar value homes, integer bounds obligations, and read-only or
-  mutable byte/element view descriptors for the common control-flow graph.
-*/
+// This module builds target-neutral scalar expressions and view descriptors
+// inside `control_flow` lowering. It does not allocate registers, emit target
+// instructions, or mutate storage (writes live under `control_flow::storage`).
+
+// Width-handling tests live in `width_tests`.
+
 pub(crate) mod byte_views;
 pub(crate) mod descriptor_operands;
 #[path = "element_views/element_views.rs"]

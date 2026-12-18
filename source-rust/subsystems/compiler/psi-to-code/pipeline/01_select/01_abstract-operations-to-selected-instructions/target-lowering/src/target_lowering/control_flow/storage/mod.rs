@@ -1,13 +1,25 @@
-/*
-  Aggregate record/result homes (`aggregate_results`, `records`), primitive
-  local storage (`primitive_storage`), field/index observations (`observations`),
-  byte/element writes (`byte_write`, `element_view_write`), borrowed windows
-  (`borrowed_windows`), access lifecycles (`access_lifecycles`), and atomic
-  accesses (`atomic_access`) inside the common target control-flow graph.
+// This module lowers storage-touching abstract operations inside the target
+// control-flow graph into `TargetUnitOperation` rows while keeping each basic
+// block's `LiveDefinitions` synchronized with storage homes, view descriptors,
+// observed lengths, and reference custody. Every submodule validates its input
+// places against `PreparedFunctionSignature`, `StructuralTypeLookup`, and live
+// ownership state before emitting a target operation and recording Psi
+// provenance.
+//
+// Responsibilities are split by storage kind: `records`, `aggregate_results`,
+// and `primitive_storage` establish and read structural and primitive homes;
+// `borrowed_windows` and `leaf_copy` move, store, and copy through borrowed
+// projections while relocating reference leaves; `byte_write`,
+// `byte_concatenation`, and `element_view_write` handle sequence and view
+// mutations; `observations` lowers scalar arithmetic, comparisons, and sequence
+// reads/subslice views; `atomic_access` lowers atomic cells and fences; and
+// `access_lifecycles` and `aggregate_borrows` track affine/linear transitions
+// and borrow edges.
 
-  Tracks dominating structural homes, scalar field projections, mutable slice
-  writes, and affine/linear lifecycle transitions across basic blocks.
-*/
+// This module stops at target-unit operation selection and live-state tracking.
+// It consumes already-resolved structural layouts and ABI signatures, and does
+// not assign stack slots, registers, or machine instructions; those belong to
+// downstream frame layout and instruction emission.
 
 use super::*;
 pub(crate) mod access_lifecycles;

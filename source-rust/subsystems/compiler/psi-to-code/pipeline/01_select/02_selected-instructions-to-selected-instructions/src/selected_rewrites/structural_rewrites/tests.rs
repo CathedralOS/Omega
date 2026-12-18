@@ -1,3 +1,6 @@
+// Integration tests for whole-program structural rewrites: catalog ordering, inlining
+// evidence, loop-carried vector promotion, escape safety, and AVX2 byte-loop gating.
+
 use super::*;
 use crate::selected_rewrites::call_inlining::tests::{CallerAndCallee, caller_and_callee};
 use register_environment::baseline_target_register_environment;

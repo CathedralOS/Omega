@@ -1,3 +1,7 @@
+// Lowers byte-sequence whole stores, field stores, view-descriptor updates,
+// and indexed byte writes while enforcing write access and membership
+// disjointness.
+
 use super::observations::bounded_owner_storage;
 use super::primitive_storage::field_root;
 use super::{LiveDefinitions, RowSite};
@@ -474,6 +478,9 @@ pub(crate) fn lower(
     else {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     };
+    // An unspecified carrier access (`None`) is only writable directly at the
+    // root place; once we project through a path we require an explicit
+    // mutable borrow or owned bounded carrier.
     let writable = matches!(
         destination.access,
         terminal_psi::mutating_access_pair_pattern!()

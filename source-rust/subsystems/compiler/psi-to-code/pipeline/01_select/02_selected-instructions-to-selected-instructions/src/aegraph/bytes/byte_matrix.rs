@@ -1,6 +1,5 @@
-//! Generated single-region workloads for the production extractor. Each case
-//! has six independent binary operators, two interacting branches and one of
-//! four output demands. Only replay can count distinct captured graphs.
+// Generates deterministic single-region scalar workloads to stress-test the production
+// extractor and verify each rewritten region against a wrapping 64-bit reference evaluator.
 use super::*;
 use register_environment::baseline_target_register_environment;
 use selected_instructions::{ShiftDirection, ShiftedAluOp};
@@ -12,10 +11,10 @@ const REGISTERS: usize = 64;
 pub(super) const CASES: usize = 6usize.pow(6) * 2 * 4 * 4;
 
 struct Case {
-    operators: [usize; 6],
-    scale_by_five: bool,
-    branch: usize,
-    demand: usize,
+    operators: [usize; 6], // Six operator slots, each in 0..6 (add, sub, mul, and, or, xor).
+    scale_by_five: bool,   // Selects `* 5` vs `<< 2` on the left arm to vary LEA/mul fusion.
+    branch: usize,         // Right-arm shape in 0..4 (shl2, mul5, left*2, or first*inputs[7]).
+    demand: usize,         // Output tuple shape in 0..4; demand 3 duplicates `result` via a copy.
 }
 
 impl Case {
@@ -362,13 +361,12 @@ fn case_index(position: usize) -> usize {
         .map_or(position, |slot| PAIR_PREFIX + slot)
 }
 
-// Count the settings actually consumed by emission, independently of the
-// generator's stride. One bit per full tuple detects repeats even in a sweep.
+// We count the settings actually consumed by emission independently of the
+// generator's stride; one bit per full tuple detects repeats even in a full sweep.
 struct Coverage {
-    seen: Vec<u64>,
-    pairs: [[u64; 9]; 9],
-    // 84 choices of three positions, each with at most 6³ values.
-    triples: [[u64; 4]; 84],
+    seen: Vec<u64>,       // One bit per full tuple in 0..CASES; panics on any duplicate.
+    pairs: [[u64; 9]; 9], // Pairwise setting bitsets across the 9 dimensions (max 6*6 = 36 bits).
+    triples: [[u64; 4]; 84], // 84 choices of three positions, each with at most 6^3 = 216 bits.
 }
 
 impl Coverage {

@@ -1,3 +1,6 @@
+// Bundles the per-block lowering context passed into each operation lowerer so
+// handlers can split borrows between read-only metadata and mutable outputs.
+
 use super::LiveDefinitions;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractFunction;
@@ -20,11 +23,11 @@ pub(crate) type RowView<'s, 'a> = (
 );
 
 pub(crate) struct RowSite<'a> {
-    pub(crate) function: &'a AbstractFunction,
-    pub(crate) types: &'a StructuralTypeLookup<'a>,
-    pub(crate) live: &'a mut LiveDefinitions,
-    pub(crate) operations: &'a mut Vec<TargetUnitOperation>,
-    pub(crate) provenance: &'a mut TerminalPsiProvenance,
+    pub(crate) function: &'a AbstractFunction, // Enclosing function being lowered.
+    pub(crate) types: &'a StructuralTypeLookup<'a>, // Unit structural type and layout catalog.
+    pub(crate) live: &'a mut LiveDefinitions,  // Dominator-scoped and flow-sensitive live state.
+    pub(crate) operations: &'a mut Vec<TargetUnitOperation>, // Output buffer for the current basic block.
+    pub(crate) provenance: &'a mut TerminalPsiProvenance, // Psi operation/edge provenance recorded for this block.
 }
 
 impl<'a> RowSite<'a> {

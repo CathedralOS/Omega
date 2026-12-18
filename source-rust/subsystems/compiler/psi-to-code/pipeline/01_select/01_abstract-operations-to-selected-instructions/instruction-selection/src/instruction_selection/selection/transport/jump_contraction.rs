@@ -1,20 +1,32 @@
-/*
-We contract trivial single-predecessor unconditional `Jump` chains in Stage 05
-instruction selection right before `view_descriptor_loads::cleanup`.
+// We contract trivial single-predecessor unconditional `Jump` chains and run
+// late post-selection CFG/peephole cleanups right before `view_descriptor_loads::cleanup`.
+//
+// Lowering of domain-qualification blocks (such as `as + |numeric_policy|::Wrapping`)
+// and trivial `EdgeTransfer` blocks produces linear `A -> Jump -> B` chains where
+// `B` has only one predecessor and carries no structural transport. Leaving those
+// blocks separate emits consecutive fallthrough jumps (`b .+4` / `jmp +0`) on
+// every target and blocks within-block reuse passes across the artificial split.
+//
+// `contract_inner` iterates to a fixed point:
+//   1. `boolean_branch_fusion::thread_boolean_joins` threads constant-boolean
+//      predecessors directly past short-circuit join blocks.
+//   2. Direct `A -> B`, `A -> E -> B`, and empty-edge bypasses fold blocks into
+//      `A` while maintaining `id_to_pos`, `pred_counts`, and acyclic fallthrough
+//      chains in O(1), converting bound block parameters into explicit copies and
+//      preserving all provenance, work, and boundary-settlement offsets.
+//   3. `boolean_branch_fusion::fuse_materialized_boolean_branches` folds
+//      `MaterializeBoolean* -> CompareI64Zero -> Branch` back onto live flags.
+//   4. `tail_duplicate_empty_returns` duplicates frameless leaf returns into
+//      `Jump` predecessors, and `order_blocks_for_fallthrough` lays out chains
+//      so Stage 12 elides fallthrough jumps to zero bytes.
+//
+// Sibling entry points in this file (`fuse_compare_zero_branches`,
+// `fuse_multiply_add`, `fuse_rotate_right`) and `forward_fixed_views` handle
+// target-specific single-block instruction fusions and ABI copy forwarding.
 
-Lowering of domain-qualification blocks (such as `as + |numeric_policy|::Wrapping`)
-and trivial `EdgeTransfer` blocks produces linear `A -> Jump -> B` chains where
-`B` has only one predecessor and carries no structural transport. Leaving those
-blocks separate emits consecutive fallthrough jumps (`b .+4` / `jmp +0`) on
-every target and blocks within-block reuse passes across the artificial split.
-
-When `A` ends with an unconditional `Jump` to a single-predecessor block `B`
-(directly or through a single-predecessor `EdgeTransfer` block `E`), and all
-contract invariants hold (no structural bindings/cases, no cross-source-block
-`SelectedMemoryAccessOrigin::Block` or `OperationContinuation` mismatch, all
-block parameters of `B` bound with copyable register classes, and edge
-provenance/work preserved), we fold `B` (and `E`) into `A` and renumber once.
-*/
+// Scope boundary: this module rewrites selected CFG edges, block order, and
+// local peepholes without touching structural memory layouts or register
+// allocation. Register assignment and physical move elision belong to Stages 07 and 12.
 
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId};
 use selected_instructions::{
@@ -31,10 +43,10 @@ use crate::instruction_selection::selection::constraints::{instruction, row};
 use crate::instruction_selection::selection::model::SelectedInstructionError;
 
 struct CopySpec {
-    copy_i64_key: register_model::RegisterConstraintKey,
-    copy_i64_class: RegisterClassId,
-    copy_float64: Option<(register_model::RegisterConstraintKey, RegisterClassId)>,
-    copy_128: Option<(register_model::RegisterConstraintKey, RegisterClassId)>,
+    copy_i64_key: register_model::RegisterConstraintKey, // Constraint key for GPR `CopyI64`.
+    copy_i64_class: RegisterClassId,                     // Register class served by `copy_i64_key`.
+    copy_float64: Option<(register_model::RegisterConstraintKey, RegisterClassId)>, // Optional FP copy key and class.
+    copy_128: Option<(register_model::RegisterConstraintKey, RegisterClassId)>, // Optional 128-bit vector copy key and class.
 }
 
 impl CopySpec {

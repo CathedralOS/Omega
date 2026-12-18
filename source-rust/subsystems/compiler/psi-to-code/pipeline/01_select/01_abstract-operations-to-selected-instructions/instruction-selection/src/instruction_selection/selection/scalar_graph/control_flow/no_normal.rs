@@ -1,3 +1,5 @@
+// Instruction selection for `InvokeNoNormal` terminators and their scratch result slots.
+
 use super::super::{
     Builder, SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
     VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,

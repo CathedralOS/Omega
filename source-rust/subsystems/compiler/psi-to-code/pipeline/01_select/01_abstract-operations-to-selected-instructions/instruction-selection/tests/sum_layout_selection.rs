@@ -1,12 +1,7 @@
-//! Tests selection for sum rows the target plan already stores.
-//!
-//! Each scenario builds the target row directly, prepares it with stage 04's
-//! fixture builders and runs selection. Stage 05 dead-store elimination removes
-//! unread stores to strictly non-escaping local structural slots, so
-//! `establish-case` observes its constructed sum through a `StructuralCase`
-//! dispatch. The row carries the tag, offset, layout, pointer chase, and
-//! referent-region size that stage 02 records. The expected text pins the
-//! selected opcodes, tags, sizes and memory accesses for that geometry.
+// Integration tests pinning selected opcodes, tags, offsets, sizes, and memory
+// accesses for stored sum rows prepared through Stage 04 fixture builders.
+// Because dead-store elimination removes unread stores to non-escaping local
+// slots, `establish-case` observes its sum through a `StructuralCase` dispatch.
 
 use abstract_operations::{
     AbstractOperation, AbstractOperationPlan, AbstractStructuralCaseSuccessor,

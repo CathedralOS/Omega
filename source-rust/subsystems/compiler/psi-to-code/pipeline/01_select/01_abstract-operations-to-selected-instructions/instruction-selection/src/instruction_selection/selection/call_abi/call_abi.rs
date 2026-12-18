@@ -1,7 +1,20 @@
-/*
-We evaluate scalar, borrowed-argument, owned-argument, and normalized-foreign
-call ABI placements and carrier normalizations for instruction selection.
-*/
+// Anchor for call ABI validation and constraint-key lookup during instruction
+// selection. We map a legalized call's stored `CallPlan` placements onto the
+// target's canonical `RegisterConstraintKey` rows, validate owned, borrowed,
+// installation, no-normal, and normalized-foreign call arguments, and select
+// integer/float carrier normalization instructions for call boundaries.
+//
+// Operand ordering follows the target constraint catalog's bank layout:
+// `register_argument_order` emits integer/pointer register inputs before
+// floating-point and 128-bit vector register inputs, followed by any hidden
+// indirect-result pointer (`Use`) and direct result registers (`Def`).
+// `invocation_key` and `tail_call_key` require a unique matching row in the
+// target environment so ambiguous ABI encodings fail closed.
+
+// Scope boundary: legalization already computed and stored each call's
+// `CallPlan`. This module checks that the call's arguments, result, and
+// retained source geometry agree with that stored plan and selects the matching
+// register constraint row; it never recomputes calling-convention placement.
 
 use crate::instruction_selection::selection::aggregate_result_input::indirect_result;
 use crate::instruction_selection::selection::model::SelectedInstructionError;
@@ -92,6 +105,9 @@ pub(crate) fn register_argument_count(call: &LegalizedScalarCall) -> usize {
         .sum()
 }
 
+// Constraint catalog rows list all integer/pointer register inputs before
+// floating-point and 128-bit vector register inputs, regardless of source
+// parameter order, so we partition argument indices into those two passes.
 pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> {
     let mut order = Vec::with_capacity(call.arguments.len());
     let is_fp_or_vec = |argument: &LegalizedScalarArgument| {
@@ -365,6 +381,8 @@ fn invocation_key(
                     )
             })
         });
+    // Require a unique matching constraint row; zero matches means the ABI
+    // shape is unsupported, and multiple matches would make encoding ambiguous.
     let result = *matches.next()?;
     (matches.next().is_none()
         && (declared_no_normal_structural.is_none() || keys.invoke_no_normal.contains(&result)))

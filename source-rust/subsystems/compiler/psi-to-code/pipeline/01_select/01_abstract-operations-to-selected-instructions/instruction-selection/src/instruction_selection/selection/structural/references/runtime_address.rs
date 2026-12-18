@@ -1,3 +1,6 @@
+// Runtime address projection, `PreparedPointerChase` indirection traversal, runtime index scaling,
+// scalar reference descriptor loads, and indexed memory-footprint recording.
+
 use super::super::{
     Builder, IntegerSign, SelectedInstructionKind, SelectedInstructionProvenance,
     SelectedMemoryAccessRole, VirtualRegisterId, add_scaled_stride_lazy,
@@ -109,6 +112,8 @@ pub(crate) fn projection_origin<'slots, Slot: PreparedPointerChase>(
     let byte_view = view_type(source, place).is_some();
     let element_view = !byte_view && element_view_type(source, place).is_some();
     let root_view = byte_view || element_view;
+    // When the root place is a tracked byte/element view, `projection_base_classified` already
+    // dereferences its backing pointer, so we consume the leading zero-offset root pointer slot.
     let pointer = if root_view {
         if let Some(first) = slots.first() {
             if first.byte_offset() != 0
@@ -249,9 +254,9 @@ pub(crate) fn scale_at_site(
 }
 
 pub(crate) enum Written {
-    None,
-    Scalar(ValueId),
-    Structural,
+    None,            // Read-only access; records `ReadPlace` or `ReadIndexedPrimitive`.
+    Scalar(ValueId), // Indexed primitive store carrying the stored scalar's `ValueId`.
+    Structural, // Non-scalar structural store; records `WritePlace` or `WriteIndexedStructural`.
 }
 
 pub(crate) fn footprint(

@@ -1,11 +1,14 @@
+// Computes element shapes, strided byte offsets, and live lengths for
+// `EstablishStructuralArray` rows.
+
 use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use terminal_psi::{StructuralAccess, StructuralTypeShape};
 
 pub(crate) struct Elements {
-    pub element_shape: ValueShape,
-    pub offsets: Vec<u32>,
-    pub live_length: Option<u64>,
+    pub element_shape: ValueShape, // ABI shape of each element; stride rounds `byte_size` up to `alignment`.
+    pub offsets: Vec<u32>,         // Byte offset of each element from the aggregate home base.
+    pub live_length: Option<u64>, // `Some(count)` for owned `ElementView` sequences; `None` for fixed arrays.
 }
 
 pub(crate) fn elements(
@@ -56,6 +59,8 @@ pub(crate) fn elements(
         * alignment;
     let mut offsets = Vec::with_capacity(elements.len());
     for (ordinal, argument) in elements.iter().enumerate() {
+        // Reject borrowed arguments and self-referential writes into the
+        // destination place before computing the element offset.
         if argument.access != StructuralAccess::Owned || argument.place == result.place {
             return None;
         }

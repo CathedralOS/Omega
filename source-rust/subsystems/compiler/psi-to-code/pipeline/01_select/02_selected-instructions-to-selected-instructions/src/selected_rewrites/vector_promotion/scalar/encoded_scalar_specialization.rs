@@ -1,3 +1,9 @@
+// Whole-module constant-codec specialization for `LoadEncodedScalar` and
+// `StoreEncodedScalar`: we prove immutable local descriptor slots and uniform
+// interprocedural parameter codecs via a bounded fail-closed fixpoint so
+// constant-width/endian codecs lower directly to native scalar loads/stores
+// and byte-swaps.
+
 use super::*;
 use register_model::RegisterViewId;
 use selected_instructions::scratch::StampMap;

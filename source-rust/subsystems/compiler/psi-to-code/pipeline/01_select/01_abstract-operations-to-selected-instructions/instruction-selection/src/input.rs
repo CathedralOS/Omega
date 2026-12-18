@@ -1,4 +1,6 @@
-//! The prepared target body and the installations bound to its entry.
+// Defines the selection input boundary and binds a prepared execution plan to its
+// admitted installation authority and deployment feature flags.
+
 use legalized_operations::{LegalizedOperationPlan, PreparationReceipt, PreparedExecutionPlan};
 
 /// Selection may consume a published plan but cannot replace its private callees
@@ -35,8 +37,11 @@ pub enum InstallationBindingError {
 /// A plan together with installations that were checked to belong to it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BoundExecutionPlan<'input> {
+    // Verified plan and its matched installation authority.
     prepared: &'input PreparedExecutionPlan,
-    installations: &'input BoundInstallations,
+    installations: &'input BoundInstallations, // Checked in `bind` to match `plan.psi`, `plan.target`, and `plan.entry`.
+
+    // Target lowering and optimization knobs, defaulting conservatively in `bind`.
     pub(crate) remainder_mask: bool,
     pub(crate) signed_power_of_two_remainder: bool,
     pub(crate) scaled_loads: bool,
@@ -52,7 +57,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     pub(crate) x86_aes_ni: bool,
     pub(crate) x86_sha_ni: bool,
     pub(crate) x86_wide_compare_exchange: bool,
-    pub(crate) allow_vector128_copy: bool,
+    pub(crate) allow_vector128_copy: bool, // Enabled by default; callers disable when target/ABI forbids 128-bit copies.
     pub(crate) allow_opportunistic_vector_registers: bool,
     pub(crate) allow_auto_vectorize: bool,
 }

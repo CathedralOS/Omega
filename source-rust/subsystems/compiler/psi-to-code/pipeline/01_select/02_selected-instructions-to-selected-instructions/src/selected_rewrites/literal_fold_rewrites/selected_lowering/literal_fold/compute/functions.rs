@@ -1,3 +1,7 @@
+// Support module for `literal_fold::compute`: validates dense instruction/vreg
+// IDs across every function in a plan, derives and applies literal folds per
+// function, and invalidates selected value ranges for modified machines.
+
 use selected_instructions::{SelectedFunction, SelectedInstructionPlan};
 
 use crate::selected_rewrites::{FunctionLiteralFold, LiteralFoldError, ValidatedSelectedAnalysis};

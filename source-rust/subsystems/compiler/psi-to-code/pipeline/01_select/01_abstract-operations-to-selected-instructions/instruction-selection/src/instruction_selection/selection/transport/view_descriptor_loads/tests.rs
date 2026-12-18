@@ -1,3 +1,6 @@
+// Unit tests for view-descriptor hoisting/reuse, local-slot forwarding,
+// call-free pure SSA CSE, cross-call float constant reuse, and loop hoisting.
+
 use super::cleanup;
 use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
 use selected_instructions::{

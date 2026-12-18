@@ -1,3 +1,7 @@
+// Lowers run-custody compiler builtins (`EmptyRunRelease`, `RunPartition`,
+// `RunSlice`, `ByteRun`, and `ZeroedRun`) by resolving descriptor field byte
+// offsets (`base`, `length`, `count`) and emitting their target operations.
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation};

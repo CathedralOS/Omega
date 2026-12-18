@@ -1,3 +1,5 @@
+// Look up the owned storage home for a block's structural parameter when lowering stores into an owned block arrival.
+
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use semantic_vocabulary::{BlockId, PlaceId};
 use target_operations::{TargetStructuralHomeOrigin, TargetStructuralHomeRequirement};

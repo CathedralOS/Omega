@@ -1,3 +1,21 @@
+// Element-view lowering lives here and in `establishment.rs`. We resolve
+// element-view descriptors (`resolve_element_view`) back to their origin—a
+// materialized call/op result, an `EstablishElementView` over a collection or
+// byte representation, a block or function parameter, or an
+// `ElementViewSubslice`—and lower length queries and scalar/float element
+// reads (`lower_element_observation_with_lengths`, `float_element_read`) with
+// verified measured-length provenance and leaf byte offsets.
+//
+// `ElementViewBackings` bundles the live homes, view producers, address joins,
+// and scalar index sources from the active control-flow block so both
+// `element_views` and `byte_views` can validate descriptor origins without
+// threading a long list of maps through every helper.
+
+// This module handles element-view descriptor resolution and read-only
+// observations. Element-view writes live in
+// `control_flow::storage::element_view_write`, and byte-sequence-specific
+// descriptors live in `scalar::byte_views`.
+
 use super::descriptor_operands::observes_measured_length;
 use super::descriptor_operands::refusal;
 use super::{KnownInteger, KnownScalar};
@@ -27,9 +45,9 @@ mod establishment;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ElementViewBackings<'a> {
-    pub(crate) homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
-    views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
-    address_joins: &'a IdSet<PlaceId>,
+    pub(crate) homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>, // Dominating structural homes live at the current block position.
+    views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>, // Live view descriptors mapped to their sole producing op and declared type.
+    address_joins: &'a IdSet<PlaceId>, // Block parameters that join borrowed storage addresses across CFG edges.
     pub(crate) selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
 }
 

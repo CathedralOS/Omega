@@ -1,12 +1,13 @@
-//! Check complete incoming scalar assignments against the flat edge census.
+// Support for `bindings::flow`: verifies `edges1` incoming block-parameter
+// assignments against the flat edge-access stream and marks complete parameters.
 use super::super::{Register, Site, numbers};
 use super::Flow;
 
 #[derive(Default, Clone)]
 struct Assignments {
-    block: Option<usize>,
-    last_edge: usize,
-    count: usize,
+    block: Option<usize>, // Target block owning this parameter register
+    last_edge: usize,     // 1-based edge ordinal used to deduplicate per-edge writes
+    count: usize,         // Distinct incoming edges that wrote a matching unsigned word
 }
 
 impl Flow {

@@ -1,3 +1,6 @@
+// Projects `EstablishRecord` rows and structural field operands into validated
+// byte offsets and `ValueShape`s for record initialization.
+
 use crate::instruction_selection::selection::established_view_input::{
     element_view_type, view_access, view_type,
 };
@@ -75,6 +78,9 @@ pub(crate) fn fields(
             let slot = declarations
                 .field_storage_shape(expected, result.structural_type)
                 .ok()?;
+            // Instantiated fields can widen a direct address into a full
+            // `ScalarReferenceLayout` descriptor slot when the field is a
+            // package reference; any other shape mismatch fails closed.
             match declarations.package_reference_field(&expected.field_type, operand_type) {
                 Some(true) => {
                     let layout = runtime_abi::ScalarReferenceLayout::NATIVE;
@@ -92,6 +98,8 @@ pub(crate) fn fields(
             }
             slot
         };
+        // Authored storage overrides sequential alignment padding; unannotated
+        // fields round the running offset up to `storage_shape.alignment`.
         let alignment = u32::from(storage_shape.alignment);
         offset = match expected.storage.as_ref() {
             Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(fragments)) => {
@@ -229,6 +237,9 @@ pub(crate) fn structural_operand_shape(
         if let Some(expected) = descriptor_shape(field_type, declarations) {
             let actual_shape = projected_collection_shape(source, argument)?;
             let actual_access = terminal_semantics::stored_reference_access(&actual_shape);
+            // A mutable borrow can only be stored in an affine parent record
+            // (or reborrowed as a shared borrow), so an unrestricted record
+            // can never duplicate a mutable borrow.
             let readable = match actual_access {
                 Some(terminal_psi::StructuralAccess::SharedBorrow) => true,
                 Some(terminal_psi::StructuralAccess::MutableBorrow) => {
@@ -339,6 +350,8 @@ pub(crate) fn structural_operand_shape(
                 let child_type = view_type(source, argument.place)
                     .or_else(|| element_view_type(source, argument.place))?;
                 let occurrence_access = view_access(source, argument.place);
+                // Mutable view borrows require an affine parent record so the
+                // borrow cannot be duplicated by copying the record.
                 let readable = match occurrence_access {
                     Some(terminal_psi::StructuralAccess::SharedBorrow) => true,
                     Some(terminal_psi::StructuralAccess::MutableBorrow) => {
@@ -514,6 +527,8 @@ pub(crate) fn projected_operand(
             &argument.path,
             source.geometry(),
         )?;
+    // Require semantic static projection and physical layout projection to
+    // agree on the leaf type before trusting the byte offset.
     (physical_type == selected.id).then_some((physical_type, offset))
 }
 

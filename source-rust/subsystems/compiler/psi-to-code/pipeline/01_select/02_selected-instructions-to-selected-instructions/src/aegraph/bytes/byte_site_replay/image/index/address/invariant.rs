@@ -1,11 +1,12 @@
-//! Compute facts guaranteed at every visit to the loop header.
-//! A back edge can only remove facts from the initial state.
+// Support for `image::index::address`: runs fixed-point forward dataflow over
+// decoded x86-64 instructions to compute loop-header invariants and masked
+// store operand facts.
 use super::{Code, Flow, FlowControl, Instruction, OpKind, Register, State, Value, stack_slot};
 use iced_x86::{InstructionInfoFactory, OpAccess};
 
 pub(super) struct Paths {
-    pub(super) reachable: Vec<bool>,
-    pub(super) edges: Vec<(usize, usize)>,
+    pub(super) reachable: Vec<bool>, // Instructions reachable from `start`
+    pub(super) edges: Vec<(usize, usize)>, // Sorted `(target, source)` CFG edges
     start: usize,
 }
 impl State {

@@ -1,3 +1,5 @@
+// Zero-copy conversion aliasing analysis (`ConversionAliasPlan`) and single-register conversion emission.
+
 use super::super::{Builder, LegalizedScalarInstructionKind, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -25,8 +27,8 @@ const DENSE_ALIAS_LIMIT: usize = 65_536;
 #[derive(Default)]
 pub(crate) struct ConversionAliasPlan {
     /// Four two-bit permissions per byte. Value 1 occupies the low two bits.
-    states: Vec<u8>,
-    overflow: Vec<(ValueId, u8)>,
+    states: Vec<u8>, // Dense prefix: bit 0 = same-type alias, bit 1 = cross-type alias.
+    overflow: Vec<(ValueId, u8)>, // Sorted fallback for ValueIds past the dense prefix limit.
 }
 
 fn dense_position(value: ValueId, byte_count: usize) -> Option<(usize, u32)> {

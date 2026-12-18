@@ -1,3 +1,6 @@
+// Validates `EstablishScalarArray` rows against `NativeGeometry` and extracts
+// their result place, storage layout, and element operands.
+
 use calling_conventions::terminal_layout::ScalarArrayStorage;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 

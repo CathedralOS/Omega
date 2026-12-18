@@ -1,3 +1,7 @@
+// Lowers the UEFI x64 `ProgramImageRetainedSuffixStart` compiler builtin into
+// `TargetUnitOperation::ProgramImageAddress`, publishing its 64-bit address
+// result home.
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;

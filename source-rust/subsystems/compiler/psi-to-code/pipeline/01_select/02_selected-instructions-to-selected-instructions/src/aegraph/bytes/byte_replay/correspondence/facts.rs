@@ -1,6 +1,5 @@
-//! Compare proof tokens together with the operation and ordered argument
-//! values they justify. A rewrite may erase an exact instruction. Report that
-//! separately, even when the low-word result still agrees.
+// Compares exact-arithmetic obligation tokens and their ordered normalized operands
+// between incoming and retained rows, reporting erased obligations separately from survivors.
 use super::{
     Check, ExactCarrier,
     Failure::{Invalid, Unsupported},
@@ -9,9 +8,9 @@ use super::{
 
 #[derive(PartialEq)]
 pub(super) struct Fact {
-    evidence: String,
-    operation: &'static str,
-    arguments: Vec<Value>,
+    evidence: String, // Obligation ID plus 32-byte `AcceptedObligationFactIdentity` digest.
+    operation: &'static str, // Canonical binary name (`Add(_,_)`, `Sub(_,_)`, or `Mul(_,_)`).
+    arguments: Vec<Value>, // Always length 2 (immediates are appended as `Value::literal`).
 }
 
 pub(super) fn decode(name: &str, mut arguments: Vec<Value>) -> Check<Fact> {

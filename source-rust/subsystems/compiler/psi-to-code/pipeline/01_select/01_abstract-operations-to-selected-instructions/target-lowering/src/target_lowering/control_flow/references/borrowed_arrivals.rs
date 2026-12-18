@@ -1,3 +1,7 @@
+// Captures and merges `Arc`-shared `BorrowedSources` for non-descriptor
+// borrowed block parameters across CFG edges, rejecting edges that move owning
+// storage still borrowed by an arrival.
+
 use super::*;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use optimization_unit_semantics::StructuralStorageProjection;
@@ -6,10 +10,10 @@ pub(crate) type BorrowedSources = std::sync::Arc<DenseIdMap<PlaceId, Option<Vec<
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BorrowedSource {
-    pub(crate) root: ReferenceRoot,
-    pub(crate) projection: StructuralStorageProjection,
-    pub(crate) access: StructuralAccess,
-    pub(crate) placed: Option<target_operations::TargetAccessInterpretation>,
+    pub(crate) root: ReferenceRoot, // Normalized backing origin(s) for this arrival.
+    pub(crate) projection: StructuralStorageProjection, // Expected storage endpoint at the block parameter.
+    pub(crate) access: StructuralAccess, // Borrow mode granted to the block parameter.
+    pub(crate) placed: Option<target_operations::TargetAccessInterpretation>, // Access-view interpretation, if any.
 }
 
 pub(crate) fn borrowed_source_catalog(
@@ -117,6 +121,8 @@ pub(crate) fn capture(
     Ok(sources)
 }
 
+// Pre-scan before `Arc::make_mut` so steady-state fixed-point merges leave the
+// shared map untouched without cloning its backing `DenseIdMap`.
 fn needs_merge(left: &BorrowedSources, right: &BorrowedSources) -> bool {
     for (place, sources) in left.iter() {
         let Some(existing) = sources.as_ref() else {
@@ -188,6 +194,10 @@ pub(crate) fn storage_sources(
 
 #[cfg(test)]
 mod borrowed_arrivals_tests {
+    // Captures and merges `Arc`-shared `BorrowedSources` for non-descriptor
+    // borrowed block parameters across CFG edges, rejecting edges that move owning
+    // storage still borrowed by an arrival.
+
     use super::*;
     use semantic_vocabulary::StructuralTypeId;
 

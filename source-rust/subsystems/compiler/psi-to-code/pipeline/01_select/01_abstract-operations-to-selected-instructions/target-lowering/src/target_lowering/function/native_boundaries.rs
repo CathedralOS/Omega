@@ -1,3 +1,7 @@
+// Scans a function's boundary calls for scalar arguments whose settlement
+// lacks an installed provider, normalized foreign call, or supported builtin
+// realization.
+
 use super::{AbstractFunction, BoundaryMachineId, BoundarySettlementBinding, OperationId};
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::AbstractOperation;

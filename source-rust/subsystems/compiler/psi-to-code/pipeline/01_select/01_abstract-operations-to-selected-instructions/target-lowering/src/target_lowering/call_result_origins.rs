@@ -1,7 +1,12 @@
-//! Complete call-result backing before handing target operations to selection.
-//!
-//! The descriptor graph borrows this stage's existing optimized input; it does
-//! not copy a previous program. Only backing alternatives travel forward.
+// Resolves and attaches `TargetDescriptorOrigin` backing alternatives to structural call
+// results that carry inline views before handing `TargetOperationPlan` to selection.
+//
+// When no nonlinear structural call result has inline views, `retain` returns immediately
+// without constructing the descriptor graph. Otherwise, it borrows the existing
+// `PsiOptimizationUnit` (substituting resolved `BoundaryCall`s on the fly) to run
+// `DescriptorAnalysis::for_native_returned_views` and records only the resulting
+// `TargetDescriptorOrigin` alternatives on each call row. Views hidden inside a checked
+// `ExecutionOwnerHome` stay on that owner's stack and do not require inline backing.
 
 use crate::target_lowering::{LoweringError, selected_boundary_calls};
 use abstract_operations::{AbstractFunction, AbstractOperation, AbstractOperationPlan};

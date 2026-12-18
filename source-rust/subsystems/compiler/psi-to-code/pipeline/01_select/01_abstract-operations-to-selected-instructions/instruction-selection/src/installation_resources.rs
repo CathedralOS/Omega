@@ -1,4 +1,6 @@
-//! Project the surviving installations of the prepared program before selecting guards.
+// Projects the surviving interrupt, callback, entry, and stack installations for a
+// prepared execution plan before instruction selection emits installation guards.
+
 use bound_installations::BoundInstalledEntry;
 use installation_conditions::InstalledInterruptStackRequirement;
 use legalized_operations::PreparedExecutionPlan;
@@ -13,7 +15,7 @@ pub struct InstallationRequirements<'a> {
     pub interrupts: &'a AdmittedInstalledInterruptCohort,
     pub callbacks: &'a AdmittedNativeCallbackCohort,
     pub entry_execution: Option<AdmittedInstalledEntryExecution>,
-    pub stack: Vec<InstalledInterruptStackRequirement>,
+    pub stack: Vec<InstalledInterruptStackRequirement>, // Measured per-handler stack budgets checked against the plan's target.
 }
 
 impl InstallationRequirements<'_> {

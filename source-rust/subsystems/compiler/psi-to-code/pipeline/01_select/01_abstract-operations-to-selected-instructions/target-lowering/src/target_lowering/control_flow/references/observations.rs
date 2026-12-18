@@ -1,3 +1,7 @@
+// Recovers `ReferenceStorage` for dereferenced or non-local descriptor cells
+// by walking live resident origins (`through_resident`) or querying
+// precomputed checked storage snapshots (`observe`).
+
 use super::*;
 use terminal_semantics::descriptor_lifetimes::{
     descriptor_location, descriptor_path, fixed_runtime_index_alternatives,

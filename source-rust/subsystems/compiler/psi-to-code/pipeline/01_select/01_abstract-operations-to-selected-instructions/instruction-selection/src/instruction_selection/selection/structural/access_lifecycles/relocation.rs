@@ -1,3 +1,5 @@
+// Lowers `AccessLifecycleOperands::Relocate`: checks source and destination run-supply compatibility and span disjointness, copies the run on Ready, and returns both owners on Rejected.
+
 use super::outcome::{PlacementDecision, compare, write_word};
 use super::resource_profile::compatibility::run::{self, RunGeometry, SupplyRole};
 use super::*;
@@ -227,6 +229,8 @@ pub(crate) fn emit(
             )
         };
     }
+    // `CopyBytes` requires non-overlapping spans, so relocation admits only
+    // disjoint source/destination ranges (or a zero-length run).
     let source_end = binary!(WrappingAddI64, source_base, source_length)?;
     let destination_end = binary!(WrappingAddI64, destination_base, destination_length)?;
     let before = at_most!(source_end, destination_base)?;

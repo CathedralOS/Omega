@@ -1,7 +1,14 @@
-//! AArch64 flat mixed copies. The site inventory checks the direct literal
-//! list against unique materialization definitions before this replay. Rebuild
-//! its occurrences here, checking in-span definitions against the actual rows.
-//! Equal bits permit sharing a class, never an arbitrary operand substitution.
+// Verifies AArch64 flat mixed scalar/vector copy rewrites that carry direct scalar literal
+// premises. Before this replay runs, the site inventory has already checked the direct
+// literal list against unique materialization definitions; here we rebuild each literal
+// occurrence against the actual incoming rows, group equal-bit classes, and enforce that
+// placement forwards only the unique latest-surviving leaf to the primary output and fans
+// secondary outputs out from that primary copy.
+//
+// Scope boundary: admits only single-halfword AArch64 `MOVZ` literals (`u16`) alongside
+// `CopyI64`, `PackedCopy128Reg`, and `PackedMaterializeZero`; larger constants and vector
+// lane arithmetic are outside this proof. Equal bits authorize class sharing, never
+// arbitrary operand substitution.
 use super::{Check, Invalid, Row, Term, Unsupported};
 use std::fmt::Write;
 
@@ -10,9 +17,9 @@ use std::fmt::Write;
 mod tests;
 
 struct Class {
-    value: Term,
-    primary: u32,
-    leaves: Vec<(u32, usize, usize)>, // register, lifetime cutoff, original term
+    value: Term,  // Canonical value (scalar inputs mapped to `Term::Scalar` if direct).
+    primary: u32, // First demanded output register for this class; feeds all duplicates.
+    leaves: Vec<(u32, usize, usize)>, // (register, lifetime_cutoff, original_term_index) in first-read order.
 }
 
 // Materialization uses MOVZ with a single low halfword. Larger constants

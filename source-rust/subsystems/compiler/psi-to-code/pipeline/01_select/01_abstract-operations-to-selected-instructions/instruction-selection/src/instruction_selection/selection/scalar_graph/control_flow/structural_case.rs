@@ -1,3 +1,5 @@
+// Instruction selection for `StructuralCase` terminators: tag reads, dispatch chains, and case payload transport.
+
 use super::super::{
     Builder, IntegerSign, ScalarType, SelectedBlock, SelectedBlockId, SelectedInstructionId,
     SelectedInstructionKind, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,

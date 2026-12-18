@@ -1,3 +1,5 @@
+// Verify runtime selector retention, opaque referent forwarding, byte-element loan carriers, and placed-container offsets.
+
 use super::*;
 use semantic_vocabulary::{AuthoredFieldStorage, AuthoredRecordStorage, StructuralFieldId};
 use terminal_psi::{

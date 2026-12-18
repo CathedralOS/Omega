@@ -1,3 +1,7 @@
+// Lowers binary integer arithmetic and bitwise operations, checking operand
+// type compatibility and folding non-proof-bearing immediates when scalar
+// cleanup is enabled.
+
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};

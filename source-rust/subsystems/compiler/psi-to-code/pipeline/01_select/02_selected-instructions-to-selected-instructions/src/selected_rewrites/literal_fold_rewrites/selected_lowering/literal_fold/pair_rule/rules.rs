@@ -1,3 +1,6 @@
+// Defines the constant `SelectedInstructionPairRule` table entries for immediate folding,
+// algebraic identities, annihilators, and fault-discharged arithmetic rewrites.
+
 use super::*;
 
 impl SelectedInstructionPairRule {
@@ -25,6 +28,7 @@ impl SelectedInstructionPairRule {
         unit_effects: PairUnitEffects::ISOLATED,
         machine_effects: PairMachineEffects::ISOLATED,
     };
+    // Excludes zero so `COMPARE_ZERO` exclusively handles the dedicated zero-compare form.
     pub(crate) const COMPARE_IMMEDIATE_U12: Self = Self {
         producer: MachineSemanticKind::MaterializeI64,
         consumer: MachineSemanticKind::CompareI64,
@@ -162,6 +166,8 @@ impl SelectedInstructionPairRule {
         rule
     };
 
+    // Folding `0 / d` to `0` is only valid because the checked program's proof obligation
+    // already rules out `d == 0`, discharging the architectural divide-by-zero fault.
     pub(crate) const EXACT_DIVIDE_ZERO_DIVIDEND_MATERIALIZE: Self = {
         let rule = Self {
             producer: MachineSemanticKind::MaterializeI64,

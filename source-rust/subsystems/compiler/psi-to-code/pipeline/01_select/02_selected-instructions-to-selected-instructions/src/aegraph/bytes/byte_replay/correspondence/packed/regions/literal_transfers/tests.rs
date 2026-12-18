@@ -1,3 +1,4 @@
+// Unit tests for AArch64 flat mixed scalar/vector literal transfer verification.
 use super::super::verify;
 use crate::aegraph::byte_site_replay::Coverage;
 

@@ -1,3 +1,5 @@
+// Lower projected scalar field stores into parameters, owned homes, block arrivals, or dereferenced referents after verifying dominating sources and field bounds.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;

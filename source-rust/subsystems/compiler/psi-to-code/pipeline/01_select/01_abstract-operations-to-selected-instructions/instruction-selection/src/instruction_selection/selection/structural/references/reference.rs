@@ -1,3 +1,6 @@
+// Reference and view-window establishment (`EstablishReference`, `BorrowAt`, `ElementViewFixedArray`),
+// descriptor slot writes/loads, and borrowed/opened-package call argument resolution.
+
 use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
@@ -455,6 +458,8 @@ fn opened_argument(
         &[direct],
         provenance(row),
     )?;
+    // Branchless select: `direct` is 1 when `codec == 0` (record callee needing `backing`) and 0
+    // otherwise (scalar callee needing `descriptor`), so `0 - direct` yields `!0` or `0`.
     let direct_mask = binary(builder, row, place, I::WrappingSubtractI64, zero, direct)?;
     let changed = binary(builder, row, place, I::BitwiseXorI64, descriptor, backing)?;
     let changed = binary(builder, row, place, I::BitwiseAndI64, changed, direct_mask)?;

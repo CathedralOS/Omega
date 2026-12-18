@@ -1,5 +1,6 @@
-//! Bind unselected Psi operations to their typed consumers. This is an
-//! input-side check. It cannot identify a register in a cloned body.
+// Support for `origins::bodies`: verifies that every unselected Psi operation
+// in an omitted body (`ByteSequenceLength`, `StructuralLeafCopy`,
+// `ReleaseReference`) is bound to a single valid typed consumer.
 use super::super::super::retained::{check_copy_interval, whole_place};
 use super::{Function, Unselected};
 use semantic_vocabulary::{IntegerSign, PlaceId, ScalarQualificationSetId, ScalarType, ValueId};

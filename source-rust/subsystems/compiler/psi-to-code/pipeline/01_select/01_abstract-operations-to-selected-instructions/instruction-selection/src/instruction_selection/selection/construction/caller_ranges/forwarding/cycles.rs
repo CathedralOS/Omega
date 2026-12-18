@@ -1,11 +1,11 @@
-//! Close ranges over loops of simultaneous scalar copies. Visit strongly
-//! connected components in dependency order, only after ordinary forwarding
-//! stalls. All inputs that enter a component must be proved independently.
+// Closes value ranges over strongly connected components of simultaneous
+// block-parameter scalar copies after acyclic `Forwarding::propagate` stalls.
 
 use super::{Forwarding, NO_ENTRY, ValueDefinitionSite, ValueRange};
 
+// Compressed sparse row (CSR) table of pending incoming parent edges per entry.
 struct InputCsr {
-    offsets: Vec<u32>,
+    offsets: Vec<u32>, // Length `entry_count + 1`; node `i`'s parents live in `sources[offsets[i]..offsets[i+1]]`.
     sources: Vec<u32>,
 }
 

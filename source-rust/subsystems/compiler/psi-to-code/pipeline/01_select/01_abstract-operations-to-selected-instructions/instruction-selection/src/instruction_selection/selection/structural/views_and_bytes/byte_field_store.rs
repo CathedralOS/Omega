@@ -1,3 +1,5 @@
+// Lowers whole-sequence and single-byte stores into owned byte sequences and structural byte-sequence fields.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::byte_views;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -157,6 +159,8 @@ pub(crate) fn replace(
         }
         0
     };
+    // Bounded owned byte sequences store `[8-byte length][payload]`, so payload bytes
+    // start 8 bytes past `metadata_offset` and the length header is updated after `CopyBytes`.
     let byte_offset = metadata_offset.checked_add(8).ok_or_else(|| invalid())?;
     let (_, count, _, count_type) = builder.resolve(*length).ok_or_else(|| invalid())?;
     if count_type

@@ -1,5 +1,7 @@
-//! Compare selected-word semantics and the exact non-reduction transcript.
-//! Input is an admitted selected function. Instruction IDs still name original rows.
+// Support module for `pressure_order`: independently certifies a candidate
+// reduction rewrite before renumbering by comparing sorted call-site leaf
+// signatures, verifying clobber safety, and reconstructing the exact expected
+// `SelectedFunction`.
 use register_model::RegisterOperandAccess::{Def, Use};
 use selected_instructions::{
     SelectedCallTarget, SelectedFunction, SelectedInstructionKind as Kind, SelectedTerminator,

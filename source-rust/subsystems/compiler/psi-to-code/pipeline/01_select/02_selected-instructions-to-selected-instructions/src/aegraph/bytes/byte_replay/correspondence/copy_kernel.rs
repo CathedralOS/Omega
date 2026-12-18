@@ -1,17 +1,16 @@
-//! Instantiate the Lean kernels on independently inventoried register rows.
-//! Only decimal integers enter Lean from a trace. Never treat text from
-//! the capture as a Lean expression or a claimed proof.
+// Instantiates the `CopyKernel` and `WordKernel` Lean 4 proof obligations from audited
+// register rows, passing only parsed decimal integers so trace text never enters Lean raw.
 use super::{Row, literal_word, rows};
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 
 #[derive(Default)]
 pub(crate) struct Batch {
-    statements: Vec<String>,
-    changed: usize,
-    rewrites: usize,
-    outside: usize,
-    words: usize,
+    statements: Vec<String>, // Deduplicated Lean `example` obligations piped to `lean --stdin`.
+    changed: usize,          // Copy-only regions where emitted instructions differ from incoming.
+    rewrites: usize,         // Copy-only `rewrite` regions proved `Optimal` (not just `Preserves`).
+    outside: usize,          // Regions outside the selected Lean scope (non-scalar or non-copy).
+    words: usize,            // Non-copy scalar regions delegated to `word_kernel::statement`.
 }
 
 fn pure(kind: &str) -> bool {

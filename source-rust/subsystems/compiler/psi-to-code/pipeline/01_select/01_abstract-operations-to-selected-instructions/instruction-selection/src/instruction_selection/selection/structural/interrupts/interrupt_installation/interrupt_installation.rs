@@ -1,3 +1,15 @@
+// Lowers `InstallStaticInterrupt` into the checked x86-64 IDT/GDT/TSS publication sequence.
+// We default the Boolean refusal result to false, open a refusal region, and materialize
+// each admitted callback's private image address into its fragmented IDT gate slots. We then
+// invoke the OS `Validate` helper, run `interrupt_installation_guards::with_validated` to
+// verify CPU state, GDT code selectors, IDT gates, and disjoint IST stacks, and on success
+// initialize the boundary control root (`STATE`, `INVOCATION`, `DEBT`, `ARRIVAL_FRAME`,
+// `COMPLETION`, `PROVIDER`, `CONTEXT`), publish its pointer into the timer root slot, commit
+// the task register and IDT, and enter the non-returning `Work` call.
+//
+// Any validation failure branches to the refusal region's exit with the pre-materialized
+// `false` result without touching TR, IDTR, or the control root's `ACTIVE` state.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::operation_control;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::fragmented_scalar::{

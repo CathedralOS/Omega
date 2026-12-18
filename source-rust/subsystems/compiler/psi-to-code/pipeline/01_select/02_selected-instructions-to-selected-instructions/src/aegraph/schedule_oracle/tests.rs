@@ -1,4 +1,5 @@
-//! Independent check over all tile assignments and forward issue orders.
+// Exhaustive forward-order enumerator that cross-checks `schedule_oracle`'s
+// backward branch-and-bound solver across all tile assignments and issue orders.
 use super::*;
 
 fn orders(tiles: &[Tile], pending: u16, prefix: &mut Vec<usize>, visit: &mut impl FnMut(&[usize])) {

@@ -1,5 +1,6 @@
-//! Discovery and the joint probe share only complete function-local graph results.
-//! Publication always runs the optimizer independently.
+// Support module for `aegraph::trial`: caches complete function-local aegraph
+// results during discovery so follow-up probes can reuse unaffected machines
+// while publication always runs the optimizer independently.
 use super::Trial;
 use crate::aegraph::{EntryRanges, TargetCostModel};
 use operation_evidence::value_ranges::MachineValueRanges;
@@ -14,6 +15,7 @@ const MAX_SNAPSHOTS: usize = 4096;
 
 #[derive(Debug)]
 struct Snapshot {
+    // Full input key; every field here must match exactly before we return `output`.
     input: SelectedFunction,
     environment: ValidatedTargetRegisterEnvironment,
     keys: SelectedConstraintKeys,
@@ -24,6 +26,7 @@ struct Snapshot {
         Option<SelectedValueRanges>,
         bool,
     )>,
+    // Cached result returned on an exact hit.
     output: SelectedFunction,
     changed: bool,
 }
@@ -31,9 +34,9 @@ struct Snapshot {
 /// One discovery pass shared by sequential private probes.
 #[derive(Debug, Default)]
 pub struct GraphReuse {
-    rows: Vec<Snapshot>,
-    reused: AtomicUsize,
-    recomputed: AtomicUsize,
+    rows: Vec<Snapshot>, // Sorted by `input.machine` after `prepare` so `candidates` can binary-search.
+    reused: AtomicUsize, // Hits since the last `report()` reset.
+    recomputed: AtomicUsize, // Misses since the last `report()` reset.
 }
 
 impl GraphReuse {

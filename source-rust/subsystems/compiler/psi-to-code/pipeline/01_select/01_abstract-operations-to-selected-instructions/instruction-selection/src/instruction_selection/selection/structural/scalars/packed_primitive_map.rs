@@ -1,3 +1,5 @@
+// Maps legalized packed SIMD operations to sealed primitives, register-form instruction equivalents, reduction ops, and vector-consumer admission checks.
+
 use super::super::*;
 use super::packed_f32x8::is_f32x8_op;
 use selected_instructions::PackedShuffleFastPattern;
@@ -766,6 +768,8 @@ pub(super) fn packed_reg_equivalent(
     }
 }
 
+// Reports whether the target can lower this packed operation through the
+// register-form path without needing non-baseline SIMD encodings on x86-64.
 pub(super) fn packed_register_path_supported(
     target_env: target::NativeTarget,
     kind: &LegalizedScalarInstructionKind,
@@ -793,6 +797,8 @@ pub(super) fn packed_register_path_supported(
     }
 }
 
+// Checks whether `inst` can consume `target` directly from a 128-bit vector
+// register (shared borrow, empty projection path, and matching byte width).
 pub(super) fn packed_consumer_admits_vector(
     inst: &LegalizedScalarInstruction,
     target: semantic_vocabulary::PlaceId,

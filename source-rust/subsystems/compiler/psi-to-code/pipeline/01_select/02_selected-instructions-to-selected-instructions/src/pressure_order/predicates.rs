@@ -1,6 +1,6 @@
-//! Detached, straight-line predicate traces. The input must establish a completed
-//! single-use snapshot at each marked position. This model does not derive that
-//! evidence from source, prove a CFG rewrite or move a producer out of a guard.
+// Test-only support module for `pressure_order`: models detached straight-line
+// predicate traces to measure call-crossing exposure under eager prefix
+// reduction without altering source effects or lazy suffix guards.
 
 const MAX_EVENTS: usize = 256;
 const MAX_TERMS: usize = 32;
@@ -22,29 +22,28 @@ enum Operator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Test {
-    event: usize,
-    equals: Option<u64>,
+    event: usize, // Zero-based index into `Trace::events` where this snapshot completes.
+    equals: Option<u64>, // `None` for `Event::Boolean`, `Some(literal)` for `Event::Word`.
 }
 
 struct Trace {
-    events: Vec<Event>,
-    operator: Operator,
-    tests: Vec<Test>,
-    // Identities of opaque, conditionally executed expressions in a separate namespace.
-    lazy: Vec<u32>,
+    events: Vec<Event>, // Ordered sequence of calls, barriers, and snapshot completions.
+    operator: Operator, // Short-circuiting connective combining `tests` and `lazy`.
+    tests: Vec<Test>,   // Eagerly materialized prefix terms in semantic evaluation order.
+    lazy: Vec<u32>, // Identities of opaque, conditionally executed suffix terms in a separate namespace.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
-    Original(usize),
-    Consume(Test),
+    Original(usize), // Emit `Trace::events[index]` in its original position.
+    Consume(Test),   // Fold the next ready prefix term into the running boolean accumulator.
 }
 
 #[derive(Clone)]
 struct Plan {
-    steps: Vec<Step>,
-    operator: Operator,
-    lazy: Vec<u32>,
+    steps: Vec<Step>,   // Interleaved original events and prefix-term consumptions.
+    operator: Operator, // Must match `Trace::operator`.
+    lazy: Vec<u32>,     // Unchanged opaque lazy suffix; must match `Trace::lazy`.
 }
 
 impl Trace {

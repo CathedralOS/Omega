@@ -1,4 +1,6 @@
-//! Access call custody, normalized call sources, moved argument leaves, and call-result descriptors.
+// Resolves access-view call custody, normalizes call reference sources, stages
+// moved argument leaves, and binds returned reference descriptors for machine,
+// callable, and boundary calls.
 
 use super::*;
 

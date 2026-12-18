@@ -1,3 +1,6 @@
+// Builds `SelectedInstruction` records from target register-constraint catalog
+// rows and validates baseline constraint keys and store scratch operands.
+
 use crate::instruction_selection::selection::model::SelectedInstructionError;
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterConstraintKey, RegisterInstructionConstraint,
@@ -99,6 +102,8 @@ pub(crate) fn fixed_input_constraint(
             && input.parameter_index == parameter_index
             && input.register == register
     });
+    // Require a unique match; duplicate fixed-input constraints would make
+    // incoming parameter register binding ambiguous.
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
 }
@@ -122,6 +127,8 @@ pub(crate) fn store_registers(
     }
     let mut operands = Vec::with_capacity(row.operands.len());
     operands.push(*value);
+    // Some targets require an unpinned early-clobber scratch register on
+    // stack-frame stores (for example, to materialize a large displacement).
     if let Some(scratch) = row.operands.get(1) {
         if scratch.operand != 1
             || scratch.access != RegisterOperandAccess::Def

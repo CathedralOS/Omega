@@ -1,37 +1,5 @@
-/*
-  Declarative equivalence rewrite rules for `AeGraph`.
-
-  Each rule registers an equivalent `ENode` inside the same `EClassId` (or
-  merges two equivalent e-classes via `union_acyclic`) so that the downstream
-  Sethi-Ullman DP extractor can choose the globally cheapest form for the
-  target ISA and register budget.
-
-  Rule families:
-  1. Constant folding (`Const op Const -> Const`).
-  2. Algebraic & bitwise identities (`x + 0`, `x * 1`, `x * 0`, `x ^ x`,
-     `x - x`, `x & 0`, `x & !0`, `x | 0`, `x | x`, `~(~x)`, shift-shift
-     fusion `(x << c1) << c2`, `(x >>u c1) >>u c2`, `(x >>s c1) >>s c2`).
-  3. Strength reduction & ISA fusion:
-     - `x * 2^k` <-> `ShlImm(x, k)`
-     - `x * (1 - 2^k)` <-> `sub x, x, lsl #k` (AArch64)
-     - `x * 3` <-> `AddShiftedLeft(x, x, 1)` (AArch64 `add lsl #1` / x86-64 `lea`)
-     - `x * 5` <-> `AddShiftedLeft(x, x, 2)`
-     - `x * 9` <-> `AddShiftedLeft(x, x, 3)`
-     - `x * (2^k + 1)` for `k <= max_add_shifted_left` <-> `AddShiftedLeft(x, x, k)`
-     - `x * ((2^a + 1) * 2^b)` <-> `ShlImm(AddShiftedLeft(x, x, a), b)`
-     - `a + (b << k)` / `a + (b * 2^k)` <-> `AddShiftedLeft(a, b, k)`
-     - `a + (b * c)` <-> `Madd(b, c, a)` (AArch64 `madd`)
-     - `a op (b shift k)` <-> `ShiftedAlu(op, dir, a, b, k)` (AArch64)
-     - `x + Const(c)` <-> `AddImm(x, c)` / `SubImm(x, -c)` when encodable
-     - `x - Const(c)` <-> `SubImm(x, c)` / `AddImm(x, -c)` when encodable
-     - `x & Const((1 << w) - 1)` <-> `AndMask(x, w)` or zero-extension for 8, 16, 32 bits
-  4. `ProvedValueRanges`-aware rewrites:
-     - `Zext(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
-     - `AndMask(Shr(x, shift), width)` or zero extension -> Arm64 UBFX if the field fits
-     - `AndMask(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
-     - `Sext(x, w)` <-> `x` when `ValueRange(x)` proves `signed_bit_width(x) <= w`
-     - `ShrSImm(x, k)` <-> `ShrUImm(x, k)` when `ValueRange(x)` proves `0 <= x <= i64::MAX`
-*/
+// Target-gated algebraic, strength-reduction, range-based, and SIMD rewrite
+// saturation rules over `AeGraph` for downstream DP extraction.
 
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp};
@@ -124,10 +92,10 @@ impl TargetRewriteCaps {
 /// so `saturate` avoids per-class and per-node `Vec` heap allocations.
 #[derive(Default)]
 struct RewriteScratch {
-    class_nodes: Vec<ENodeId>,
-    operand_nodes: Vec<ENodeId>,
-    other_nodes: Vec<ENodeId>,
-    known_bits: super::known_bits::KnownBitsScratch,
+    class_nodes: Vec<ENodeId>, // Snapshot of current class's nodes so rewrites can mutate `eg`.
+    operand_nodes: Vec<ENodeId>, // Snapshot of first operand class's nodes during nested-pattern checks.
+    other_nodes: Vec<ENodeId>, // Snapshot of second operand class's nodes during nested-pattern checks.
+    known_bits: super::known_bits::KnownBitsScratch, // Reusable known-zero/one bit analysis scratch.
 }
 
 /// Saturates `eg` up to `max_iters` rounds, stopping early at fixed point.

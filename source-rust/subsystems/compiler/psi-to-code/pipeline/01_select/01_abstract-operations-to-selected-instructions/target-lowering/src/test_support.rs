@@ -1,8 +1,4 @@
-//! Build stage 04 fixtures by hand: an abstract plan, the target plan stage 02
-//! would store for it, and the prepared execution plan stage 05 selects from.
-//!
-//! Stage 04's own projection tests and stage 05's selection tests share these
-//! builders, so stage 04 never links stage 05 to test its output.
+// Build hand-crafted `AbstractOperationPlan`, `TargetOperationPlan`, and `PreparedExecutionPlan` fixtures shared by target-lowering and instruction-selection tests.
 
 pub use crate::preparation::{
     BoundaryOriginFacts, verify_target_operation_plan_with_closed_module,

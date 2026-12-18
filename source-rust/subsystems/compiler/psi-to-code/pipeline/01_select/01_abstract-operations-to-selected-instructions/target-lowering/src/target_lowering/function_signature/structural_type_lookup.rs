@@ -1,3 +1,7 @@
+// Wraps `StructuralLayouts`, native geometry projections, precomputed
+// reference-bearing type sets, and borrowed-storage layouts for fast queries
+// during target lowering.
+
 use std::ops::Deref;
 
 use abstract_operations::StructuralTypeCatalog;
@@ -17,14 +21,14 @@ use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 
 pub(crate) struct StructuralTypeLookup<'a> {
     layouts: StructuralLayouts<'a>,
-    leaf_types: Vec<&'a StructuralTypeDeclaration>,
-    reference_bearing_types: DenseIdSet<StructuralTypeId>,
+    leaf_types: Vec<&'a StructuralTypeDeclaration>, // Filtered subset of primitive scalar and byte-sequence declarations for fast leaf lookup.
+    reference_bearing_types: DenseIdSet<StructuralTypeId>, // Precomputed transitive closure of types containing a reference, type parameter, or borrowing opaque.
     pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
-    borrowed_layouts_sorted: bool,
+    borrowed_layouts_sorted: bool, // True when `borrowed_layouts` is sorted by `structural_type`, enabling binary search.
     catalog: &'a StructuralTypeCatalog,
     carriers: TargetCarrierLayout,
-    verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
+    verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>, // `None` only in standalone raw-plan tests without an admitted artifact.
 }
 
 #[derive(Clone, Copy)]

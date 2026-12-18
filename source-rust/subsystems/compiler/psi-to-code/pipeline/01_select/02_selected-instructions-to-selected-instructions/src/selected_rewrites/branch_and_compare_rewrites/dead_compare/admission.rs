@@ -1,3 +1,6 @@
+// Support module for `dead_compare`: shared canonical-compare recognition,
+// forward dead-flag audit, backward shadowed-compare/stable-path audit, and
+// instruction deletion with `boundary_settlements` index shifting.
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterOperandAccess, RegisterUnitId};
@@ -19,10 +22,10 @@ use crate::selected_rewrites::rewrites::condition_state::{
 use crate::selected_rewrites::rewrites::plan_function;
 
 pub(crate) struct Admission<'source> {
-    pub function: &'source SelectedFunction,
-    pub block_index: usize,
-    pub block: SelectedBlockId,
-    pub compare_index: usize,
+    pub function: &'source SelectedFunction, // Unmodified source function owning the removed compare.
+    pub block_index: usize,                  // Block containing the compare instruction.
+    pub block: SelectedBlockId, // Block ID verified against `function.blocks[block_index]` during `apply`.
+    pub compare_index: usize,   // Instruction index removed from `block.instructions`.
 }
 
 pub(crate) fn compare_operand_arity(kind: SelectedInstructionKind) -> Option<usize> {
@@ -204,17 +207,17 @@ pub(crate) fn audit_stable_paths<E: Copy>(
 }
 
 pub(crate) struct ShadowRefusals<E> {
-    pub source: E,
-    pub unsupported_instruction: E,
-    pub constraint: E,
-    pub unsupported_use: E,
-    pub overflow: E,
-    pub budget: E,
+    pub source: E,                  // Target or function/instruction lookup mismatch.
+    pub unsupported_instruction: E, // Candidate is not a canonical removable compare.
+    pub constraint: E, // Target register constraint row disagrees with instruction operands/flags.
+    pub unsupported_use: E, // Reaching flag producers disagree or an audited operand is overwritten on some path.
+    pub overflow: E,        // Work-step arithmetic overflow.
+    pub budget: E,          // `ConditionWork` budget exhausted.
 }
 
 pub(crate) struct ShadowVictim<V> {
-    pub registers: Vec<VirtualRegisterId>,
-    pub read: V,
+    pub registers: Vec<VirtualRegisterId>, // Explicit `Use` registers on the candidate compare.
+    pub read: V, // Pass-specific normalized compare view passed into `ShadowAgreement`.
 }
 
 type ShadowAgreement<V> = fn(
@@ -228,10 +231,10 @@ type ShadowAgreement<V> = fn(
 
 enum CompareUnits {
     Inline {
-        units: [RegisterUnitId; 4],
-        length: usize,
+        units: [RegisterUnitId; 4], // Sorted, deduplicated flag/clobber units for the common <=4 unit case.
+        length: usize,              // Number of initialized entries in `units`.
     },
-    Overflow(Vec<RegisterUnitId>),
+    Overflow(Vec<RegisterUnitId>), // Sorted, deduplicated fallback when a compare touches >4 units.
 }
 
 impl CompareUnits {

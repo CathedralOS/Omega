@@ -1,3 +1,6 @@
+// Unit tests verifying edge descriptor chunking, vector copy policies, bulk-copy
+// boundaries, and disjoint direct-store planning in `descriptors`.
+
 use super::*;
 use selected_instructions::{
     SelectedSelectionConstraints, SelectedStructuralTransport, VirtualRegister,

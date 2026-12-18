@@ -1,3 +1,5 @@
+// Lowers `AccessLifecycleOperands::View`: validates the runtime profile and base congruence and writes the borrowed base pointer on Ready without touching backing bytes.
+
 use super::{
     Builder, ImageHome, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
     TerminalAccessLifecyclePlan, failure, fragmented_scalar, operand_indices, outcome, owner_word,
@@ -135,6 +137,8 @@ pub(crate) fn emit(
         [required, available],
         [assessment.modulus, assessment.residue],
     )?;
+    // A borrowed view never copies or modifies backing memory; on `Ready` we
+    // only store the validated backing `base` address as the 8-byte reference.
     operation_control::when_nonzero(builder, row, decision.ready, |builder| {
         outcome::write_word(builder, row, home, layout.ready_owner.byte_offset, 8, base)
     })?;

@@ -1,3 +1,20 @@
+// We lower `AbstractOperation::BoundaryCall` into either a `NormalizedForeignCall`
+// or a built-in `BoundarySettlement` operation. Every call looks up its admitted
+// `BoundarySettlementBinding` and `BoundaryMachineDeclaration` by `BoundaryMachineId`:
+// normalized foreign calls delegate result, structural-argument, and scalar-argument
+// placement to the sibling `normalized_foreign` submodule, verify callback cohorts,
+// and build a `descriptor_input` guard over closed scalar and borrowed layouts;
+// built-in realizations (`MetadataOnlyPort`, `ClaimCompletionOnly`, `LinuxWriteLine`,
+// `HostedWriteByteI32`, `DirectPortReadU8`) validate target/signature constraints
+// directly and emit `TargetUnitOperation::BoundarySettlement`.
+
+// We refuse any built-in realization that is handled by an earlier or separate
+// lowering path (such as `HostedExitProcessI32`, `WasmIntrinsic`, or run/access
+// lifecycle settlements) rather than silently falling through. Result-bearing
+// built-in calls are restricted to `DirectPortReadU8` on x86-64 returning in `rax`;
+// all other result-bearing boundary calls must arrive through a normalized foreign
+// realization.
+
 use super::super::boundary_settlements::claim_completion_only_boundary_is_exact;
 use super::super::control_flow::scalar_sources::ScalarSources;
 use super::super::scalar_abi::fixed_native_integer_shape;

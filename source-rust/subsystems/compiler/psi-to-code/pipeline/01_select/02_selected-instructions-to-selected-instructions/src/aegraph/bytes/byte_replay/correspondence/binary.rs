@@ -1,9 +1,11 @@
+// Verifies target pricing, flag clobbers, and survival of the original binary operation
+// alternative for single-instruction scalar ALU regions in `correspondence`.
 use super::{Check, Graph, Invalid, Row, Unsupported};
 
-// A demanded one-instruction region already witnesses the availability of
-// its original register operation. Check it even when the plan picks a
-// constant. In an acyclic graph a result class containing an input cannot
-// also refer to itself. Evaluation below must prove that identity.
+// A demanded one-instruction region already witnesses the availability of its original
+// register operation, so we check it even when the plan picks a folded constant. In an
+// acyclic graph a result class containing an input cannot also refer to itself; graph
+// evaluation below must prove that identity.
 pub(super) fn check(
     original: &[Row<'_>],
     literals: &[(u32, u64, usize)],

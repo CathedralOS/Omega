@@ -1,3 +1,6 @@
+// Support module for `constant_branch`: declares the allowed
+// `(compare producer, ConditionalBranch* terminator)` pairs, chooses the
+// statically taken successor, and checks branch/jump effect declarations.
 use register_model::RegisterInstructionConstraint;
 use selected_instructions::{
     MachineAlternative, MachineBarrier, MachineCallEffect, MachineCleanupEffect,
@@ -23,12 +26,12 @@ pub(crate) enum TerminatorPairControlFlow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TerminatorPairRule {
-    producer: MachineSemanticKind,
-    consumer: MachineSemanticKind,
-    rewritten: MachineSemanticKind,
-    operand_resolution: ConditionOperandResolution,
-    unit_flow: TerminatorPairUnitFlow,
-    control: TerminatorPairControlFlow,
+    producer: MachineSemanticKind, // Reaching compare opcode (`CompareI64`, `CompareI64Immediate`, `CompareI64Zero`).
+    consumer: MachineSemanticKind, // Conditional branch terminator opcode being folded.
+    rewritten: MachineSemanticKind, // Always `MachineSemanticKind::Jump`.
+    operand_resolution: ConditionOperandResolution, // How to extract `(left, right)` u64 values from `producer`.
+    unit_flow: TerminatorPairUnitFlow, // Flag/plain implicit-unit compatibility contract.
+    control: TerminatorPairControlFlow, // Conditional-to-unconditional relative branch effect contract.
 }
 
 declared_kind_matchers!(TerminatorPairRule);

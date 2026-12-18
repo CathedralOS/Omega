@@ -1,3 +1,5 @@
+// Deletes dead pure `MaterializeI64` instructions and hoists loop-invariant scalar float constants into unique loop preheaders within FP register headroom.
+
 use super::*;
 
 pub(super) fn delete_dead_pure_materializations(
@@ -219,12 +221,12 @@ pub(super) fn hoist_loop_float_constants(
     }
 
     struct FloatConstCandidate {
-        block_idx: usize,
-        mat_pos: Option<usize>,
-        conv_pos: usize,
-        fp_key: (u8, u64),
-        fp_dst: VirtualRegisterId,
-        fp_class: register_model::RegisterClassId,
+        block_idx: usize,          // Loop block containing the float constant.
+        mat_pos: Option<usize>,    // Index of paired single-use `MaterializeI64`, if any.
+        conv_pos: usize,           // Index of `MaterializeScalarFloatImmediate` or `BitsToFloat*`.
+        fp_key: (u8, u64),         // `(format_tag, raw_bits)` deduplication key.
+        fp_dst: VirtualRegisterId, // Defined FP virtual register.
+        fp_class: register_model::RegisterClassId, // Register class of `fp_dst`.
     }
 
     let mut total_changed = false;
@@ -701,6 +703,9 @@ pub(super) fn hoist_loop_float_constants(
         }
         touched_fp_regs.clear();
 
+        // Reserve headroom (1 callee-saved FP reg across calls, or 4 allocatable
+        // FP regs in call-free loops) and cap at 4 hoisted constants per loop so
+        // hoisting does not trigger spills inside the loop body.
         let budget = if loop_has_machine_call {
             callee_saved_fp_regs
                 .saturating_sub(1)
@@ -813,6 +818,8 @@ pub(super) fn hoist_loop_float_constants(
                     any_sub = true;
                 }
             } else {
+                // Strip provenance from the hoisted preheader copies because their
+                // original loop-body provenance was already merged onto `block`'s terminator.
                 if let Some(mp) = mat_pos {
                     let mut mat_inst = block.instructions[mp].clone();
                     mat_inst.provenance = SelectedInstructionProvenance::default();

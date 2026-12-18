@@ -1,9 +1,4 @@
-//! Memory loads and stores for `65..=4096`-bit multiword integers.
-//!
-//! Record fields, array elements, and primitive locals store `ceil(W / 8)` bytes
-//! little-endian (`layout_planning`), whereas internal wide-scalar slots store
-//! `ceil(W / 64) * 8` bytes. All transfers read or write strictly `ceil(W / 8)`
-//! bytes so adjacent fields or array elements are never touched.
+// Lowers memory loads and stores for `65..=4096`-bit wide integers between `ceil(W / 8)`-byte memory layouts and `ceil(W / 64) * 8`-byte stack slots.
 
 use super::{WideEmitter, ensure_wide_slot, limbs, mem_bytes};
 use crate::instruction_selection::SelectedInstructionError;
@@ -16,8 +11,9 @@ use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
 use legalized_operations::LegalizedScalarInstruction;
 use semantic_vocabulary::ClosedIntegerType;
 
-/// Load `ceil(W / 8)` bytes from `mem_ptr + base_byte_offset` into `dst_slot`,
-/// canonicalizing the top limb.
+// Load strictly `ceil(W / 8)` bytes from `mem_ptr + base_byte_offset` into
+// `dst_slot` (using 4/2/1-byte tail loads so adjacent fields or array elements
+// are never read out-of-bounds), then canonicalize the top 64-bit limb.
 pub(crate) fn load_wide_from_memory(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
@@ -86,7 +82,8 @@ pub(crate) fn load_wide_from_memory(
     e.canonicalize_top_limb(dst_ptr, integer)
 }
 
-/// Store `ceil(W / 8)` bytes from `src_slot` into `mem_ptr + base_byte_offset`.
+// Store strictly `ceil(W / 8)` bytes from `src_slot` into `mem_ptr + base_byte_offset`
+// using 4/2/1-byte tail stores so adjacent fields or array elements are never clobbered.
 pub(crate) fn store_wide_to_memory(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,

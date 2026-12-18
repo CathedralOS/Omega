@@ -1,3 +1,5 @@
+// Unit tests verifying cleanup-action lookup, use-cut positions, and duplicate-owner rejection in `input_site`.
+
 use super::*;
 use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
 use legalized_operations::{

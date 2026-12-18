@@ -1,3 +1,29 @@
+// We emit runtime well-formedness validation for a `ResourceProfile` buffer
+// and provide the shared `Emission` instruction-building helpers used by
+// `compatibility` and `compatibility::run`.
+//
+// `validate_layout` walks the profile's regions in-place using byte loads
+// (`Load8` assembled little-endian) and operation-owned `while_nonzero` loops,
+// accumulating a single `VALID` boolean in scratch slot 0. It verifies every
+// invariant required by `access_admission::validate_resource_profile`: bounded
+// region/rule/service counts, nonempty non-overflowing disjoint regions within
+// `available`, valid enum/boolean tags, no stable capability on hostile-shared
+// peers, non-empty transfer rules with distinct byte-multiple widths `<= 128`
+// and power-of-two alignments, and nonzero service IDs.
+//
+// Scratch layout: this file reserves bytes `0..VALIDATION_SCRATCH_BYTES` (48);
+// `compatibility` appends slots `48..200`, and `compatibility::run` appends
+// slots `200..240` inside the same operation-owned boundary scratch allocation.
+
+// Static derivation of field offsets and array capacities from the core
+// `ResourceProfile` type declarations lives in `geometry.rs`. Placement-to-
+// profile coverage and alignment congruence checks live in `compatibility.rs`
+// and `compatibility/run.rs`.
+
+// Unit tests in `tests.rs`, `tests/initialization.rs`, and
+// `tests/run_relocation.rs` compare the emitted instructions against
+// `access_admission`'s Rust reference validators across all four native targets.
+
 use super::{
     Builder, ImageHome, LegalizedScalarInstruction, SelectedInstructionError,
     SelectedInstructionKind, VirtualRegisterId, failure, fragmented_scalar,
@@ -16,20 +42,21 @@ macro_rules! bin {
     };
 }
 
+// Operation-owned boundary scratch offsets for `validate_layout` (each 8 bytes).
 pub(crate) const VALIDATION_SCRATCH_BYTES: u32 = 48;
-const VALID: u32 = 0;
-const REGION: u32 = 8;
-const PRIOR_REGION: u32 = 16;
-const TRANSFER: u32 = 24;
-const PRIOR_TRANSFER: u32 = 32;
-const SERVICE: u32 = 40;
+const VALID: u32 = 0; // Running conjunction (0/1) of all profile well-formedness checks.
+const REGION: u32 = 8; // Outer region loop counter.
+const PRIOR_REGION: u32 = 16; // Inner pairwise disjointness loop counter (`0..REGION`).
+const TRANSFER: u32 = 24; // Transfer-rule loop counter.
+const PRIOR_TRANSFER: u32 = 32; // Inner duplicate-width check counter (`0..TRANSFER`).
+const SERVICE: u32 = 40; // Reach-service loop counter.
 
 #[derive(Clone, Copy)]
 struct Emission<'row> {
     row: &'row LegalizedScalarInstruction,
-    profile: ImageHome<'row>,
-    profile_bytes: u32,
-    scratch: ImageHome<'row>,
+    profile: ImageHome<'row>, // Read-only source buffer holding the runtime `ResourceProfile`.
+    profile_bytes: u32,       // Total profile byte size used for read footprint declarations.
+    scratch: ImageHome<'row>, // Operation-owned local scratch slot for loop counters and accumulators.
 }
 
 impl Emission<'_> {

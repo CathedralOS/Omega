@@ -1,3 +1,5 @@
+// Materializes a 24-byte NativeCodeLayout descriptor from its read-only image address into a local storage slot.
+
 use super::super::local_storage::{address, store};
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
@@ -39,6 +41,8 @@ pub(crate) fn establish(
         &[image],
         provenance(row),
     )?;
+    // Copy the 3-word (24-byte) descriptor out of the read-only image into a local
+    // slot so downstream field reads address it uniformly as a local place.
     let load64 = builder.constraints.keys.load64.ok_or_else(invalid)?;
     for offset in [0, 8, 16] {
         let word = transport_register(builder, result.place, offset)?;

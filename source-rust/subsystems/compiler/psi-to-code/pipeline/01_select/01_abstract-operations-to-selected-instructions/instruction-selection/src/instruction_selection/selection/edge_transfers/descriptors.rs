@@ -1,3 +1,7 @@
+// Plans and emits whole-value structural descriptor copies across control-flow
+// edges, either directly when source and destination slots are disjoint or via
+// temporary `EdgeSnapshot` local slots.
+
 use super::emission::{Emission, provenance};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::edge_transfers::{invalid, stored_transport};
@@ -11,9 +15,9 @@ use selected_instructions::{
 use semantic_vocabulary::{IntegerValue, PlaceId};
 
 pub(crate) struct Snapshot {
-    pointer: VirtualRegisterId,
+    pointer: VirtualRegisterId, // Address of the temporary `EdgeSnapshot` local slot holding the copied bytes.
     byte_size: u32,
-    source_byte_offset: u32,
+    source_byte_offset: u32, // Original offset within the source place, preserved for memory-access lineage.
 }
 
 pub(crate) fn snapshot(
@@ -38,7 +42,7 @@ pub(crate) fn snapshot(
         }
         slots.push(SelectedLocalStorageSlot {
             id: slot,
-            byte_size: byte_size.max(1),
+            byte_size: byte_size.max(1), // Keep snapshot slots non-zero so frame layout assigns a valid address.
             alignment,
         });
         let pointer = frame_address(emission, slot, binding.semantic.argument.place)?;
@@ -76,8 +80,8 @@ enum ResolvedSourceSlot {
 /// copied directly without an intermediate snapshot slot, along with the
 /// per-binding self-copy no-op mask (same slot, offset 0).
 pub(crate) struct DirectDescriptorPlan {
-    inline_self_noop_bits: u64,
-    overflow_self_noop: Vec<bool>,
+    inline_self_noop_bits: u64, // Bitmask of zero-offset self-copies for binding indices 0..64.
+    overflow_self_noop: Vec<bool>, // Overflow flags for binding indices >= 64.
 }
 
 impl DirectDescriptorPlan {
@@ -127,6 +131,8 @@ pub(crate) fn plan_direct_stores(
     memory: &[SelectedMemoryAccess],
     bindings: &[SelectedStructuralBinding],
 ) -> Option<DirectDescriptorPlan> {
+    // Avoid heap allocation on the common case of <= 8 whole-value structural
+    // bindings per edge; spill to `overflow_entries` only if an edge exceeds that.
     const INLINE_CAP: usize = 8;
     let empty_entry = PendingBindingSlot {
         binding_index: 0,
@@ -351,10 +357,10 @@ struct CopyExtent<'binding> {
     source_offset: u32,
     destination: VirtualRegisterId,
     byte_size: u32,
-    lineage_place: PlaceId,
-    lineage_offset: u32,
-    read_binding: Option<&'binding SelectedStructuralBinding>,
-    write_local: Option<(PlaceId, LocalStorageSlotId)>,
+    lineage_place: PlaceId, // Semantic place recorded on emitted load/offset virtual registers.
+    lineage_offset: u32, // Byte offset within `lineage_place` corresponding to byte 0 of this copy.
+    read_binding: Option<&'binding SelectedStructuralBinding>, // Some when copying from the original source (not a snapshot).
+    write_local: Option<(PlaceId, LocalStorageSlotId)>, // Destination local slot to record on `WriteLocal` accesses.
 }
 
 fn frame_address(

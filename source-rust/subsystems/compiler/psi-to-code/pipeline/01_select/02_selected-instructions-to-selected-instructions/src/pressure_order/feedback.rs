@@ -1,7 +1,6 @@
-//! Reduce the serial XOR work between consecutive calls in a small loop.
-//! No instructions move. Only exchange two already-live inputs of a private
-//! XOR chain. The call and backedge tests establish profitability, while
-//! the single-use and operand checks establish equivalence.
+// Support module for `pressure_order`: shortens the loop-carried XOR critical
+// path before a serial scalar leaf call by swapping two already-live
+// block-parameter inputs of a private XOR chain without moving any instructions.
 use super::{
     Kind, SelectedCallTarget, SelectedFunction, SelectedInstruction, SelectedTerminator,
     VirtualRegisterOrigin, movable,

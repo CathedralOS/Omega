@@ -1,4 +1,6 @@
-//! Referent and window projections, descriptor leaf paths, and source-contract resolution.
+// Resolves referent and window projections, enumerates reference leaf paths in
+// flat CSR storage (`LeafPaths`), and queries live source contracts and
+// access-view interpretations.
 
 use super::*;
 
@@ -175,8 +177,8 @@ pub(crate) fn contains_reference(types: &StructuralTypeLookup<'_>, root: Structu
 /// allocates only flat offset and segment buffers with zero per-leaf heap
 /// vectors and zero prefix cloning on the DFS stack.
 pub(crate) struct LeafPaths {
-    offsets: Vec<u32>,
-    segments: Vec<StructuralPathSegment>,
+    offsets: Vec<u32>, // CSR slice boundaries into `segments`; length is `leaf_count + 1`.
+    segments: Vec<StructuralPathSegment>, // Flattened path segments for all discovered reference leaves.
 }
 
 impl LeafPaths {
@@ -216,10 +218,10 @@ impl LeafPaths {
 }
 
 struct PendingLeaf {
-    ty: StructuralTypeId,
-    parent_depth: u32,
-    first_segment: Option<StructuralPathSegment>,
-    second_segment: Option<StructuralPathSegment>,
+    ty: StructuralTypeId,                         // Structural type to inspect next.
+    parent_depth: u32, // Length of `current_path` to truncate back to before pushing segments.
+    first_segment: Option<StructuralPathSegment>, // Field, index, or sum case segment leading into `ty`.
+    second_segment: Option<StructuralPathSegment>, // Field segment following a sum `Case` segment, if any.
 }
 
 pub(crate) fn leaf_paths(
@@ -525,6 +527,8 @@ pub(super) fn reference_leaf_following<'live>(
     if let Some(resident) = live.references.get(&coordinate) {
         return Some(std::borrow::Cow::Borrowed(resident));
     }
+    // `active` records coordinates currently on the dereference stack so a
+    // cyclic reference chain fails closed instead of recursing infinitely.
     if active.contains(&coordinate) {
         return None;
     }

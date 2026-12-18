@@ -1,14 +1,15 @@
-//! Require a full-body control for a removal experiment. Bind the original
-//! instruction IDs and ordered provenance before either capture is used.
+// Support for `byte_site_replay`: ensures a body-removal experiment pairs
+// against a full-body control with identical serial-0 input records and Psi
+// fingerprint.
 use super::Coverage;
 use wire::digest_encoder::DomainDigestEncoder;
 
 #[derive(Default)]
 pub(in crate::aegraph) struct InputPair {
-    control: Vec<[u8; 32]>,
-    position: usize,
-    fingerprint: Option<[u8; 32]>,
-    checked: usize,
+    control: Vec<[u8; 32]>, // Ordered digests of serial-0 input trace records from capture 0
+    position: usize,        // Cursor comparing capture 1's serial-0 records against `control`
+    fingerprint: Option<[u8; 32]>, // Sealed Psi module fingerprint from capture 0
+    checked: usize,         // Number of completed captures (must reach 2 at `finish`)
 }
 
 impl InputPair {

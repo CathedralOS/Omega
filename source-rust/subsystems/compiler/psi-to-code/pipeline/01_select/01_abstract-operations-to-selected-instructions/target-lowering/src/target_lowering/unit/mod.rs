@@ -1,13 +1,14 @@
-/*
-  Unit-operation call, boundary-settlement, normalized-foreign, scalar
-  definition, and primitive/structural store lowering (`boundary_call`,
-  `argument_roots`, `roster_arguments`, `scalar_definitions`,
-  `write_only_primitive_store`).
+// We coordinate unit-operation lowering for calls, boundary settlements,
+// normalized foreign calls, scalar definitions, and structural/primitive stores.
+// Each submodule owns one family of `TargetUnitOperation` emission:
+// `boundary_call` settles built-in and normalized foreign boundaries;
+// `argument_roots` and `roster_arguments` resolve caller structural places and
+// fixed-array/byte-view arguments against callee ABI placements; `known_integers`
+// and `scalar_definitions` track dominating scalar constants, widens, and homes;
+// and `structural_scalar`, `write_only_primitive_store`, `owned_store_home`, and
+// `projected_result` lower projected scalar/primitive stores and call-result
+// projections.
 
-  Lowers boundary and normalized foreign calls against evaluated ABI calling
-  plans, tracks known integer definitions, and resolves caller argument roots
-  and primitive/field stores.
-*/
 pub(crate) mod argument_roots;
 #[path = "boundary_call/boundary_call.rs"]
 pub(crate) mod boundary_call;

@@ -1,12 +1,8 @@
-/*
-We promote direct internal `CallUnit` / `CallScalar` instructions in strict
-tail position into sibling `SelectedTerminator::TailCall` terminators right
-after `jump_contraction::contract` inside Stage 05.
-
-Running after jump contraction catches tail calls that originally ended with
-erased `ReleaseReference` no-ops and a trivial `Jump` to a single-predecessor
-`Return` block, while keeping block ordering and fallthrough layout intact.
-*/
+// Post-contraction promotion of strict-tail internal `CallUnit` / `CallScalar` calls into `SelectedTerminator::TailCall`.
+//
+// Running after `jump_contraction::contract` catches tail calls that originally ended with
+// erased `ReleaseReference` no-ops and a trivial `Jump` to a single-predecessor `Return`
+// block, while keeping block ordering and fallthrough layout intact.
 
 use super::super::{SelectedFunction, SelectedInstructionKind, ValueLocation, row};
 use crate::instruction_selection::SelectedInstructionError;

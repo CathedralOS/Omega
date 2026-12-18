@@ -1,4 +1,5 @@
-//! Pure-region acyclic e-graph construction, saturation, DP extraction, and emission.
+// Builds, saturates, extracts, places, and emits a single maximal pure
+// expression region for `aegraph`, committing only when the proposal improves cost.
 
 use super::MAX_SATURATION_ITERS;
 #[cfg(feature = "dag-bytes")]
@@ -35,20 +36,20 @@ const NO_REGION_POS: u32 = u32::MAX;
 /// only the `touched_vregs` indices in O(|region|) instead of O(vreg_cap) per region.
 pub(super) struct RegionScratch {
     #[cfg(feature = "dag-trial")]
-    pub(super) decision: Option<trial::Decision>,
-    internal_uses: Vec<u32>,
-    defined_in_region: Vec<bool>,
-    vreg_to_class: Vec<u32>,
-    orig_last_ext_use: Vec<u32>,
-    new_last_ext_use: Vec<u32>,
-    peak_rem_uses: Vec<u32>,
-    peak_live: Vec<bool>,
-    simd_costs: Vec<dp_extract::OpCost>,
-    touched_vregs: Vec<u32>,
-    pub(super) live_out_vregs: Vec<(VirtualRegisterId, usize)>,
-    used_ext_vregs: Vec<VirtualRegisterId>,
-    pub(super) root_classes: Vec<EClassId>,
-    pub(super) region_live_units: Vec<RegisterUnitId>,
+    pub(super) decision: Option<trial::Decision>, // Optional trial-mode acceptance filter.
+    internal_uses: Vec<u32>,      // Region-internal read count per vreg ID.
+    defined_in_region: Vec<bool>, // True for vregs defined inside the current pure region.
+    vreg_to_class: Vec<u32>,      // Canonical `EClassId.0` per vreg ID, or `NO_REGION_POS`.
+    orig_last_ext_use: Vec<u32>,  // Last region index reading each external vreg in the input.
+    new_last_ext_use: Vec<u32>,   // Last schedule index reading each external vreg in the proposal.
+    peak_rem_uses: Vec<u32>,      // Scratch remaining-use / SIMD tail buffer reused across regions.
+    peak_live: Vec<bool>,         // Scratch liveness flags for `region_peak_live_regs`.
+    simd_costs: Vec<dp_extract::OpCost>, // Original followed by proposed arithmetic `OpCost`s for `placed_score`.
+    touched_vregs: Vec<u32>, // Vregs dirtied in this region so `reset_touched` stays O(|region|).
+    pub(super) live_out_vregs: Vec<(VirtualRegisterId, usize)>, // `(dst_vreg, orig_pos)` pairs live past the region.
+    used_ext_vregs: Vec<VirtualRegisterId>, // External vregs read by the original region.
+    pub(super) root_classes: Vec<EClassId>, // Canonical e-classes corresponding 1:1 with `live_out_vregs`.
+    pub(super) region_live_units: Vec<RegisterUnitId>, // Implicit physical units live across this region (e.g. flags).
 }
 
 impl RegionScratch {

@@ -1,3 +1,5 @@
+// Lowers `StructuralLeafCopy`, `StoreStructuralField` (`reseat`), and owned-operand projections/copies, applying zero-copy aliasing when custody and mutability permit.
+
 use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
 use super::super::{Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
@@ -27,6 +29,13 @@ pub(crate) fn copy(
     else {
         return Err(invalid());
     };
+    // Try four zero-copy alias paths before allocating a fresh local slot:
+    // 1) shared-borrow parameter descriptors,
+    // 2) immutable plain aggregates (or constant-offset sub-fields),
+    // 3) register-fragment-resident immutable aggregates,
+    // 4) same-block unmutated leaf copies with no intervening memory writes.
+    // Whenever an alias emits zero instructions, fold the operation and its
+    // work settlements into `pending_provenance` so accounting is preserved.
     if let Some(pointer) = shared_parameter_alias(function, row, builder) {
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
@@ -904,9 +913,9 @@ pub(crate) fn copy_operand(
 }
 
 pub(crate) struct ProjectedOperand<'indices> {
-    pub pointer: Option<VirtualRegisterId>,
-    pub byte_offset: u32,
-    pub indices: &'indices [legalized_operations::LegalizedRuntimeIndexOperand],
+    pub pointer: Option<VirtualRegisterId>, // `None` when the operand lives purely in `builder.transport.fragments`.
+    pub byte_offset: u32, // Constant byte displacement within the projected region.
+    pub indices: &'indices [legalized_operations::LegalizedRuntimeIndexOperand], // Remaining unconsumed runtime array indices.
 }
 
 pub(crate) fn project_operand<'indices>(

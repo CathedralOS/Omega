@@ -1,6 +1,6 @@
-//! Offline screening of already verified alternatives. No Build switch, no
-//! production compilation, and no speculation about legality from a low cost.
-//! Bit positions name transformations. Keep a fixed application order per study.
+// Test-only support module for `pressure_order`: offline pairwise interaction
+// screener that evaluates baseline, single-rule, and pair-rule bitmasks under a
+// fixed evaluation budget without altering production compilation.
 use super::*;
 use target::NativeTarget;
 
@@ -9,17 +9,16 @@ const MAX_CELLS: usize = 1 + MAX_RULES + MAX_RULES * (MAX_RULES - 1) / 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Interaction {
-    pair: usize,
-    extra_savings: i128,
-    // Strictly cheaper than the input and either transformation alone.
-    improves_on_both: bool,
-    requires_both: bool,
+    pair: usize,            // Two-bit mask naming the pair of transformations under test.
+    extra_savings: i128, // Super-additive bonus: `(single[l] + single[r]) - baseline - together`.
+    improves_on_both: bool, // Strictly cheaper than both the baseline and either single rule alone.
+    requires_both: bool, // True when neither single rule beats baseline, yet the pair does.
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Discovery {
-    winner: usize,
-    comparisons: Vec<Interaction>,
+    winner: usize,                 // Bitmask with lowest `(cost, rule_count, mask)`.
+    comparisons: Vec<Interaction>, // One entry per unordered pair `(left, right)` with `left < right`.
 }
 
 // Check capacity up front. Missing evidence or an incomplete budget means

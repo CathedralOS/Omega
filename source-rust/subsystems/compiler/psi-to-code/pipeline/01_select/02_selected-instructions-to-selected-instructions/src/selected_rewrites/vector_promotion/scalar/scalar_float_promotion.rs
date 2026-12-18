@@ -1,3 +1,9 @@
+// Scalar float register promotion: we lift `NearestIeeeFloatArithmetic` and
+// `BitsToFloat*`/`Float*ToBits` chains into `VECTOR128`/`FLOAT64` registers,
+// fold scalar float loads/stores and 4-lane `f32` horizontal sums, and
+// promote loop-carried scalar float `BlockParameter`s within the shared
+// vector-parameter budget.
+
 use super::*;
 use selected_instructions::IeeeFloatArithmeticOperation as FloatOp;
 use selected_instructions::scratch::{StampMap, StampSet};

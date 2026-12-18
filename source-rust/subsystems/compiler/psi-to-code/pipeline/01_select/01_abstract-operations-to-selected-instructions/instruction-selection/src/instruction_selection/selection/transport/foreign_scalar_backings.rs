@@ -1,3 +1,5 @@
+// Interprocedurally verifies that every caller-supplied backing for a borrowed scalar argument has an exact matching byte width.
+
 use super::super::reference_input::{borrowed_scalar_source, root_type};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::structural_inputs::structural_reference_input::projected_scalar_codec;
@@ -10,8 +12,8 @@ use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
 pub(crate) struct ForeignScalarBackingsIndex<'program> {
     program: &'program LegalizedOperationPlan,
-    incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>,
-    unresolved_callable_ingress: bool,
+    incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search.
+    unresolved_callable_ingress: bool, // True if any reachable indirect call has unresolved targets (forces fail-closed).
     callable_invocations:
         &'program terminal_semantics::callable_values::ReachableCallableInvocations,
 }
@@ -29,9 +31,9 @@ impl<'program> std::ops::Deref for ForeignScalarBackings<'program> {
     }
 }
 struct Coordinate {
-    function: usize,
-    source: StructuralArgument,
-    backing: bool,
+    function: usize,            // Index into `program.scalar_functions`.
+    source: StructuralArgument, // Projected structural argument being traced in `function`.
+    backing: bool, // True once this coordinate reaches a concrete width-matched backing.
 }
 impl<'program> ForeignScalarBackingsIndex<'program> {
     pub(crate) fn new(
@@ -284,6 +286,8 @@ impl<'program> ForeignScalarBackings<'program> {
                         let dependency = if let Some(existing) = existing {
                             existing
                         } else {
+                            // Reject growing projection paths on the same `(caller, place)` so
+                            // recursive field-nesting cannot expand the BFS indefinitely.
                             if coordinate_buckets.has_strict_prefix(&coordinates, *caller, &source)
                             {
                                 return Ok(false);
@@ -311,6 +315,8 @@ impl<'program> ForeignScalarBackings<'program> {
             }
             cursor += 1;
         }
+        // Propagate grounding backwards from concrete width-matched leaves; every
+        // explored coordinate must be grounded so ungrounded cycles fail closed.
         let mut grounded = vec![false; coordinates.len()];
         let mut worklist = Vec::with_capacity(coordinates.len());
         for (position, coordinate) in coordinates.iter().enumerate() {
@@ -374,9 +380,9 @@ const EMPTY_SLOT: u32 = u32::MAX;
 /// prefix-cycle lookups scan only coordinates sharing the same caller and root
 /// rather than the entire interprocedural queue.
 struct CoordinateBucketIndex {
-    buckets: Vec<((usize, semantic_vocabulary::PlaceId), u32)>,
-    slots: Vec<u32>,
-    next_in_bucket: Vec<u32>,
+    buckets: Vec<((usize, semantic_vocabulary::PlaceId), u32)>, // `(key, head_coordinate_index)` entries.
+    slots: Vec<u32>, // Open-addressed power-of-two hash table (`EMPTY_SLOT` when empty); empty while inline.
+    next_in_bucket: Vec<u32>, // Intrusive singly-linked list per coordinate index (`EMPTY_SLOT` terminates).
 }
 
 impl CoordinateBucketIndex {

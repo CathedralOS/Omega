@@ -1,3 +1,6 @@
+// Support module for `constant_boolean`: declares the allowed
+// `(compare producer, MaterializeBoolean* consumer)` pairs, evaluates their
+// constant outcomes, and checks isolated machine effect declarations.
 use register_model::{RegisterInstructionConstraint, RegisterUnitId};
 use selected_instructions::{
     MachineAlternative, MachineEffectDeclaration, MachineEncodedControlEffect,
@@ -26,11 +29,11 @@ pub(crate) enum ConditionMaterializationEffects {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConditionMaterializationRule {
-    producer: MachineSemanticKind,
-    consumer: MachineSemanticKind,
-    operand_resolution: ConditionOperandResolution,
-    unit_flow: ConditionMaterializationUnitFlow,
-    effects: ConditionMaterializationEffects,
+    producer: MachineSemanticKind, // Reaching compare opcode (`CompareI64`, `CompareI64Immediate`, `CompareI64Zero`).
+    consumer: MachineSemanticKind, // Flag-reading `MaterializeBoolean*` opcode being folded.
+    operand_resolution: ConditionOperandResolution, // How to extract `(left, right)` u64 values from `producer`.
+    unit_flow: ConditionMaterializationUnitFlow, // Flag/plain implicit-unit compatibility contract.
+    effects: ConditionMaterializationEffects,    // Required machine-effect isolation contract.
 }
 
 declared_kind_matchers!(ConditionMaterializationRule);

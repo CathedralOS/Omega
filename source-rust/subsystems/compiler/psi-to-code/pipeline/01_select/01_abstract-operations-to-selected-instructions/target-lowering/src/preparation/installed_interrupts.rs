@@ -1,4 +1,5 @@
-//! Join the target program to its separately admitted interrupt installations.
+// Authorizes and validates lowered static-interrupt helper and installation
+// operations against the separately admitted interrupt cohort and source calls.
 
 use provider_admission::AdmittedInstalledInterruptCohort;
 use provider_admission::installed_interrupt_helpers::{PreparedInstalledInterruptHelpers, Rows};

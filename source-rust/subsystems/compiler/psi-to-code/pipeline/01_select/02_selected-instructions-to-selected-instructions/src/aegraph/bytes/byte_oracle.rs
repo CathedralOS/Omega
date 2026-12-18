@@ -1,25 +1,23 @@
-//! Offline reference for the minimum encoded bytes in a shared DAG.
-//! The caller supplies candidate encodings and costs. This module never calls
-//! extraction or scheduling. Each demanded class pays once, including across
-//! roots. Root copies and other instructions outside the graph are excluded.
+// Offline branch-and-bound reference solver and independent verifier for the minimum
+// encoded byte cost of a shared e-graph DAG, charging each demanded class once across roots.
 
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
 pub(super) struct Choice {
-    pub(super) name: String,
-    pub(super) bytes: Option<u32>,
-    pub(super) children: Vec<usize>,
+    pub(super) name: String, // Trace label (`opcode~latency`), ignored by cost search.
+    pub(super) bytes: Option<u32>, // None blocks an exact certificate even on losing branches.
+    pub(super) children: Vec<usize>, // Child class indices in 0..graph.classes.len().
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
 pub(super) struct Graph {
-    pub(super) roots: Vec<usize>,
-    pub(super) classes: Vec<Vec<Choice>>,
+    pub(super) roots: Vec<usize>, // Demanded root classes; duplicates are allowed.
+    pub(super) classes: Vec<Vec<Choice>>, // Indexed by dense class ID; reachable classes must be non-empty.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
 pub(super) struct Solution {
-    pub(super) bytes: u64,
-    pub(super) plan: Vec<Option<usize>>,
+    pub(super) bytes: u64, // Certified total bytes (base choices plus any placement premium).
+    pub(super) plan: Vec<Option<usize>>, // Chosen alternative per class, or None if not demanded.
 }
 
 // Cap both allocation and traversal independently of the requested budget.
@@ -35,11 +33,12 @@ fn check_size(graph: &Graph) -> Result<(), &'static str> {
     Ok(())
 }
 
+// Kept to 16 bytes (pinned by test) so deep iterative DFS stacks stay compact.
 #[derive(Clone, Copy)]
 struct SearchFrame {
-    next_choice: u32,
-    checkpoint: u32,
-    lower_bound: u64,
+    next_choice: u32, // Next alternative index to try for `order[depth]`.
+    checkpoint: u32,  // `order.len()` before this frame's choice pushed newly demanded children.
+    lower_bound: u64, // Sum of chosen costs above this frame plus minimums for pending classes.
 }
 
 /// Validate every alternative reachable from a root before pruning anything.

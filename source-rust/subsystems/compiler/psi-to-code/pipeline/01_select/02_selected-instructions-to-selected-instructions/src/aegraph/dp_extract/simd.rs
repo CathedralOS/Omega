@@ -1,18 +1,15 @@
-//! Rank both the extracted graph and the actual placement with the same
-//! dependency and liveness walk. Each definition is unique in a pure region.
-//! Walking backwards lets the last read make a value live, propagates the
-//! longest consumer path to its inputs and keeps all external inputs live
-//! up to entry. A shared producer contributes its issue cost exactly once.
+// Scores native SIMD schedules (both extracted graphs and post-placement
+// instruction sequences) with one backward dependency and liveness walk.
 
 use super::{AeGraph, DpExtraction, EClassId, ENode, OpCost, TargetCostModel};
 use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
 
 #[derive(Default)]
 struct Schedule {
-    critical_path: u32,
-    port_pressure_q4: u32,
-    live: usize,
-    peak: usize,
+    critical_path: u32, // Longest dependency chain in cycles from any input to a live output.
+    port_pressure_q4: u32, // Sum of reciprocal throughputs in quarter-cycles (each producer counted once).
+    live: usize,           // Currently live vector values during the backward walk.
+    peak: usize,           // High-water mark of `live`, fed into the vector spill estimate.
 }
 
 impl Schedule {

@@ -1,10 +1,18 @@
-/*
-We reconstruct the input projections consumed by instruction selection across
-activation storage, address joins, aggregate results, arrival parameters, byte
-concatenations and owners, established views, literal compares, native code
-layouts, owned block homes, primitive locals, records, references, scalar/structural
-arrays and locals, storage origins, and zeroed structurals.
-*/
+// We reconstruct and validate the input projections consumed by instruction
+// selection across four families: `aggregates` (records, arrays, zeroed
+// structurals, aggregate results), `bytes` (byte concatenations, bounded
+// owners, established views), `references` (references, address joins, arrival
+// parameters), and `storage` (activation storage, native code layouts, owned
+// block homes, primitive/structural locals, storage origins). Each projection
+// checks legalized operations against `NativeGeometry` and fails closed with
+// `None` on any layout, multiplicity, or access mismatch.
+
+// Scope boundary: this layer only validates inputs and computes target-level
+// geometry and transport plans. Register allocation, slot allocation, and
+// instruction emission happen downstream in `selection::scalar_graph` and
+// `selection::construction`.
+
+// Entry-vs-dispatch parameter-home agreement tests live in `parameter_home_tests`.
 
 pub(crate) mod aggregates;
 pub(crate) mod bytes;

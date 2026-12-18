@@ -1,3 +1,10 @@
+// Projects function-level scalar ABI parameters and owns instruction-level
+// projection (`instruction`) for source legalization.
+//
+// `parameters` walks `target.graph.scalar_parameters` in ABI order, closing each
+// scalar type against `ModuleTypes` and assigning `FunctionParameter(position)`
+// directly from the ABI ordinal rather than inferring positions from the body.
+
 use crate::preparation::{LegalizationError, LegalizationError as Error};
 use legalized_operations::LegalizedScalarParameter;
 use target_operations::TargetOperationPlan;

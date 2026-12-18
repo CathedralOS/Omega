@@ -1,3 +1,7 @@
+// Validates admitted native callback argument bindings against registrar
+// boundary entry plans and indexes them by `(registrar_machine, operation)`
+// in placement order.
+
 use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, NativeCallbackArgumentErrorKind};
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
@@ -49,6 +53,9 @@ pub(crate) fn bind_native_callback_arguments(
                 kind: NativeCallbackArgumentErrorKind::Unknown,
             });
         }
+        // A zeroed commitment means the callback binding was never sealed
+        // against a concrete registrar application; reject it before trusting
+        // the entry plan.
         if admitted.callback_function.callback_thunk_placement_index()
             != Some(admitted.placement_index)
             || !admitted.callback_function.is_valid()

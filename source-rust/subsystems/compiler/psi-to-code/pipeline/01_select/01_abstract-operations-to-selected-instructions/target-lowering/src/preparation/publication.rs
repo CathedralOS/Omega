@@ -1,4 +1,22 @@
-//! Retain source-site order and quoted bytes before the working body is dropped.
+// Captures and verifies `NativePublicationFacts`—source-site ordinals, quoted byte
+// literals, read-only constant aggregate pools, and structural call targets—before
+// the working `AbstractOperationPlan` is dropped.
+//
+// In addition to recording explicit `EstablishByteSequenceLiteral` operations,
+// `capture_source_publication` lifts read-only constant scalar arrays, packed records,
+// and fixed structural arrays into the same `NativeByteLiteral` pool so code emission
+// can place them in `.rodata`. To keep that lifting sound without quadratic rescans:
+// 1. `analyze_shared_borrow_escapes` propagates address observation, mutability
+//    upgrades, boundary calls, and external completions backward over callers and
+//    forward over returned borrows in O(V + E) CSR passes.
+// 2. `constant_aggregate_literals` topologically evaluates nested constant aggregates
+//    through a producer->waiter CSR so each candidate is encoded at most once.
+// 3. `ReadOnlyAliasIndex` prebuilds per-function slot->op and alias-edge CSRs and
+//    uses generation counters (`query_generation`) to verify each candidate is never
+//    mutated, address-observed, or passed to an escaping callee in O(|aliases| + |ops|).
+//
+// `verify_source_publication` re-derives the exact same sites, literals, and call
+// targets from the source plan and checks every row against the sealed facts.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -299,8 +317,8 @@ fn scalar_constant_definitions(
 }
 
 struct SharedBorrowEscapeFacts {
-    escaping_machines: DenseIdSet<MachineId>,
-    returned_borrow_escapes: DenseIdSet<MachineId>,
+    escaping_machines: DenseIdSet<MachineId>, // Machines that may observe addresses, upgrade mutability, or cross a boundary/callable, closed backward over callers.
+    returned_borrow_escapes: DenseIdSet<MachineId>, // Machines whose returned shared borrows can reach an escaping caller, closed forward over `CallStructural` edges.
 }
 
 fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEscapeFacts {
@@ -973,14 +991,14 @@ struct ReadOnlyAliasIndex<'a> {
     function: &'a AbstractFunction,
     escape_facts: &'a SharedBorrowEscapeFacts,
     operations: Vec<&'a Operation>,
-    slot_by_id: DenseIdMap<PlaceId, u32>,
-    slot_op_offsets: Vec<u32>,
-    slot_op_indices: Vec<u32>,
-    alias_edge_offsets: Vec<u32>,
-    alias_edge_targets: Vec<u32>,
-    query_generation: u32,
-    slot_alias_gen: Vec<u32>,
-    op_touched_gen: Vec<u32>,
+    slot_by_id: DenseIdMap<PlaceId, u32>, // Maps each `PlaceId` to a dense `0..slot_count` CSR node index.
+    slot_op_offsets: Vec<u32>, // CSR offsets into `slot_op_indices` (length `slot_count + 1`).
+    slot_op_indices: Vec<u32>, // Indices into `operations` that touch each slot.
+    alias_edge_offsets: Vec<u32>, // CSR offsets into `alias_edge_targets` (length `slot_count + 1`).
+    alias_edge_targets: Vec<u32>, // Directed monotone alias edges (shared-borrow transfers and vacant whole moves).
+    query_generation: u32, // Monotone stamp avoiding O(|slots| + |ops|) zero-fills per query; resets only on `u32::MAX`.
+    slot_alias_gen: Vec<u32>, // `slot_alias_gen[s] == query_generation` iff slot `s` is in the active alias set.
+    op_touched_gen: Vec<u32>, // `op_touched_gen[o] == query_generation` iff operation `o` is queued in `touched_ops`.
     bfs_queue: VecDeque<u32>,
     touched_ops: Vec<u32>,
 }

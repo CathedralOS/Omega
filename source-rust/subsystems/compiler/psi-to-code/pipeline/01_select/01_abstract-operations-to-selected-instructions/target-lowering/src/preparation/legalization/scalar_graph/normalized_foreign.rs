@@ -1,3 +1,5 @@
+// Validates native callback rosters and resolves per-operation callback arguments for normalized foreign calls.
+
 use super::{TargetOperationPlan, TargetUnitOperation};
 use crate::preparation::LegalizationError;
 use calling_conventions::{BoundaryEntryPlan, ValueShape};
@@ -101,6 +103,8 @@ pub(crate) fn native_callbacks_at<'a>(
             return Err(LegalizationError::custody());
         }
     }
+    // At most one direct parameter slot may carry a callback thunk; any additional
+    // callbacks on the same foreign call must be placed in struct fields.
     if matching
         .iter()
         .filter(|callback| {

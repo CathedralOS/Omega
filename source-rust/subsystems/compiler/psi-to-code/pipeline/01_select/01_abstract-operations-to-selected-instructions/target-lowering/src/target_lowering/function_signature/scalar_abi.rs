@@ -1,3 +1,6 @@
+// Derives fixed scalar and mixed structural-scalar function ABIs from abstract
+// function signatures and target calling policies.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractFunctionResult};

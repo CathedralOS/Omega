@@ -1,3 +1,6 @@
+// Tracks virtual-register homes for byte views and resolves block-parameter
+// views back to their underlying backing places across control-flow edges.
+
 use selected_instructions::VirtualRegisterId;
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind, ValueId};
 
@@ -5,13 +8,13 @@ use crate::instruction_selection::SelectedInstructionError;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ByteViewHomes {
-    pub place: PlaceId,
-    pub source: PlaceId,
-    pub root: Option<PlaceId>,
-    pub backing_pointer: VirtualRegisterId,
-    pub byte_offset: VirtualRegisterId,
-    pub byte_length: VirtualRegisterId,
-    pub root_length: ValueId,
+    pub place: PlaceId,        // The view place whose registers are tracked here.
+    pub source: PlaceId,       // Immediate parent place this view was sliced or projected from.
+    pub root: Option<PlaceId>, // None when `source` is a block parameter whose roots must be traced over CFG edges.
+    pub backing_pointer: VirtualRegisterId, // Base pointer to the underlying byte storage.
+    pub byte_offset: VirtualRegisterId, // Byte offset from `backing_pointer` to the start of this view.
+    pub byte_length: VirtualRegisterId, // Length of this view in bytes.
+    pub root_length: ValueId, // Semantic value holding the extent of the root backing storage.
 }
 
 pub(crate) fn own_view_root(
@@ -93,6 +96,8 @@ fn transitive_view_roots(
     explored: &mut Vec<PlaceId>,
     roots: &mut Vec<(PlaceId, ValueId)>,
 ) -> Result<(), SelectedInstructionError> {
+    // Break cycles through loop block parameters; any root reachable along a
+    // backedge is already discovered via the loop's entry edges.
     if explored.contains(&parameter) {
         return Ok(());
     }
@@ -203,6 +208,8 @@ fn bound_view_roots_recurse(
             }
         }
     }
+    // Every incoming edge to the block must bind `parameter`; a missing or
+    // unrecognized edge leaves the backing root unproved, so we fail closed.
     if bound_edges == 0 || unbound_edges != 0 {
         return Err(SelectedInstructionError::custody());
     }

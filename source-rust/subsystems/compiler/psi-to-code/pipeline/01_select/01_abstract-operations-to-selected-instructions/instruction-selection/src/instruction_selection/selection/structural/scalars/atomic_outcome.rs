@@ -1,3 +1,6 @@
+// Lowers the structural outcome sum of a single-attempt atomic operation (`AtomicAccess`),
+// normalizing the observed carrier and storing both payload and discriminant tag.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
     SelectedMemoryAccessRole, VirtualRegisterId, invalid, memory, provenance, transport_register,
@@ -89,6 +92,8 @@ pub(crate) fn establish(
                 &[committed],
                 provenance(row),
             )?;
+            // Branchless select: `committed` is 1 when `tag == 1` (selecting `prior`) and 0
+            // otherwise (selecting `proposed`), so `0 - committed` yields `!0` or `0`.
             let mask = super::super::fragmented_scalar::binary(
                 builder,
                 row,

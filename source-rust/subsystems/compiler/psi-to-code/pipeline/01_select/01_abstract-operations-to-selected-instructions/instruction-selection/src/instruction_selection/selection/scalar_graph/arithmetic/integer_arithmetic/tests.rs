@@ -1,3 +1,5 @@
+// Unit tests for immediate folding, power-of-two strength reduction, and scoped-range integration.
+
 use super::*;
 use legalized_operations::{
     LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,

@@ -1,3 +1,6 @@
+// Validates borrowed structural call arguments against their retained source
+// geometry, producer ordering, and stored call-plan placements.
+
 use super::{LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape};
 use crate::instruction_selection::selection::established_view_input::{
     accepts_at, accepts_view_loan, completed_descriptor, element_view_type, view_access,
@@ -29,6 +32,8 @@ pub(crate) fn validate_borrowed_argument(
         .iter()
         .filter(|argument| matches!(argument, LegalizedScalarArgument::Structural { .. }))
         .count();
+    // Claim transfers apply only to owned structural arguments; reject any
+    // borrowed argument that carries a claim-transfer entry.
     if call
         .claim_transfers
         .iter()
@@ -367,6 +372,8 @@ pub(crate) fn validate_borrowed_argument(
         destination_shape
     };
     let stored = stored_argument_placement(source, call, argument_index, shape)?;
+    // When no indirect/projected/view home matched, only a whole, zero-offset
+    // shared borrow of the exact root type is legal; everything else fails closed.
     let no_indirect_home = !exclusive
         && !block_forward
         && address_join.is_none()

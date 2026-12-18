@@ -1,3 +1,5 @@
+// Lowers structural scalar field stores and write-only primitive stores into direct, encoded, wide-integer, or bit-fragmented memory writes.
+
 use super::super::{Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -41,6 +43,8 @@ pub(crate) fn emit(
                     path,
                     terminal_psi::StructuralAccess::WriteOnlyBorrow,
                 );
+            // Callable types with distinct signatures share the same runtime pointer
+            // carrier, so we allow storing one callable scalar into another callable slot.
             if *storage_scalar != value.scalar_type
                 && !matches!(
                     (*storage_scalar, value.scalar_type),
@@ -246,6 +250,8 @@ pub(crate) fn emit(
         && let Some(fragments) =
             scalar_field_fragments(destination.structural_type(), path, *field, declarations)
     {
+        // Writing bit-packed fragments requires read-modify-write of surrounding bits,
+        // so write-only parameters and non-mutable referent projections are rejected.
         if matches!(destination,
                 operation_operands::structural_stores::StructuralScalarStoreDestination::Parameter(parameter)
                     if parameter.access == terminal_psi::StructuralAccess::WriteOnlyBorrow)
@@ -288,6 +294,8 @@ pub(crate) fn emit(
     }
     let canonical =
         runtime_abi::ScalarStorageCodec::from_scalar(storage_scalar).ok_or_else(|| invalid())?;
+    // Non-canonical encodings and non-power-of-two byte widths (3, 5, 6, 7) have
+    // no single machine store instruction and route through encoded_scalar::write.
     if codec != canonical || matches!(codec.byte_size(), 3 | 5 | 6 | 7) {
         let address = super::super::encoded_scalar::backing_address(
             builder,

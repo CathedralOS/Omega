@@ -1,3 +1,16 @@
+// Resolves established byte-view and element-view descriptor inputs for
+// instruction selection: whether a view place needs a materialized descriptor
+// (`requires_descriptor`), its declared view type (`view_type`,
+// `element_view_type`, `readable_byte_type`), call-site argument and loan
+// admission (`accepts`, `accepts_at`, `accepts_view_loan`), and completed
+// descriptor homes/results (`completed_descriptor`, `descriptor_home`,
+// `descriptor_result`). Transitive borrow-access verification lives in the
+// sibling `access` submodule.
+
+// Scope boundary: this module validates view provenance, borrow authority, and
+// producer-before-use ordering at call sites; it does not emit descriptor
+// construction or subslice instructions.
+
 use crate::instruction_selection::selection::place_declaration::{
     declares_block_parameter, declares_operation_result,
 };
@@ -239,6 +252,8 @@ pub(crate) fn accepts_at(
         }
         _ => return None,
     };
+    // A mutable borrow may narrow to a shared borrow at the call site, but a
+    // shared borrow can never widen to mutable.
     {
         let actual = view_access(source, target.place)?;
         if target.access != actual

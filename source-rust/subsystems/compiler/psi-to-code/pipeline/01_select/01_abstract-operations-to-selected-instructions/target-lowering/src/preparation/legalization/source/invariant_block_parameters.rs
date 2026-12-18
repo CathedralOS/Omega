@@ -1,14 +1,37 @@
-//! Canonicalize loop- and state-invariant block parameters on `LegalizedScalarFunction`.
-//!
-//! Omega expresses loops and state machines as nested machines, so live borrows
-//! (`src: @[u8]`, `ts: @mutable TokenStream`, `st: @mutable SimdState`, etc.) and
-//! loop-invariant scalars (`iters`, `start`) are carried as explicit block
-//! parameters across every transition edge. When every reachable incoming path to
-//! a block-parameter component supplies the exact same strictly dominating root
-//! (whole, unprojected, with matching type, access, multiplicity, and
-//! qualifications), rewriting uses directly to that root eliminates redundant
-//! per-block stack slots, edge copies, reloads, and bridge blocks without
-//! changing observable values, aliasing, ownership, cleanup, effects, or proofs.
+// Canonicalizes loop- and state-invariant structural and scalar block parameters on
+// `LegalizedScalarFunction` by rewriting uses directly to their strictly dominating root.
+//
+// Omega lowers loops and state machines into nested machines whose live borrows
+// (`src: @[u8]`, `ts: @mutable TokenStream`, etc.) and invariant scalars are passed as
+// explicit block parameters across every transition edge. When every reachable incoming
+// path supplies the same whole, unprojected, strictly dominating root with matching type,
+// access, multiplicity, and qualifications, we eliminate the block parameter so
+// downstream lowering avoids per-block stack slots, edge copies, and bridge blocks
+// without altering values, aliasing, ownership, cleanup, effects, or proofs.
+//
+// How it works:
+// 1. `CfgDominance::compute` builds reachability, reverse postorder, Cooper-Harvey-Kennedy
+//    immediate dominators, and Euler-tour `(tin, tout)` timestamps so every dominance
+//    query runs in O(1).
+// 2. Both `eliminate_structural` and `eliminate_scalar` run a two-pass flat-lattice
+//    worklist (`Top -> Candidate(root) -> Bottom`). Pass 1 finds roots defined outside
+//    the candidate set (entry parameters, entry-block owned homes when entry has no
+//    predecessors, or established byte views). Pass 2 catches inner loops that are
+//    invariant over a strictly dominating outer block parameter that varied in Pass 1.
+// 3. Before mutating anything, we drop any candidate whose target root is itself being
+//    eliminated, then audit every occurrence across all blocks (including unreachable
+//    blocks) and fail closed on any unsupported instruction or non-dominated use.
+// 4. Surviving parameters are renumbered consistently across block declarations,
+//    `structural_places`, and embedded `StructuralParameterDeclaration` copies, and all
+//    uses and edge bindings are rewritten in place.
+//
+// Scope boundary: we intentionally leave projected borrows, non-unrestricted
+// multiplicities, qualified parameters, `StructuralCase` payload targets, and any
+// parameter touched by reference-graph, system, foreign, atomic, claim, or lifecycle
+// instructions as explicit block parameters. Downstream stages rely on those explicit
+// custody boundaries and should not have to reconstruct them.
+//
+// Provenance: unit tests live in `tests.rs` and `tests/call_operands.rs`.
 
 use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 
@@ -64,11 +87,11 @@ pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<Invariant
 }
 
 struct CfgDominance {
-    entry_idx: usize,
-    entry_has_predecessors: bool,
-    reachable: Vec<bool>,
-    tin: Vec<u32>,
-    tout: Vec<u32>,
+    entry_idx: usize, // Index of `function.entry_block` in `function.blocks`.
+    entry_has_predecessors: bool, // Blocks entry-block owned homes from acting as loop-invariant roots when entry is a loop header.
+    reachable: Vec<bool>, // Indexed by block index; unreachable blocks are excluded from lattice edges but still audited.
+    tin: Vec<u32>,        // Dominator-tree Euler-tour entry timestamp; 0 for unreachable blocks.
+    tout: Vec<u32>, // Dominator-tree Euler-tour exit timestamp; `a` dominates `b` iff `tin[a] <= tin[b]` and `tout[b] <= tout[a]`.
 }
 
 impl CfgDominance {
@@ -995,8 +1018,8 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
 
     // Audit every occurrence of every candidate place across the entire function
     // (including unreachable blocks) and fail closed on any unsupported use.
-    // Every `audit_*` helper rejects any referenced candidate in a block not
-    // dominated by its root (including unreachable blocks).
+    // Unreachable blocks stay in `function.blocks`, so dropping a parameter they
+    // still reference would leave a dangling `PlaceId` in surviving IR.
     let mut rejected = DenseIdSet::new();
     for (use_block_idx, block) in function.blocks.iter().enumerate() {
         for instr in &block.instructions {

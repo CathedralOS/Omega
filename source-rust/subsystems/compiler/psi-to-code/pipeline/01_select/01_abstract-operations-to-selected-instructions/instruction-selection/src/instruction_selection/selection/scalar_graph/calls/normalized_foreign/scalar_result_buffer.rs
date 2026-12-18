@@ -1,3 +1,5 @@
+// Stack-slot allocation, address generation, and post-call reload for indirect scalar foreign call results.
+
 use super::super::super::scalar_stack::address_register;
 use super::super::super::{Builder, SelectedInstructionProvenance, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;

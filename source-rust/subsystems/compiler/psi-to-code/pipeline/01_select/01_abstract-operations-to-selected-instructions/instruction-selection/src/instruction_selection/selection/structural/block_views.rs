@@ -1,3 +1,6 @@
+// Block-entry structural parameter materialization: allocates a local slot per block parameter
+// and dereferences address-joined 8-byte carrier slots to recover the referent pointer.
+
 use super::{Builder, SelectedInstructionProvenance, SelectedMemoryAccessRole};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
@@ -52,6 +55,8 @@ pub(crate) fn block_entry(
             pointer,
             SelectedInstructionProvenance::default(),
         )?;
+        // Address-joined block parameters carry an 8-byte pointer to the joined referent in their
+        // slot rather than an inline copy of the aggregate, so we load that pointer once at entry.
         let pointer = if joined && shape.byte_size == 8 {
             let referent = transport_register(builder, parameter.place, 0)?;
             super::memory_at_origin(

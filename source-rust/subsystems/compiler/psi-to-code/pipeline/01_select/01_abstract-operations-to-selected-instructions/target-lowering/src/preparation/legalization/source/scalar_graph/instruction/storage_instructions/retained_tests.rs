@@ -1,3 +1,5 @@
+// Unit tests verifying that scalar storage read/store projectors depend only on retained target rows and admitted obligation facts.
+
 use super::{project_primitive_scalar_read, project_structural_scalar_field_store};
 use semantic_vocabulary::{
     MachineId, ObligationId, OperationId, PlaceId, StructuralFieldId, StructuralTypeId, ValueId,

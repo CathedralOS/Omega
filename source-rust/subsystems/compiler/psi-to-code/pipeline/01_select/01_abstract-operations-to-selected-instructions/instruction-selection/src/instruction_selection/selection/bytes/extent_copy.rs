@@ -1,3 +1,6 @@
+// Selects chunk widths, deployment vector feature gates, and bulk-copy scratch
+// operands for inline and bulk byte-extent copies.
+
 use crate::instruction_selection::SelectedInstructionError;
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterConstraintKey, RegisterOperandAccess,
@@ -85,6 +88,9 @@ pub(crate) fn bulk_operands(
 ) -> Result<[VirtualRegisterId; 5], SelectedInstructionError> {
     let row = super::super::constraints::row(catalog, key)?;
     let reject = || SelectedInstructionError::MissingConstraint(key);
+    // Bulk `CopyBytes` requires 3 `Use` inputs (source, destination, count)
+    // followed by 2 unpinned early-clobber `Def` scratch registers for the
+    // lowering's loop cursor/temporary state.
     if row.operands.len() != 5
         || row.operands.iter().enumerate().any(|(index, operand)| {
             operand.operand as usize != index

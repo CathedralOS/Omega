@@ -1,36 +1,27 @@
-/*
-  Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
+// Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
+// We run in topological order over canonical e-classes, tracking GPR and Vec128
+// register-file pressure independently via the generalized Ershov recurrence
+// (`1` for leaves, `r_a` for unary, `max(r_a, r_b)` or `r_a + 1` for binary,
+// and `max_i (r_i + i)` over descending distinct child needs for k-ary nodes)
+// and charging `max(0, needed - budget) * spill_penalty` per file. For native
+// SIMD roots we rank on `bottleneck_q4` (the greater of critical path and issue
+// demand, plus vector spills via `simd.rs`) before encoded bytes; scalar
+// regions keep encoded bytes first. Because shared subgraphs can beat the
+// pure-tree winner, we also score sharing-aware re-solves and — when enabled —
+// bounded-treewidth exact byte extraction (`bounded.rs`) on the same complete-
+// schedule `ForestScore`, then reconstruct evaluation order by scheduling
+// children in descending `regs_needed` order to minimize peak live pressure.
 
-  Native vector alternatives compete on the greater of critical path and
-  issue demand, plus a spill estimate. Other alternatives keep size first.
-  Shared subgraphs can change the result, so compare complete schedules too.
+// Scope boundary: we only rank legal alternatives admitted by the caller's
+// `can_emit` predicate and never introduce rewrites. Pricing is all-or-nothing:
+// if any legal competing node lacks a byte price, we clear the entire price
+// table and fall back to the latency/pressure objective rather than dropping
+// unpriced alternatives.
 
-  - Sethi-Ullman (Ershov) register-need recurrence:
-      - Leaf (`External` / `Const`): `regs = 1`
-      - Unary `op(a)`:               `regs = r_a`
-      - Binary `op(a, b)`:
-          - `a == b`:                `regs = r_a` (shared subexpression)
-          - `r_a != r_b`:            `regs = max(r_a, r_b)`
-          - `r_a == r_b`:            `regs = r_a + 1`
-      - k-ary (e.g. `Madd(a, b, c)`): sort distinct child register needs
-        descending `r_0 >= r_1 >= ... >= r_{k-1}`, then
-        `regs = max_i (r_i + i)`.
-
-  - Register-pressure-aware objective (tracked independently for GPR and Vec128
-    register files):
-      `total_cost = execution_cost
-                  + max(0, gpr_regs_needed - target_reg_budget) * spill_penalty_per_reg
-                  + max(0, vec_regs_needed - target_vec_reg_budget) * vec_spill_penalty_per_reg`
-
-  - Scalar costs follow the ISA. Vector costs and both spill budgets come
-    from simd_cost::SimdProfile for the full deployment target.
-
-  - Schedule reconstruction:
-      Children of each selected e-node are scheduled in descending order of
-      `regs_needed` in the parent's register file class (classic Sethi-Ullman
-      ordering) to minimize peak live register pressure before physical
-      register allocation.
-*/
+// Provenance: scalar latency and throughput constants were calibrated with
+// `aegraph/bytes/cost_calibrator.rs` (M4 baseline: 0.254 ns 1-cycle `add`),
+// while SIMD operation costs and both register budgets come from
+// `selected_instruction_analyses::simd_cost::SimdProfile`.
 
 pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
 use selected_instruction_analyses::simd_cost::{RegisterBudget, SimdProfile};
@@ -108,10 +99,10 @@ impl IsaCostTable {
 /// algorithms. An explicit graph selection can run either one in isolation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SearchPolicy {
-    pub(crate) exact: bool,
-    pub(crate) revisit: bool,
-    pub(crate) extended: bool,
-    pub(crate) lookback: bool,
+    pub(crate) exact: bool, // Enables bounded-treewidth exact byte extraction (`bounded.rs`).
+    pub(crate) revisit: bool, // Enables post-placement copy/reuse revisit passes.
+    pub(crate) extended: bool, // Scales `bounded.rs` row and work budgets by 8x.
+    pub(crate) lookback: bool, // Enables cross-barrier lookback folding into the preceding pure producer.
 }
 
 impl SearchPolicy {
@@ -301,12 +292,12 @@ impl TargetCostModel {
 /// existing encoded-size objective outside native SIMD.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ForestScore {
-    bottleneck_q4: u32,
-    bytes: u64,
-    penalized_cycles: u64,
-    cycles: u64,
-    throughput_q4: u64,
-    exact_losses: u64,
+    bottleneck_q4: u32, // Non-zero only for native SIMD roots; 0 keeps encoded bytes primary.
+    bytes: u64,         // Sum of encoded byte prices across scheduled classes (0 if unpriced).
+    penalized_cycles: u64, // `cycles` plus the peak per-class register-spill penalty.
+    cycles: u64,        // Sum of per-node cycle latencies across the schedule.
+    throughput_q4: u64, // Sum of reciprocal throughputs in quarter-cycles.
+    exact_losses: u64,  // Count of scheduled classes that dropped exact-arithmetic provenance.
 }
 
 /// Optimal DP solution for a single canonical e-class.

@@ -1,6 +1,5 @@
-//! Restrict a register only on paths forced by witnessed comparisons.
-//! The independent inventory supplies the entire successor graph. An
-//! interval associated with a parameter is never a premise of this proof.
+// Support for `bindings`: parses the `flow2` control-flow graph and proves
+// dominance and comparison-witnessed register bounds along forced edges only.
 #[path = "flow/edges.rs"]
 mod edges;
 #[path = "flow/sums.rs"]
@@ -8,8 +7,8 @@ mod sums;
 use super::{Register, Site, numbers};
 
 pub(super) enum Definition {
-    Instruction(usize),
-    Parameter(usize),
+    Instruction(usize), // Row index of a unique in-body writer
+    Parameter(usize),   // Block index of a verified block parameter
 }
 impl Definition {
     pub(super) fn of(register: &Register) -> Option<Self> {
@@ -23,19 +22,20 @@ impl Definition {
 
 #[derive(Clone, Copy)]
 struct Test {
-    source: usize,
-    limit: i128,
-    flags: u32,
-    taken_less: bool,
+    source: usize,    // Register compared against `limit`
+    limit: i128,      // Mathematical threshold (widened so `u64::MAX + 1` never wraps)
+    flags: u32,       // Architecture flag unit (`96` on x86-64, `97` on AArch64)
+    taken_less: bool, // True when successor 0 is the `< limit` edge
     unsigned: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Flow {
     entry: usize,
+    // Unique incoming `(parent_block, successor_ordinal)`; `None` at entry or any join.
     predecessors: Vec<Option<(usize, usize)>>,
     successors: Vec<[Option<usize>; 2]>,
-    tests: Vec<Option<Test>>,
+    tests: Vec<Option<Test>>, // Witnessed comparison+branch pair ending each block
 }
 
 fn comparison(
@@ -51,7 +51,8 @@ fn comparison(
     let ["[]", defined, "[]", used, counter, "[]"] = effects else {
         return None;
     };
-    // A conditional jump also consumes and updates RIP or PC.
+    // A conditional jump also consumes and updates RIP (98) or PC (100).
+    // @Volatile: unit IDs must match the x86-64 (96/98) and AArch64 (97/100) register tables.
     let flags = match (*defined, *used, *counter) {
         (
             "[RegisterUnitId(96)]",

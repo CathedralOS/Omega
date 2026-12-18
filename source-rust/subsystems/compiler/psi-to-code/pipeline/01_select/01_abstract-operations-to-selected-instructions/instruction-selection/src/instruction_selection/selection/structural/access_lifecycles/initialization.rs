@@ -1,3 +1,5 @@
+// Lowers `AccessLifecycleOperands::Initialize`: validates the runtime resource profile, stages the encoded image into zeroed scratch, and commits it to backing only when ready.
+
 use super::{
     Builder, ImageDirection, ImageHome, LegalizedScalarInstruction, PlaceId,
     SelectedInstructionKind, TerminalAccessLifecyclePlan, VirtualRegisterId, coordinate, failure,
@@ -80,6 +82,10 @@ pub(crate) fn emit(
         pointer: result_pointer,
         byte_offset: 0,
     };
+    // Populate the `Rejected` payload slots with the incoming owner and value
+    // up front: if placement fails they are already in place, and if it
+    // succeeds the `Ready` branch overwrites the union payload with the ready
+    // owner/count.
     for (argument, selectors, field) in [
         (storage, storage_indices, returned_owner),
         (value, value_indices, returned_value),
@@ -136,6 +142,9 @@ pub(crate) fn emit(
         plan.operation,
     )?;
     operation_control::require_nonzero(builder, row, assessment.well_formed)?;
+    // Stage into zeroed boundary scratch rather than directly into backing so
+    // a rejected placement leaves the caller's backing untouched and padding
+    // bytes in the committed image are deterministically zero.
     let staged = ImageHome {
         byte_offset: compatibility::COMPATIBILITY_SCRATCH_BYTES,
         ..scratch
@@ -221,6 +230,8 @@ pub(crate) fn emit(
         coordinate(image_length)?,
         crate::instruction_selection::selection::construction::scalar_graph::structural::runtime_address::Written::Structural,
     )?;
+    // `decision.copy_length` is `image_length * ready`, so `CopyBytes` writes
+    // the full staged image on `Ready` and 0 bytes (no-op) on `Rejected`.
     commit(builder, row, storage.place, image_pointer, base, &decision)?;
     operation_control::when_nonzero(builder, row, decision.ready, |builder| {
         leaf_copy::copy_operand(

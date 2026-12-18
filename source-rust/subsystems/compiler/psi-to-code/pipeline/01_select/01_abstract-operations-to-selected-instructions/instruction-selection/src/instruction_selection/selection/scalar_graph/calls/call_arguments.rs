@@ -1,3 +1,5 @@
+// Shared ABI argument marshaling, call constraint validation, and call-contract emission.
+
 use super::super::{
     Builder, RegisterConstraintKey, SelectedInstructionProvenance, VirtualRegisterId,
 };

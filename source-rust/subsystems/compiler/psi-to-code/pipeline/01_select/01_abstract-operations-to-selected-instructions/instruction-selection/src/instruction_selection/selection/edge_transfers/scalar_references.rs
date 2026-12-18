@@ -1,3 +1,6 @@
+// Snapshots and stores 16-byte `(address, codec)` scalar-reference descriptors
+// across control-flow edges.
+
 use super::emission::Emission;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::edge_transfers::invalid;
@@ -9,10 +12,10 @@ use selected_instructions::{
 use semantic_vocabulary::{IntegerValue, PlaceId};
 
 pub(crate) struct Snapshot {
-    destination: LocalStorageSlotId,
-    place: PlaceId,
-    address: VirtualRegisterId,
-    codec: VirtualRegisterId,
+    destination: LocalStorageSlotId, // Target block parameter's 16-byte descriptor slot.
+    place: PlaceId, // Destination parameter place recorded on `WriteLocal` accesses.
+    address: VirtualRegisterId, // Snapshot register holding word 0 (referent address).
+    codec: VirtualRegisterId, // Snapshot register holding word 1 (encoded `ScalarStorageCodec`).
 }
 
 pub(crate) fn snapshot(
@@ -33,6 +36,8 @@ pub(crate) fn snapshot(
             continue;
         };
         let place = binding.semantic.argument.place;
+        // A scalar-reference descriptor is two 64-bit words: referent address
+        // at offset 0 and encoded `ScalarStorageCodec` at offset 8.
         let source_extent = match source {
             SelectedScalarReferenceSource::Descriptor => 16,
             SelectedScalarReferenceSource::Canonical { codec } => u32::from(

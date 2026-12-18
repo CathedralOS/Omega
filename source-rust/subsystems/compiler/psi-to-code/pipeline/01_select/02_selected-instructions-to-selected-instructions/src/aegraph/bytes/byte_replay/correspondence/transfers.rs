@@ -1,15 +1,13 @@
-//! Verify a restricted copy propagation independently of value equality.
-//! Reconstruct classes from original rows, retaining each distinct external
-//! register. The proposal uses the first leaf. The placed code must use
-//! the unique last surviving leaf, then the first demanded copy exclusively.
+// Verifies restricted copy-propagation, equal-arm select, and isolated zero-group rewrites
+// independently of general value equality by enforcing exact leaf survival and reference flow.
 use super::{Check, Invalid, Premises, Row, bytes, rows};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Expression {
-    Input(u32),
-    Literal(u64),
-    Subtract(u32, u32),
+    Input(u32),         // External virtual register without a shared literal proof.
+    Literal(u64),       // Proved constant word shared across one or more inputs or local zeros.
+    Subtract(u32, u32), // Original operand registers for a `WrappingSubtractI64` row.
 }
 
 fn price(row: &Row<'_>, copy: u32) -> Check<u32> {

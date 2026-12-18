@@ -1,3 +1,6 @@
+// Snapshots structural-case payload fields (including 128-bit wide-scalar slots)
+// on a `StructuralCase` edge before edge cleanup runs.
+
 use super::{
     PreparedRegisterConstraintCatalog, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedSelectionConstraints, VirtualRegister,
@@ -56,6 +59,9 @@ pub(crate) fn snapshot(
     for payload in &mut case.payloads {
         let parameter = match payload.transport {
             SelectedCasePayloadTransport::Unused => {
+                // 128-bit integer payloads live in a `WideScalar` local slot
+                // rather than a single virtual register, so their register
+                // transport is `Unused` even when the slot must be copied here.
                 let slot = selected_instructions::LocalStorageSlotId::WideScalar {
                     value: payload.semantic.parameter.value,
                 };
@@ -307,6 +313,9 @@ pub(crate) fn snapshot(
         } else if matches!(closed_scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
             if integer.sign() == IntegerSign::Signed && matches!(integer.bits(), 8 | 16 | 32))
         {
+            // Sub-word loads zero-extend into the 64-bit register carrier;
+            // sign-extend signed narrow integers so downstream ops see a
+            // canonical 64-bit value.
             let normalization =
                 SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
             *next_instruction += 1;

@@ -1,10 +1,13 @@
+// Defines the validated instruction-selection output wrapper, validation
+// receipt, and error taxonomy.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::SelectedInstructionPlan;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedSelectedInstructions {
-    pub(crate) plan: std::sync::Arc<SelectedInstructionPlan>,
-    pub(crate) receipt: SelectedInstructionValidationReceipt,
+    pub(crate) plan: std::sync::Arc<SelectedInstructionPlan>, // Shared immutable selected instruction plan.
+    pub(crate) receipt: SelectedInstructionValidationReceipt, // Proof token tying `plan` to its unit and schedule.
 }
 
 impl ValidatedSelectedInstructions {
@@ -24,8 +27,8 @@ impl ValidatedSelectedInstructions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelectedInstructionValidationReceipt {
-    pub(crate) optimization_unit: optimization_core::OptimizationUnitIdentity,
-    pub(crate) work_schedule: semantic_vocabulary::WorkScheduleIdentity,
+    pub(crate) optimization_unit: optimization_core::OptimizationUnitIdentity, // Unit identity verified during selection.
+    pub(crate) work_schedule: semantic_vocabulary::WorkScheduleIdentity, // Schedule identity bound to the selected plan.
 }
 
 impl SelectedInstructionValidationReceipt {
@@ -89,6 +92,8 @@ impl SelectedInstructionError {
         }
     }
 
+    // Attach machine and operation context only on unattributed errors so the
+    // innermost failure site is never overwritten by an outer caller.
     pub(crate) fn attributed(
         self,
         machine: semantic_vocabulary::MachineId,

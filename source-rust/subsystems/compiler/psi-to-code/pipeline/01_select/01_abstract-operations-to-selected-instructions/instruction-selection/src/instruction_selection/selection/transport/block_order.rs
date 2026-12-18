@@ -1,3 +1,16 @@
+// Derives a deterministic topological-with-cycle-fallback block order for
+// instruction selection over a function's structural CFG.
+//
+// We flatten each block's structural successors into CSR arrays (`out_offsets`,
+// `out_targets`), run an iterative DFS from `entry` to build reverse postorder
+// (rejecting graphs with unreachable blocks), and then greedily select the
+// lowest-index block whose remaining incoming edge count has hit zero via a
+// min-heap. When a cycle leaves no zero-in-degree block ready, we break the
+// cycle by taking the first unselected block in reverse postorder.
+
+// Exhaustive equivalence tests against the quadratic reference ordering live in
+// `block_order/tests.rs`.
+
 use super::super::SelectedInstructionError;
 
 pub(crate) fn derive(

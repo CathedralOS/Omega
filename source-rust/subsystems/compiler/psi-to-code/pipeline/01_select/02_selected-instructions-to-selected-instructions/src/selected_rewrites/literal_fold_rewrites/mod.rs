@@ -1,8 +1,9 @@
-/*
-We implement the `SelectedLowering` optimization phase (`literal_folds` and
-`selected_lowering`), folding incoming literal materializations into consumer
-instructions admitted by the declarative pair-rule catalog.
-*/
+// We group the `SelectedLowering` optimization phase under one entry point and
+// re-export shared rewrite helpers:
+// - `literal_folds`: fixed-point execution, incremental reanalysis, and custody
+//   accounting for literal-fold iterations.
+// - `selected_lowering`: the declarative rule catalog and pair-rule engine
+//   admitting `MaterializeI64` -> consumer folds.
 
 pub(crate) use crate::selected_rewrites::rewrites::*;
 

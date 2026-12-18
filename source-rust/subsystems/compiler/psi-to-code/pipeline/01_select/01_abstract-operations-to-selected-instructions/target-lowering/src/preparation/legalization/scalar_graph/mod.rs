@@ -1,4 +1,20 @@
-//! Retained target-operation legalization helpers and boundary checks.
+// Shared legalization helpers and custody validators for retained `TargetOperationPlan`
+// rows. Before source legalization builds `LegalizedScalarFunction` bodies, we need
+// target-neutral shape queries, structural contract assembly, trapping-integer carrier
+// mapping, and boundary/callback custody checks over the already-selected target plan.
+//
+// `structural_parameters` and `structural_contract` bridge the mixed structural/scalar
+// ABI (when present) and plain graph parameters, pairing each semantic parameter
+// declaration with its target placement and rejecting length mismatches as custody
+// errors. `physical_trapping_carrier` and `trapping_form` map trapping integer
+// primitives onto concrete `SaturatingCarrier` widths, widening non-standard fixed
+// widths to `I64`/`U64` by sign and rejecting mismatched operand/result types on
+// binary arithmetic. Submodules `call_origin` and `normalized_foreign` validate
+// boundary call origins, qualified numeric builtins, and native callback rosters.
+//
+// Scope boundary: this module does not lower instructions or construct legalized
+// control-flow graphs; that belongs to `preparation::legalization::source`. Everything
+// here is a pure query or custody check over an existing `TargetOperationPlan`.
 
 use crate::preparation::LegalizationError;
 use calling_conventions::ValueShape;

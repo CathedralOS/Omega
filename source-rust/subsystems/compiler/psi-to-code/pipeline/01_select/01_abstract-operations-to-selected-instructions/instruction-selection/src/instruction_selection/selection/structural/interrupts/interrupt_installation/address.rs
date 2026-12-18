@@ -1,3 +1,5 @@
+// Derives the IDT gate byte offset and fragmented field layout for an installed interrupt callback.
+
 use super::{SelectedInstructionError, failure};
 use calling_conventions::InterruptGateAddress;
 use layout_plans::LayoutPlacementReport;

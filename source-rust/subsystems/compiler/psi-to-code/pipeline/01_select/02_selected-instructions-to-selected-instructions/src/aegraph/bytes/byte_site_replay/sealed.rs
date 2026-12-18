@@ -1,6 +1,5 @@
-//! Compare the search-friendly invocation rows with canonical execution
-//! bytes, independently of the selector. A digest here is a consistency
-//! check, not a signature or an independent derivation of callable reach.
+// Cross-checks captured `DAGREACH1`/`DAGINVOKE1` rows against the sealed
+// `DAGSEALED1` execution bytes independently of the selector.
 use psi_declaration_encoding::invocations::decode_callable_invocations;
 use semantic_vocabulary::MachineId;
 use terminal_psi::execution::callable_reach::{
@@ -8,43 +7,45 @@ use terminal_psi::execution::callable_reach::{
 };
 use wire::digest_encoder::DomainDigestEncoder;
 
+// @Volatile: must match the domain prefix and fixed header layout written by
+// `execution.encode` in `byte_sites/invocations.rs`.
 const DOMAIN: &[u8] = b"omega.native-execution-facts.v2\0";
 
 #[derive(Default)]
 pub(super) struct Audit {
-    enabled: bool,
-    inputs: Vec<Input>,
+    enabled: bool,      // Only audits when `OMEGA_DAG_INVOCATIONS=1` records are expected.
+    inputs: Vec<Input>, // One per captured `DAGEXEC1` compilation unit, keyed by serial.
 }
 
 struct Input {
-    serial: usize,
-    target: usize,
-    header: Option<Header>,
-    fingerprint: Option<[u8; 32]>,
-    bodies: Option<String>,
-    entry: Option<MachineId>,
-    protected: Vec<u64>,
-    decoded: bool,
-    bytes: Vec<u8>,
-    scopes: Vec<Scope>,
-    main: Option<ReachableCallableInvocations>,
-    calls: usize,
-    slots: usize,
-    unresolved: usize,
-    opaque_with_boundary: usize,
+    serial: usize,                              // Stage serial from `DAGSTAGE1`.
+    target: usize,                              // Index into `super::TARGETS`.
+    header: Option<Header>,                     // Parsed `DAGEXEC1` header; set once before chunks.
+    fingerprint: Option<[u8; 32]>, // Encoded Psi fingerprint extracted from the sealed header.
+    bodies: Option<String>,        // Raw `DAGBODY1` body-protection flags.
+    entry: Option<MachineId>,      // Main entry machine ID decoded from the sealed bytes.
+    protected: Vec<u64>, // Sorted deduplicated root and non-declaration target machine IDs.
+    decoded: bool,       // True once all `DAGSEALED1` chunks have been unpacked.
+    bytes: Vec<u8>,      // In-flight chunk buffer; cleared once `decoded` flips true.
+    scopes: Vec<Scope>,  // Remaining reachability scopes in stack order (main on top).
+    main: Option<ReachableCallableInvocations>, // Retained main scope after its rows are verified.
+    calls: usize,        // Total `DAGINVOKE1` rows checked across all scopes.
+    slots: usize,        // Total scalar argument slots checked across all scopes.
+    unresolved: usize,   // Count of invocations whose targets were not resolved.
+    opaque_with_boundary: usize, // Count of opaque invocations carrying a boundary ID.
 }
 
 struct Header {
-    entries: usize,
-    length: usize,
-    identity: String,
+    entries: usize,   // Number of independent entry roots beyond `entry`.
+    length: usize,    // Exact expected byte length of the sealed payload.
+    identity: String, // Debug-formatted digest over the full sealed byte slice.
 }
 
 struct Scope {
-    name: String,
-    invocations: ReachableCallableInvocations,
-    started: bool,
-    next: usize,
+    name: String,                              // `"main"` or the numeric entry machine ID.
+    invocations: ReachableCallableInvocations, // Ground-truth invocations decoded from `DAGSEALED1`.
+    started: bool,                             // True after `DAGREACH1` opens this scope.
+    next: usize, // Next expected `DAGINVOKE1` index within `invocations`.
 }
 
 fn number(bytes: &mut &[u8]) -> u64 {

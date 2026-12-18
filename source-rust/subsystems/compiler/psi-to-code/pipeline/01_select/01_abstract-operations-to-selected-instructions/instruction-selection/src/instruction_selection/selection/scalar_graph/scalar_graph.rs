@@ -1,10 +1,27 @@
-/*
-We construct selected machine functions (`SelectedFunction`) from legalized
-scalar functions, owning the per-function `Builder` state and selecting scalar
-arithmetic, comparisons, boolean/integer conversions, calls, foreign invocations,
-atomic accesses, and control-flow terminators while delegating structural
-place-backed operations to `selection_structural`.
-*/
+// We construct selected machine functions (`SelectedFunction`) from legalized
+// scalar functions and own the per-function `Builder` state.
+//
+// `select_function` runs in four phases:
+// 1. Pre-selection analysis: derives block order, place/byte-slice aliasing,
+//    scoped value ranges, required values, scalar-float register plans,
+//    conversion-alias plans, branch suffix plans, and foldable immediates.
+// 2. Entry and block-parameter setup: binds incoming ABI parameters (including
+//    x86-64 hardware entries, scalar stack args, and wide integers) and
+//    pre-allocates `BlockParameter` virtual registers or wide stack slots.
+// 3. Linear lowering: walks blocks in derived order, dispatching each
+//    `LegalizedScalarInstruction` across `memory`, `wide_integer`,
+//    `structural`, `arithmetic`, and `calls`, then builds terminators and
+//    edge cleanup sequences via `control_flow`.
+// 4. Post-selection passes and fact transport: runs shared-parameter
+//    dissolution, edge-transfer materialization, jump contraction, tail-call
+//    promotion, descriptor-load cleanup, instruction fusion, optional SLP/loop
+//    vectorization, and finally projects converged `ScopedValueRanges` into
+//    `SelectedValueRanges` via `fact_transport`.
+
+// Structural place-backed operations (records, sums, arrays, byte/element
+// views, access lifecycles) live under `selection::structural/` and are called
+// through `Builder` and `structural::Transport`. Register allocation, stack
+// frame layout, and target machine encoding happen in later pipeline stages.
 
 pub(crate) use crate::instruction_selection::selection::constraints::{
     fixed_input_constraint, row,
@@ -40,9 +57,10 @@ pub(crate) fn value_provenance(value: ValueId) -> SelectedInstructionProvenance 
     )
 }
 
-/// Emits a multi-instruction sequence that defines one source value. Every
-/// scratch register belongs to that value, and only the first instruction
-/// carries the operation's work settlements.
+// Emits a multi-instruction sequence that defines one source value. Every
+// scratch register belongs to that value, and only the first instruction
+// carries the operation's work settlements (`provenance()` clears work on
+// first take so multi-instruction sequences never over-charge work units).
 pub(crate) struct ValueSequence<'state, 'catalog> {
     pub(crate) state: &'state mut Builder<'catalog>,
     pub(crate) value: ValueId,
@@ -1451,15 +1469,14 @@ pub(crate) fn push_scratch(
     Some(id)
 }
 
-/// Block-local table of already-materialized pure transport addresses (scaled
-/// element indices, indexed element addresses, and constant pointer offsets).
-///
-/// Keyed by the active `SelectedBlockId` and cleared on any call instruction so
-/// temporary address registers never leak across blocks or extend live ranges
-/// across call boundaries.
+// Block-local CSE table of already-materialized pure transport addresses
+// (scaled element indices, indexed/scaled element addresses, and constant
+// pointer offsets). Cleared automatically on block change (`sync_block`) and
+// on any call or atomic fence in `Builder::emit` so temporary address
+// registers never leak across blocks or extend live ranges across calls.
 #[derive(Default)]
 pub(crate) struct BlockAddressTable {
-    block: Option<SelectedBlockId>,
+    block: Option<SelectedBlockId>, // Active block; mismatch triggers `clear()`.
     scaled_indices: Vec<(VirtualRegisterId, u64, VirtualRegisterId)>,
     indexed_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
     scaled_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, u64, VirtualRegisterId)>,
@@ -1517,7 +1534,7 @@ impl KeyedByValueId
 }
 
 pub(crate) struct ValueDefinitionTable<T> {
-    by_value: Vec<Option<T>>,
+    by_value: Vec<Option<T>>, // Indexed directly by `ValueId.get()`; first definition wins (`get_or_insert`).
 }
 
 impl<T> Default for ValueDefinitionTable<T> {
@@ -1550,6 +1567,7 @@ impl<T: KeyedByValueId> ValueDefinitionTable<T> {
 }
 
 pub(crate) struct Builder<'a> {
+    // Target, ABI, and pre-selection configuration (immutable during lowering).
     pub(crate) installations: &'a bound_installations::BoundInstallations,
     pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
     pub(crate) backings:
@@ -1568,22 +1586,24 @@ pub(crate) struct Builder<'a> {
     pub(crate) x86_aes_ni: bool,
     pub(crate) x86_sha_ni: bool,
     pub(crate) x86_wide_compare_exchange: bool,
-    pub(crate) remainder_masks: Vec<(ValueId, u64)>,
-    pub(crate) pending_provenance: SelectedInstructionProvenance,
+    pub(crate) remainder_masks: Vec<(ValueId, u64)>, // Sorted `(constant_value, divisor - 1)` for power-of-two unsigned remainder folding.
     pub(crate) required_values:
         crate::instruction_selection::selection::value_transport::RequiredValues,
-    pub(crate) transport: structural::Transport,
-    pub(crate) class: RegisterClassId,
+    pub(crate) class: RegisterClassId, // Default 64-bit integer GPR class.
     pub(crate) constraints: &'a SelectedSelectionConstraints,
     pub(crate) catalog: &'a PreparedRegisterConstraintCatalog,
-    pub(crate) registers: Vec<VirtualRegister>,
-    pub(crate) activation_owner: Option<VirtualRegisterId>,
-    pub(crate) pending_result_origins: Vec<VirtualRegisterId>,
+
+    // Per-function mutable emission and value-binding state.
+    pub(crate) pending_provenance: SelectedInstructionProvenance, // Elided ops/work carried onto the next emitted instruction; must be empty at block close.
+    pub(crate) transport: structural::Transport,
+    pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.
+    pub(crate) activation_owner: Option<VirtualRegisterId>, // Lazily materialized fixed callee-saved execution-owner register for suspension-crossing calls.
+    pub(crate) pending_result_origins: Vec<VirtualRegisterId>, // Result regs awaiting their defining `SelectedInstructionId`; must be empty at block close.
     pub(crate) instructions: Vec<SelectedInstruction>,
-    pub(crate) implementation_blocks: Vec<SelectedBlock>,
+    pub(crate) implementation_blocks: Vec<SelectedBlock>, // Operation-owned internal blocks (e.g. loops/traps) appended and sorted by ID after lowering.
     pub(crate) open_block: Option<operation_control::OpenBlock>,
-    pub(crate) next_block: u32,
-    pub(crate) block_body_end: Option<usize>,
+    pub(crate) next_block: u32, // Next free `SelectedBlockId` for operation-owned blocks; starts at `source.blocks.len()`.
+    pub(crate) block_body_end: Option<usize>, // Explicit body-end instruction index when a terminator emits extra instructions.
     pub(crate) edge_work: Vec<crate::instruction_selection::selection::edge_transfers::EdgeWork>,
     pub(crate) definitions: ValueDefinitionTable<(
         ValueId,
@@ -1597,7 +1617,7 @@ pub(crate) struct Builder<'a> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
-    pub(crate) wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>,
+    pub(crate) wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>, // Block-local 128-bit register pairs; only valid in their defining block.
     pub(crate) wide_definitions: ValueDefinitionTable<(
         ValueId,
         LocalStorageSlotId,
@@ -1608,8 +1628,8 @@ pub(crate) struct Builder<'a> {
     pub(crate) live_float_registers: ieee_float_arithmetic::LiveFloatRegisters,
     pub(crate) conversion_alias_plan: integer_conversion::ConversionAliasPlan,
     pub(crate) available_addresses: BlockAddressTable,
-    pub(crate) branch_compare_inverted: bool,
-    pub(crate) static_branch_result: Option<(bool, SelectedInstructionProvenance)>,
+    pub(crate) branch_compare_inverted: bool, // Set when a fused branch comparison inverted its flag sense.
+    pub(crate) static_branch_result: Option<(bool, SelectedInstructionProvenance)>, // Constant branch outcome folded from scoped ranges.
 }
 
 impl Builder<'_> {
@@ -2295,6 +2315,10 @@ impl Builder<'_> {
         Ok(key)
     }
 
+    // Copies any non-scratch `Use` operand that carries a fixed physical-register
+    // constraint (e.g. x86-64 shift counts in RCX or MUL inputs in RAX) into a
+    // short-lived copy before emission so the constraint does not pin the
+    // original value across the rest of its live range.
     pub(crate) fn emit_integer(
         &mut self,
         kind: SelectedInstructionKind,

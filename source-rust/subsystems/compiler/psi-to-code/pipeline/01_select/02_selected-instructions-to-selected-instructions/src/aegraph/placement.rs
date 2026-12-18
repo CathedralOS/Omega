@@ -1,5 +1,5 @@
-//! Schedule the first write of each live result alongside its computation.
-//! Later destinations of the same class can copy that live result at the end.
+// Orders extracted `aegraph` actions so each live result writes directly into
+// its first output register when safe, deferring cyclic or threatened writes.
 use super::{AeGraph, Architecture, DpExtraction, EClassId, ENode, VirtualRegisterId};
 
 // Bound both predecessor storage and the depth of recursive placement.
@@ -10,15 +10,15 @@ const NO_POS: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 struct Action {
-    dependencies: u128,
+    dependencies: u128, // Bitmask of non-external producer slots that must execute first.
     // Rooted external operands may be consumed before their first copy.
-    rooted_inputs: u128,
+    rooted_inputs: u128, // External slots that also have an output copy action.
     // Unrooted inputs stay live until their last scheduled consumer.
-    raw_inputs: u128,
-    threatened: u128,
-    destination: u32,
-    input_last_use: u32,
-    literal: Option<u64>,
+    raw_inputs: u128, // External slots read directly with no output copy of their own.
+    threatened: u128, // External slots whose original last use was <= this action's destination.
+    destination: u32, // Original region position of this class's primary output, or `NO_POS`.
+    input_last_use: u32, // Original last-use position for external inputs, or `NO_POS`.
+    literal: Option<u64>, // Proved 1-cycle constant value usable to rematerialize after a clobber.
 }
 
 impl Default for Action {
@@ -56,10 +56,10 @@ impl Action {
 }
 
 pub(super) struct Placement {
-    pub(super) order: Vec<EClassId>,
-    pub(super) inputs: Vec<Option<VirtualRegisterId>>,
-    pub(super) deferred: Vec<bool>,
-    replacements: Vec<Option<Replacement>>,
+    pub(super) order: Vec<EClassId>, // Final emission order (unrooted inputs first, then scheduled actions).
+    pub(super) inputs: Vec<Option<VirtualRegisterId>>, // Chosen external home register per canonical class.
+    pub(super) deferred: Vec<bool>, // True for classes that must save into a temporary before writing outputs.
+    replacements: Vec<Option<Replacement>>, // Per-class rematerialized literal or alternate e-node chosen during search.
 }
 
 #[derive(Clone, Copy)]

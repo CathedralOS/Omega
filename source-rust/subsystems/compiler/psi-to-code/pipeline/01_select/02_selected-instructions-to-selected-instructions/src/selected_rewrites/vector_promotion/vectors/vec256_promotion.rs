@@ -1,3 +1,8 @@
+// 256-bit (YMM) and 512-bit (ZMM) wide-vector slot promotion for
+// `vector_promotion`: promotes non-escaping local slots across loops via wide
+// `BlockParameter`s, forwards repeated loads and splat runs in registers, and
+// flushes pending chunks before calls or `VZeroUpper`.
+
 use super::*;
 
 const MAX_WIDE_PARAMETERS_PER_BLOCK: usize = 8;
@@ -254,10 +259,10 @@ fn sorted_map_remove<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K) -> Option<
 }
 
 struct WideSlotAnalysis {
-    non_escaping_slots: Vec<LocalStorageSlotId>,
-    ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
-    structural_edge_read_slots: Vec<(usize, LocalStorageSlotId)>,
-    structural_edge_written_slots: Vec<(usize, LocalStorageSlotId)>,
+    non_escaping_slots: Vec<LocalStorageSlotId>, // sorted set of local slots safe for wide-vector promotion
+    ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>, // SSA pointer vreg -> `(defining_block_idx, slot, byte_offset)`
+    structural_edge_read_slots: Vec<(usize, LocalStorageSlotId)>, // sorted `(block_idx, slot)` pairs read by outgoing direct structural edges
+    structural_edge_written_slots: Vec<(usize, LocalStorageSlotId)>, // sorted `(target_block_idx, slot)` pairs written by incoming direct structural edges
 }
 
 impl WideSlotAnalysis {
@@ -299,7 +304,7 @@ impl WideSlotAnalysis {
 
 struct WideBlockParameterTable {
     params: Vec<WideBlockParameter>,
-    block_ranges: Vec<(usize, usize, usize)>,
+    block_ranges: Vec<(usize, usize, usize)>, // sorted `(block_idx, start, end)` slices into `params`
 }
 
 impl WideBlockParameterTable {
@@ -2581,6 +2586,11 @@ fn propagate_wide_ptr_copies_worklist(
 
 #[cfg(test)]
 mod wide_chunk_liveness_worklist_tests {
+    // 256-bit (YMM) and 512-bit (ZMM) wide-vector slot promotion for
+    // `vector_promotion`: promotes non-escaping local slots across loops via wide
+    // `BlockParameter`s, forwards repeated loads and splat runs in registers, and
+    // flushes pending chunks before calls or `VZeroUpper`.
+
     use super::*;
 
     #[test]

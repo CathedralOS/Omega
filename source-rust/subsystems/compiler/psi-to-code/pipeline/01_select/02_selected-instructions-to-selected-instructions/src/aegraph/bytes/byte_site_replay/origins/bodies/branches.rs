@@ -1,5 +1,6 @@
-//! Specialize one equality edge only when sealed Psi supplies the exact
-//! unsigned actual. The call must be reachable before removing that edge.
+// Support for `origins::bodies`: extracts initial constant loop arguments for
+// leaf expansions and proves when a constant caller argument makes a nested
+// call unreachable in sealed Psi.
 use super::super::super::bindings::expansions::{Initial, Literal};
 use super::super::super::visits::{field, list};
 use semantic_vocabulary::{BlockId, IntegerSign, IntegerValue, ScalarType, ValueId};

@@ -1,3 +1,6 @@
+// Resolves constant compare operands and tracks reaching flag/condition-unit writes across
+// the selected CFG under a bounded `ConditionWork` step budget.
+
 use std::collections::VecDeque;
 
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
@@ -20,8 +23,8 @@ pub(crate) enum ConditionStateError {
 /// Counts actual selected-instruction and CFG steps inspected by a condition-state
 /// rewrite candidate, including declined candidates, and enforces its step budget.
 pub(crate) struct ConditionWork {
-    used: u64,
-    limit: u64,
+    used: u64,  // Total CFG and instruction inspection steps charged so far.
+    limit: u64, // Hard step ceiling from `OptimizationWorkBudget::validation_steps`.
 }
 
 impl ConditionWork {
@@ -156,6 +159,8 @@ pub(crate) fn constant_operands(
             let left = plain_use(compare, 0)?;
             let right = plain_use(compare, 1)?;
             if left == right {
+                // Comparing a virtual register against itself always evaluates as equal
+                // regardless of its runtime value, so `(0, 0)` produces identical flags.
                 work.charge_state(1)?;
                 return Ok((0, 0));
             }
@@ -252,9 +257,9 @@ pub(crate) fn instruction_at(function: &SelectedFunction, site: EventSite) -> &S
 /// Flat CSR successor and predecessor graph for a `SelectedFunction`,
 /// mirroring the CSR layout in `address-fold-and-state/condition_state.omg`.
 pub(crate) struct BlockAdjacency {
-    succ_offsets: Vec<usize>,
+    succ_offsets: Vec<usize>, // Length `block_count + 1`; slices into `succ_targets`.
     succ_targets: Vec<usize>,
-    pred_offsets: Vec<usize>,
+    pred_offsets: Vec<usize>, // Length `block_count + 1`; slices into `pred_targets`.
     pred_targets: Vec<usize>,
 }
 
@@ -393,6 +398,8 @@ fn block_last_unit_write(
     (None, scanned)
 }
 
+// Finds the single reaching write to `unit` at the entry of `block_index` inside the
+// backward `cone`, failing closed if multiple writers or an uninitialized entry path arrive.
 pub(crate) fn reaching_event(
     function: &SelectedFunction,
     entry: usize,
@@ -475,6 +482,9 @@ pub(crate) fn reaching_event(
     }
 }
 
+// Collects all reaching writes to `unit` at the entry of `block_index` via a dense bitset
+// (bit 0 = uninitialized entry state, bits `1 + slot` = writer sites). Fails closed if bit 0
+// can reach `block_index`.
 pub(crate) fn reaching_events(
     function: &SelectedFunction,
     entry: usize,

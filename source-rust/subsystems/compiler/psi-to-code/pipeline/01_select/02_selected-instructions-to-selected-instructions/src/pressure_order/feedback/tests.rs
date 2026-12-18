@@ -1,3 +1,5 @@
+// Unit tests for `pressure_order::feedback`: verifies three-block loop XOR
+// feedback swaps and rejects shared partials, clobbered inputs, or shallow callees.
 use super::*;
 use crate::pressure_order::tests::example;
 use crate::selected_rewrites::caller_and_callee;

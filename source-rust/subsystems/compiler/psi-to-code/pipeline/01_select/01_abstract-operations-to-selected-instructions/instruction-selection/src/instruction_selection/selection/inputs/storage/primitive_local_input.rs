@@ -1,3 +1,6 @@
+// Validates `EstablishPrimitiveLocal` homes and computes storage codecs,
+// bit-fragment layouts, and read geometry for scalar, length, and address reads.
+
 use crate::instruction_selection::selection::place_declaration::{
     arrivals, declares_block_parameter, declares_operation_result,
 };
@@ -208,6 +211,8 @@ pub(crate) fn read_geometry(
             else {
                 return None;
             };
+            // Borrowed views store `(ptr, len)` so length is at +8; bounded
+            // owned sequences store `(len, bytes...)` so length is at +0.
             let expected = match carrier {
                 terminal_psi::ByteSequenceCarrier::BorrowedView { .. } => 8,
                 terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => 0,

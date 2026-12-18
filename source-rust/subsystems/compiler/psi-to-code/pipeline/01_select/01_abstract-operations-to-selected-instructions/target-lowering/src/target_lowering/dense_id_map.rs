@@ -11,9 +11,9 @@ use std::marker::PhantomData;
 use arena::NumericId;
 
 pub(crate) struct DenseIdMap<Id, T> {
-    first: u64,
-    slots: Vec<Option<T>>,
-    len: usize,
+    first: u64, // Raw numeric ID mapped to `slots[0]`; meaningless when `slots` is empty.
+    slots: Vec<Option<T>>, // Contiguous window `[first .. first + slots.len())`; may contain `None` holes.
+    len: usize, // Exact count of `Some` entries in `slots`, kept in sync on insert/remove.
     identity: PhantomData<fn() -> Id>,
 }
 
@@ -290,7 +290,7 @@ impl<Id: NumericId, T> IntoIterator for DenseIdMap<Id, T> {
 /// exact structural equality without trailing zero words.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DenseIdSet<Id> {
-    words: Vec<u64>,
+    words: Vec<u64>, // 64-bit chunks indexed by `id / 64`; invariant: never ends with a `0` word so derived `PartialEq` is canonical.
     identity: PhantomData<fn() -> Id>,
 }
 
@@ -396,7 +396,7 @@ impl<Id: NumericId + fmt::Debug> fmt::Debug for DenseIdSet<Id> {
 /// without heap-allocated tree nodes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SortedMap<K, V> {
-    entries: Vec<(K, V)>,
+    entries: Vec<(K, V)>, // Strictly ascending unique keys; all lookups rely on binary search over this invariant.
 }
 
 impl<K, V> Default for SortedMap<K, V> {
@@ -807,7 +807,7 @@ mod tests {
 #[derive(Clone)]
 pub(crate) struct ScopedDenseIdMap<Id, T> {
     inner: DenseIdMap<Id, T>,
-    undo: Vec<(Id, Option<T>)>,
+    undo: Vec<(Id, Option<T>)>, // Append-only log of `(id, previous_value)` popped back to a `checkpoint()` mark on rollback.
 }
 
 impl<Id, T> Default for ScopedDenseIdMap<Id, T> {
@@ -908,7 +908,7 @@ impl<Id: NumericId, T: Clone> ScopedDenseIdMap<Id, T> {
 #[derive(Clone)]
 pub(crate) struct ScopedIdSet<Id: NumericId> {
     inner: arena::IdSet<Id>,
-    undo: Vec<(Id, bool)>,
+    undo: Vec<(Id, bool)>, // Append-only log of `(id, was_present)` popped back to a `checkpoint()` mark on rollback.
 }
 
 impl<Id: NumericId> Default for ScopedIdSet<Id> {

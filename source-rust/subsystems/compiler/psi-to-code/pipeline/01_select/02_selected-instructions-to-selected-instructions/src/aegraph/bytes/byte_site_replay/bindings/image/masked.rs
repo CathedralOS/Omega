@@ -1,5 +1,5 @@
-//! Verify selected word-array operands and reconstruct the addressed
-//! field independently for fixed scalar, array and record layouts.
+// Support for `bindings::image`: verifies selected masked word-array operands,
+// reconstructs packed record/array field offsets, and checks the guarded store.
 use super::super::super::image::Update;
 use super::super::super::visits::X86_ARGUMENTS;
 use super::{
@@ -10,12 +10,12 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralFieldType, StructuralRecordStorage, TerminalIdentityIndex};
 
 pub(super) struct Mask {
-    pub(super) bits: u8,
-    pub(super) offset: u64,
-    pub(super) scalars: u8,
-    pub(super) store: Store,
-    place: u64,
-    index: ValueId,
+    pub(super) bits: u8,     // Bit-width of the `BitwiseAndI64Mask` (`1..=7`)
+    pub(super) offset: u64,  // Byte offset of the addressed array field in the record
+    pub(super) scalars: u8,  // Scalar parameter count preceding the structural base
+    pub(super) store: Store, // Matching guarded increment/decrement store
+    place: u64,              // Structural parameter `PlaceId` of the record base
+    index: ValueId,          // Entry scalar parameter `ValueId` used as array index
 }
 
 impl Input {
@@ -237,8 +237,8 @@ impl Mask {
 }
 pub(super) struct Store {
     update: Update,
-    comparison: [ValueId; 3],
-    arithmetic: [ValueId; 3],
+    comparison: [ValueId; 3], // `[left, right, condition]` guarding the update
+    arithmetic: [ValueId; 3], // `[masked_input, one, updated_result]`
 }
 
 fn values(tags: &str) -> Vec<ValueId> {

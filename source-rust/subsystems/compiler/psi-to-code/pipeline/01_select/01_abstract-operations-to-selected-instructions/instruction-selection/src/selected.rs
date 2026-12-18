@@ -1,4 +1,5 @@
-//! Error type and custody core assembly for stage 05 instruction selection.
+// Error enum and custody-core assembly for Stage 01 instruction selection.
+
 use crate::input::BoundExecutionPlan;
 use crate::instruction_selection::SelectedInstructionError;
 use register_environment::ValidatedTargetRegisterEnvironment;

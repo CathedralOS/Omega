@@ -1,6 +1,18 @@
-//! Check witnesses against the pre-pass register inventory and all uses,
-//! including other blocks, terminators and successor arguments. Retire each
-//! function's inventory when its last region arrives.
+// Pre-pass register, instruction, and control-flow inventory for one function snapshot in
+// `byte_site_replay`. When a `DAGPASS2` record arrives, we parse every virtual register
+// declaration, every block body and terminator row, edge-transfer uses/defs, and the CFG
+// (`flow::Flow`). As each `DAGBYTES*` region witness for that function is consumed, we
+// verify its instruction IDs, operands, use counts, literal premises, and retained scratch
+// placement against this inventory, and derive independent `correspondence::Premises`
+// (unique literal chains, carrier bounds, entry ranges, exact carriers, and vector bank).
+// Submodules extend the same inventory to inlined call arguments (`arguments`), loop
+// expansions (`expansions`), Mach-O image checks (`image`), incoming edge proofs
+// (`incoming`), shift catalogs (`shifts`), and stack pointer provenance (`stack`).
+//
+// Scope boundary: register and instruction numbers are local to one snapshot, and we
+// retire a function's `Input` as soon as its last region arrives (`remaining == 0`). Narrow
+// declared types never justify upper-bit bounds on their own; every bound we emit must
+// follow from unique selected operations, CFG guards, or explicit entry-parameter ranges.
 #[path = "bindings/arguments.rs"]
 pub(super) mod arguments;
 #[path = "bindings/expansions.rs"]
@@ -20,71 +32,71 @@ use super::Span;
 pub(super) use stack::Pointer;
 use std::fmt::Write;
 
-// Register and instruction numbers are local to a snapshot. Keep only
+// Register and instruction numbers are local to a snapshot, so we keep only
 // stable evidence from the first non-copy definition.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct CallSource {
-    pub(super) expected: u64,
-    pub(super) actual: u64,
-    pub(super) kind: String,
-    pub(super) definition: Definition,
+    pub(super) expected: u64, // `ValueId` declared on the call-site argument register.
+    pub(super) actual: u64,   // `ValueId` declared on the root non-copy definition.
+    pub(super) kind: String,  // Scalar type string from the argument register declaration.
+    pub(super) definition: Definition, // Root producer provenance (literal, parameter, or result).
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Definition {
-    Literal(u64),
+    Literal(u64), // Zero-input `MaterializeI64` constant bits.
     Parameter {
-        value: u64,
-        identity: String,
-        incoming: usize,
+        value: u64,       // Source `ValueId` on the parameter declaration.
+        identity: String, // `kind~origin~site` tuple identifying the parameter.
+        incoming: usize,  // Edge-write count (>0 for block parameters, 0 for entry parameters).
     },
     Result {
-        value: u64,
-        site: String,
-        opcode: String,
-        arity: usize,
-        operations: Vec<u64>,
+        value: u64,           // Source `ValueId` on the producing instruction's declaration.
+        site: String,         // `kind~site` tuple from the producer's declaration.
+        opcode: String,       // Preserved for loads/calls; empty for excluded arithmetic opcodes.
+        arity: usize,         // Number of read operands on the producing instruction.
+        operations: Vec<u64>, // Leading numeric Psi operation IDs attached to the producer.
     },
 }
 
 struct Register {
-    integer: bool,
-    class: u16,
-    unsigned_word: bool,
-    unsigned_vector: bool,
-    parameter_block: Option<usize>,
-    edge_writes: usize,
-    definitions: usize,
-    uses: usize,
-    literal: Option<u64>,
-    copy: Option<usize>,
-    unsigned_width: Option<u8>,
-    producer: Option<usize>,
-    entry_range: Option<(i128, i128)>,
+    integer: bool, // True if declared scalar type is a fixed integer (`shifts::integer`).
+    class: u16,    // Register bank class (0 = scalar GPR, 2/5 = 128-bit vector).
+    unsigned_word: bool, // True iff declared type is fixed unsigned 64-bit integer.
+    unsigned_vector: bool, // True iff declared type is fixed unsigned 128-bit integer.
+    parameter_block: Option<usize>, // Owning block index if declared as a block parameter.
+    edge_writes: usize, // Number of incoming CFG edge definitions targeting this register.
+    definitions: usize, // Total defs (instruction writes + parameter decl + edge writes).
+    uses: usize,   // Total uses across all blocks, terminators, and CFG edges.
+    literal: Option<u64>, // Constant bits if uniquely written by a `MaterializeI64`.
+    copy: Option<usize>, // Source register if uniquely written by a single `CopyI64`.
+    unsigned_width: Option<u8>, // Proved unsigned bit width if written by Zext/AndMask.
+    producer: Option<usize>, // Flat index into `Input::rows` for a single-write producer.
+    entry_range: Option<(i128, i128)>, // Optional inclusive `(min, max)` on an `EntryParameter`.
 }
 
 struct Site {
-    id: u32,
-    operations: String,
-    reads: Vec<usize>,
-    writes: Vec<usize>,
-    kind: String,
+    id: u32,            // Unique `SelectedInstructionId` within this function snapshot.
+    operations: String, // Trailing-comma Psi operation/value/obligation references.
+    reads: Vec<usize>,  // Read virtual register indices.
+    writes: Vec<usize>, // Written virtual register indices.
+    kind: String,       // Serialized opcode debug name (empty for plain terminators).
 }
 
 // None means the edge has effects beyond a checked scalar jump.
 type EdgeCopies = Option<Vec<(usize, usize)>>;
 pub(super) struct Input {
-    edge_copies: Vec<EdgeCopies>,
-    pub(super) serial: usize,
-    pub(super) psi_entries: Vec<(u32, String)>,
-    remaining: usize,
-    blocks: Vec<usize>,
-    registers: Vec<Register>,
-    rows: Vec<Site>,
-    fresh: Vec<(usize, u32)>,
-    flow: flow::Flow,
-    kept_decrements: Vec<(usize, u64)>,
-    largest_input_id: u32,
+    edge_copies: Vec<EdgeCopies>, // Per-edge `(src, dst)` scalar copies verified by `flow`.
+    pub(super) serial: usize,     // Snapshot sequence number from `DAGPASS2`.
+    pub(super) psi_entries: Vec<(u32, String)>, // Entry-parameter `(reg, decl)` pairs with ranges.
+    remaining: usize,             // Unconsumed region witnesses left before retiring this snapshot.
+    blocks: Vec<usize>,           // Block start offsets into `rows` (sentinel `rows.len()` at end).
+    registers: Vec<Register>,     // Dense virtual register table indexed by register ID.
+    rows: Vec<Site>,              // Flattened instructions across all blocks in layout order.
+    fresh: Vec<(usize, u32)>,     // Previously allocated `(scratch_reg, scratch_inst_id)` pairs.
+    flow: flow::Flow,             // Parsed CFG, dominance, and branch-guard facts.
+    kept_decrements: Vec<(usize, u64)>, // Tracked unsigned decrement sites for bound propagation.
+    largest_input_id: u32, // Maximum `Site::id` in the incoming snapshot; scratch IDs must exceed it.
 }
 
 // A temporary that only saves an input has no source instruction.

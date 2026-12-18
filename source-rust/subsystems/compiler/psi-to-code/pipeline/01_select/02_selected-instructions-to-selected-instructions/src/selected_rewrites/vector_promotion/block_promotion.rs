@@ -1,3 +1,7 @@
+// Walks each basic block's instructions to promote local-slot packed operations into
+// 128-bit vector registers, forward symbolic bytes across scalar/packed loads and stores,
+// and coalesce external memory transfers.
+
 use super::*;
 use selected_instructions::scratch::StampMap;
 

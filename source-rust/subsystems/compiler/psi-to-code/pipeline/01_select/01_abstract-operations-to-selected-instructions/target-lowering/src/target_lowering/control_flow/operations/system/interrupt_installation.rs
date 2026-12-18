@@ -1,3 +1,7 @@
+// Lowers `StaticInterruptOperation::Install` boundary calls against their
+// unique admitted `AdmittedInstalledInterruptScope` and ordered `Validate` and
+// `Work` helper calls.
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation};

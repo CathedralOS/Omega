@@ -1,3 +1,30 @@
+// Anchor for edge-transfer bridge construction and conditional-branch
+// fallthrough orientation.
+//
+// `prepare` walks every block's terminator successors and inserts a bridge
+// block whenever an edge has preparation/cleanup instructions, active scalar or
+// structural bindings, case payloads, or a fallthrough target that cannot be
+// fallen through directly (already claimed, entry block, or would close a
+// fallthrough cycle). Inside each `EdgeTransfer` bridge, we preserve parallel
+// edge semantics by ordering work as:
+//   1. preparation + structural-case payload snapshots
+//   2. scalar argument snapshots
+//   3. descriptor & scalar-reference snapshots (skipped when `plan_direct_stores`
+//      proves all descriptor sources and destinations are disjoint and cleanup is empty)
+//   4. edge cleanup instructions
+//   5. descriptor, scalar-reference, and address stores
+//   6. final scalar edge-transfer definitions (after all stores, so no store
+//      reads a target block parameter while its incoming transfer register is live)
+//
+// Before processing a conditional branch's successors, `maybe_invert_branch_for_fallthrough`
+// uses `BlockHeatAnalysis` (exit detection, RPO, Cooper-Harvey-Kennedy immediate
+// dominators, and natural loop depth) and `FallthroughChainIndex` to flip a
+// branch to its inverse when doing so avoids a fallthrough trampoline bridge or
+// makes the hotter continuation fall through.
+
+// Scope boundary: conditional loop backedges (`dominates(taken, source)`) are
+// intentionally never inverted so loop latches stay backward branches.
+
 use super::emission::Emission;
 use super::{
     SelectedBlockOrigin, SelectedFunction, SelectedSuccessorRole, SelectedValueTransport,
@@ -454,9 +481,11 @@ fn is_conditional_branch_terminator(terminator: &SelectedTerminator) -> bool {
 
 const NONE_BLOCK_SLOT: u32 = u32::MAX;
 
+// Tracks claimed fallthrough targets and directed fallthrough edges so we never
+// assign two predecessors to fall through into the same block or close a cycle.
 struct FallthroughChainIndex {
-    claimed: Vec<bool>,
-    next_target: Vec<u32>,
+    claimed: Vec<bool>, // Indexed by `SelectedBlockId.0`; true once a predecessor falls through into this block.
+    next_target: Vec<u32>, // Indexed by `SelectedBlockId.0`; `NONE_BLOCK_SLOT` if this block has no recorded fallthrough.
 }
 
 impl FallthroughChainIndex {
@@ -542,10 +571,10 @@ impl FallthroughChainIndex {
 // Also retains immediate dominators so conditional loop backedges
 // (`dominates(taken, source)`) stay backward branches instead of inverting.
 struct BlockHeatAnalysis {
-    block_index: Vec<u32>,
-    heat: Vec<u32>,
-    idom: Vec<u32>,
-    rpo_num: Vec<u32>,
+    block_index: Vec<u32>, // Maps `SelectedBlockId.0` -> dense index in `blocks`, or `NONE_BLOCK_SLOT`.
+    heat: Vec<u32>, // Indexed by dense block index: 0 for exits, `1 + natural_loop_depth` otherwise.
+    idom: Vec<u32>, // Immediate dominator per dense block index; empty on acyclic CFGs.
+    rpo_num: Vec<u32>, // Reverse-postorder position per dense block index, or `NONE_BLOCK_SLOT` if unreachable.
 }
 
 impl BlockHeatAnalysis {

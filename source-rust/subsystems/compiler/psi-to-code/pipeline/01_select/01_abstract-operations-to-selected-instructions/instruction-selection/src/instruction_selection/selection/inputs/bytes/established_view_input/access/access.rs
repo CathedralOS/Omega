@@ -1,3 +1,15 @@
+// Computes the effective borrow authority (`SharedBorrow` or `MutableBorrow`)
+// of a byte-view or element-view place by walking backward through its
+// producing instructions (`StructuralLeafCopy`, `UpgradeMutability`,
+// `ByteSequenceSubslice`, `ElementViewSubslice`, `EstablishElementView`,
+// parameters, and byte literals). Each hop checks that the producer supplies
+// the required access and preserves descriptor presentation; projected leaf
+// copies delegate to `copied::projected_view`.
+
+// Scope boundary: this module only verifies access authority along the
+// descriptor provenance chain; it does not compute runtime byte offsets or
+// emit instructions.
+
 use legalized_operations::LegalizedScalarInstructionKind as I;
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
 use terminal_psi::{StructuralAccess as A, StructuralMultiplicity as M, StructuralTypeShape};
@@ -17,6 +29,8 @@ pub(crate) fn view_access(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     place: PlaceId,
 ) -> Option<A> {
+    // Cap the backward walk at the total number of declared structural places
+    // so a malformed or cyclic copy chain fails closed without a visited set.
     let budget = function.structural.as_ref()?.structural_places.len();
     view_access_with_budget(function, place, budget)
 }
@@ -274,6 +288,9 @@ fn projected_source_access(
     if !supplies(source.access, requested) || authority == A::WriteOnlyBorrow {
         return None;
     }
+    // Each `Referent` hop intersects the running authority with the reference's
+    // own access, rejecting `WriteOnlyBorrow` because views require readable
+    // backing or explicit mutable authority.
     let mut prefix_start = 0;
     for (position, segment) in source.path.iter().enumerate() {
         if *segment != terminal_psi::StructuralPathSegment::Referent {

@@ -1,5 +1,5 @@
-//! Audit the target's entire selected-form roster, separately from the
-//! expression DAG denominator. A declaration is not an encoding witness.
+// Audit every hosted target's selected-form catalog, x86 alias partitions, opt-in zero materialization, and indexed memory modes against the real ISA encoders.
+
 use super::*;
 use selected_instructions::MachineSemanticKind;
 

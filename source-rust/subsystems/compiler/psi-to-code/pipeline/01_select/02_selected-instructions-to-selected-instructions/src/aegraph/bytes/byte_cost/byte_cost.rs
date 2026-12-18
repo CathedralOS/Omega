@@ -1,6 +1,22 @@
-//! Measure a selected row with a fresh low register in its own register bank.
-//! These are real encoding lengths under a fixed binding. The allocator can
-//! later coalesce operands, choose higher registers or insert spills.
+// We measure the real machine-code encoding length (in bytes) of a single
+// `ENode`, `SelectedInstruction`, or instruction sequence for x86-64 and
+// AArch64. `encoded_bytes` assigns each distinct virtual register a fresh low
+// physical register from its bank (`rax`/`rcx`/`rdx`/`rbx` or `xmm0`..`xmm3`
+// on x86-64; `x0`..`x3` or `q0`..`q3` on AArch64) while preserving repeated
+// source operands so alias-sensitive encodings pick the right form, looks up
+// the unique baseline alternative in the ISA machine-effect catalog
+// (`baseline_key`), and invokes the real ISA encoder to get the exact byte count.
+
+// These counts reflect a fixed low-register binding before register allocation:
+// we deliberately do not model post-allocation coalescing, REX-requiring high
+// registers, spills, or opt-in `OptimizationSelected` alternatives (such as
+// x86 `xor`-zeroing, which clobbers RFLAGS). Any unsupported architecture,
+// barrier/memory form, tied operand, or ambiguous alternative returns `None`
+// rather than guessing a byte length.
+
+// Exhaustive roster and shifted-register encoder audits live in the test-only
+// `catalog` submodule (`catalog.rs` and `catalog/shifted.rs`).
+
 use super::*;
 use register_environment::baseline_target_register_environment;
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};

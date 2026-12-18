@@ -1,3 +1,5 @@
+// Fixed-width (<=64-bit) integer arithmetic, bitwise/shift ops, and function-wide immediate folding.
+
 use super::super::{
     Builder, IntegerSign, IntegerValue, LegalizedScalarInstructionKind, MachineSemanticKind,
     RegisterConstraintKey, SaturatingCarrier, SelectedConstraintKeys, SelectedInstructionId,
@@ -147,7 +149,7 @@ impl ImmediateFoldingPolicy {
 pub(crate) struct ImmediateConstants<'a> {
     constants: ConstantTable<'a>,
     add_i64_immediate: bool,
-    folding_policy: ImmediateFoldingPolicy,
+    folding_policy: ImmediateFoldingPolicy, // Opt-in gates for strength reductions and static compares.
     scoped_ranges: super::scoped_ranges::ScopedValueRanges,
 }
 
@@ -1258,6 +1260,7 @@ pub(crate) fn emit(
             {
                 return Err(invalid());
             }
+            // @Cleanup: this Boolean check duplicates the identical check right above the float check.
             if scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
                 && !matches!(value, IntegerValue::Unsigned(0 | 1))
             {

@@ -1,5 +1,7 @@
-//! Compare the actual frame accesses on both sides of one expansion.
-//! Never consult the plan's register, outgoing or local slot maps.
+// Support module for `copied_calls`: verifies private `LocalStorageSlotId::Inlined`
+// geometry, rewritten caller outgoing stack accesses, and cloned callee
+// local/incoming frame accesses without consulting the inliner's slot maps.
+
 use super::{CallSiteOwner, SelectedFunction, SelectedInstruction, Source, VirtualRegisterId};
 use selected_instructions::{
     FrameStorageSlotId as Frame, LocalStorageSlotId as Local, OutgoingArgumentSlotRole,
@@ -8,9 +10,9 @@ use selected_instructions::{
 use semantic_vocabulary::{InvocationSite, OperationId};
 
 pub(super) struct Stack {
-    locals: Vec<SelectedLocalStorageSlot>,
-    outgoing: Vec<SelectedOutgoingArgumentSlot>,
-    accesses: Vec<(usize, SelectedInstruction)>,
+    locals: Vec<SelectedLocalStorageSlot>, // Caller `local_storage_slots` snapshot before expansion.
+    outgoing: Vec<SelectedOutgoingArgumentSlot>, // Caller outgoing slots belonging to the inlined call site.
+    accesses: Vec<(usize, SelectedInstruction)>, // `(prefix_instruction_index, instruction)` for caller outgoing stack accesses.
 }
 
 impl Stack {

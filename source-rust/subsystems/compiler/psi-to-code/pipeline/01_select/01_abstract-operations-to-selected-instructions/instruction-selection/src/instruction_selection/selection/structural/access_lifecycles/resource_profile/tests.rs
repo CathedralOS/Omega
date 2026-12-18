@@ -1,3 +1,5 @@
+// Unit tests verifying runtime `ResourceProfile` validation and compatibility instructions against `access_admission` across all native targets.
+
 use super::super::tests::{execute_operation, targets, with_builder};
 use super::*;
 use access_vocabulary::AtomicCapability;

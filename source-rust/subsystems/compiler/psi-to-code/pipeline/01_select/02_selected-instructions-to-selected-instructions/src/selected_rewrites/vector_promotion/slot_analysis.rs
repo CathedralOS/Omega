@@ -1,3 +1,7 @@
+// Local-slot escape analysis and dead edge-transfer structural-binding cleanup
+// for `vector_promotion`, identifying local frame slots safe for register
+// promotion and clearing stale structural bindings once their slots go dead.
+
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
@@ -46,10 +50,10 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
 }
 
 pub(super) struct SlotAnalysis {
-    pub(super) non_escaping_slots: FlatSet<LocalStorageSlotId>,
-    pub(super) ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
-    pub(super) structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>,
-    pub(super) structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>,
+    pub(super) non_escaping_slots: FlatSet<LocalStorageSlotId>, // local slots whose addresses never escape and stay within slot bounds
+    pub(super) ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>, // SSA pointer vreg -> `(defining_block_idx, slot, byte_offset)`
+    pub(super) structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>, // block_idx -> local slots read by outgoing direct structural edges
+    pub(super) structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>, // target_block_idx -> local slots written by incoming direct structural edges
 }
 
 fn lookup_block_pos(
@@ -761,6 +765,10 @@ fn propagate_local_ptr_edges_worklist(
 
 #[cfg(test)]
 mod ptr_escape_worklist_tests {
+    // Local-slot escape analysis and dead edge-transfer structural-binding cleanup
+    // for `vector_promotion`, identifying local frame slots safe for register
+    // promotion and clearing stale structural bindings once their slots go dead.
+
     use super::*;
 
     #[test]

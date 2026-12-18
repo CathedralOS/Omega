@@ -1,3 +1,6 @@
+// Dispatches integer constants, arithmetic, bitwise ops, bit-counting/swap
+// intrinsics, widens, exact casts, and shifts into `KnownScalar` entries.
+
 use super::{IntegerBinaryKind, KnownInteger, KnownScalar, lower_integer_binary, lower_shift};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::scalar::expressions::insert_value;

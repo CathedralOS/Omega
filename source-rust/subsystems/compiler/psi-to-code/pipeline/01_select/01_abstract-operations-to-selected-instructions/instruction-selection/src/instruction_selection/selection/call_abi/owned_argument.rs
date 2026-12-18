@@ -1,3 +1,6 @@
+// Validates owned structural call arguments against their producer homes,
+// block-parameter arrivals, and incoming parameter placements.
+
 use crate::instruction_selection::selection::place_declaration::{
     arrivals, declares_block_parameter,
 };
@@ -56,6 +59,9 @@ pub(crate) fn validate_owned_arguments(
             target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } => {
                 let (_, _, producer) =
                     super::input_site::producer_before_cut(source, psi_operation, used)?;
+                // Zero-sized trivial affine locals have no materialized
+                // operation-result storage home; verify the whole zero-size
+                // binding directly and skip the `operation_result` lookup.
                 if let LegalizedScalarInstructionKind::EstablishTrivialAffineLocal {
                     place,
                     structural_type,

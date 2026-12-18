@@ -1,3 +1,6 @@
+// Unit tests for big-endian byte-store fusion, checking provenance retention,
+// indexed-store folding, and refusal on noncontiguous or re-defined byte lanes.
+
 use super::super::byte_store_fusion::fuse;
 use super::*;
 use SelectedInstructionKind as Kind;

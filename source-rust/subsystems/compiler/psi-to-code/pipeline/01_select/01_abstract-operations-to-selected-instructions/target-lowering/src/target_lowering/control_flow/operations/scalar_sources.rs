@@ -1,3 +1,6 @@
+// Resolves live scalar `ValueId`s and lowers runtime array-index selectors for
+// structural projections.
+
 use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
@@ -10,12 +13,12 @@ use target_operations::{
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScalarSources<'a> {
-    pub integers: &'a DenseIdMap<ValueId, KnownUnitInteger>,
-    pub scalar_homes: &'a DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>,
-    pub booleans: &'a DenseIdMap<ValueId, (OperationId, bool)>,
+    pub integers: &'a DenseIdMap<ValueId, KnownUnitInteger>, // Known integer constants, params, and homes.
+    pub scalar_homes: &'a DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>, // Materialized scalar homes.
+    pub booleans: &'a DenseIdMap<ValueId, (OperationId, bool)>, // Known boolean immediates.
     pub ieee_float_constants:
-        &'a DenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
-    pub scalar_block_parameters: &'a DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>,
+        &'a DenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>, // Known IEEE float immediates.
+    pub scalar_block_parameters: &'a DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>, // Dominating block params.
 }
 
 impl<'a> From<&'a LiveDefinitions> for ScalarSources<'a> {

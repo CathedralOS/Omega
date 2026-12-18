@@ -1,10 +1,12 @@
+// Support module for `load_forwarding`: tracks validation-step consumption
+// against the candidate's `OptimizationWorkBudget`.
 use super::StoredLoadForwardingError;
 use optimization_core::OptimizationWorkBudget;
 
 /// Counts the selected rows inspected by a single candidate, including declined candidates.
 pub(super) struct ForwardingWork {
-    used: u64,
-    limit: u64,
+    used: u64,  // Cumulative scanned rows charged so far for this candidate.
+    limit: u64, // Maximum validation steps permitted before returning `WorkBudgetExceeded`.
 }
 
 impl ForwardingWork {

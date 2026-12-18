@@ -1,3 +1,10 @@
+// Test harness and shared fixture builders for `vector_promotion`.
+//
+// Each submodule builds minimal `SelectedFunction` graphs and runs them through
+// `validate_selected_program`, which executes `SelectedPackedVectorPromotion`,
+// verifies structural-rewrite custody, and checks liveness and live-range
+// invariants on the rewritten program.
+
 use super::*;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{

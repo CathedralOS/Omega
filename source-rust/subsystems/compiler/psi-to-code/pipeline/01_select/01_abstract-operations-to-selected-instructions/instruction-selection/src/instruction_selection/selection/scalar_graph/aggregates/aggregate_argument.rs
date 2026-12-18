@@ -1,3 +1,6 @@
+// Marshals owned structural and descriptor call arguments into outgoing ABI
+// registers, stack slots, or indirect value-copy buffers.
+
 use super::super::{Builder, ValueLocation, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::{
@@ -198,6 +201,8 @@ pub(crate) fn transport(
             return Err(SelectedInstructionError::custody());
         }
         let alignment = stack_max_alignment.unwrap_or(target.shape.alignment);
+        // Win64 requires indirect by-value aggregate copies to be at least
+        // 16-byte aligned in the caller frame.
         let alignment = if indirect.is_some()
             && outgoing_plan.policy == calling_conventions::CallingPolicy::MicrosoftX64
         {
@@ -267,6 +272,8 @@ pub(crate) fn transport(
         ))
     })
     .flatten();
+    // Tier contiguous stack copies from bulk `CopyBytes` (above
+    // `INLINE_MAX_BYTES`) down through 32-byte, 16-byte, and <= 8-byte chunks.
     let push_stack_chunks = |out: &mut Vec<(u32, u32, Option<_>, Option<u32>)>,
                              value_base: u32,
                              stack_base_off: u32,
@@ -361,6 +368,9 @@ pub(crate) fn transport(
                     let stack_offset = stack_byte_offset
                         .checked_sub(stack_base.ok_or_else(SelectedInstructionError::custody)?)
                         .ok_or_else(SelectedInstructionError::custody)?;
+                    // Coalesce stack locations that are contiguous in both the
+                    // source value and outgoing stack slot so wide vector or
+                    // bulk copies can cover them in fewer instructions.
                     if let Some((v_base, s_base, len)) = pending_stack
                         && v_base.checked_add(len) == Some(*value_byte_offset)
                         && s_base.checked_add(len) == Some(stack_offset)
@@ -882,6 +892,8 @@ pub(crate) fn transport(
     Ok(registers)
 }
 
+// Move a 4- or 8-byte aggregate fragment from a GPR into an FP/SIMD register
+// when the calling convention assigns that fragment to `v*` or `xmm*`.
 fn argument_register(
     builder: &mut Builder<'_>,
     place: semantic_vocabulary::PlaceId,

@@ -1,3 +1,6 @@
+// Lowers `EstablishScalarArray` after verifying that the declared storage
+// layout and every element's scalar type match `LiveDefinitions`.
+
 use super::RowSite;
 use super::aggregate_results::established_home;
 use crate::target_lowering::LoweringError;

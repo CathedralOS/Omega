@@ -1,3 +1,5 @@
+// Test harness (lightweight `SelectedInstruction` interpreter) and unit tests for access-lifecycle codecs, operation control loops/traps, and placement decisions.
+
 use super::*;
 use legalized_operations::LegalizedOperationPlan;
 use optimization_core::OptimizationUnitIdentity;

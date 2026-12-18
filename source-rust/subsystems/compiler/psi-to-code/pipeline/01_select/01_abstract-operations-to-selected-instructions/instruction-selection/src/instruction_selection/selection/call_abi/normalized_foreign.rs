@@ -1,3 +1,6 @@
+// Validates normalized foreign calls, callback materializations, and boundary
+// entry plans, and instantiates their target register constraints.
+
 use super::{CallSignature, ValueLocation, ValueShape, scalar_shape};
 use crate::instruction_selection::SelectedInstructionError;
 use calling_conventions::validate_boundary_entry_plan;
@@ -25,6 +28,8 @@ fn entry_family(call: &LegalizedNormalizedForeignCall) -> register_model::Regist
     }
 }
 
+// Collect operand positions occupied by compiler-materialized callback
+// parameters so structural-argument iteration skips them cleanly.
 fn private_callback_ordinals(call: &LegalizedNormalizedForeignCall) -> Vec<usize> {
     if call.callbacks.is_empty() {
         return Vec::new();

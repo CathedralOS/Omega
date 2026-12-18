@@ -1,3 +1,17 @@
+// Computes a CSR dominator tree (`DominatorTree`) over a function's control-flow graph
+// with each parent's children ordered by ascending reverse postorder (RPO) rank.
+//
+// In any acyclic CFG, preorder DFS of this tree visits every predecessor of a block
+// before that block while keeping dominating definitions active on a single scoped
+// stack instead of cloning per-block exit tables. `DominatorTree::compute` computes
+// RPO via iterative DFS, delegates immediate dominators to `dominance_forest_csr`,
+// detects backedges (`rpo_rank[target] <= rpo_rank[from]`), appends children in
+// ascending RPO order (avoiding a separate sort pass), and records Euler-tour
+// `(tin, tout)` timestamps so `dominates` and `strictly_dominates` run in O(1).
+//
+// Provenance: differential tests comparing `schedule` against a reference iterative
+// bitset solver live in `tests.rs`, alongside the inline asymmetric-DAG test below.
+
 #[cfg(test)]
 use std::collections::VecDeque;
 use terminal_semantics::control_graph::dominance_forest_csr;
@@ -11,13 +25,13 @@ pub(crate) const NO_DOMINATOR: u32 = u32::MAX;
 /// single scoped stack instead of cloning per-block exit tables.
 pub(crate) struct DominatorTree {
     pub(crate) entry: u32,
-    child_offsets: Vec<u32>,
-    child_targets: Vec<u32>,
-    tin: Vec<u32>,
-    tout: Vec<u32>,
+    child_offsets: Vec<u32>, // CSR offsets into `child_targets` (length `block_count + 1`).
+    child_targets: Vec<u32>, // Dominator-tree children per block, sorted by ascending RPO rank.
+    tin: Vec<u32>,           // Euler-tour entry timestamp; `NO_DOMINATOR` marks unreachable blocks.
+    tout: Vec<u32>, // Euler-tour exit timestamp; `a` dominates `b` iff `tin[a] <= tin[b]` and `tout[b] <= tout[a]`.
     pub(crate) reachable_count: u32,
-    pub(crate) has_backedge: bool,
-    pub(crate) preorder: Vec<(u32, u32)>,
+    pub(crate) has_backedge: bool, // True iff any reachable edge targets a block with `rpo_rank <= source_rank`.
+    pub(crate) preorder: Vec<(u32, u32)>, // `(block, immediate_dominator)` pairs in dominator-tree preorder (`NO_DOMINATOR` for `entry`).
 }
 
 impl DominatorTree {

@@ -1,4 +1,4 @@
-//! Retained byte-view store, storage copy/tag, sequence length, and primitive store projection tests.
+// Retained-row projection and custody-audit tests for byte-view stores, structural copies, tag tests, sequence lengths, element-view reads, and primitive stores.
 
 use super::*;
 

@@ -1,8 +1,14 @@
-/*
-We construct and emit block-edge value transfers, structural-case branch targets,
-descriptor copies, and scalar reference edge arguments for selected control-flow
-edges.
-*/
+// Anchor for control-flow edge transfers in instruction selection. When a
+// selected edge carries preparation work, cleanup actions, parallel scalar
+// block-parameter copies, structural-case payload loads, whole-value
+// descriptor copies, scalar-reference copies, or address stores, we materialize
+// an `EdgeTransfer` bridge block so those parallel transfers execute in a
+// well-defined order before jumping to the target block.
+//
+// `construction` drives bridge-block creation and fallthrough branch inversion;
+// `descriptors`, `scalar_references`, `addresses`, and `construction::structural_case`
+// emit the individual transfer families through the shared `emission::Emission`
+// builder.
 
 use crate::instruction_selection::selection::model::SelectedInstructionError;
 use selected_instructions::{SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport};
@@ -17,9 +23,9 @@ pub(crate) use construction::prepare;
 
 pub(crate) struct EdgeWork {
     pub edge: semantic_vocabulary::EdgeId,
-    pub wide_case_payload: bool,
-    pub preparation: Vec<selected_instructions::SelectedInstruction>,
-    pub cleanup: Vec<selected_instructions::SelectedInstruction>,
+    pub wide_case_payload: bool, // Forces bridge creation even when scalar case payloads are unused (128-bit slots).
+    pub preparation: Vec<selected_instructions::SelectedInstruction>, // Runs before snapshotting edge inputs.
+    pub cleanup: Vec<selected_instructions::SelectedInstruction>, // Runs after snapshotting inputs and before storing destinations.
 }
 
 fn invalid(function: usize) -> SelectedInstructionError {

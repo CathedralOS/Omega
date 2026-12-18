@@ -1,3 +1,6 @@
+// Lowers owned structural call arguments from live homes, zero-sized trivial
+// affine locals, or owned entry parameters into `TargetStructuralArgument`s.
+
 use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_layout::runtime_projection;
@@ -30,6 +33,9 @@ pub(crate) fn argument(
     };
     let expected_layout =
         super::aggregate_results::value_home_layout(declaration.structural_type, types)?;
+    // `expected_storage_shape` is the in-memory layout (checked for projected
+    // sub-fields), whereas `expected_shape` is the ABI transport shape (checked
+    // for whole-parameter moves and the destination placement).
     let expected_storage_shape = expected_layout.shape();
     let expected_shape = types.internal_owned_value_shape(
         declaration.structural_type,

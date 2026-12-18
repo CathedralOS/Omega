@@ -1,4 +1,8 @@
 //! The strictly decreasing measure shared by the pre-allocation passes.
+
+// Computes and incrementally caches the strictly decreasing `ProgressMeasure` that proves
+// termination across all pre-allocation rewrite families.
+
 use super::{
     OptimizedPreAllocationCustodyError, SelectedFunction, SelectedInstructionPlan,
     is_boolean_reader, is_branch_reader, is_call_consumer, is_compare_publisher,
@@ -10,10 +14,10 @@ use selected_instructions::SelectedFunctions;
 
 #[derive(Default)]
 pub(super) struct ProgressMeasure {
-    previous: SelectedFunctions,
-    contributions: Vec<usize>,
-    last_definitions: Vec<(u64, usize)>,
-    stamp: u64,
+    previous: SelectedFunctions, // Compared by storage identity to skip recomputing unchanged functions.
+    contributions: Vec<usize>,   // Cached per-function measure terms indexed by function position.
+    last_definitions: Vec<(u64, usize)>, // Stamp-keyed `(block_stamp, position + 1)` table avoiding per-block clears.
+    stamp: u64, // Monotonic block generation; wraps to 1 after clearing `last_definitions`.
 }
 
 impl ProgressMeasure {

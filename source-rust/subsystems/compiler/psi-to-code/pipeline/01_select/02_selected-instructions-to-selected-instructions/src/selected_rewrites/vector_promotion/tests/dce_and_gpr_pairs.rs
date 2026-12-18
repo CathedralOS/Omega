@@ -1,3 +1,7 @@
+// Tests for DCE, copy propagation, GPR-pair round-trip elimination, dead local
+// store and zero-init elision, baseline addressing deferral, foreign-call
+// scalar home preservation, and atomic/fence barriers.
+
 use super::*;
 
 #[test]

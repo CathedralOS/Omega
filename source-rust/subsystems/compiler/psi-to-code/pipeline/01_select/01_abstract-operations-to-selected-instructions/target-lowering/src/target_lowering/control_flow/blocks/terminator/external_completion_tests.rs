@@ -1,3 +1,5 @@
+// Unit tests verifying that `validate_external_completion_result` requires a proved-uninhabited logical result rather than merely a zero-byte type.
+
 use super::*;
 use semantic_vocabulary::{BoundaryCompletion, ExternalCompletionKind, Proposition};
 use terminal_psi::{

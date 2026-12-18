@@ -1,3 +1,5 @@
+// Intra-operation block splitting (`when_nonzero`, `while_nonzero`, `require_nonzero`, and `RefusalRegion`).
+
 use super::super::{
     Builder, SelectedBlock, SelectedBlockId, SelectedInstructionKind, VirtualRegisterId,
 };
@@ -12,7 +14,7 @@ use semantic_vocabulary::{BlockId, OperationId};
 pub(crate) struct OpenBlock {
     pub(crate) id: SelectedBlockId,
     pub(crate) origin: SelectedBlockOrigin,
-    pub(crate) start: usize,
+    pub(crate) start: usize, // Start index in `builder.instructions` for this open block's body.
 }
 
 fn failure() -> SelectedInstructionError {

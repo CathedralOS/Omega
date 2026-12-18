@@ -1,16 +1,16 @@
-//! Reconcile the independent visit-time call and contract rosters with
-//! the operand census. A match binds an instruction, not a caller range.
+// Reconciles visit-time call and contract rosters (`DAGVISIT*`) against the
+// operand census in `byte_site_replay`, binding each call to its instruction.
 use std::fmt::Write;
 
 #[derive(Default)]
 pub(super) struct Visits {
-    pending: Vec<Visit>,
-    stack: Vec<StackCall>,
-    totals: [BindingTotals; super::TARGETS.len()],
-    pub(super) strict: bool,
-    pub(super) compare_registers: bool,
-    x86_inputs: RegisterInputs,
-    arm_inputs: RegisterInputs,
+    pending: Vec<Visit>,   // Open visits awaiting their `DAGPASS2` binding.
+    stack: Vec<StackCall>, // x86-64 stack-passed calls queued for `verify_stack`.
+    totals: [BindingTotals; super::TARGETS.len()], // Per-architecture bound vs. bypassed visit counters.
+    pub(super) strict: bool, // Rejects indirect calls, stack scalars, and bypassed calls.
+    pub(super) compare_registers: bool, // Enables ABI register-view checks on x86-64 as well as AArch64.
+    x86_inputs: RegisterInputs,         // Cumulative x86-64 direct-call argument audit counts.
+    arm_inputs: RegisterInputs,         // Cumulative AArch64 direct-call argument audit counts.
 }
 
 #[derive(Default)]
@@ -169,6 +169,7 @@ pub(super) fn field<'a>(record: &'a str, name: &str) -> &'a str {
     value
 }
 
+// @Volatile: register view IDs must stay in sync with the x86-64 register model's view table.
 pub(super) const X86_ARGUMENTS: [(&str, u32); 6] = [
     ("X86Rdi", 24),
     ("X86Rsi", 20),

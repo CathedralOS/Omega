@@ -1,3 +1,5 @@
+// Establishes element-view and borrowed byte-view descriptors from whole collections, representation-scaled views, or byte subranges.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage::{address, store};
@@ -241,6 +243,8 @@ pub(crate) fn establish(
     {
         return Err(invalid());
     }
+    // A zero-length fixed collection needs no storage lookup; materialize a null
+    // base pointer so we never emit a dead frame address or dereference.
     let base = if completed.is_some() {
         None
     } else {
@@ -507,6 +511,8 @@ pub(crate) fn establish(
                 &[end_register, start_register, bytes],
                 region_provenance.clone(),
             )?;
+            // Convert the byte span `(end - start)` into an element count, using a
+            // right shift for power-of-two strides instead of an unsigned division.
             let length = if geometry.stride == 1 {
                 bytes
             } else if geometry.stride.is_power_of_two() {

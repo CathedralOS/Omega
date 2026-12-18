@@ -1,3 +1,18 @@
+// Removal of dead, redundant, and value-equivalent scalar compare instructions
+// (`CompareI64`, `CompareI64Immediate`, `CompareI64Zero`).
+// `remove_dead_compare` deletes a canonical compare after `admission::admit`
+// proves via forward CFG reachability (`audit_dead_unit`) that every flag unit
+// it defines or clobbers is killed before any implicit use, shifts any
+// following `boundary_settlements` indices in the block, invalidates selected
+// value ranges for that machine, and seals a `ValidatedDeadCompare` receipt.
+// The `redundant` and `equivalent` submodules share `admission::admit_shadowed_compare`
+// and `admission::remove_compare` to delete compares whose flags are already
+// established by reaching earlier compares along unmodified register paths.
+//
+// Scope boundary: only removes pure flag-writing scalar compares with no
+// explicit `Def` operands, call contracts, memory accesses, or register origins
+// referencing the compare instruction.
+
 pub(crate) mod admission;
 #[path = "equivalent/equivalent.rs"]
 pub(crate) mod equivalent;

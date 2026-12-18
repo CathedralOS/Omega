@@ -1,3 +1,7 @@
+// Validates descriptor projections, measured-length provenance, and
+// collection-backing compatibility shared by byte-view and element-view
+// lowering.
+
 use super::element_views::ElementViewBackings;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::runtime_indices;
@@ -58,6 +62,9 @@ fn descriptor_projection_access(
     LoweringError,
 > {
     let invalid = || refusal(function, &(source, backings.homes.get(&source.place)));
+    // Write-only borrows may only be inspected for metadata (such as length),
+    // never dereferenced through a `Referent` segment or read for element
+    // contents.
     if !matches!(
         source.access,
         StructuralAccess::Owned | StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow

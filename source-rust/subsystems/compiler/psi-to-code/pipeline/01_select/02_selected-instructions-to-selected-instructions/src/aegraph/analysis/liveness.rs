@@ -1,4 +1,4 @@
-//! Per-instruction live implicit register-unit tracking for `aegraph` regions.
+// Compute per-instruction live implicit register units (flags and ABI units) within a block so `aegraph` never emits a clobbering form across a live implicit read.
 
 use register_model::{RegisterInstructionConstraint, RegisterUnitId};
 use selected_instructions::{SelectedInstruction, terminator_instruction};
@@ -9,9 +9,9 @@ use selected_instructions::{SelectedInstruction, terminator_instruction};
 /// lazily built CSR overflow table for any unit `>= 128`.
 #[derive(Default)]
 pub(in crate::aegraph) struct LiveImplicitUnits {
-    masks: Vec<u128>,
-    overflow_offsets: Vec<usize>,
-    overflow_units: Vec<RegisterUnitId>,
+    masks: Vec<u128>, // Bitmask of live units `< 128` after each instruction index.
+    overflow_offsets: Vec<usize>, // CSR row offsets (len `n + 1`) when any unit `>= 128` is live; empty otherwise.
+    overflow_units: Vec<RegisterUnitId>, // Packed live units `>= 128` indexed by `overflow_offsets`.
 }
 
 impl LiveImplicitUnits {

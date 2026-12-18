@@ -1,3 +1,6 @@
+// Lowers x86-64 descriptor-table and segment/task register operations (`ActivateTaskRegister`,
+// `ReloadSegmentDescriptors`, `ReadSegmentSelector`, `ReadTaskRegister`) into `RegisterAccess`.
+
 use super::super::primitive_locals::borrowed_storage_address;
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,

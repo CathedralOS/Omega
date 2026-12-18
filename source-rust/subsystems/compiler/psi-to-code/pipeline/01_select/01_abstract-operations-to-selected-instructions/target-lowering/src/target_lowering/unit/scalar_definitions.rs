@@ -1,3 +1,5 @@
+// Lower integer widens and integer/boolean/IEEE-float constants inside unit functions while recording their dominating definitions.
+
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::{DenseIdMap, ScopedDenseIdMap};

@@ -1,5 +1,6 @@
-//! Resolve nested arguments through whole-place borrows, including
-//! shared copies that disappear during selection.
+// Support for `origins::bodies`: resolves nested structural call arguments
+// through whole-place borrows (including elided shared copies) to build the
+// expected `Place` table for leaf-expansion checks.
 use super::super::super::bindings::expansions::Place;
 use super::super::super::retained::{check_copy_interval, whole_place};
 use super::super::super::visits::{X86_ARGUMENTS, field, list};

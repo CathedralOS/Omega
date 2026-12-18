@@ -1,4 +1,7 @@
-//! Which comparisons can observe a change in NZCV before the next flag setter?
+// Backward NZCV flag-observation analysis for `strength_reduce`, tracking
+// whether signed, unsigned, or unknown consumers can observe flag changes after
+// a folded shifted test or compare.
+
 use super::*;
 use selected_instructions::SelectedBlock;
 
@@ -38,7 +41,7 @@ fn observations<'a>(
     (readers, true)
 }
 pub(super) struct FlagUsers {
-    entries: Vec<u8>,
+    entries: Vec<u8>, // per-block bitmask of `SIGNED | UNSIGNED | UNKNOWN` readers reachable from block entry
 }
 impl FlagUsers {
     pub fn new(blocks: &SelectedBlocks, flags: &[RegisterUnitId]) -> Self {

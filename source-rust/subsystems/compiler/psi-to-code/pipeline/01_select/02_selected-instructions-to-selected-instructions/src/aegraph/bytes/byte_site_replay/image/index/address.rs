@@ -1,5 +1,6 @@
-//! Check byte addresses from a System V entry through a direct prefix.
-//! Loop prefixes are checked with the facts common to all iterations.
+// Support for `image::index`: symbolically tracks System V ABI arguments,
+// stack spills, and byte-view descriptors from function prologue to indexed
+// byte loads and loop headers.
 #[path = "address/invariant.rs"]
 mod invariant;
 #[path = "address/stores.rs"]
@@ -12,26 +13,26 @@ enum Value {
     #[default]
     Unknown,
     Width,
-    ParameterIndex,
-    Masked,
-    Adjacent(u8),
-    Sum(u8, u8),
+    ParameterIndex, // Entry `rdi` index for masked word-array updates
+    Masked,         // Freshly masked word, cleared after a store or re-read
+    Adjacent(u8),   // `Row(lane) + Width`
+    Sum(u8, u8),    // `(formal_bitmask, constant_offset)` inside loop address checks
     Stride,
-    Row(u8),
-    Descriptor,
-    Data,
-    Length,
+    Row(u8),    // `base + lane * Stride`
+    Descriptor, // Pointer to `{ data, length }` byte-view descriptor
+    Data,       // Loaded `[Descriptor + 0]`
+    Length,     // Loaded `[Descriptor + 8]`
     Zero,
-    Difference(u8),
+    Difference(u8), // `Row(lane) - Width`
 }
 use Value::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct State {
-    registers: [Value; 16],
-    slots: Vec<Value>,
-    allow_stack_arguments: bool,
-    stack_descriptor: Option<usize>,
+    registers: [Value; 16],      // Indexed by `Register::number()` (x86-64 GPRs)
+    slots: Vec<Value>,           // Local stack frame slots (`frame_bytes / 8`)
+    allow_stack_arguments: bool, // True for loops/masked functions that read caller stack args
+    stack_descriptor: Option<usize>, // Stack-slot index holding `Descriptor` when passed on stack
 }
 
 impl State {

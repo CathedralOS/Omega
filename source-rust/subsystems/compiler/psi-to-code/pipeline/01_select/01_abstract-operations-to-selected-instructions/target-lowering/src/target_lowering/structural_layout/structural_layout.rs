@@ -1,12 +1,25 @@
-/*
-  Native structural container geometry, field/array/case byte-offset projection,
-  and scalar-field layout resolution (`structural_shape`, `structural_sum_layout`,
-  `resolve_structural_projection_path`, `runtime_projection`).
+// We derive native structural container geometry, field/array/case byte-offset
+// projections, and scalar-field layouts from canonical `StructuralTypeDeclaration`
+// tables. A projection path walks sequentially from a root `StructuralTypeId`:
+// `reference_projection_regions` splits the path at every reference dereference
+// (`Referent`) or borrowed view indexing boundary so each contiguous storage
+// region resolves its own fixed `byte_offset` and `Vec<RuntimeIndex>` selector
+// runs. Every `RuntimeIndex` retains both its static extent (when known) and its
+// proof `ObligationId` so later stages never have to recover bounds from earlier
+// IR. Contiguous regions delegate to `runtime_storage_projection`, which
+// accumulates field offsets (honoring authored offsets and repeated element
+// strides) and element strides across records, sums, fixed arrays, and views.
 
-  Derives target byte sizes, alignments, and contiguous storage regions from
-  canonical `StructuralTypeDeclaration` tables while preserving empty-array
-  element declarations and reference-crossing boundaries.
-*/
+// We deliberately keep layout computation read-only over `StructuralLayouts` and
+// refuse fragmented storage, unclosed extents, or mismatched borrow access rather
+// than synthesizing partial layouts. Whole-referent forwarding of an opaque
+// borrow short-circuits before backing-layout lookup because the callee only
+// receives the descriptor address.
+
+// Scalar-field and atomic-cell leaf geometry lives in the sibling `scalar_fields`
+// submodule, and placed-container / selector-retention tests live in
+// `placed_geometry_tests`.
+
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralLayoutsDeclarations;
 use terminal_semantics::canonical_structural_storage_path;
@@ -50,15 +63,15 @@ pub(crate) use legalized_operations::structural_inputs::structural_reference_inp
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct StorageProjection {
-    pub(crate) byte_offset: u32,
-    pub(crate) indices: Vec<RuntimeIndex>,
-    pub(crate) scalar_descriptor: bool,
+    pub(crate) byte_offset: u32, // Fixed byte offset from the start of this contiguous region.
+    pub(crate) indices: Vec<RuntimeIndex>, // Runtime index steps in path order; empty for static projections.
+    pub(crate) scalar_descriptor: bool, // True when crossing a reference whose referent is a scalar storage type.
 }
 
 pub(crate) struct PrimitiveProjection {
     pub(crate) scalar: ScalarType,
-    pub(crate) pointer_slots: Vec<StorageProjection>,
-    pub(crate) leaf: StorageProjection,
+    pub(crate) pointer_slots: Vec<StorageProjection>, // Dereference/view boundaries crossed before reaching `leaf`.
+    pub(crate) leaf: StorageProjection, // Final offset and selectors inside the innermost backing region.
 }
 
 impl PrimitiveProjection {
@@ -176,10 +189,10 @@ fn primitive_access_projection(
 }
 
 pub(crate) struct ReferenceProjectionRegions<'path> {
-    pub(crate) root: StructuralTypeId,
-    pub(crate) path: &'path [StructuralPathSegment],
-    pub(crate) pointer_slots: Vec<StorageProjection>,
-    pub(crate) readable: bool,
+    pub(crate) root: StructuralTypeId, // Innermost backing type reached after the last pointer hop.
+    pub(crate) path: &'path [StructuralPathSegment], // Remaining contiguous path segments inside `root`.
+    pub(crate) pointer_slots: Vec<StorageProjection>, // Ordered descriptor hops crossed from the original root.
+    pub(crate) readable: bool, // False if any crossed reference was write-only, forbidding leaf reads.
 }
 
 impl ReferenceProjectionRegions<'_> {

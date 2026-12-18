@@ -1,5 +1,5 @@
-//! Fuse same-block single-use 64-bit immediate shifts into following 64-bit ALU
-//! instructions on AArch64 (`add`/`sub`/`and`/`orr`/`eor rd, rn, rm, lsl/lsr/asr #shift`).
+// Fuses same-block single-use 64-bit immediate shifts into following 64-bit
+// ALU instructions on AArch64 (`add`/`sub`/`and`/`orr`/`eor` with shifted RHS).
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::constraints::row;

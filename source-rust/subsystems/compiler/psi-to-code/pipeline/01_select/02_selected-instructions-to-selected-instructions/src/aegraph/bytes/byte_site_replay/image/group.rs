@@ -1,6 +1,5 @@
-//! Check grouped array addresses along direct paths from the end of the
-//! LEA run. A register is available at a join only if every incoming
-//! path retains its original value, including paths around a loop.
+// Support for `image`: tracks live literal-pointer registers via forward
+// dataflow from a grouped `lea` run to verify loop and stack-view consumers.
 use super::{Consumer, Literal, Reference, consumers};
 use iced_x86::{
     Code, FlowControl, Instruction, InstructionInfoFactory, OpAccess, OpKind, Register,
@@ -13,8 +12,8 @@ fn mask(register: Register) -> u32 {
 
 #[derive(Default, Clone)]
 struct Entry {
-    available: Option<u32>,
-    target: bool,
+    available: Option<u32>, // Bitmask of GPRs holding their original `lea` value on all paths
+    target: bool,           // True if any decoded branch targets this instruction
 }
 
 fn paths(rows: &[Instruction], initial: u32) -> Vec<Entry> {

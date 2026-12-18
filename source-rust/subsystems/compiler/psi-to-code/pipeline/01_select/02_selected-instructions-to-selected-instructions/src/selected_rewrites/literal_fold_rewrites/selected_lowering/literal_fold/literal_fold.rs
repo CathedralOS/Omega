@@ -1,3 +1,13 @@
+// We provide the entry point for one `SelectedLowering` literal-fold pass
+// (`fold_selected_incoming_literal`). It delegates target rule selection,
+// single-use fold derivation, in-place function rewriting, and work-budget
+// checking to `compute::compute_terminal_literal_fold`, totals the applied
+// actions across all functions, and seals `ValidatedLiteralFold` through
+// `receipt::admit_literal_fold`.
+//
+// Submodules split the declarative rules (`pair_rule/`), the fold execution
+// engine (`compute/`), and receipt construction (`receipt`).
+
 use crate::selected_rewrites::{ValidatedAllocatorAvailability, ValidatedSelectedAnalysis};
 use register_model::{
     PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,

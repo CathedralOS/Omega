@@ -1,5 +1,5 @@
-//! Enforce a restricted realization of shared literals in the retained
-//! virtual register stream. This is not a physical allocation proof.
+// Enforces the restricted virtual-register realization of a shared literal group in the
+// retained instruction stream (not a physical register-allocation proof).
 use super::{Check, Invalid, Row, State, Word, condition, literal, lookup};
 
 fn latest(original: &[Row<'_>], demands: &State, members: &[u32]) -> Option<u32> {

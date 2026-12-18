@@ -1,3 +1,5 @@
+// Lowers primitive local establishment/stores, projected scalar reads (including fragment extraction and indexed loads), address/alignment queries, and GDT/FXSAVE accesses.
+
 use super::super::runtime_address::{
     cross_references, footprint, projection_origin, scalar_reference, scale,
 };
@@ -101,6 +103,8 @@ pub(crate) fn read(
     let (place, byte_offset, pointer_slots) =
         read_geometry(source, row).ok_or_else(|| invalid())?;
     let definition = row.result.ok_or_else(|| invalid())?;
+    // Reading the length of a view with an empty path inspects the descriptor header
+    // itself rather than dereferencing its backing data pointer.
     let observes_descriptor_home = matches!(&row.kind,
         LegalizedScalarInstructionKind::ElementViewLength { source, .. }
         | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
@@ -498,6 +502,8 @@ fn read_from_fragments(
 }
 
 fn needs_storage_load_normalization(scalar: semantic_vocabulary::ClosedScalarType) -> bool {
+    // Signed sub-64-bit integers need sign-extension after an unsigned load, and
+    // non-byte-aligned bit widths need masking to their exact semantic width.
     matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
         if integer.bits() < 64 && (integer.sign() == IntegerSign::Signed || !integer.bits().is_multiple_of(8)))
 }

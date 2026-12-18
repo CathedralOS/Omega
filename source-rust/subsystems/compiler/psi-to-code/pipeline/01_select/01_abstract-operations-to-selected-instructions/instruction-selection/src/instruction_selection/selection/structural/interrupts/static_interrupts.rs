@@ -1,3 +1,6 @@
+// Lowers runtime `StaticInterrupt` operations (`Context`, `ArrivalFrame`, `BeginCompletion`,
+// `FinishCompletion`) after verifying the caller's token against the live published control root.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
@@ -242,6 +245,7 @@ pub(crate) fn emit(
     Ok(())
 }
 
+// A saved x86-64 arrival frame is `[u64; 21]` (16 saved GPRs plus the 5-word hardware interrupt frame).
 fn is_shared_arrival_frame_reference(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     ty: semantic_vocabulary::StructuralTypeId,

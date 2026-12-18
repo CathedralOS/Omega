@@ -1,3 +1,5 @@
+// Lowers indexed scalar field writes through element views, accounting for subslice byte offsets and element strides.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride_lazy;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -77,6 +79,8 @@ pub(crate) fn write(
         .then(|| builder.transport.element_view(destination.place))
         .flatten()
         .copied();
+    // Keep the un-offset backing pointer when `active_view` is present because
+    // `scaled_element_index` adds `view.byte_offset`; otherwise scale directly from `pointer`.
     let pointer = if let Some(view) = active_view {
         view.backing_pointer
     } else if destination.path.is_empty() {

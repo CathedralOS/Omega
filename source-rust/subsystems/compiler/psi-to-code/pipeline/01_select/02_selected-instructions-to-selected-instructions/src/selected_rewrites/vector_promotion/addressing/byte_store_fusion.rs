@@ -6,6 +6,9 @@
 //! bounds fact. Only the physical instruction changes. No gaps, speculative bytes,
 //! intervening observations or changes to control flow are allowed.
 
+// Fuses contiguous big-endian 4-byte or 8-byte scalar byte-store sequences on hosted
+// AArch64 into a single `SwapBytesU32`/`SwapBytesU64` followed by one word store.
+
 use super::*;
 use selected_instructions::compaction::OriginInstructionIndex;
 use selected_instructions::{

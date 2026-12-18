@@ -1,3 +1,7 @@
+// Rewrites a `BoundaryCall` with an installed provider selection into an
+// ordinary `Call`/`CallStructural` and stamps its `NativeCallOrigin` onto the
+// lowered call operation.
+
 use crate::target_lowering::selected_boundary_calls::SelectedBoundaryCall;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{

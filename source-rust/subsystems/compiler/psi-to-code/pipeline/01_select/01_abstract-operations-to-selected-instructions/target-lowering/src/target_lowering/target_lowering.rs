@@ -1,41 +1,30 @@
 #![forbid(unsafe_code)]
 
-/*
-  Native stage 04 (`04_abstract-operations-to-target-operations`): target-aware
-  lowering of `AbstractOperationPlan` into `TargetOperationPlan`
-  (`lower_abstract_body`, `NativeBodyPlan`,
-  `OptimizedTargetLoweringRequest`).
+// We own native target-aware lowering of `AbstractOperationPlan` into
+// `TargetOperationPlan` and its sealed `PreparedExecutionPlan` handoff
+// (`lower_native_body`, `OptimizedTargetLoweringRequest`). The pipeline runs in
+// two phases inside `optimized::lower_native_body`: first `require_lowering_context`
+// validates that the optimization selections, lowering facts, callback cohort,
+// and installed-interrupt cohort all match the target and Psi identity; then
+// `coordination` binds boundary settlements and provider evidence once across
+// the plan and lowers every function through a dominating-definition control
+// graph (`control_flow`, `function_signature`, `structural_layout`, `scalar`,
+// and `unit`). Finally, `prepare` joins the lowered `TargetOperationPlan` to
+// closed module types, callable bindings, and obligation facts into a
+// `PreparedExecutionPlan` so instruction selection receives a single sealed
+// input.
 
-  We lower validated abstract operations into target control-flow graphs with
-  evaluated ABI calling plans, concrete structural byte layouts, and settled
-  boundary realizations before instruction selection. `coordination` binds
-  admitted boundary settlements, provider installation evidence, and native
-  callback arguments once across the plan; `function_signature` and
-  `structural_layout` derive target calling conventions, value shapes, and byte
-  offsets; `control_flow` (`control_flow_operations`, `control_flow_calls`,
-  `control_flow_storage`, `references`) lowers every function through a single
-  dominating-definition control graph; and `scalar` and `unit` lower scalar
-  expressions, byte/element view descriptors, and boundary/foreign call
-  transports.
-*/
+// We deliberately separate target-wide ABI, calling-convention, and structural
+// byte-layout resolution from ISA-specific instruction selection. Nothing here
+// picks machine opcodes or physical registers; instead, we resolve every value
+// shape, field offset, boundary realization, and retained private callback
+// reference up front so instruction selection never re-reads source signatures
+// or provider settlements.
 
-/*
-  Target operation lowering separates target-wide ABI and byte-layout decisions
-  from ISA-specific instruction selection. By resolving structural sizes, field
-  offsets, calling-convention placements, and reference descriptor storage on a
-  single block-structured target graph here, native stage 05
-  (`05_target-operations-to-selected-instructions`) can legalize operands and
-  select machine instructions without re-evaluating source signatures or
-  provider settlements.
-*/
-
-/*
-  Consumes the `VerifiedPsiOptimizationInput` admitted internally by
-  `abstract_input` alongside admitted boundary settlements, provider
-  installation evidence and the selected target. Produces a prepared
-  instruction-selection plan for native stage 05
-  (`05_target-operations-to-selected-instructions`).
-*/
+// Consumes `OptimizedAbstractProgram` alongside `AdmittedLoweringFacts`,
+// `AdmittedBoundarySettlement`s, and optional `AdmittedProviderInstallation`.
+// When `retain_original` is set, `target_replay` freezes the exact inputs and
+// `TargetOperationPlan` for a later correspondence audit.
 
 mod call_result_origins;
 #[path = "control_flow/control_flow.rs"]
@@ -129,8 +118,8 @@ pub(crate) mod optimized {
 
     pub struct OptimizedTargetLoweringRequest<'a> {
         pub target: NativeTarget,
-        pub settlements: &'a [AdmittedBoundarySettlement<'a>],
-        pub installation: Option<AdmittedProviderInstallation>,
+        pub settlements: &'a [AdmittedBoundarySettlement<'a>], // Must cover every boundary call in the plan.
+        pub installation: Option<AdmittedProviderInstallation>, // Present when the plan installs provider gates/interrupts.
     }
 
     pub(crate) fn lower_native_body(

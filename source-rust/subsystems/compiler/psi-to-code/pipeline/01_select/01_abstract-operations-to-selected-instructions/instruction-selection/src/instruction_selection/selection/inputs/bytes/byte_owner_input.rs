@@ -1,3 +1,6 @@
+// Validates bounded byte-owner arguments passed as borrowed descriptors at
+// call sites and returns their source byte offset and capacity.
+
 use crate::instruction_selection::selection::place_declaration::declares_block_parameter;
 
 use std::borrow::Cow;
@@ -20,6 +23,8 @@ pub(crate) fn view_argument_at(
     ) || target.place != semantic.place
         || target.access != semantic.access
         || target.path != semantic.path
+        // A borrowed byte-sequence descriptor is always a 16-byte, 8-byte-aligned
+        // pointer+length pair with no fixed-array length or element stride.
         || target.fixed_array_length.is_some()
         || target.element_stride.is_some()
         || target.shape != calling_conventions::ValueShape::borrowed_reference(16, 8)

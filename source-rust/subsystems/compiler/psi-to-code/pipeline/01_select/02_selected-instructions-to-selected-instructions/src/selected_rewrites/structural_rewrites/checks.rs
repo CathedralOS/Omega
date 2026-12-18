@@ -1,4 +1,8 @@
 //! Exercise structural rewrites step by step and check their postconditions.
+
+// Test-only harness that captures intermediate `StructuralRewriteStep` plans, replays each
+// rewrite to verify determinism, and checks call-reachability and reference postconditions.
+
 use super::*;
 use selected_instructions::{
     InlinedCalleeRecord, SelectedCallTarget, VirtualRegisterOrigin, terminator_successors,
@@ -423,6 +427,8 @@ impl InputCallGraph {
 
 const OTHER_CALL_TARGETS_INLINE_LIMIT: usize = 16;
 
+// Inline small-set / open-addressed hash table for non-machine call targets; promotes to
+// a power-of-two table at `OTHER_CALL_TARGETS_INLINE_LIMIT` and grows at 70% load.
 enum OtherCallTargetSet {
     Inline(Vec<SelectedCallTarget>),
     Table {
@@ -539,9 +545,9 @@ impl OtherCallTargetSet {
 
 #[derive(Default)]
 struct ReachabilityScratch {
-    reached_stamp: Vec<u32>,
-    expanded_stamp: Vec<u32>,
-    current_stamp: u32,
+    reached_stamp: Vec<u32>, // Function reached in the current DFS when entry == `current_stamp`.
+    expanded_stamp: Vec<u32>, // Function whose outgoing calls were already pushed in the current DFS.
+    current_stamp: u32, // Incremented per query to avoid O(functions) clears; wraps to 1 on `u32::MAX`.
     other_targets: OtherCallTargetSet,
     pending: Vec<usize>,
 }

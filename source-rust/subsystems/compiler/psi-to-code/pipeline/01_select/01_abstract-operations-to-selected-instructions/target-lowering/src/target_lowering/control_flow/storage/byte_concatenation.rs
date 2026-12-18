@@ -1,3 +1,7 @@
+// Lowers bounded owned byte-sequence concatenation after verifying that both
+// operands are non-aliasing shared borrows paired with their observed u64
+// lengths.
+
 use super::RowSite;
 use super::aggregate_results::established_home;
 use crate::target_lowering::LoweringError;

@@ -1,5 +1,19 @@
-//! Replay only checked-in test logic. The ordinary compiler never searches
-//! or aggregates these graphs. The raw records are also standalone witnesses.
+// Offline trace replay harness for the pure-region byte extractor. We parse serialized
+// `DAGBYTES*` capture records, verify each region's instruction correspondence and
+// algebraic identities, and compare the compiler's proposed and retained byte costs
+// against the exact DAG oracle (`byte_oracle`) and placement solver (`byte_placement`).
+// We sort captured `Visit` keys before materializing graphs so we solve and allocate
+// scratch tables for one unique DAG shape at a time, while still scoring every visit's
+// distinct fallback cost and register-lifetime cutoffs.
+//
+// Scope boundary: this module is test-only audit infrastructure. The production compiler
+// never searches, aggregates, or replays these graphs; the raw trace records act as
+// standalone witnesses that can be re-checked independently of extraction and scheduling.
+//
+// Provenance: default trace fixtures live under `tests/fixtures/byte_oracle/positive/`
+// (`dot_product/`, `prism/`, `placement_tradeoffs/`), and callers can point
+// `OMEGA_DAG_TRACES` at external captures or run `generated_scalar_matrix` with
+// `feature = "dag-bytes"`.
 use super::byte_oracle::{Choice, Graph, solve, verify};
 use super::byte_placement::{CopyBytes, vector_result};
 use super::byte_report::Report;
@@ -426,12 +440,12 @@ fn encoded_vector_copy_bytes(arch: &str) -> Option<u32> {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Visit {
-    key: String,
-    before: Option<u32>,
-    cutoffs: String,
-    plan: String,
-    after: Option<u32>,
-    rewritten: bool,
+    key: String, // Canonical serialized DAG (`roots classes`); primary sort key for grouping.
+    before: Option<u32>, // Encoded bytes of the incoming region before rewriting.
+    cutoffs: String, // Leading-comma list of last-use root cutoffs per external leaf.
+    plan: String, // Comma-separated choice indices per class (`!` if ineligible).
+    after: Option<u32>, // Encoded bytes of the retained region (equals `before` when kept).
+    rewritten: bool, // True for `rewrite` records, false for `keep`.
 }
 
 fn compare_retained(
@@ -561,15 +575,15 @@ fn compare_retained(
 
 #[derive(Default)]
 struct Corpus {
-    // Sort the serialized keys before allocating individual nodes. Materialize
+    // We sort serialized keys before allocating individual nodes so we materialize
     // the solver's graph and temporary tables for only one unique key at a time.
     visits: Vec<Visit>,
-    uncaptured: usize,
-    rewritten: usize,
-    measured: usize,
-    original: u64,
-    retained: u64,
-    larger: usize,
+    uncaptured: usize, // Regions marked `uncaptured` or `joined` (incomparable in isolation).
+    rewritten: usize,  // Count of `rewrite` observations across the corpus.
+    measured: usize,   // Observations where both `before` and `after` byte counts are known.
+    original: u64,     // Sum of `before` bytes across `measured` observations.
+    retained: u64,     // Sum of `after` bytes across `measured` observations.
+    larger: usize,     // Count of `measured` observations where `after > before`.
 }
 
 impl Corpus {

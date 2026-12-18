@@ -1,3 +1,7 @@
+// Support module for `copy_removal`: validates same-block `CopyI64` removal
+// (including same-home interference across tied operands and edge bindings)
+// and rewrites the function in place, redensifying virtual register IDs.
+
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -18,18 +22,18 @@ use crate::selected_rewrites::rewrites::block_edges::{
 
 pub(crate) struct Admission<'source> {
     pub function: &'source SelectedFunction,
-    pub block_index: usize,
+    pub block_index: usize, // Block containing the copy and all of its admitted uses.
     pub block: SelectedBlockId,
-    pub copy_index: usize,
-    pub input: VirtualRegisterId,
-    pub register_index: usize,
-    pub uses: Vec<CopyUse>,
+    pub copy_index: usize, // Instruction index of the `CopyI64` to remove.
+    pub input: VirtualRegisterId, // Source register substituted into every admitted use.
+    pub register_index: usize, // Index of the dead copy-output vreg in `virtual_registers`.
+    pub uses: Vec<CopyUse>, // Sorted in-block uses after `copy_index` (may include the terminator).
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CopyUse {
-    pub position: usize,
-    pub operand: usize,
+    pub position: usize, // Instruction index within `block`, or `block.instructions.len()` for the terminator.
+    pub operand: usize,  // Operand index within that instruction.
 }
 
 fn block_instruction_mut(

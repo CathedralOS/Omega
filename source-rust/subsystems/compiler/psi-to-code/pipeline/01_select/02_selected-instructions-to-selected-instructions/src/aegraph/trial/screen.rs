@@ -1,26 +1,26 @@
-//! Rank complete ordinary outcomes before allocation. Only the bounded
-//! frontier may decide whether to keep any of these inputs.
+// Support module for `aegraph::trial`: ranks byte-saving aegraph outcomes into
+// an order-independent 3-site shortlist (`GraphScreen`) for follow-up probes.
 use super::{Arc, Architecture, Mutex, SelectedInstruction, Trial, byte_cost};
 use crate::aegraph::SelectedInstructionKind;
 use std::cmp::Reverse;
 
 #[derive(Debug, Clone)]
 struct Candidate {
-    key: String,
-    width: usize,
-    input_bytes: u64,
-    saving: u64,
-    copies: usize,
+    key: String,      // 5-part site coordinate (`machine.block.start.len.digest`).
+    width: usize,     // Instruction count of the input region.
+    input_bytes: u64, // Encoded byte cost of the input region before rewriting.
+    saving: u64,      // Strict positive byte reduction (`before - after`).
+    copies: usize,    // `CopyI64` count remaining in the rewritten output.
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Screen {
-    pub(super) chains: super::chain::Chains,
-    eligible: usize,
-    widest: Option<Candidate>,
-    copies: Vec<Candidate>,
-    diversify: bool,
-    literal: Option<Candidate>,
+    pub(super) chains: super::chain::Chains, // Equal-byte chain candidates collected during `chain-screen`.
+    eligible: usize,                         // Total strictly byte-saving observations seen.
+    widest: Option<Candidate>, // Best by `(width desc, input_bytes desc, saving asc, key asc)`.
+    copies: Vec<Candidate>, // Top 3 copy-reducing candidates; 3rd is a spare in case `widest` collides with slot 0.
+    diversify: bool, // When true, reserve a slot for a candidate that preserves its leading `MaterializeI64`.
+    literal: Option<Candidate>, // Best copy-reducing candidate with an unchanged leading `MaterializeI64`.
 }
 
 impl Screen {

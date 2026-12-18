@@ -1,12 +1,25 @@
-/*
-  Reference descriptor metadata transport across control-flow blocks, calls,
-  copies, and observations (`ReferenceStorage`, `BorrowedSources`,
-  `StoredEffectCatalog`).
+// Reference descriptor metadata transport across control-flow blocks, calls,
+// copies, and observations (`ReferenceStorage`, `BorrowedSources`,
+// `StoredEffectCatalog`).
+//
+// Each live reference leaf keyed by `(PlaceId, Vec<StructuralPathSegment>)` in
+// `ReferenceStorageMap` tracks its current `carrier_type`, `referent`, possible
+// backing origins (`ReferenceRoot`), and optional access-view interpretation
+// (`placed`). Submodules split the lifecycle: `establishment` creates new
+// descriptors, `lifecycles` releases/discards/relocates them, `calls` validates
+// access-view custody and binds call-result descriptors, `stored_calls`
+// precomputes and commits callee stored-reference effects, `arrivals` and
+// `borrowed_arrivals` merge descriptor state across CFG edges, `copies` copies
+// leaves across projections, `observations` falls back to checked storage
+// snapshots when a pointee lives outside local homes, `projection` resolves
+// referent/window paths, and `package_fields` opens/seals package-witness
+// reference fields.
+//
+// Scope boundary: this module does not re-run source borrow checking or
+// lifetime inference. It propagates already-checked Terminal Psi descriptor
+// facts so downstream selection and ABI emission know every descriptor's
+// backing origins and access-view interpretation.
 
-  Propagates current carrier types, referent types, and possible backing origins
-  across dominating definitions and post-transfer/post-cleanup control-flow
-  edges without re-running source borrow checking.
-*/
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::SortedMap;
@@ -35,10 +48,10 @@ pub(crate) use borrowed_arrivals::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceStorage {
-    pub(crate) root: ReferenceRoot,
-    pub(crate) carrier_type: StructuralTypeId,
-    pub(crate) referent: StructuralTypeId,
-    pub(crate) placed: Option<target_operations::TargetAccessInterpretation>,
+    pub(crate) root: ReferenceRoot, // Possible backing storage or external origins for this leaf.
+    pub(crate) carrier_type: StructuralTypeId, // Reference carrier type holding the descriptor.
+    pub(crate) referent: StructuralTypeId, // Pointed-to structural type.
+    pub(crate) placed: Option<target_operations::TargetAccessInterpretation>, // Access-view backing, if placed.
 }
 
 pub(crate) type ReferenceStorageMap =
@@ -48,10 +61,10 @@ mod package_fields;
 pub(crate) use package_fields::OpenedReferenceField;
 
 pub(crate) struct ReferentProjection {
-    pub(crate) carrier_type: StructuralTypeId,
-    pub(crate) referent: StructuralTypeId,
-    pub(crate) carrier_path: Vec<StructuralPathSegment>,
-    pub(crate) path: Vec<StructuralPathSegment>,
+    pub(crate) carrier_type: StructuralTypeId, // Root structural type containing the descriptor.
+    pub(crate) referent: StructuralTypeId, // Referent type exposed after the final `Referent` step.
+    pub(crate) carrier_path: Vec<StructuralPathSegment>, // Path from root place to the descriptor cell.
+    pub(crate) path: Vec<StructuralPathSegment>, // Residual path inside the referent after dereferencing.
 }
 
 mod arrivals;

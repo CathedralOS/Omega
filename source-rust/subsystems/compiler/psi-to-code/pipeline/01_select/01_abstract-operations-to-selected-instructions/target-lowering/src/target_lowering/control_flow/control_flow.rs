@@ -1,20 +1,36 @@
-use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet, ScopedDenseIdMap, ScopedIdSet};
-/*
-  Common target control-flow graph construction (`lower_control_flow`,
-  `LiveDefinitions`, `ReferenceEdgeStorage`), block dominance (`dominance`),
-  terminators (`terminator`), parallel edge transfers (`transfers`), structural
-  case dispatch (`structural_case`), and interrupt/image lowering.
+// Common target control-flow graph lowering: turns a checked `AbstractFunction`
+// into a `TargetControlGraph` in `lower`. We first validate that every scalar
+// value and structural place has a unique definition, build CSR predecessor and
+// successor tables (`in_offsets`/`in_targets`, `out_offsets`/`out_targets`),
+// and compute the dominator tree. We then walk the dominator tree in DFS order,
+// lowering each block's body and terminator while propagating reference
+// descriptor storage (`ReferenceStorageMap`, `BorrowedSources`, and
+// `retired_reference_roots`) across post-transfer, post-cleanup edges until a
+// fixed point.
+//
+// `LiveDefinitions` separates dominator-scoped maps (which checkpoint and roll
+// back on dominator-tree exit and around each branch arm in `with_edge_scope`,
+// avoiding full-map clones per block) from flow-sensitive reference state. When
+// the CFG has backedges, `block_deltas` records each dominating block's scoped
+// writes so later passes can replay them for children of unchanged blocks
+// without re-lowering the parent. Once reference arrivals settle, we attach
+// optimization-unit work, effect, and ownership annotations once while
+// publishing the final `TargetControlBlock`s.
+//
+// Scope boundary: this module does not re-run source borrow checking, allocate
+// physical registers, or assign stack frame offsets. It trusts checked Terminal
+// Psi contracts and carries target-neutral homes, call plans, and reference
+// origins forward to selection and ABI realization.
+//
+// Provenance: unit tests for `DominatingStorageScope` live at the bottom of
+// this file (`dominating_storage_scope_tests`).
 
-  Every function lowers through a single block-structured control graph where
-  scalar and structural definitions belong to dominating blocks and reference
-  descriptor storage converges to a fixed point across post-transfer,
-  post-cleanup edges.
-*/
 use super::function_signature::integer_parameters;
 use super::scalar::byte_views::{is_immutable_byte_carrier_parameter, is_owned_byte_parameter};
 use super::scalar::element_views::is_element_view_parameter;
 use super::unit::known_integers::KnownUnitInteger;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet, ScopedDenseIdMap, ScopedIdSet};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractStructuralCallResult,
@@ -106,10 +122,10 @@ pub(crate) use terminator::validate_external_completion_result;
 
 #[derive(Clone)]
 pub(crate) struct ReferenceEdgeStorage {
-    target: semantic_vocabulary::BlockId,
-    borrowed_sources: references::BorrowedSources,
-    references: references::ReferenceStorageMap,
-    retired_reference_roots: DenseIdSet<PlaceId>,
+    target: semantic_vocabulary::BlockId, // Successor block that receives this post-transfer edge state.
+    borrowed_sources: references::BorrowedSources, // Live origins for non-descriptor borrowed block parameters.
+    references: references::ReferenceStorageMap, // Reference-descriptor leaves surviving transfer and cleanup.
+    retired_reference_roots: DenseIdSet<PlaceId>, // Owned roots already discarded along this edge.
 }
 
 // Dominator-scoped scalar homes undo writes on scope exit instead of cloning
@@ -117,28 +133,31 @@ pub(crate) struct ReferenceEdgeStorage {
 pub(crate) type ScalarHomes = ScopedDenseIdMap<ValueId, TargetUnitScalarHomeRequirement>;
 
 pub(crate) struct LiveDefinitions {
-    borrowed_reference_sources: references::BorrowedSources,
-    stored_reference_effects: references::StoredEffectCatalog,
-    reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-    access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>,
+    // Flow-sensitive reference and access-view state (merged across CFG edges).
+    borrowed_reference_sources: references::BorrowedSources, // Arc-shared map of borrowed block-parameter origins.
+    stored_reference_effects: references::StoredEffectCatalog, // Unit-wide precomputed call effects and observations.
+    reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition, // Current (block, op_index) for observation lookup.
+    access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>, // Entry formals bound to access-view plans.
+    // Dominator-scoped value and storage maps (checkpointed/rolled back on DFS exit).
     pub(super) structural_homes:
-        ScopedDenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
-    pub(super) integers: ScopedDenseIdMap<ValueId, KnownUnitInteger>,
-    booleans: ScopedDenseIdMap<ValueId, (OperationId, bool)>,
-    pub(super) scalar_homes: ScalarHomes,
+        ScopedDenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>, // Live owned/view structural homes.
+    pub(super) integers: ScopedDenseIdMap<ValueId, KnownUnitInteger>, // Known integer constants, params, and homes.
+    booleans: ScopedDenseIdMap<ValueId, (OperationId, bool)>,         // Known boolean immediates.
+    pub(super) scalar_homes: ScalarHomes, // Materialized non-immediate scalar homes.
     ieee_float_constants:
-        ScopedDenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
-    scalar_block_parameters: ScopedDenseIdMap<ValueId, target_operations::TargetScalarBlockValue>,
-    views: ScopedDenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
-    pub(super) block_views: ScopedIdSet<PlaceId>,
-    pub(super) address_joins: ScopedIdSet<PlaceId>,
-    owned_arrivals: ScopedIdSet<PlaceId>,
-    lengths: ScopedDenseIdMap<ValueId, terminal_psi::StructuralArgument>,
-    trivial_affine_locals: ScopedDenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
-    references: references::ReferenceStorageMap,
-    retired_reference_roots: DenseIdSet<PlaceId>,
-    reference_edge_exits: Vec<ReferenceEdgeStorage>,
-    pub(super) allow_scalar_cleanup: bool,
+        ScopedDenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>, // Known IEEE float immediates.
+    scalar_block_parameters: ScopedDenseIdMap<ValueId, target_operations::TargetScalarBlockValue>, // Dominating block scalar params.
+    views: ScopedDenseIdMap<PlaceId, (OperationId, StructuralTypeId)>, // Live byte/element view descriptors.
+    pub(super) block_views: ScopedIdSet<PlaceId>, // Borrowed block parameters carrying view descriptors.
+    pub(super) address_joins: ScopedIdSet<PlaceId>, // Borrowed block parameters joined by address.
+    owned_arrivals: ScopedIdSet<PlaceId>, // Entry or block parameters arriving with owned custody.
+    lengths: ScopedDenseIdMap<ValueId, terminal_psi::StructuralArgument>, // Scalar values known to be a view's length.
+    trivial_affine_locals: ScopedDenseIdMap<PlaceId, (OperationId, StructuralTypeId)>, // Zero-sized affine locals without storage.
+    // Block-exit reference state collected during terminator lowering.
+    references: references::ReferenceStorageMap, // Current live reference-descriptor leaves.
+    retired_reference_roots: DenseIdSet<PlaceId>, // Owned roots already discarded in this block.
+    reference_edge_exits: Vec<ReferenceEdgeStorage>, // Per-arm exits captured by `with_edge_scope`.
+    pub(super) allow_scalar_cleanup: bool, // True when target policy permits scalar-only cleanup lowering.
 }
 
 #[derive(Clone, Copy)]
@@ -185,14 +204,14 @@ struct ReferenceBlockExit {
     edge_exits: Vec<ReferenceEdgeStorage>,
 }
 
-const EXTRA_DEF_EMPTY: u32 = u32::MAX;
+const EXTRA_DEF_EMPTY: u32 = u32::MAX; // Intrusive list terminator for `DominatingStorageScope::extra_nodes`.
 
 #[derive(Clone, Copy)]
 enum StorageDefSite {
     EntryParam,
-    BlockParam(u32),
-    OpResult(u32),
-    Multi(u32),
+    BlockParam(u32), // Visible in `block` and all blocks it dominates.
+    OpResult(u32),   // Visible only in blocks strictly dominated by `block`.
+    Multi(u32),      // Head index into `extra_nodes` when a place has multiple def sites.
 }
 
 /// `O(B + P)` Euler-tour replacement for per-block `Vec<IdSet<PlaceId>>`
@@ -200,8 +219,8 @@ enum StorageDefSite {
 /// storage definition once and answers per-block visibility in `O(1)` via
 /// `DominatorTree::dominates` / `strictly_dominates`.
 struct DominatingStorageScope {
-    defs: DenseIdMap<PlaceId, StorageDefSite>,
-    extra_nodes: Vec<(bool, u32, u32)>,
+    defs: DenseIdMap<PlaceId, StorageDefSite>, // Primary def site per place; spills to `extra_nodes` on >1 def.
+    extra_nodes: Vec<(bool, u32, u32)>, // (inclusive, def_block, next_index) intrusive list for multi-def places.
 }
 
 impl DominatingStorageScope {
@@ -1127,6 +1146,9 @@ pub(crate) fn lower(
                 }
             }
         }
+        // If every block was lowered on pass 0 with all of its predecessors
+        // already finalized, the merged arrivals are already exact and we can
+        // skip the post-loop convergence verification pass below.
         if pass_index == 0 && !deferred && all_predecessors_ready {
             single_pass_complete = true;
             break;

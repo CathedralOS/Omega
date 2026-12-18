@@ -1,3 +1,8 @@
+// Support module for `literal_fold::compute`: applies admitted
+// `LiteralFoldAction`s to one function—rewriting consumers with merged
+// provenance, removing folded literals and victim registers, shifting
+// `boundary_settlements`, and redensifying instruction and vreg IDs.
+
 use register_model::RegisterOperandAccess;
 #[cfg(test)]
 use selected_instructions::SelectedInstructionProvenance;

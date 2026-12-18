@@ -1,5 +1,5 @@
-//! Independently price the distinct-register shift model and require a
-//! demanded single shift to survive as an option on its original input.
+// Independently prices immediate scalar shifts for x86-64 and ARM64 and verifies that
+// every demanded single-shift region retains its original shift alternative on its input.
 use super::{Check, Graph, Invalid, Row, Unsupported};
 
 const SHIFTS: [(&str, &str); 3] = [

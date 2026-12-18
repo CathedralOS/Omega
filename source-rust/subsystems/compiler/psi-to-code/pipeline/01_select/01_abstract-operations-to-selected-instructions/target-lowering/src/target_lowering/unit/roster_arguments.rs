@@ -1,3 +1,5 @@
+// Lower internal-call structural arguments—including owned homes, established byte views, projected sub-slices, and fixed-array view loans—against callee ABI placements.
+
 use super::super::scalar::byte_views::{block_source, is_immutable_byte_carrier_parameter};
 use super::super::structural_layout::{
     checked_align_up_u32, resolve_structural_projection_path, structural_shape,

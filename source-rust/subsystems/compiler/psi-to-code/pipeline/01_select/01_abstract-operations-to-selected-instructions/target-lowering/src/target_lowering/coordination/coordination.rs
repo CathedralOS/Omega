@@ -1,20 +1,26 @@
-use crate::target_lowering::dense_id_map::DenseIdMap;
-/*
-  Whole-plan target lowering coordination
-  (`lower_to_target_operations_with_settlements_and_installation`), settlement
-  roster admission, installed-provider call replay, and native callback argument
-  binding.
+// Whole-plan target lowering starts here in
+// `lower_to_target_operations_with_settlements_and_installation`. We verify
+// deployment profile geometry, derive fixed scalar and mixed structural-scalar
+// ABIs for every function, index and validate boundary settlements, installed
+// provider calls, and native callback arguments, and build the plan-wide
+// borrowed-source and stored-effect reference catalogs before lowering each
+// function into a `TargetFunction`. When multiple worker threads are available
+// and the plan has at least two functions, we fan out per-function lowering
+// with per-thread `StructuralTypeLookup` instances, then attach retained
+// function contracts and call-result origins to the resulting
+// `TargetOperationPlan`.
 
-  Admits boundary settlements and provider installation evidence once for the
-  plan, derives each function's fixed scalar and mixed structural-scalar ABIs,
-  constructs the borrowed-source and stored-effect reference catalogs, and
-  lowers every function into `TargetOperationPlan`.
-*/
+// This module coordinates plan-wide admission and fan-out, and stops at the
+// boundary of individual function lowering (`super::function::lower_function`).
+// It does not interpret control-flow blocks, lay out stack frames, or emit
+// machine code.
+
 use super::function::lower_function;
 use super::scalar_abi::{
     derive_fixed_scalar_function_abi, derive_mixed_structural_scalar_function_abi,
 };
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use installed_provider_calls::validate_installed_provider_calls;

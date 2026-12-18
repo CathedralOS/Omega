@@ -1,4 +1,6 @@
-//! Pin live incoming parameters to the registers required by their calling convention.
+// Pins live incoming function parameters to the fixed machine registers dictated
+// by their calling convention or hardware entry contract.
+
 use crate::input::BoundExecutionPlan;
 use selected_instructions::{SelectedFixedInputConstraint, SelectedSelectionConstraints};
 use semantic_vocabulary::MachineId;
@@ -32,6 +34,9 @@ pub(crate) fn selection_constraints(
             );
         let fn_start = fixed_inputs.len();
         if let Some(hardware_entry) = abi.and_then(|abi| abi.assembly_hardware_entry) {
+            // x86-64 `syscall` clobbers `rcx` (saved RIP) and `r11` (saved RFLAGS) in
+            // hardware, so a 3-parameter syscall handler receives those two values in
+            // fixed registers rather than through the ordinary calling convention.
             if hardware_entry == terminal_psi::AssemblyHardwareEntry::Syscall
                 && function.parameters.len() == 3
             {
@@ -96,6 +101,8 @@ fn push_fixed_input(
     parameter_index: usize,
     register: MachineRegister,
 ) {
+    // Deduplicate only within the current function's slice (`fn_start..`) so
+    // we avoid scanning constraints already emitted for earlier functions.
     if inputs[fn_start..].iter().any(|input| {
         input.machine == machine
             && input.source_value == source_value

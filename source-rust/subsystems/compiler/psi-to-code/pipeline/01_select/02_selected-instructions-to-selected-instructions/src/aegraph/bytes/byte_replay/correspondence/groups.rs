@@ -1,7 +1,12 @@
-//! Witnesses for mixed scalar regions with one shared literal class.
-//! Rebuild the normalized DAG from original operands and independently
-//! established singleton words. Only then may ordinary bit-vector replay
-//! use equality for this group. The producer IDs remain distinct.
+// Proof family for mixed scalar regions containing a single shared literal class whose
+// external inputs come from distinct producers. We rebuild the normalized term DAG (`Terms`)
+// from original operands and independently established singleton words, verify the canonical
+// graph (`graph::verify`), and enforce the restricted virtual-register realization
+// (`placement::check`) before allowing ordinary bit-vector replay to treat the group as equal.
+//
+// Scope boundary: we leave isolated copy chains and equal-arm selects to `transfers.rs`,
+// never consume entry-range annotations as literal equality premises, and select the proof
+// family strictly from the original rows so a bad placement cannot fall back to another proof.
 #[path = "groups/graph.rs"]
 mod graph;
 #[path = "groups/placement.rs"]
@@ -15,24 +20,24 @@ use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Word {
-    Input(u32),
-    Bits(u64),
-    Operation(usize),
+    Input(u32),       // External register without a shared literal proof.
+    Bits(u64),        // Concrete 64-bit constant from a materialization or literal premise.
+    Operation(usize), // Index into `Terms.0`, deduplicated by structural equality.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Operation {
     Add,
     Subtract,
-    Select(&'static str),
-    OrShift(u8),
+    Select(&'static str), // Condition name (`Equal`, `NotEqual`, `U64LessThan`, `U64GreaterOrEqual`).
+    OrShift(u8),          // AArch64 `ORR` with left shift in 1..=63.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Node(Operation, Word, Word);
 
 #[derive(Default)]
-struct Terms(Vec<Node>);
+struct Terms(Vec<Node>); // Hash-consed term table; `Word::Operation(i)` indexes into this vec.
 
 impl Terms {
     fn node(&mut self, node: Node) -> Word {

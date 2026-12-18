@@ -1,5 +1,6 @@
-//! A forwarded shared copy must remain valid until the call or edge.
-//! Restrict this proof to one block and a closed set of storage effects.
+// Support for `retained::borrows`: proves that a shared leaf copy stays valid
+// until its use within the same block by restricting intervening operations to
+// a closed set of storage-preserving ops and pure scalar leaf calls.
 use terminal_psi::{Operation, OperationKind, TerminalMachine, TerminalModule, Terminator};
 
 pub(in crate::aegraph::byte_site_replay) fn check(

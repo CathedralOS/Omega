@@ -1,5 +1,5 @@
-//! Establish ranges at the typed Psi boundary. This does not certify that
-//! the ABI or an inlined copy delivers a normalized machine word.
+// Proves unsigned entry-parameter upper bounds at the typed Psi boundary for
+// `byte_site_replay`, without certifying ABI or inlined-copy word normalization.
 use super::{sealed, source};
 use semantic_vocabulary::{
     CallableInvocationSite, IntegerSign, IntegerValue, InvocationSite, MachineId, ScalarType,
@@ -11,8 +11,8 @@ use terminal_psi::execution::callable_reach::{
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule, Terminator};
 
 pub(in crate::aegraph::byte_site_replay) struct Entries<'trace> {
-    module: &'trace TerminalModule,
-    main: &'trace ReachableCallableInvocations,
+    module: &'trace TerminalModule, // Decoded canonical Psi module for this captured trace.
+    main: &'trace ReachableCallableInvocations, // Sealed reachability summary for the main root.
 }
 
 impl<'trace> Entries<'trace> {
@@ -156,8 +156,8 @@ type Parameter = (MachineId, usize);
 
 #[derive(Default)]
 struct Proof {
-    path: Vec<Parameter>,
-    established: Vec<Parameter>,
+    path: Vec<Parameter>, // Active DFS stack; caps forwarding depth at 32 and rejects cycles.
+    established: Vec<Parameter>, // Parameters already proved for the current bound.
 }
 
 impl Proof {

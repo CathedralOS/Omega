@@ -1,38 +1,10 @@
-/*
-  Diamond and triangle if-conversion to `SelectI64` (AArch64 `csel`).
-
-  Converts simple side-effect-free scalar conditional branches whose arms
-  reconverge at a common join block into straight-line evaluation + `SelectI64`:
-  - Full diamond: `Header -> {Then, Else} -> Join`
-  - Triangle: `Header -> {Then, Join}` (`Then -> Join`) or `Header -> {Join, Else}` (`Else -> Join`)
-
-  Handles both SSA join-edge `bindings` and lowered shared-destination writes
-  (where both arms define the same GPR64 `VirtualRegisterId`, e.g., via
-  `CopyI64` or `MaterializeI64` after `fold_edge_transfer_chains`).
-
-  Soundness invariants:
-  - Only runs when the target supplies `keys.select_i64` (AArch64 `csel`).
-  - Both arms may contain only pure, non-trapping, non-memory, non-call,
-    non-dividing, non-flag-using/clobbering scalar GPR instructions with no
-    proof obligations or memory-access metadata.
-  - Never touches branches or edges carrying logical work settlements or
-    structural bindings/cases.
-  - For shared-destination writes in a full diamond, the set of multi-def
-    destinations written by `Then` must equal the set written by `Else` (no
-    speculative overwrite of a live variable on only one path). For a triangle,
-    a multi-def destination is allowed only if it is already defined in `Header`
-    (so its pre-branch value is guaranteed live for the unselected arm).
-  - Preserves condition flags by placing arm instructions before a trailing
-    flag-setting compare when present (and requiring arm instructions to leave
-    flags untouched otherwise).
-  - Merges provenance from removed branch/jump terminators onto the replacement
-    `Jump` to `Join`.
-  - When `Join` becomes single-predecessor after removing the arm block(s),
-    rewrites its `BlockParameter`s to the selected values so
-    `merge_single_predecessor_blocks` immediately fuses `Join` into `Header`
-    (enabling multi-level chains like `clip3(x, lo, hi)` to collapse to
-    consecutive `cmp` + `csel` instructions).
-*/
+// Diamond and triangle if-conversion to `SelectI64` (AArch64 `csel`) for
+// pure, non-trapping, non-memory scalar branches. We fold both SSA join-edge
+// bindings and lowered shared-destination writes (requiring identical
+// multi-def sets across full diamonds, or a header-defined pre-branch value
+// for triangles), splice arm code before any trailing flag-setting compare,
+// and rewrite single-predecessor join `BlockParameter`s so chained selections
+// like `clip3` collapse into straight-line `cmp` + `csel` sequences.
 
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};

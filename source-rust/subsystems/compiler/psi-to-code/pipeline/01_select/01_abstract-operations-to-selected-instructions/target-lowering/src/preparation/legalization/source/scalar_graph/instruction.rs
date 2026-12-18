@@ -1,3 +1,14 @@
+// Projects retained `TargetUnitOperation` rows into `LegalizedScalarInstructionKind`
+// and wraps them with their already-retained execution and custody metadata.
+//
+// This module directly projects reference-formation operations (`project_reference`)
+// and fixed-array view formation (`project_fixed_array`), verifying that each
+// `result_home` matches its defining `psi_operation` and resolving runtime selector
+// indices and bounds obligations against the admitted `AcceptedObligationFact` table.
+// Call operations live in `call_instructions`, storage/view/sequence operations live
+// in `storage_instructions`, and top-level row dispatch is re-exported from
+// `preparation::legalization::instruction::project`.
+
 use super::Error;
 use crate::preparation::LegalizationError;
 use legalized_operations::{

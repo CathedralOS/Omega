@@ -1,5 +1,22 @@
-//! Diagnostic-only control of individual graph decisions. Each compiler
-//! probe uses one immutable treatment, independent of worker order.
+// Diagnostic-only experiment harness for controlling individual aegraph rewrite
+// decisions during compiler probes. Every worker in a pool sees one immutable
+// `Trial` treatment (installed via `worker_budget::begin_experiment` or the
+// `OMEGA_DAG_TRIAL` environment variable), keyed by a 5-part site coordinate
+// (`machine.block.start.len.digest`) so results stay independent of worker
+// completion order.
+//
+// `GraphComparison` runs a bounded 1..=3 site A/B probe where `keep_mask`
+// selects which named sites veto their rewrite (`keep`) while the remaining
+// named sites must take a rewrite. `Decision::begin`, `Decision::inspect`, and
+// `Decision::outcome` intercept each region, log the trace to stderr, and
+// record per-site `Observation` rows so `matches_plan` can verify that every
+// site fired exactly once with the expected veto, rewrite, and chain-promotion
+// counts.
+//
+// This module is strictly a diagnostic probe layer: ordinary publication runs
+// without an active experiment and bypasses all overrides. Site discovery and
+// snapshot reuse live in the sibling `screen` and `reuse` support modules.
+
 use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,11 +30,11 @@ pub use screen::GraphScreen;
 
 #[derive(Debug, Default)]
 struct Observation {
-    vetoed: bool,
-    promotions: usize,
-    proposed: Option<Vec<SelectedInstruction>>,
-    outcomes: usize,
-    rewritten: bool,
+    vetoed: bool,      // True when an improved candidate was rejected by `keep` mode.
+    promotions: usize, // Count of equal-byte chain rewrites promoted in `chain` mode.
+    proposed: Option<Vec<SelectedInstruction>>, // Last promoted sequence, matched in `outcome`.
+    outcomes: usize,   // Must equal 1 per site for `GraphComparison::matches_plan` to hold.
+    rewritten: bool, // True when a non-original sequence was selected (and matched `proposed` in `chain` mode).
 }
 
 /// A bounded set of sites in canonical order. The mask chooses which
@@ -104,13 +121,13 @@ fn record(key: &str, update: impl FnOnce(&mut Observation)) {
 
 #[derive(Debug)]
 struct Trial {
-    mode: String,
-    sites: Vec<String>,
-    keep_mask: usize,
-    screen: Option<Arc<Mutex<screen::Screen>>>,
-    comparison: Option<Mutex<Vec<Observation>>>,
-    capture: Option<Arc<Mutex<GraphReuse>>>,
-    reuse: Option<GraphReuse>,
+    mode: String, // Treatment mode ("observe", "keep", "alternative", "heuristic", "exact", "revisit", "extended", "lookback", "screen", "chain-screen", "chain").
+    sites: Vec<String>, // Canonical 5-part coordinates; empty means apply `mode` to every site.
+    keep_mask: usize, // Bit `index` set => `sites[index]` is forced to `"keep"` regardless of `mode`.
+    screen: Option<Arc<Mutex<screen::Screen>>>, // Active shortlist collector during discovery runs.
+    comparison: Option<Mutex<Vec<Observation>>>, // 1:1 with `sites` during `GraphComparison`.
+    capture: Option<Arc<Mutex<GraphReuse>>>, // Populated during discovery when snapshot capture is enabled.
+    reuse: Option<GraphReuse>, // Frozen discovery snapshots served during follow-up probes.
 }
 
 impl Trial {
@@ -168,9 +185,9 @@ pub fn begin_graph_trial(value: &str) -> Option<worker_budget::Experiment> {
 }
 
 pub(super) struct Decision {
-    key: String,
-    mode: String,
-    width: usize,
+    key: String,  // 5-part coordinate: `machine.block.start.len.digest`.
+    mode: String, // Effective mode for this site after `keep_mask` and `sites` filtering.
+    width: usize, // Original region instruction count; distinguishes full-region (`local`) from sub-region proposals.
 }
 
 impl Decision {

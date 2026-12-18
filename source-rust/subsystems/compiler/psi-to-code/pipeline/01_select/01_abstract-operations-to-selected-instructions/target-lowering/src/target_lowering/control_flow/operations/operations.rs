@@ -1,3 +1,7 @@
+// Dispatches each non-terminator `AbstractOperation` in a basic block to its
+// scalar, structural, call, reference, or boundary-builtin lowering owner
+// while updating `LiveDefinitions` and recording Psi provenance.
+
 use super::RowSite;
 use super::observations;
 use super::selected_boundary_calls::retain_origin;
@@ -34,6 +38,10 @@ pub(crate) fn lower_operation(
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
 ) -> Result<(), LoweringError> {
     let (function, structural_types) = (site.function, site.types);
+    // Rewrite boundary calls with an installed provider selection into ordinary
+    // calls before dispatching so they reuse the normal call-lowering path;
+    // after lowering, `retain_origin` stamps the selected `NativeCallOrigin`
+    // onto the emitted call starting at `first_output`.
     let selected = if let AbstractOperation::BoundaryCall {
         psi_operation,
         boundary,

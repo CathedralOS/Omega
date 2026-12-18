@@ -1,3 +1,5 @@
+// Materializes a 16-byte `(image_address, byte_length)` borrowed byte-view descriptor for a static byte-sequence literal.
+
 use super::super::local_storage::{address, store};
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
@@ -33,6 +35,8 @@ pub(crate) fn establish(
         return Err(invalid());
     }
     let length = u64::try_from(bytes.len()).map_err(|_| invalid())?;
+    // Populate a 16-byte local descriptor `[rodata_ptr, byte_len]` so callers can
+    // read or pass the literal through the same borrowed byte-view ABI as any slice.
     let slot = builder
         .transport
         .push_structural_local_slot(row.operation, destination.id, 16, 8);

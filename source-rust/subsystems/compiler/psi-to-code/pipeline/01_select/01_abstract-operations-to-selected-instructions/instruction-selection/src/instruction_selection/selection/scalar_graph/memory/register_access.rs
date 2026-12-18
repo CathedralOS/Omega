@@ -1,3 +1,5 @@
+// Lowers `RegisterAccess` operations (prefetches, MSR/control/port/system register accesses, fences, and CPU feature probes) into target-constrained machine instructions.
+
 use super::super::{Builder, SelectedInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -5,6 +7,9 @@ use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructio
 use semantic_vocabulary::IntegerSign;
 use terminal_psi::RegisterOperation;
 
+// Prefetch is split out from `emit` because resolving its backing pointer
+// requires `NativeFunction` structural geometry, which ordinary register
+// accesses do not need.
 pub(crate) fn emit_prefetch(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -51,6 +56,10 @@ pub(crate) fn emit(
         matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
         if !integer.is_address() && integer.bits() == bits && integer.sign() == IntegerSign::Unsigned)
     };
+    // A sealed MSR entry write stores the runtime entry address of `target`
+    // rather than an arbitrary integer: we materialize the machine's
+    // `NativeCodeLayout` descriptor address, load its entry pointer at offset
+    // 0, and hand that pointer to `ModelSpecificWrite`.
     if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { index, target } = event {
         let write_key = keys
             .model_specific_write

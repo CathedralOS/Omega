@@ -1,3 +1,6 @@
+// Unit and integration tests for `aegraph` scalar/SIMD rewrites, Sethi-Ullman
+// register-pressure DP, barrier safety, and metadata compaction.
+
 use super::*;
 use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
 use register_environment::baseline_target_register_environment;

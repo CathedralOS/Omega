@@ -1,3 +1,6 @@
+// Checks that each lowered `InstallStaticInterrupt` matches an authenticated
+// source `BoundaryCall` with identical boundary and structural arguments.
+
 use crate::preparation::installed_interrupts::PreparedInstallationSources;
 use target_operations::{TargetOperationPlan, TargetUnitOperation};
 

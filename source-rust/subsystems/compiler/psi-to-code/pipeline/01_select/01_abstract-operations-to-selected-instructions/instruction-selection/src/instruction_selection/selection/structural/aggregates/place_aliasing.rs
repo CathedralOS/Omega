@@ -1,12 +1,6 @@
-//! Conservative immutable aggregate place aliasing for Stage 05 instruction selection.
-//!
-//! Straight-line wrapper records (`Lanes { values: v }`), whole-place leaf copies
-//! of immutable aggregates, and single-overwrite structural locals (`mutable v;
-//! operation(@write v, ...); return Lanes { values: v }`) frequently copy identical bytes
-//! across multiple consecutive stack slots. When neither the source nor destination
-//! place can be mutated after the copy, Stage 05 aliases the destination place's
-//! pointer directly to the source pointer instead of allocating a new stack slot
-//! and copying bytes.
+// Conservative immutable aggregate place-aliasing analysis for Stage 05 instruction selection,
+// identifying places that can reuse existing pointers, live in register fragments, skip dead zero-fills,
+// or construct directly into an indirect return buffer.
 
 use crate::instruction_selection::native_geometry::NativeFunction;
 use legalized_operations::{
@@ -20,23 +14,19 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DeferredLocalAlias {
-    dest: PlaceId,
-    establish_op: OperationId,
-    store_op: OperationId,
-    source: PlaceId,
+    dest: PlaceId,             // Structural local whose sole write is `store_op`.
+    establish_op: OperationId, // `EstablishStructuralLocal` / `EstablishZeroedStructural` skipped at lowering.
+    store_op: OperationId, // Full-extent `StoreStructuralField` that binds `dest` to `source`'s pointer.
+    source: PlaceId,       // Immutable pointer-backed place whose address `dest` aliases.
 }
 
+// Sentinel `inst_idx` in `PlaceMentionIndex` so terminator mentions sort after all real instruction indices in a block.
 const TERMINATOR_MENTION_SITE: u32 = u32::MAX;
 
-/// Flat sorted index mapping each `PlaceId` to every `(block_idx, inst_idx)`
-/// where an instruction explicitly mentions it (and `(block_idx, u32::MAX)`
-/// for terminator mentions), paired with instructions that conservatively
-/// mention all places. Eliminates O(K * N) full-function rescans across
-/// Steps 6 & 7 and packed vector queries.
 #[derive(Debug, Default)]
 struct PlaceMentionIndex {
-    entries: Vec<(PlaceId, u32, u32)>,
-    opaque_sites: Vec<(u32, u32)>,
+    entries: Vec<(PlaceId, u32, u32)>, // Sorted, deduped `(place, block_idx, inst_idx)` mentions; `TERMINATOR_MENTION_SITE` marks terminators.
+    opaque_sites: Vec<(u32, u32)>, // `(block_idx, inst_idx)` for instructions whose mentioned places are not enumerated and conservatively alias all places.
 }
 
 impl PlaceMentionIndex {
@@ -1922,9 +1912,9 @@ fn for_each_successor_place(
     }
 }
 
-/// Visits every `PlaceId` explicitly mentioned by `row`. Returns `true` if the
-/// set of mentioned places is exact, or `false` if `row` conservatively mentions
-/// all places (matching the wildcard arm of `instruction_mentions_place`).
+// :PlaceMentionParity — `for_each_instruction_place` and `instruction_mentions_place` must agree
+// on which `Kind` variants have exact place sets vs. conservative wildcard mentions, or the
+// mention index and straight-line intervening-mention walk will disagree on opaque ops.
 fn for_each_instruction_place(
     row: &LegalizedScalarInstruction,
     mut visit: impl FnMut(PlaceId),
@@ -2351,6 +2341,7 @@ fn return_placement_fragment_compatible(
     })
 }
 
+// :PlaceMentionParity
 fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId) -> bool {
     match &row.kind {
         Kind::PackedIntegerUnary { source, result, .. }

@@ -1,3 +1,14 @@
+// We remove a flag-publishing compare instruction whose condition flags are
+// already guaranteed by an earlier compare that reaches it without clobbering.
+// Legality checking lives in `admission::admit`; `super::admission::remove_compare`
+// runs the shared budget check, removes the instruction from the plan, and
+// invokes our seal closure to build `ValidatedRedundantCompare`.
+//
+// Any non-overflow `DeadCompareError` from the shared removal helper is
+// normalized to `RedundantCompareError::SourceMismatch` here because
+// `admission::admit` already reports fine-grained rejection reasons before
+// plan mutation begins.
+
 pub(crate) mod admission;
 pub(crate) fn remove_redundant_compare(
     source: &impl ValidatedSelectedAnalysis,

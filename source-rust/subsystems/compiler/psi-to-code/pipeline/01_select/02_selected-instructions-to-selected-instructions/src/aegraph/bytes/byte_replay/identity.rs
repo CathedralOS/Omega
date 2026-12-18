@@ -1,13 +1,13 @@
-//! Test-only checks on serialized alternatives. Do not use the production
-//! matcher or its rewrites to decide whether two operations agree.
+// Checks serialized e-graph alternatives for conflicting constants, malformed immediates,
+// missing paired subtraction forms, and contradictory affine expressions mod 2^64.
 use super::{Choice, Graph};
 
-/// A single-input expression modulo 2^64. A constant has no input.
+// A single-input affine expression `factor * source + offset` modulo 2^64; constants have `source: None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Affine {
-    source: Option<usize>,
-    factor: u64,
-    offset: u64,
+    source: Option<usize>, // Input class index, or None when `factor == 0` (pure constant).
+    factor: u64,           // Wrapping 64-bit multiplier; always 0 when `source` is None.
+    offset: u64,           // Wrapping 64-bit additive constant.
 }
 
 impl Affine {

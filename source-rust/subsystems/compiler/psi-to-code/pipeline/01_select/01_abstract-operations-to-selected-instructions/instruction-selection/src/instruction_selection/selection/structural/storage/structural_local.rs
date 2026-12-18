@@ -1,3 +1,5 @@
+// Establishes aggregate local storage slots, honoring deferred allocation and skipping zero-fill when overwritten before read.
+
 use super::super::{Builder, LegalizedScalarInstruction};
 use crate::instruction_selection::SelectedInstructionError;
 
@@ -9,6 +11,8 @@ pub(crate) fn establish(
     let (established, shape) =
         crate::instruction_selection::selection::structural_local_input::storage(source, row)
             .map_err(SelectedInstructionError::custody_because)?;
+    // Deferred establishes are folded into a later initializing store; carry their
+    // provenance and work forward so nothing is dropped.
     if builder
         .transport
         .place_aliasing
@@ -21,6 +25,8 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
+    // Marking the full byte range as already covered skips zero-initialization when
+    // place_aliasing proves every byte is overwritten before any read.
     let pointer = if builder
         .transport
         .place_aliasing

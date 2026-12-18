@@ -1,3 +1,6 @@
+// Record establishment lowering: pooled byte literals, single-field wrapper aliasing,
+// register-fragment packing, direct indirect-return construction, and covered-range zero-initialization.
+
 use super::super::encoded_scalar::{backing_address, constant_codec};
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
@@ -354,6 +357,7 @@ pub(crate) fn structural_operand_writes_whole_shape(
     if !argument.path.is_empty() {
         return false;
     }
+    // Keep common small fragment counts (<= 8) on the stack to avoid a heap allocation per field check.
     let mut stack = [(0u32, 0u32); 8];
     let mut stack_len = 0usize;
     let mut spill: Vec<(u32, u32)> = Vec::new();
@@ -520,6 +524,8 @@ fn establish_in_fragments(
                 let Some(end) = offset.checked_add(field_shape.byte_size) else {
                     return Ok(false);
                 };
+                // Each transport fragment is a single 8-byte GPR lane, so a field that straddles the
+                // 8-byte boundary cannot be packed into one bucket without splitting it across registers.
                 if end > shape.byte_size || offset / 8 != (end - 1) / 8 {
                     return Ok(false);
                 }

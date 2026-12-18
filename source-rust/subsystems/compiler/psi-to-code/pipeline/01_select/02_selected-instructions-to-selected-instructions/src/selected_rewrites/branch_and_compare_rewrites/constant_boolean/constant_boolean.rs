@@ -1,3 +1,16 @@
+// Constant-boolean folding for flag-reading boolean materializations. When a
+// `MaterializeBoolean*` instruction reads condition flags whose unique reaching
+// producer on every path is a `CompareI64`, `CompareI64Immediate`, or
+// `CompareI64Zero` with statically resolvable operands, `admission::admit`
+// verifies the register constraint, flag-unit surface, and
+// `PreparedMachineEffectCatalog` declarations, then evaluates the predicate to
+// `0` or `1`. `fold_selected_constant_boolean` replaces the materialization in
+// place with `MaterializeI64`, invalidates selected value ranges for that
+// machine, and seals a `ValidatedConstantBoolean` receipt.
+//
+// Scope boundary: only replaces the consumer instruction; removing a compare
+// whose flags become unused is left to `dead_compare`.
+
 pub(crate) mod admission;
 pub(crate) mod pair;
 pub(crate) fn fold_selected_constant_boolean(

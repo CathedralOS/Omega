@@ -1,3 +1,5 @@
+// Software IEEE-754 float comparisons lowered to 64-bit integer bit-pattern operations.
+
 use super::super::{
     Builder, IntegerSign, LegalizedScalarInstructionKind, SelectedInstructionKind,
     VirtualRegisterId,
@@ -79,6 +81,10 @@ pub(crate) fn emit(
         return emitter.not(equal);
     }
 
+    // IEEE-754 sign-magnitude ordering matches two's-complement signed integer
+    // ordering except when both operands are negative (where larger magnitude
+    // means smaller value, flipping the order). `signed_less != both_negative`
+    // gives strict `<` on non-equal, ordered inputs.
     let left_negative = emitter.signed_less(left_signed, zero)?;
     let right_negative = emitter.signed_less(right_signed, zero)?;
     let both_negative = emitter.and(left_negative, right_negative)?;
@@ -154,6 +160,9 @@ impl super::super::ValueSequence<'_, '_> {
         )?;
         Ok(output)
     }
+    // On 0/1 Booleans, `!left < right` holds iff `left == 1 && right == 1`, and
+    // `!left <= right` holds iff `left == 1 || right == 1`. This avoids needing
+    // bitwise-AND/OR constraints in the comparison helper sequence.
     fn and(
         &mut self,
         left: VirtualRegisterId,

@@ -1,3 +1,6 @@
+// Defines the custody, transformation, step, receipt, and error types carried across a
+// staged pre-allocation optimization run.
+
 use std::sync::Arc;
 
 use crate::selected_rewrites::{

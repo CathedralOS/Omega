@@ -1,18 +1,4 @@
-/*
-  Stage-05 semantic fact transport projection for `instruction-selection`.
-
-  Projects converged `ScopedValueRanges` into flat dense `SelectedValueRanges`
-  after all post-selection passes have finished:
-  - strictly canonical finalized single-definition virtual registers only
-    (excluding raw, pre-normalization, pre-trap-check, and intermediate
-    `ValueSequence` scratch registers),
-  - transitive fixed-point `requires_entry_integer_normalization` taint across
-    instructions, terminators, and edge bindings so raw narrow/Boolean external
-    ABI inputs never receive pre-extension ranges,
-  - fail-closed CFG predecessor and origin verification for per-block
-    refinements (rejecting duplicated `Source` blocks, promoted `EdgeTransfer`
-    blocks, and altered-predecessor edges).
-*/
+// Projects converged `ScopedValueRanges` into `SelectedValueRanges` for canonical single-def registers and verified CFG block refinements after post-selection passes finish.
 
 use std::sync::Arc;
 
@@ -39,14 +25,11 @@ pub(crate) struct SelectedFunctionBundle {
     pub(crate) transport: FunctionSelectionTransport,
 }
 
-/// Tracks canonical finalized semantic virtual registers, disqualified
-/// block-refinement origins, and folded terminator source blocks across
-/// Stage-05 post-selection passes.
 #[derive(Default)]
 pub(crate) struct SelectionFactTracking {
-    pub(crate) canonical_registers: Vec<bool>,
-    pub(crate) disqualified_refinement_blocks: Vec<BlockId>,
-    pub(crate) folded_terminator_sources: Vec<(BlockId, BlockId)>,
+    pub(crate) canonical_registers: Vec<bool>, // Indexed by `VirtualRegisterId.0`; true only for finalized semantic defs, never raw pre-extension or scratch regs.
+    pub(crate) disqualified_refinement_blocks: Vec<BlockId>, // Source blocks whose CFG origin was altered (e.g. promoted EdgeTransfer) and must not receive block refinements.
+    pub(crate) folded_terminator_sources: Vec<(BlockId, BlockId)>, // Maps a host source block to the source block whose terminator was folded into it.
 }
 
 impl SelectionFactTracking {
@@ -125,11 +108,11 @@ impl SelectionFactTracking {
 
 #[derive(Clone, Copy, Default)]
 struct RegisterDefinitionSummary {
-    entry_defined: bool,
-    instruction_def_count: u32,
-    defining_instruction: Option<SelectedInstructionId>,
-    edge_target_block: Option<SelectedBlockId>,
-    multiple_edge_targets: bool,
+    entry_defined: bool, // True when defined at function entry or carrying a fixed entry view.
+    instruction_def_count: u32, // Saturating count of instruction/terminator writes; must be 1 for InstructionResult regs.
+    defining_instruction: Option<SelectedInstructionId>, // Last writing instruction; verified against `VirtualRegisterOrigin::InstructionResult`.
+    edge_target_block: Option<SelectedBlockId>, // Target block of incoming edge writes; must match `BlockParameter.block`.
+    multiple_edge_targets: bool, // Set if edge writes target more than one block, disqualifying single-def status.
 }
 
 #[derive(Clone, Copy)]
@@ -140,8 +123,10 @@ struct SelectedIncomingEdge {
     source_target: BlockId,
 }
 
+// Flat CSR of incoming edge arguments per virtual-register slot so canonical
+// propagation can verify every predecessor binding without nested map lookups.
 struct BlockParameterIncomingCsr {
-    offsets: Vec<u32>,
+    offsets: Vec<u32>, // Length `register_count + 1`; prefix sums into `arguments`.
     arguments: Vec<VirtualRegisterId>,
 }
 
@@ -704,6 +689,8 @@ fn propagate_canonical_registers(
     canonical
 }
 
+// Fail closed on any non-64-bit scalar (including non-integer types) so raw
+// external ABI inputs never inherit a range before an explicit extension runs.
 fn is_narrow_or_boolean_entry_scalar(scalar_type: ScalarType) -> bool {
     match scalar_type {
         ScalarType::Integer(integer_type) => !matches!(integer_type.bits(), Some(64)),
@@ -880,6 +867,10 @@ fn source_block_is_unique_and_undisqualified(
         .is_some_and(|position| source_block_counts[position].1 == 1)
 }
 
+// Block refinements proved on the source CFG only remain sound on a selected
+// block when it is the unique, undisqualified image of `source_block_id` and
+// every incoming selected edge (directly or through a single EdgeTransfer
+// bridge) corresponds to an actual source edge into `source_block_id`.
 fn block_refinement_cfg_is_sound(
     selected: &SelectedFunction,
     source: &LegalizedScalarFunction,

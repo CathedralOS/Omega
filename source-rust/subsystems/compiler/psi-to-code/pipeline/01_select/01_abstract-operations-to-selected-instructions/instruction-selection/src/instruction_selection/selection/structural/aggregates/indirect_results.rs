@@ -1,3 +1,5 @@
+// Lowers indirect (sret/x8) aggregate and wide-scalar return pointers at function entry, call sites, and function returns.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, PlaceId, SelectedInstructionKind,
     SelectedInstructionProvenance, VirtualRegisterId,
@@ -138,6 +140,8 @@ pub(crate) fn returned(
         .ok_or_else(|| invalid())?
         .place;
     let pointer = builder.transport.result_pointer.ok_or_else(|| invalid())?;
+    // Skip the copy when the returned value was already constructed in place
+    // inside the caller's indirect result buffer.
     if input != pointer {
         super::super::byte_copy::copy(
             builder,
@@ -169,6 +173,9 @@ pub(crate) fn returned(
             environment,
         )?;
     }
+    // Both x86-64 ABIs (System V and Microsoft x64) require the callee to
+    // return the hidden sret pointer in RAX; AArch64 leaves X8 caller-known
+    // and finishes with `ReturnUnit`.
     let returned_pointer = matches!(
         source.call_plan.policy,
         calling_conventions::CallingPolicy::MicrosoftX64

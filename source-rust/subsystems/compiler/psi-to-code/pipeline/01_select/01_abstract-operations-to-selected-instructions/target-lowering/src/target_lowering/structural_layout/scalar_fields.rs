@@ -1,3 +1,5 @@
+// Resolve byte offsets and sizes for static atomic cells, sum-case scalar fields, and direct record/mixed scalar fields.
+
 use super::LoweringError;
 use super::structural_sum_layout;
 use crate::target_lowering::structural_type_lookup::StructuralLayoutsDeclarations;

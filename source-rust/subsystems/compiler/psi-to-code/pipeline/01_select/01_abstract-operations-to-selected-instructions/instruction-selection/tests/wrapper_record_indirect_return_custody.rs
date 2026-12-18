@@ -1,6 +1,6 @@
-//! Regression test for `SourceCustodyMismatch` at `aggregate_return.rs` when a
-//! 16-byte scalar record held in `Transport.fragments` is wrapped in a
-//! single-field wrapper record and returned indirectly (as on Windows x86-64).
+// Regression test ensuring a 16-byte fragment-backed record wrapped in a
+// single-field record selects cleanly on both indirect-return (`windows_x64`)
+// and direct 2-register aggregate-return targets.
 
 use abstract_operations::{AbstractFunction, AbstractFunctionResult, AbstractOperation};
 use calling_conventions::{

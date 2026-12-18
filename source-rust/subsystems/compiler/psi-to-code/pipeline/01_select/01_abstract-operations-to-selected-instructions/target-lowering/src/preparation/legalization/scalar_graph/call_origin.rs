@@ -1,3 +1,5 @@
+// Validates boundary call origins, external completions, and qualified numeric builtin executions against module and installation custody facts.
+
 use super::{TargetOperationPlan, TargetUnitOperation};
 use crate::preparation::LegalizationError;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
@@ -123,6 +125,8 @@ pub(crate) fn validate_boundary_origins(
             {
                 match origin {
                     NativeCallOrigin::Authored => {
+                        // External completions cross a module boundary, so they must trace back to a
+                        // program entry or an installed provider rather than an authored local call.
                         return Err(LegalizationError::custody().attributed(function.machine, None));
                     }
                     NativeCallOrigin::ProgramEntry {
@@ -214,6 +218,8 @@ pub(crate) fn validate_qualified_numeric_executions(
     if !retained.is_sorted_by_key(|row| row.id) {
         retained.sort_unstable_by_key(|row| row.id);
     }
+    // Fast path: when the caller passed `module.interfaces.boundary_machines` directly,
+    // reuse our already-sorted `retained` index instead of cloning and re-sorting it.
     let declarations_alias_module = module.is_some_and(|module| {
         std::ptr::eq(
             declarations.as_ptr(),
@@ -240,6 +246,8 @@ pub(crate) fn validate_qualified_numeric_executions(
         let index = rows
             .binary_search_by_key(&id, |row| row.id)
             .map_err(|cause| LegalizationError::custody_with_cause(cause))?;
+        // Binary search lands on an arbitrary match when duplicates exist, so we check
+        // both neighbors to fail closed on duplicate boundary declarations.
         if index
             .checked_sub(1)
             .is_some_and(|previous| rows[previous].id == id)

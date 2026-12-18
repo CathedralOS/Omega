@@ -1,4 +1,4 @@
-//! Reduce a wrapping shift count by the semantic width of its left operand.
+// Modulo reduction of wrapping shift counts to the semantic bit width of the shifted operand.
 
 use super::super::{SelectedInstructionError, ValueSequence, VirtualRegisterId};
 use super::integer_arithmetic::bitwise_and_mask_width;

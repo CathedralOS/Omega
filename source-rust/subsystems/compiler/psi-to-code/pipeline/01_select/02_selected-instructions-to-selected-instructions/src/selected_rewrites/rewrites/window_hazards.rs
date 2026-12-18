@@ -1,3 +1,6 @@
+// Classifies instructions that lack a `memory_accesses` row into private, store, or
+// unaccounted hazard reach using the canonical slot and memory-effect tables.
+
 use selected_instructions::{
     FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, InstructionSlotRef,
     LocalStorageSlotId, MemoryEffect, SelectedInstruction,

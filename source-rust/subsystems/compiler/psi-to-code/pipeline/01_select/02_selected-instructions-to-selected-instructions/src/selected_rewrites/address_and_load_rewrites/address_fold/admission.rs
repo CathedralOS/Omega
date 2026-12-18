@@ -1,3 +1,6 @@
+// Support module for `address_fold`: locates block-local `AddressOffset`
+// producer/consumer sites, checks register classes, intervening writes, and
+// target displacement limits, and builds the rewritten instruction.
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -10,11 +13,11 @@ use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::carrier_pair;
 
 pub(crate) struct Admission<'source> {
-    pub function: &'source SelectedFunction,
-    pub block_index: usize,
-    pub consumer_index: usize,
-    pub input: VirtualRegisterId,
-    pub kind: SelectedInstructionKind,
+    pub function: &'source SelectedFunction, // Unmodified source function owning the folded instruction.
+    pub block_index: usize,                  // Block containing both producer and consumer.
+    pub consumer_index: usize, // Instruction index of the rewritten consumer within the block.
+    pub input: VirtualRegisterId, // Base pointer register forwarded from the `AddressOffset` producer.
+    pub kind: SelectedInstructionKind, // Consumer opcode updated with the combined `byte_offset`.
 }
 
 pub(crate) const fn consumer_shape(
@@ -72,9 +75,9 @@ pub(crate) fn rewrite_scan_steps(
 }
 
 pub(crate) struct AddressFoldSite {
-    block_index: usize,
-    consumer_index: usize,
-    producer_index: usize,
+    block_index: usize, // Block containing the consumer and its nearest pointer definition.
+    consumer_index: usize, // Offset-bearing load, store, or `AddressOffset` instruction.
+    producer_index: usize, // Nearest preceding `AddressOffset` defining the consumer's pointer.
 }
 
 impl AddressFoldSite {

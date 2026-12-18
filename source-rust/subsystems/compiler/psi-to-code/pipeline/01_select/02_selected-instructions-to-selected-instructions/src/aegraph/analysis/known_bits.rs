@@ -1,13 +1,12 @@
-//! Scalar facts common to every possible runtime value of an e-class.
-//! Equivalent nodes can contribute independent proofs about the same bits.
+// Propagate bitwise known-zero/known-one facts over scalar e-classes in topological order to discover constant folds, algebraic identities, and disjoint-bit add/xor-to-or equivalences.
 
 use super::egraph::{AeGraph, EClassId, ENode, RegFileClass};
 use selected_instructions::{ShiftDirection, ShiftedAluOp};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct KnownBits {
-    known_zeros: u64,
-    known_ones: u64,
+    known_zeros: u64, // Bit `k` is 1 iff bit `k` is proved 0 on every execution; must be disjoint from `known_ones`.
+    known_ones: u64, // Bit `k` is 1 iff bit `k` is proved 1 on every execution; overlap sanitizes to unknown.
 }
 
 impl KnownBits {

@@ -1,3 +1,5 @@
+// Lowers exact-extent byte copies into inline vector/GPR load-store chunks or bulk/streaming byte-copy instructions.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::runtime_address::{
     Written, footprint_at_origin,
@@ -12,12 +14,15 @@ use selected_instructions::{SelectedMemoryAccessOrigin, VirtualRegisterId};
 use semantic_vocabulary::{IntegerValue, PlaceId};
 
 pub(crate) struct CopyEnd<'a> {
-    pub(crate) place: PlaceId,
-    pub(crate) pointer: VirtualRegisterId,
-    pub(crate) byte_offset: u32,
-    pub(crate) elements: &'a [legalized_operations::LegalizedRuntimeIndexOperand],
+    pub(crate) place: PlaceId, // Originating structural place for memory-access provenance.
+    pub(crate) pointer: VirtualRegisterId, // Base pointer register before `byte_offset`.
+    pub(crate) byte_offset: u32, // Constant displacement from `pointer` to the copied extent.
+    pub(crate) elements: &'a [legalized_operations::LegalizedRuntimeIndexOperand], // Runtime indices folded into `pointer`.
 }
 
+// Copies `byte_size` bytes inline using the widest target-admitted register width
+// (64B ZMM on AVX-512F, 32B YMM on AVX/AVX2, 16B XMM/NEON, or 8B GPRs), delegating
+// to `bulk` once `byte_size` exceeds `INLINE_MAX_BYTES`.
 pub(crate) fn copy(
     builder: &mut Builder<'_>,
     origin: SelectedMemoryAccessOrigin,

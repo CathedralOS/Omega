@@ -1,3 +1,7 @@
+// Lowers `AccessorScalarAccess` boundary builtins (read, write, and swap of
+// scalar or structural fields through an access-view carrier) and relocates
+// stored reference descriptors when a structural resident contains references.
+
 use super::RowSite;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;

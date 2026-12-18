@@ -1,3 +1,5 @@
+// Loop-invariant code motion for selected functions: hoists pure operations and non-aliased loads into unique `Jump` preheaders under per-class register pressure budgets, then delegates mutable-field promotion to `loop_scalar_promotion.rs`.
+
 #[path = "loop_scalar_promotion.rs"]
 mod loop_scalar_promotion;
 
@@ -13,8 +15,8 @@ use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 /// entry count for O(1) fixed-point convergence checks.
 #[derive(Clone)]
 pub(super) struct VregStampMap<V> {
-    inner: StampMap<V>,
-    len: usize,
+    inner: StampMap<V>, // generation-stamped storage; avoids O(V) zeroing between loops
+    len: usize,         // exact count of currently live entries for O(1) fixed-point checks
 }
 
 impl<V> VregStampMap<V> {

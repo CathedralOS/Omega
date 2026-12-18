@@ -1,6 +1,17 @@
-//! Opt-in inventory of the two selected plans and each graph invocation.
-//! A visit names its own instruction ordinals. IDs can be renumbered between
-//! passes, and independent functions can be optimized on different threads.
+// Opt-in diagnostic inventory for `aegraph` pass inputs and outputs. When the
+// `dag-bytes` feature is enabled, we emit structured stderr trace lines
+// (`DAGSTAGE1`, `DAGFUNC1`, `DAGPASS2`, `DAGFINAL1`, `DAGARGS2`) capturing the
+// instruction roster, virtual-register census, operand reads/writes, and
+// optional control-flow or call-contract evidence at stage entry, each function
+// visit, and stage exit. Each visit allocates its own monotonic atomic serial
+// and records its own instruction ordinals because instruction IDs can be
+// renumbered between passes and independent functions can be optimized
+// concurrently on different threads.
+
+// Scope boundary: this module is pure observation — it never alters region
+// admission, rewrite selection, or emitted instructions. Trace verification and
+// cross-pass correspondence checks live offline in `byte_site_replay`, and
+// call/execution-contract dumps are delegated to `invocations.rs`.
 mod invocations;
 
 use super::{
@@ -410,7 +421,7 @@ fn roster(
     sites
 }
 
-pub(crate) struct Stage(usize);
+pub(crate) struct Stage(usize); // Serial number of the entry `DAGSTAGE1` snapshot, paired with `finish`.
 
 impl Stage {
     pub(crate) fn begin(plan: &SelectedInstructionPlan) -> Self {

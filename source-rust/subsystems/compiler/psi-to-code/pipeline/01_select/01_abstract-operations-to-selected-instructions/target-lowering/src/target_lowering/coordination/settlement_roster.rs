@@ -1,3 +1,7 @@
+// Indexes boundary settlement bindings and enforces that every boundary call
+// is covered by either an installed provider or a settlement binding with no
+// overlap, gaps, or unused entries.
+
 use super::installed_provider_calls::BoundaryCallsByKey;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
@@ -31,6 +35,10 @@ pub(crate) fn validate_settlement_roster(
     installed_by_call: &SelectedCallsByCall,
     boundary_calls: &BoundaryCallsByKey<'_>,
 ) -> Result<(), LoweringError> {
+    // Installed providers and boundary settlements partition the boundary
+    // roster: a boundary cannot be served by both, and if any call to a
+    // boundary uses an installed provider then every call to that boundary
+    // must have an installed-provider entry.
     if !installed_by_call.is_empty() {
         let mut installed_boundaries: Vec<BoundaryMachineId> = installed_by_call
             .keys()

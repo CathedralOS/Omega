@@ -1,3 +1,14 @@
+// We define `SELECTED_LOWERING_RULE_CATALOG`, the single ordered table of all
+// `SelectedLowering` optimizations. Catalog order is execution order: whole-
+// program structural rewrites (scalar cleanup, acyclic call inlining, packed
+// vector promotion, AEGraph search policies, reduction reassociation, and
+// pressure-aware scheduling) run first, followed by the declarative literal-fold
+// pair-rule rows that fold to a fixed point.
+//
+// `enabled_pair_rules_by_optimization` projects a `LiteralFoldPolicy` bitset
+// onto its active `(Optimization, SelectedInstructionPairRule)` stream; unit
+// tests live in `catalog/tests.rs`.
+
 use optimization_core::{Optimization, OptimizationCatalogDescriptor, OptimizationPhaseMismatch};
 
 use super::super::RegisterAllocationRuleTargetApplicability;

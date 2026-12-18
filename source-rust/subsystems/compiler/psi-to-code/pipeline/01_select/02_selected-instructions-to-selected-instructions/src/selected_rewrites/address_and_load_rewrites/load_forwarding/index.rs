@@ -1,3 +1,5 @@
+// Support module for `load_forwarding`: builds a read-only per-function index
+// of memory-access rows, CSR predecessor lists, and single-def literal subscripts.
 use super::StoredLoadForwardingError;
 use super::work::ForwardingWork;
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
@@ -13,10 +15,10 @@ use semantic_vocabulary::ValueId;
 /// that revision's access table, including duplicate and out-of-order records.
 #[derive(Default)]
 pub(crate) struct ForwardingIndex {
-    rows_by_instruction: Vec<(SelectedInstructionId, usize)>,
-    predecessor_offsets: Vec<usize>,
-    predecessor_blocks: Vec<usize>,
-    constants: Vec<(ValueId, Option<u64>)>,
+    rows_by_instruction: Vec<(SelectedInstructionId, usize)>, // Sorted `(instruction_id, memory_access_index)` pairs.
+    predecessor_offsets: Vec<usize>, // CSR row pointers (`block_count + 1` entries) into `predecessor_blocks`.
+    predecessor_blocks: Vec<usize>, // Deduplicated predecessor block indices packed by target block.
+    constants: Vec<(ValueId, Option<u64>)>, // Sorted `(source_value, literal)` pairs; duplicates kept so `constant()` rejects ambiguity.
 }
 
 impl ForwardingIndex {

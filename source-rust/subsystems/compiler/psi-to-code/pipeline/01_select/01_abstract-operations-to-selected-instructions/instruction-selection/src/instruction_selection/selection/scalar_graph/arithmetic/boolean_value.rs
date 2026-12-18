@@ -1,3 +1,5 @@
+// Scalar integer/Boolean comparisons, `BooleanNot`, and fused branch comparison emission.
+
 use super::super::{
     Builder, IntegerSign, IntegerValue, LegalizedScalarInstructionKind, SelectedInstructionKind,
     VirtualRegisterId,
@@ -429,6 +431,14 @@ fn mixed_integer(
     let signed_left = left_type.sign() == IntegerSign::Signed;
     let signed = if signed_left { left } else { right };
     let signed_left_order = signed_left && predicate != LegalizedScalarComparison::Equal;
+    // Compare the two operands in 64-bit unsigned form, then combine with a
+    // sign test on the signed operand using boolean ordering (`0` < `1`):
+    // - For `signed < unsigned` or `signed <= unsigned`, a negative `signed`
+    //   makes the comparison true (`sign_condition` is `0 <= signed`, so
+    //   `0 <= raw` is always true and `1 <= raw` requires `raw == 1`).
+    // - For `==` or `unsigned <(=) signed`, a negative `signed` makes the
+    //   comparison false (`sign_condition` is `signed < 0`, so `sign_condition < raw`
+    //   holds only when `signed >= 0` and `raw == 1`).
     let sign_condition = if signed_left_order {
         sequence.compare(
             zero,

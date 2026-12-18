@@ -1,6 +1,4 @@
-//! Normalize each reachable branch edge once. Both the relational search
-//! and the interval fixed point read this same list of conditions. Values
-//! are in predecessor space until the edge bindings are applied.
+// Edge-guard normalization for `scoped_ranges`: flattens reachable branch conditions once in predecessor space for both relational and interval passes.
 
 use super::{ConditionDef, LegalizedScalarComparison, ValueId};
 

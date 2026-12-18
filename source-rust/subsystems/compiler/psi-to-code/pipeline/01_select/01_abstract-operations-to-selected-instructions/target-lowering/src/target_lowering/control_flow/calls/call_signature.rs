@@ -1,3 +1,6 @@
+// Derives a target `PreparedCallSignature` (call plan plus per-parameter
+// shapes and placements) for static machine and indirect callable call sites.
+
 use abstract_operations::{AbstractCallSignature, StructuralCallFormal};
 use calling_conventions::{ValuePlacement, ValueShape};
 use semantic_vocabulary::ScalarType;
@@ -8,17 +11,17 @@ use crate::target_lowering::structural_signature::{StructuralCallPlan, Structura
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 
 pub(crate) struct PreparedScalarCallFormal {
-    pub(crate) scalar_type: ScalarType,
-    pub(crate) placement: ValuePlacement,
+    pub(crate) scalar_type: ScalarType, // Declared scalar type of this parameter.
+    pub(crate) placement: ValuePlacement, // ABI register/stack slot assigned by the call plan.
 }
 
 pub(crate) struct PreparedStructuralCallFormal {
-    pub(crate) shape: ValueShape,
-    pub(crate) placement: ValuePlacement,
+    pub(crate) shape: ValueShape, // ABI transport shape (owned value or borrow pointer/view).
+    pub(crate) placement: ValuePlacement, // ABI register/stack slot assigned by the call plan.
 }
 
 pub(crate) struct PreparedCallSignature {
-    pub(crate) call_plan: StructuralCallPlan,
+    pub(crate) call_plan: StructuralCallPlan, // Full target call plan (scalars precede structural formals).
     pub(crate) scalar_parameters: Vec<PreparedScalarCallFormal>,
     pub(crate) parameters: Vec<PreparedStructuralCallFormal>,
 }
@@ -81,6 +84,8 @@ pub(crate) fn prepare(
         (AbstractCallSignature::Machine(callee), None) => {
             signature.plan(target, types.permits_extended_arguments(callee.machine))?
         }
+        // Indirect callables must obey the uniform calling convention without
+        // machine-specific extended-argument overrides.
         (AbstractCallSignature::Callable(_), _) => signature.plan(target, false)?,
     };
     let structural_shapes = signature.structural_shapes();

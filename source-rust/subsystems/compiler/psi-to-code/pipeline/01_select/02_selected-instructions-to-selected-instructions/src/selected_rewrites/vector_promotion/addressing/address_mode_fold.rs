@@ -1,3 +1,6 @@
+// Folds frame, displacement, shifted-index, common-base, sign-extended indexed-load, and
+// x86-64 memory-source ALU addressing modes directly into selected loads and stores.
+
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 

@@ -1,3 +1,5 @@
+// Lowers stores of borrowed 16-byte `(backing, length)` byte-view descriptors into structural fields or descriptor homes.
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
@@ -90,6 +92,8 @@ pub(crate) fn replace(
         root,
         indices,
     )?;
+    // Copy the two 8-byte words of the borrowed byte-view descriptor: data pointer at
+    // `descriptor_offset` and byte length at `descriptor_offset + 8`.
     let backing = transport_register(builder, *source, 0)?;
     memory(
         builder,

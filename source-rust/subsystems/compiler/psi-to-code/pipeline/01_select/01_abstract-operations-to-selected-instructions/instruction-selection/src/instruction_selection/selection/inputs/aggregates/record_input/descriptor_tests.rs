@@ -1,3 +1,5 @@
+// Unit tests for `descriptor_family` access compatibility on borrowed byte-sequence fields.
+
 use super::{StructuralTypeShape, descriptor_family};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
 

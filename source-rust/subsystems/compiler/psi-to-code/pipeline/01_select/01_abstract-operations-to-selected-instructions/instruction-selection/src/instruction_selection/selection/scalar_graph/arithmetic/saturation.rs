@@ -1,4 +1,4 @@
-//! Clamp a saturated machine word to a narrower source integer interval.
+// Branchless clamping of a saturated 64-bit machine word to a narrower source integer interval.
 
 use super::super::{SelectedInstructionError, ValueSequence, VirtualRegisterId};
 use selected_instructions::SelectedInstructionKind as Kind;
@@ -29,6 +29,8 @@ impl ValueSequence<'_, '_> {
         self.choose_bound(raw, maximum, above, zero)
     }
 
+    // Turn the 0/1 `predicate` into an all-zeros or all-ones mask via `0 - predicate`,
+    // then blend `raw` and `bound` without introducing a control-flow split.
     fn choose_bound(
         &mut self,
         raw: VirtualRegisterId,

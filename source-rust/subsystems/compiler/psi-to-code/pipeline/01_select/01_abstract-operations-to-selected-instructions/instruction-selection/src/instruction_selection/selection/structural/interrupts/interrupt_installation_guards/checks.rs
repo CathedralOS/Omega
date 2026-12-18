@@ -1,9 +1,12 @@
+// Low-level selected-instruction helpers (comparisons, alignment tests, scratch-backed loops,
+// and refusal-region branches) shared by the static interrupt installation guards.
+
 use super::*;
 pub(crate) struct Checks<'a> {
-    pub(crate) row: &'a LegalizedScalarInstruction,
-    pub(crate) region: &'a RefusalRegion,
-    pub(crate) anchor: PlaceId,
-    pub(crate) home: VirtualRegisterId,
+    pub(crate) row: &'a LegalizedScalarInstruction, // Enclosing `InstallStaticInterrupt` instruction.
+    pub(crate) region: &'a RefusalRegion, // Active refusal region branched to whenever a guard fails.
+    pub(crate) anchor: PlaceId, // IDT place used to tag transport registers and local scratch footprints.
+    pub(crate) home: VirtualRegisterId, // Base pointer to the 144-byte `CONTROL_BYTES` boundary scratch block.
 }
 impl Checks<'_> {
     pub(crate) fn constant(

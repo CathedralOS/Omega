@@ -1,3 +1,6 @@
+// Derives `InstalledInterruptOperandLayout` (table/GDT sizes, stack/arrival strides, and frame tags)
+// from the six structural operand types of `InstallStaticInterrupt`.
+
 use super::*;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::StructuralTypeShape;

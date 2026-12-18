@@ -1,3 +1,5 @@
+// Native IEEE-754 float register residency planning (`VECTOR128` / `FLOAT64`) and instruction selection.
+
 use super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, VirtualRegisterId,
 };
@@ -44,8 +46,8 @@ const MAX_FLOAT64_ENTRY_PARAMS_X86_64: usize = 2;
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeFloatRegKeys {
-    pub(crate) vec128_class: RegisterClassId,
-    pub(crate) float64_class: RegisterClassId,
+    pub(crate) vec128_class: RegisterClassId, // Arithmetic bank (`VECTOR128` on x86-64, `FLOAT64` or `VECTOR128` on AArch64).
+    pub(crate) float64_class: RegisterClassId, // Cross-block/call bank; equals `vec128_class` on unified targets.
     binary_key: RegisterConstraintKey,
     unary_key: RegisterConstraintKey,
     compare_key: RegisterConstraintKey,
@@ -57,12 +59,12 @@ pub(crate) struct NativeFloatRegKeys {
     from_gpr64_key: RegisterConstraintKey,
     to_gpr64_kind: SelectedInstructionKind,
     to_gpr64_key: RegisterConstraintKey,
-    float64_to_vec128_key: Option<RegisterConstraintKey>,
-    vec128_to_float64_key: Option<RegisterConstraintKey>,
+    float64_to_vec128_key: Option<RegisterConstraintKey>, // None when `vec128_class == float64_class`.
+    vec128_to_float64_key: Option<RegisterConstraintKey>, // None when `vec128_class == float64_class`.
     pub(crate) materialize_imm_key: Option<RegisterConstraintKey>,
     pub(crate) compare_flags_key: Option<RegisterConstraintKey>,
     pub(crate) copy_float64_key: Option<RegisterConstraintKey>,
-    pub(crate) max_live_gpr_shadows: usize,
+    pub(crate) max_live_gpr_shadows: usize, // Cap on cached GPR->FP shadows in `LiveFloatRegisters` before FIFO eviction.
 }
 
 impl NativeFloatRegKeys {

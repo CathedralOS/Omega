@@ -1,3 +1,6 @@
+// Forward local-slot stores and exact-width loads into later loads, and
+// eliminate dead stores to non-escaping or pre-escape entry local slots.
+
 use super::{
     CfgDominators, InstructionAccessIndex, RegisterUsage, append_merged_provenance,
     apply_substitutions, collect_edge_transported_registers, entry_block_without_predecessors,
@@ -19,13 +22,10 @@ use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerValue, ScalarType
 #[derive(Clone, Copy)]
 struct TrackedLocalValue {
     slot: LocalStorageSlotId,
-    offset: u32,
-    size: u32,
-    register: VirtualRegisterId,
-    /// `true` when `register` was produced by an exact-width `Load{8,16,32,64}`,
-    /// so its upper carrier bits already match a same-width reload even for
-    /// signed narrow integer types.
-    from_exact_load: bool,
+    offset: u32,                 // Byte offset from the start of `slot`.
+    size: u32,                   // Exact access width in bytes (1, 2, 4, or 8).
+    register: VirtualRegisterId, // SSA or edge-only register holding the stored or loaded value.
+    from_exact_load: bool, // True when produced by an exact-width Load{8,16,32,64}, so upper carrier bits already match a same-width reload even for signed narrow integers.
 }
 
 #[derive(Clone, Copy)]

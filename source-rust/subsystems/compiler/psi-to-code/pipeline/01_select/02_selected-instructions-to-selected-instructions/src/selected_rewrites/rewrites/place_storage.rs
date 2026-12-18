@@ -1,3 +1,6 @@
+// Maps local storage slots back to structural place declarations and checks byte-extent
+// overlap for memory accesses during selected-instruction rewrites.
+
 use selected_instructions::{
     LocalStorageSlotId, SelectedFunction, SelectedMemoryAccess, SelectedMemoryAccessRole,
 };
@@ -38,6 +41,8 @@ pub(crate) fn local_slot_is_place_storage(
                             if producer == operation
                     )
             };
+            // `PlaceId` is 1-based and normally stored in declaration order; probe directly
+            // in O(1) before falling back to a linear scan for sparse or reordered tables.
             if let Some(index) = (place.get() as usize).checked_sub(1)
                 && let Some(declaration) = structural_places.get(index)
                 && declaration.id == place
@@ -58,6 +63,8 @@ pub(crate) fn local_slot_is_place_storage(
         | LocalStorageSlotId::WideScratch { .. } => false,
     }
 }
+// `dynamic_reach` means the queried range extends dynamically from `byte_offset` onward
+// with no upper bound, so any access ending after `byte_offset` may alias it.
 pub(crate) const fn extent_intersects(
     byte_offset: u32,
     byte_count: u32,

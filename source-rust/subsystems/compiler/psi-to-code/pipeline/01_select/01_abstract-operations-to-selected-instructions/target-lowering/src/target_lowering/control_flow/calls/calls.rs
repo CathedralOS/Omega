@@ -1,3 +1,7 @@
+// Lowers `Call`, `CallStructural`, `InvokeNoNormal`, and affine `CleanupCall`
+// sites by matching callee ABI contracts, dispatching structural argument
+// lowering, and landing call results.
+
 use super::primitive_storage::retain_result;
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
@@ -28,8 +32,8 @@ use terminal_psi::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CallContract {
-    PublishedScalar,
-    Ordinary,
+    PublishedScalar, // Legacy pure-scalar `Call` that must match a published `ScalarFunctionAbi`.
+    Ordinary,        // General `CallStructural` supporting unit, scalar, or structural results.
 }
 
 pub(crate) fn lower_no_normal(
@@ -137,10 +141,10 @@ struct Invocation<'a> {
     psi_operation: OperationId,
     suspension_crossing: Option<semantic_vocabulary::SuspensionCrossingId>,
     target: AbstractCallTarget,
-    diagnostic_owner: MachineId,
+    diagnostic_owner: MachineId, // Callee machine when static, or caller machine for indirect callables.
     scalar_arguments: &'a [ValueId],
     structural_arguments: &'a [StructuralArgument],
-    opened_arguments: &'a [(usize, semantic_vocabulary::StructuralTypeId)],
+    opened_arguments: &'a [(usize, semantic_vocabulary::StructuralTypeId)], // (position, stored_type) for opened package fields.
     claim_transfers: &'a [ClaimTransfer],
     requirement_obligations: &'a [ObligationId],
     crash_continuations: &'a [CrashRouteBucket],
@@ -690,6 +694,8 @@ fn structural_result_home(
     Ok(result_home)
 }
 
+// Fast-path avoids heap allocation and sorting when the call mints no new
+// qualifications and the callee/result slices are already strictly sorted.
 fn result_qualifications_match(
     qualifications: &[semantic_vocabulary::StructuralDomainId],
     result: &terminal_psi::StructuralOperationResult,

@@ -1,3 +1,7 @@
+// Intra-block scalar constant folding, target-immediate folding, redundant
+// zero-extension/mask elision, and `ByteViewAddress` reassociation for
+// `vector_promotion`.
+
 use super::cleanup::{collect_used_vregs, is_pure_scalar_provenance};
 use super::*;
 use selected_instructions::scratch::StampMap;

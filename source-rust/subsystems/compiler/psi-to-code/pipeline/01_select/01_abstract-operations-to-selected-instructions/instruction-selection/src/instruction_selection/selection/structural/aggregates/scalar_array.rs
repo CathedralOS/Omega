@@ -1,3 +1,6 @@
+// Scalar array establishment lowering and contiguous shared byte-slice aliasing analysis
+// so `[u8; N]` arrays read sequentially from an immutable `@[u8]` view alias its backing bytes directly.
+
 use super::super::{Builder, LegalizedScalarInstruction, local_storage};
 use super::place_aliasing::PlaceAliasingFacts;
 use crate::instruction_selection::SelectedInstructionError;
@@ -10,21 +13,22 @@ use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralTypeShape
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ByteSliceArrayAlias {
-    pub(crate) operation: OperationId,
-    pub(crate) sequence: PlaceId,
-    pub(crate) base_offset: u32,
+    pub(crate) operation: OperationId, // `EstablishScalarArray` operation that can alias `sequence`.
+    pub(crate) sequence: PlaceId, // Immutable shared `@[u8]` place providing the backing bytes.
+    pub(crate) base_offset: u32,  // Constant byte offset of element 0 within `sequence`.
 }
 
 #[derive(Default)]
 pub(crate) struct ByteSliceArrayAliasPlan {
-    aliases: Vec<ByteSliceArrayAlias>,
-    elidable_reads: Vec<OperationId>,
+    aliases: Vec<ByteSliceArrayAlias>, // Sorted by `operation` for binary search during selection.
+    elidable_reads: Vec<OperationId>, // Sorted, deduped `ByteSequenceRead` ops rendered dead when their array aliases.
 }
 
 const IMMUTABLE_SEQ_INLINE_BITS: usize = 256;
 const IMMUTABLE_SEQ_OVERFLOW_INLINE_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
+// SplitMix64 finalizer to spread sequential `PlaceId` values across the power-of-two overflow table.
 #[inline]
 fn hash_place_id(place: PlaceId) -> u64 {
     let mut mixed = place.get();
@@ -35,10 +39,10 @@ fn hash_place_id(place: PlaceId) -> u64 {
 
 #[derive(Default)]
 struct ImmutableByteSeqSet {
-    inline_words: [u64; 4],
-    overflow_entries: Vec<PlaceId>,
-    overflow_slots: Option<Box<[u32]>>,
-    non_empty: bool,
+    inline_words: [u64; 4], // Inline 256-bit bitset covering `PlaceId` values < 256 without heap allocation.
+    overflow_entries: Vec<PlaceId>, // High `PlaceId` values >= 256; scanned linearly until `overflow_slots` is allocated.
+    overflow_slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `overflow_entries` once len > 16; `EMPTY_SLOT` marks unused.
+    non_empty: bool, // Tracks whether any ID was inserted so `is_empty()` is O(1) without scanning `inline_words`.
 }
 
 impl ImmutableByteSeqSet {

@@ -1,11 +1,14 @@
+// Resolves projected byte-sequence fields on readable structural roots to their
+// byte offset, descriptor flag, and indirect pointer slots.
+
 use super::super::established_view_input::{element_view_type, view_access};
 
 pub(crate) struct FieldBytes {
-    offset: u32,
-    pub(crate) is_descriptor: bool,
+    offset: u32, // Byte offset to either the descriptor or the inline byte payload.
+    pub(crate) is_descriptor: bool, // True for a `(pointer, length)` view descriptor; false for inline owned storage.
     pub(crate) pointer_slots: Vec<
         crate::instruction_selection::structural_inputs::structural_reference_input::PointerSlot,
-    >,
+    >, // Intermediate reference hops traversed before reaching `offset`.
 }
 
 impl FieldBytes {
@@ -37,6 +40,8 @@ impl FieldBytes {
             offset
         } else {
             geometry.capacity?;
+            // Inline bounded-owned byte storage places its payload bytes
+            // immediately after the 8-byte length word.
             geometry.length_offset.checked_add(8)?
         };
         Some(Self {

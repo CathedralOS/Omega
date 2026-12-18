@@ -1,5 +1,5 @@
-//! A checked narrow integer constrains the low part of an ABI word.
-//! Its upper bits may remain arbitrary until the entry transfer.
+// Tests that narrow-integer entry normalization survives dirty upper ABI bits
+// and that `byte_site_replay` distinguishes proof gaps from wrong constants.
 use super::*;
 use operation_evidence::value_ranges::ValueRange;
 use register_environment::baseline_target_register_environment;

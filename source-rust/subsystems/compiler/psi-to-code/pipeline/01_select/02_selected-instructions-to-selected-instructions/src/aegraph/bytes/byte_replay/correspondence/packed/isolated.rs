@@ -1,6 +1,12 @@
-//! Independent packed results beside scalar arithmetic. The two
-//! banks must have disjoint producers and users. No scalar operation
-//! is allowed to consume the vector term, even as an unused alternative.
+// Verifies mixed regions where independent `PackedMaterializeZero` or `PackedCopy128Reg`
+// instructions sit alongside scalar arithmetic. We parse each row in its own register bank
+// (class 2 on ARM64, class 5 on x86-64), check per-instruction and per-choice prices via
+// `prices`, enforce identical ordered instruction IDs on retained packed copies, and prove
+// that scalar and vector operands never overlap or alias in the e-graph.
+//
+// Scope boundary: no scalar operation may consume a vector term—even on an unselected
+// graph edge—and regions mixing both `PackedMaterializeZero` and `PackedCopy128Reg` or
+// containing vector lane arithmetic are rejected as `Unsupported`.
 #[path = "isolated/prices.rs"]
 mod prices;
 use super::super::{Check, Graph, Invalid, Row, Unsupported, rows};

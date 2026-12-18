@@ -1,3 +1,5 @@
+// Unit tests for `load_forwarding::admission`: verifies conservative backing-write
+// interference and exact place/offset matching for load-to-load reuse.
 use super::*;
 
 #[test]

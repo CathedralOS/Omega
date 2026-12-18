@@ -1,3 +1,8 @@
+// Entry point for the `SelectedLowering` optimization phase. We validate that the caller's
+// `OptimizationPhaseSelections` target `SelectedLowering`, fold every enabled entry in
+// `SELECTED_LOWERING_RULE_CATALOG` into a single `LiteralFoldPolicy`, and re-export the
+// catalog and `literal_fold` driver to `selected_rewrites`.
+
 pub(crate) mod catalog;
 #[path = "literal_fold/literal_fold.rs"]
 pub(crate) mod literal_fold;

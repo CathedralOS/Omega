@@ -1,8 +1,23 @@
-/*
-We select and validate resource access-lifecycle operations (`AccessLifecycle`),
-including initialization, relocation, resource-profile compatibility, result
-layout, and view projection.
-*/
+// We select and validate resource access-lifecycle operations (`AccessLifecycle`):
+// `Initialize`, `View`, `Relocate`, and `MoveOut`.
+//
+// `emit` looks up the retained `TerminalAccessLifecyclePlan`, dispatches
+// `Initialize`, `View`, and `Relocate` to their dedicated submodules, and
+// handles `MoveOut` directly here. All four operations share `ImageHome`,
+// `ScalarImageCodec`, `aggregate_chunks`, and `transfer_image` to move fields
+// (whole bytes, authored bit-fragments, and strided arrays) between owned
+// native values and backing storage, and call `resource_profile::compatibility`
+// plus `outcome::decide` to validate runtime supply profiles and base
+// alignment/range congruence before committing.
+
+// Static placement admission and layout planning happen upstream in
+// `access_admission` and `layout_plans`. This module only emits the runtime
+// validation, compatibility assessment, and image-transfer instruction
+// sequences for already-admitted plans.
+
+// Unit tests in `tests.rs` and `resource_profile/tests.rs` execute the emitted
+// `SelectedInstruction` sequences directly on a lightweight interpreter across
+// all four native targets to verify byte-exact staging, rejection, and traps.
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
@@ -300,10 +315,10 @@ fn owner_word(
 
 #[derive(Clone, Copy)]
 pub(crate) struct ImageHome<'indices> {
-    storage: fragmented_scalar::StorageAccess<'indices>,
+    storage: fragmented_scalar::StorageAccess<'indices>, // Selects Place vs Local vs Backing memory footprint accounting.
     place: PlaceId,
-    pointer: VirtualRegisterId,
-    byte_offset: u32,
+    pointer: VirtualRegisterId, // Base address register before applying `byte_offset`.
+    byte_offset: u32, // Constant displacement from `pointer` to the start of this image or record.
 }
 
 impl ImageHome<'_> {
@@ -464,9 +479,9 @@ fn field_region(
 
 #[derive(Debug, PartialEq, Eq)]
 struct ImageChunk {
-    source_offset: u32,
-    destination_offset: u32,
-    byte_count: u32,
+    source_offset: u32,      // Offset within the resident image.
+    destination_offset: u32, // Offset within the owned field (respecting authored element stride).
+    byte_count: u32,         // Element payload bytes only; excludes stride padding.
 }
 
 fn aggregate_chunks(
@@ -588,8 +603,8 @@ fn decode_scalar(
 }
 
 enum ScalarImageCodec {
-    Bytes { byte_offset: u32, width: u32 },
-    Fragments(AuthoredBitFragments),
+    Bytes { byte_offset: u32, width: u32 }, // Contiguous `1..=8`-byte little-endian scalar at `byte_offset`.
+    Fragments(AuthoredBitFragments), // Bit-sliced scalar spread across one or more container words.
 }
 
 impl ScalarImageCodec {

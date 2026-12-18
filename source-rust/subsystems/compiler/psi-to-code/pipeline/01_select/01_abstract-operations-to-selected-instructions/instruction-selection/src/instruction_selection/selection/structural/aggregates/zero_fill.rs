@@ -1,3 +1,6 @@
+// Shared zero-fill lowering for structural homes: emits straight-line 256/128-bit vector or
+// scalar zero stores up to the inline budget and falls back to `ZeroBytes` loops for larger extents.
+
 use super::super::{
     Builder, LegalizedScalarInstruction, SelectedInstructionKind, SelectedMemoryAccessRole, memory,
     transport_register,
@@ -9,6 +12,8 @@ use register_model::RegisterConstraintKey;
 use selected_instructions::VirtualRegisterId;
 use semantic_vocabulary::{IntegerValue, PlaceId};
 
+// Upper bounds for straight-line vector zero-init before switching to a `ZeroBytes` loop;
+// 256 bytes fits in 8 AVX2 or 16 NEON/SSE stores without bloating code size.
 pub(crate) const INLINE_HOME_MAX_BYTES: u32 = 256;
 pub(crate) const INLINE_VECTOR_MAX_STORES: usize = 16;
 

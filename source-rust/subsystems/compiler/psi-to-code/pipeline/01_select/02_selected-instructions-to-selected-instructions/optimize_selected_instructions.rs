@@ -1,9 +1,26 @@
-/*
-Selected optimization runs the requested structural rewrites and catalog slice,
-then publishes the current instructions and completed analyses as `SelectedBody`.
-An identity run publishes liveness and live ranges; a catalog slice also publishes
-its allocation legality.
-*/
+// We drive selected-instruction optimization (`optimize_selected_instructions`)
+// and publish the resulting `SelectedBody` (plus an optional `RetainedSelection`
+// snapshot when the caller requests replay inputs). Execution runs in three
+// ordered phases:
+// 1. Baseline normalization (`normalize_baseline_simd`,
+//    `normalize_baseline_addressing`) followed by structural rewrites
+//    (`run_structural_rewrites`, including `aegraph` region optimization and
+//    inlining), after which `verify_selected_plan_invariants` checks the whole
+//    plan once.
+// 2. Mandatory liveness (`stage_optimized_liveness`) and live-range
+//    (`stage_optimized_live_ranges`) analysis. If no catalog slice is selected,
+//    we publish immediately with zero extra passes.
+// 3. Single-phase catalog fixed point (`SelectedLowering` or `PreAllocation`),
+//    which stages allocation legality, runs the selected rewrite slice, restages
+//    the run's validated analyses without recomputing them (`RewrittenProgram::restage`),
+//    and checks only the delta invariants against the pre-slice plan.
+
+// We allow at most one executable catalog phase per invocation and reject any
+// selection that mixes unexecutable phases with an active catalog slice
+// (`unexecutable_catalog_composition`). Whenever a rewrite mutates a function
+// body, `rewritten_plan_with_inlined_callees` invalidates that machine's
+// `VirtualRegisterId`-keyed `selected_value_ranges` while leaving untouched
+// machines' ranges intact so stale register IDs can never be misread downstream.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -44,7 +61,7 @@ use selected_instructions::SelectedProgram;
 /// The allocation handoff and, on explicit request, the inputs for independent replay.
 pub struct OptimizedSelection {
     pub program: selected_body::SelectedBody,
-    pub replay: Option<Box<RetainedSelection>>,
+    pub replay: Option<Box<RetainedSelection>>, // Populated only when `body.retains_stage_inputs()` is true.
 }
 
 /// A caller must supply the result issued by instruction selection.

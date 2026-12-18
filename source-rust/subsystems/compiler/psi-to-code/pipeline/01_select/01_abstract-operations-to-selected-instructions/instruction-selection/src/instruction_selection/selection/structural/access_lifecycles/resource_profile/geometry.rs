@@ -1,3 +1,5 @@
+// Derives native byte offsets, strides, and capacities for the core `ResourceProfile` type hierarchy from `NativeGeometry`.
+
 use super::{SelectedInstructionError, failure};
 use crate::instruction_selection::structural_inputs::structural_reference_input;
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId};
@@ -8,26 +10,26 @@ use terminal_psi::{
 
 #[derive(Clone, Copy)]
 pub(crate) struct Scalar {
-    pub(crate) offset: u32,
-    pub(crate) width: u32,
+    pub(crate) offset: u32, // Byte offset relative to the enclosing record/profile root.
+    pub(crate) width: u32,  // Byte width (1 for Boolean, 4 for tag, 8 for u64).
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Counted {
-    pub(crate) offset: u32,
-    pub(crate) stride: u32,
-    pub(crate) capacity: u64,
-    pub(crate) count: Scalar,
+    pub(crate) offset: u32,   // Byte offset of the fixed-capacity backing array.
+    pub(crate) stride: u32,   // Byte size of one element in the array.
+    pub(crate) capacity: u64, // Static maximum element count from the core type declaration.
+    pub(crate) count: Scalar, // Offset/width of the runtime element-count u64 field.
 }
 
 pub(crate) struct TransferLayout {
     pub(crate) width: Scalar,
     pub(crate) alignment: Scalar,
-    pub(crate) operations: Option<[Scalar; 12]>,
+    pub(crate) operations: Option<[Scalar; 12]>, // Present for atomic rules (12 Boolean permission flags); `None` for external rules.
 }
 
 pub(crate) struct ProfileLayout {
-    pub(crate) bytes: u32,
+    pub(crate) bytes: u32, // Total byte size of the root `ResourceProfile` value.
     pub(crate) regions: Counted,
     pub(crate) start: Scalar,
     pub(crate) length: Scalar,

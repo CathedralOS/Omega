@@ -1,6 +1,5 @@
-//! Check concrete selected rows before committing a proposed rewrite.
-//! Keep symbolic inputs distinct even if saturation knows extra facts.
-//! See byte_replay/correspondence/CopyKernel.lean for the register model.
+// Validates copy-and-materialize-only `aegraph` rewrites against the concrete
+// register model in `byte_replay/correspondence/CopyKernel.lean` before committing.
 use super::{
     EmitRows, RegisterOperandAccess, SelectedInstruction, SelectedInstructionKind,
     integer_value_to_u64,
@@ -17,14 +16,16 @@ enum Source {
     Literal(u64),
 }
 
+// Keeps `Destination` at 32 bytes (asserted in tests) by packing `Option<Source>`
+// into a u8 tag + u64 payload instead of two `Option<Source>` enums.
 #[derive(Clone, Copy, Default)]
 struct Destination {
-    orig_value: u64,
-    repl_value: u64,
-    register: u32,
-    external_uses: u32,
-    orig_kind: u8,
-    repl_kind: u8,
+    orig_value: u64, // Encoded `Source` payload from `before` (vreg ID or literal word).
+    repl_value: u64, // Encoded `Source` payload from `after`.
+    register: u32,   // Destination virtual register ID; table is sorted by this key.
+    external_uses: u32, // Starts as `total_uses[register]`; decremented for each internal read in `before`.
+    orig_kind: u8,      // `SOURCE_NONE` / `SOURCE_INPUT` / `SOURCE_LITERAL` for `orig_value`.
+    repl_kind: u8,      // `SOURCE_NONE` / `SOURCE_INPUT` / `SOURCE_LITERAL` for `repl_value`.
 }
 
 impl Destination {

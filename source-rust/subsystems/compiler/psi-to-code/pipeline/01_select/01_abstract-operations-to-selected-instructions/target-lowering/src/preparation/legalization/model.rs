@@ -1,3 +1,6 @@
+// Legalization validator identity and structured error types raised while
+// preparing or auditing a target execution plan.
+
 use optimization_core::OptimizationValidatorIdentity;
 
 pub(crate) fn legalization_validator_identity() -> OptimizationValidatorIdentity {

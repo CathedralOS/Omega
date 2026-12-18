@@ -1,3 +1,15 @@
+// Runtime guard pipeline for `InstallStaticInterrupt`, verifying architectural and stack-safety
+// preconditions inside a refusal region before `interrupt_installation::publish` commits TR/IDTR.
+// We allocate a 144-byte 16-byte-aligned boundary scratch block (`CONTROL_BYTES`) shared across
+// the guards and publication: bytes 0..64 hold the published `root` control block, bytes 64..74
+// hold the 10-byte GDTR/IDTR descriptor scratch, and bytes 80..144 hold loop counters, the
+// agreed timer-root slot, and simultaneous-pair stack bounds (all checked by compile-time asserts).
+//
+// The guards check, in order: (1) target CPU/GDT/TSS compatibility via `InstalledInterruptCpuCheck`,
+// (2) IDT gate presence, attributes, reserved zeros, IST range, and callback address parity (`table`),
+// (3) arrival-table vector/frame parity and dedicated IST stack bounds/alignment/disjointness (`stacks`),
+// and (4) pairwise disjointness of stacks that can be simultaneously active (`pairs`).
+
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::operation_control::{
     self as control, RefusalRegion,
@@ -39,21 +51,21 @@ const _: () = assert!(pairs::PAIR_BASE + 8 <= pairs::PAIR_END);
 const _: () = assert!(pairs::PAIR_END + 8 <= CONTROL_BYTES);
 
 pub(crate) struct GuardEntry<'a> {
-    pub entry: &'a bound_installations::BoundInterruptEntry,
-    pub address: VirtualRegisterId,
-    pub requirement: &'a InstalledInterruptStackRequirement,
-    pub gate_byte_offset: u32,
+    pub entry: &'a bound_installations::BoundInterruptEntry, // Bound callback metadata for one admitted IDT slot.
+    pub address: VirtualRegisterId, // Materialized runtime address of the private callback entry point.
+    pub requirement: &'a InstalledInterruptStackRequirement, // Measured stack demand and entry protocol for this callback.
+    pub gate_byte_offset: u32, // 16-byte-aligned byte offset of this gate within the IDT.
 }
 
 pub(crate) struct ValidatedInstallation {
-    pub table: VirtualRegisterId,
-    pub gdt: VirtualRegisterId,
-    pub task: VirtualRegisterId,
-    pub context: VirtualRegisterId,
-    pub descriptor_scratch: VirtualRegisterId,
-    pub timer_root_word: VirtualRegisterId,
-    pub table_bytes: u32,
-    pub gdt_bytes: u32,
+    pub table: VirtualRegisterId, // Base pointer to the caller's IDT storage.
+    pub gdt: VirtualRegisterId,   // Base pointer to the caller's GDT storage.
+    pub task: VirtualRegisterId,  // Base pointer to the 104-byte x86-64 TSS.
+    pub context: VirtualRegisterId, // Pointer to the shared interrupt context stored into `root::CONTEXT`.
+    pub descriptor_scratch: VirtualRegisterId, // Pointer to the 10-byte GDTR/IDTR scratch at `control_home + DESCRIPTOR_OFFSET`.
+    pub timer_root_word: VirtualRegisterId, // Address of `[IST_TOP - root_slot_from_top]` where `control_home` is published.
+    pub table_bytes: u32,                   // Verified byte extent of the IDT.
+    pub gdt_bytes: u32,                     // Verified byte extent of the GDT.
 }
 
 fn failure(reason: &'static str) -> SelectedInstructionError {

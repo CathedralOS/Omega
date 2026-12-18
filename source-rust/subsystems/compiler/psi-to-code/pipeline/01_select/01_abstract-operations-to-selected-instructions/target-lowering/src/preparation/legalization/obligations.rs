@@ -1,3 +1,6 @@
+// Looks up admitted obligation fact identities by `(machine, owner, obligation)`
+// via binary search over the sorted, deduplicated fact catalog.
+
 use crate::preparation::LegalizationError;
 use semantic_vocabulary::ObligationId;
 

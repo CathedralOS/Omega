@@ -1,3 +1,6 @@
+// Resolves and validates the backing source, byte offset, stride, extent, and
+// representation layout when lowering an `EstablishElementView` operation.
+
 use super::*;
 use legalized_operations::structural_inputs::structural_reference_input::projected_collection;
 

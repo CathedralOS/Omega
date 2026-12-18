@@ -1,4 +1,7 @@
-//! Research-only x86-64 list scheduling before physical homes are assigned.
+// Support module for `pressure_order`: `schedule-research`-gated x86-64 list
+// scheduler that reorders pure arithmetic windows (up to `WIDTH` rows) around
+// 3-cycle multiplies, verified by an independent inversion check before
+// applying the permutation in place.
 use super::{
     Kind, OptimizationWorkBudget, RegisterOperandAccess, SelectedFunction, SelectedInstruction,
     renumber_function,
@@ -8,8 +11,8 @@ use std::cmp::Reverse;
 const WIDTH: usize = 32;
 
 pub(crate) struct Trial {
-    distance: usize,
-    machine: Option<u64>,
+    distance: usize, // Max lookahead past the earliest pending row (`0` = original, `4` = near, `WIDTH` = height).
+    machine: Option<u64>, // Optional single-machine filter from `OMEGA_RESEARCH_SCHEDULE_MACHINE`.
 }
 
 pub(crate) fn trial() -> Option<Trial> {
@@ -103,8 +106,8 @@ fn prefix(rows: &[SelectedInstruction]) -> &[SelectedInstruction] {
 
 #[derive(Clone, Copy, Debug)]
 struct WindowOrder {
-    slots: [u8; WIDTH],
-    len: u8,
+    slots: [u8; WIDTH], // Permutation of `0..len`: `slots[new_pos] = old_pos`.
+    len: u8,            // Active prefix length (`<= WIDTH`).
 }
 
 impl WindowOrder {

@@ -1,3 +1,5 @@
+// Unit tests for `load_forwarding::index`: verifies that constant byte-sequence
+// subscripts require a unique, un-redefined literal carrier.
 use super::*;
 use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
 use optimization_core::{AcceptedObligationFactIdentity, OptimizationWorkBudget};

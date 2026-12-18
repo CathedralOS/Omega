@@ -1,6 +1,6 @@
-//! Independent literal-content census for a direct x86-64 Mach-O dylib.
-//! An address may be rematerialized. Check coverage and payloads without
-//! attributing physical registers to individual selected instructions.
+// Support for `byte_site_replay`: decodes the `__TEXT,__text` section of a
+// direct x86-64 Mach-O dylib and checks that every RIP-relative `lea` and
+// literal-pool payload matches the selected literal census.
 use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Register};
 
 #[path = "image/consumers.rs"]
@@ -13,18 +13,18 @@ pub(super) use index::{Calculation, Inputs, Update};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Consumer {
-    Indexed(usize),
-    Descriptor(usize),
-    Loop { length: usize, position: usize },
-    Views { length: usize, uses: usize },
+    Indexed(usize),                          // Element width in bytes (`1`, `4`, or `8`)
+    Descriptor(usize),                       // Byte-view length materialized on the stack
+    Loop { length: usize, position: usize }, // Grouped byte-loop consumer and selected site index
+    Views { length: usize, uses: usize },    // Grouped stack-view consumers and expected slot count
 }
 
 pub(super) struct Literal {
-    pub(super) calculation: Option<Calculation>,
+    pub(super) calculation: Option<Calculation>, // Index provenance check for 4/8-byte indexed loads
     pub(super) consumer: Consumer,
-    pub(super) follows: bool,
-    pub(super) bytes: Vec<u8>,
-    pub(super) alignment: usize,
+    pub(super) follows: bool, // True when contiguous with the preceding selected `ImageAddress`
+    pub(super) bytes: Vec<u8>, // Exact little-endian payload expected in the pool
+    pub(super) alignment: usize, // Required byte alignment in `__text`
 }
 fn word(bytes: &[u8], offset: usize) -> usize {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
@@ -75,10 +75,10 @@ fn text_section(image: &[u8]) -> &[u8] {
 }
 
 struct Reference {
-    offset: usize,
-    start: usize,
-    end: usize,
-    register: Register,
+    offset: usize,      // Pool byte offset inside `__text`
+    start: usize,       // Byte offset of the `lea` instruction in `__text`
+    end: usize,         // Byte offset immediately after the `lea`
+    register: Register, // Destination GPR holding the literal base pointer
 }
 
 // A content census alone cannot distinguish two swapped addresses.

@@ -1,3 +1,5 @@
+// Validates block-parameter definitions and successor edge bindings (`validate_parameters`, `validate_successors`), populates block-entry scalar bindings (`enter`), and re-homes bound references across edges (`re_home_bound_references`).
+
 use super::{KnownUnitInteger, LiveDefinitions, references};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
@@ -129,6 +131,8 @@ pub(crate) fn re_home_bound_references(
             ));
         }
     }
+    // Clear any prior reference entries rooted at owned destination parameters before
+    // inserting the newly captured ones so stale entries cannot leak across edges.
     let mut owned_parameter_places = arena::IdSet::new();
     for parameter in parameters {
         if parameter.access == terminal_psi::StructuralAccess::Owned {

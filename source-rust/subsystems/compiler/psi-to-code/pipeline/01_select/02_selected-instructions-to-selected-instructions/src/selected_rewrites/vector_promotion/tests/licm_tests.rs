@@ -1,3 +1,7 @@
+// Tests for loop-invariant code motion, slice-descriptor and `.rodata` load
+// hoisting, pure integer ALU hoisting, register-pressure caps, loop scalar
+// field promotion, and entry/edge def accounting across passes.
+
 use super::*;
 
 #[test]

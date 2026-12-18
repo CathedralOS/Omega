@@ -1,3 +1,5 @@
+// Checks whether a boundary call is an exact claim-completion-only handoff that transfers linear entry claims directly to boundary receipts without scalar arguments or results.
+
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{AbstractFunction, CompletionClaimSource};
 use semantic_vocabulary::{PlaceId, ValueId};
@@ -24,6 +26,8 @@ pub(super) fn claim_completion_only_boundary_is_exact(
             requirement.argument_index as usize >= declaration.structural_parameters.len()
         })
         || completion_receipts.is_empty()
+        // Require strictly sorted, duplicate-free claim sources and receipts so
+        // the 1:1 matching against `function.entry_claims` below is unambiguous.
         || completion_claim_sources
             .windows(2)
             .any(|pair| pair[0] >= pair[1])

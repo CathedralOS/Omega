@@ -1,3 +1,6 @@
+// Unit tests verifying structural call signatures, native region window
+// alignment/sizing rules, and borrowed storage layout capture.
+
 use super::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::StructuralTypeCatalog;
 use semantic_vocabulary::{

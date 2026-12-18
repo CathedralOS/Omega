@@ -1,5 +1,7 @@
-//! Audit the prefix left by a consumed call. The selected use at a fixed ABI
-//! view, not the inliner's argument plan, identifies the source register.
+// Support module for `copied_calls`: audits the parameter-transfer prefix left
+// in the caller block after inlining, matching source registers by fixed ABI
+// view independently of the inliner's argument plan.
+
 use super::Source;
 use operation_evidence::provenance::PsiProvenance;
 use register_environment::ValidatedTargetRegisterEnvironment;

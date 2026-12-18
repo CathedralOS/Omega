@@ -1,6 +1,5 @@
-//! Order facts between two immutable SSA values. Compare the same subjects
-//! after substituting successor arguments. An unknown arrival, a loop header,
-//! or a spent work budget cannot contribute a path-local proof.
+// Path-local order facts between immutable SSA values and effect-chained sealed index bounds for `scoped_ranges`.
+
 use super::{ConditionDef, GuardComparisons, OutgoingEdge, ScopedValueRanges};
 use legalized_operations::{
     LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedScalarInstructionKind,

@@ -1,6 +1,19 @@
-//! A closed direct-call entry can reuse a bound on its actual machine word.
-//! Start from the original selection. Forward through canonical copies of
-//! the same parameter after proving every input. Leave the contract unchanged.
+// Anchor for interprocedural value-range refinement on closed direct-call
+// entries. When a machine is not externally reachable (so its callers are all
+// known and resolved in `callable_invocations`), we collect every distinct
+// selected call site targeting that machine, read each caller's proved
+// `ValueRange` at the call block, and hand the edges to `forwarding` (and
+// `block_inputs` for callers that pass block parameters through loops).
+//
+// `forwarding::resolve` propagates bounds only after every incoming edge for a
+// parameter is proved, and intersects any resulting narrower range back into
+// the callee's existing `selected_value_ranges` table without adding new
+// registers or altering ABI contracts.
+
+// Scope boundary: we bail out completely if any invocation target in the
+// program is unresolved, and we skip any callee that requires entry integer
+// normalization (external/address-taken/installation entries). A single missing
+// site or unproved register vetoes the join so ranges stay sound.
 
 mod block_inputs;
 mod forwarding;
@@ -28,10 +41,10 @@ use terminal_psi::execution::callable_reach::{
 
 struct DirectCall<'a> {
     caller: &'a SelectedFunctionBundle,
-    block: SelectedBlockId,
-    instruction: &'a SelectedInstruction,
-    arguments: &'a [LegalizedScalarArgument],
-    operation: OperationId,
+    block: SelectedBlockId, // Caller block where the call executes (used to query guarded ranges).
+    instruction: &'a SelectedInstruction, // Selected call instruction whose `Use` operands supply the actual registers.
+    arguments: &'a [LegalizedScalarArgument], // Validated scalar prefix matching `abi.scalar_parameters`.
+    operation: OperationId, // Psi operation ID that pairs with `caller.function.machine` to identify the site.
 }
 
 impl DirectCall<'_> {

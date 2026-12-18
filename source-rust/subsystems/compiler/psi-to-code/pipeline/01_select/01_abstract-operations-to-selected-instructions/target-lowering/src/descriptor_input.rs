@@ -1,5 +1,6 @@
-// Descriptor-reading foreign input guards and contiguous scalar-prefix derivation.
-// A native descriptor-reading foreign call may alter only an independently reconstructed scalar prefix before any opaque interval, sum discriminator, atomic resident, Boolean field, or refined domain. Both the producer and receiving audit derive `DescriptorInputGuard` from the admitted ABI and structural layout without trusting caller-proposed bounds; repetition coverage groups by stride so huge fixed arrays are checked in time proportional to declaration recipes.
+// Derives `DescriptorInputGuard` and contiguous unrestricted scalar prefixes
+// for descriptor-reading foreign calls from admitted ABIs and storage layouts,
+// grouping repetitions by stride so large fixed arrays check in recipe time.
 
 use calling_conventions::{CallSignature, ValueShape, validate_boundary_entry_plan};
 use runtime_abi::{
@@ -313,10 +314,10 @@ fn scalar_prefix_byte_width(
 }
 
 struct PrefixRecipe {
-    offset: u32,
-    bytes: u32,
-    path: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
-    repetitions: Vec<NativeStorageRepetition>,
+    offset: u32, // Base byte offset of the first scalar element.
+    bytes: u32,  // Native byte width of the closed scalar field.
+    path: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>, // Structural path used to group sibling fields sharing an enclosing array repetition.
+    repetitions: Vec<NativeStorageRepetition>, // Enclosing array strides ordered outermost-to-innermost.
 }
 
 fn coverage(recipes: &[&PrefixRecipe], depth: usize) -> Result<Vec<(u32, u32)>, &'static str> {

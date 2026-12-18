@@ -1,3 +1,7 @@
+// Indexes boundary calls and installed provider call evidence, then checks
+// that every installed provider record matches the plan's call arguments,
+// result shape, and declared provider candidates.
+
 use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};

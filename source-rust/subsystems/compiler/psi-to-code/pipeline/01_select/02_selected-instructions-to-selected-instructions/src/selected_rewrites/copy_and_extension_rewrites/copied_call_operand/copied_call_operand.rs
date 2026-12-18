@@ -1,3 +1,14 @@
+// We fold a `CopyI64` producer directly into a following call instruction's
+// `Use` operands within the same block. `admission::admit` validates the
+// producer/consumer pair against the declarative rule table in `pair.rs`,
+// target register constraints, fixed-view pinning, intervening writes, and
+// post-call liveness of the copied source; we then clone the plan, substitute
+// the rewritten call instruction, invalidate selected value ranges for the
+// modified machine, and seal `ValidatedCopiedCallOperand`.
+//
+// `copied_call_operand_measured_steps` mirrors the step charge computed during
+// admission so callers can budget the rewrite before invoking it.
+
 pub(crate) mod admission;
 pub(crate) mod pair;
 pub(crate) fn fold_selected_copied_call_operand(

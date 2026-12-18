@@ -1,3 +1,6 @@
+// Runs the pre-allocation fixed-point driver over `CandidateFrontier`, dispatching
+// per-rule candidate attempts, enforcing `ProgressMeasure` descent, and reanalyzing changed functions.
+
 use crate::selected_rewrites::{
     ForwardingIndex, StoredLoadForwardingError, forward_selected_stored_load,
 };
@@ -238,8 +241,8 @@ impl PendingCandidate {
 }
 
 struct CandidateFrontier {
-    pending: Vec<PendingCandidate>,
-    function_revisions: Vec<usize>,
+    pending: Vec<PendingCandidate>, // Kept sorted by `PendingCandidate::order` for deterministic dispatch and binary-search reinsertion.
+    function_revisions: Vec<usize>, // Monotonic per-function revision; a declined candidate reopens whenever its function's revision advances.
     policy: PreAllocationPolicy,
 }
 
@@ -375,6 +378,8 @@ impl CandidateFrontier {
     }
 }
 
+// Ordinary legality refusals decline a single candidate site, whereas budget, identity,
+// and replay mismatches indicate a run-level failure that must abort the pass.
 macro_rules! retryable_candidate_error {
     ($error:ident, $binding:ident) => {
         $binding @ ($error::WorkBudgetExceeded

@@ -1,3 +1,7 @@
+// Support module for `literal_fold::compute`: measures the instruction, vreg,
+// successor-site, and swapped-condition-flag audit work of one fold pass and
+// enforces `OptimizationWorkBudget`.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::RegisterOperandAccess;
 

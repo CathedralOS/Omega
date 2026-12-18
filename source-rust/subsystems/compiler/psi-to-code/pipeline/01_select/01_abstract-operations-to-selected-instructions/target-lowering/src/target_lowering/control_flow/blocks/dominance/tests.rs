@@ -1,3 +1,5 @@
+// Differential tests checking `schedule` against a reference iterative bitset dominator solver across all small graphs, reverse-numbered chains, and edge cases.
+
 use super::schedule;
 use std::collections::VecDeque;
 

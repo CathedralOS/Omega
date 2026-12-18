@@ -1,3 +1,7 @@
+// Tests for AoS/SoA interleave/deinterleave, general i16x8 shuffles, x86
+// table-lookup index sanitization, local vector half forwarding, and external
+// store coalescing guards.
+
 use super::*;
 
 #[test]

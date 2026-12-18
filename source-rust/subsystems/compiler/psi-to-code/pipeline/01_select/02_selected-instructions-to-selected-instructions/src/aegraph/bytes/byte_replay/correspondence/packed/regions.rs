@@ -1,7 +1,13 @@
-//! Replay flat packed expressions using typed term IDs. The only algebraic
-//! law used here is commutation of the four operations on unsigned lanes.
-//! Copies preserve the exact input term, including the register bank.
-//! Scalar zero and vector zero have different identities.
+// Replays multi-instruction flat packed regions using hash-consed, bank-typed `Term` IDs.
+// We execute incoming and retained rows in their respective register banks, verify the
+// single-choice graph structure and leaf lifetimes from the demanded outputs downward, and
+// check instruction ID preservation, live-input overlap, and scratch liveness. When
+// AArch64 direct scalar literal premises are present on a rewrite, we delegate graph and
+// transfer authorization to `literal_transfers::verify`.
+//
+// Scope boundary: the only algebraic law applied here is commutation of the four unsigned
+// `U32x4` lane operations (`and`, `or`, `xor`, `add`). Copies preserve exact input terms
+// and register banks, and scalar zero (`Term::Scalar(0)`) stays distinct from `VectorZero`.
 use super::super::{Row, bytes, graph};
 use super::{Check, Invalid, Unsupported, rows};
 
@@ -10,10 +16,10 @@ mod literal_transfers;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Term {
-    Input(u32, bool),
-    Scalar(u16),
-    VectorZero,
-    Lanes(&'static str, usize, usize),
+    Input(u32, bool), // (register_id, is_vector_bank); distinct banks never alias.
+    Scalar(u16),      // Low-halfword scalar constant materialized in bank 0.
+    VectorZero,       // 128-bit all-zero vector (`PackedMaterializeZero`).
+    Lanes(&'static str, usize, usize), // (canonical_op, min_child_term, max_child_term) via commutation.
 }
 
 impl Term {

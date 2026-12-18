@@ -1,5 +1,4 @@
-//! Multiword N-limb shifts, mixed-width comparisons, and integer conversions
-//! for `65..=4096`-bit fixed integers.
+// Lowers N-limb shifts, mixed-width integer comparisons, and exact/trapping/saturating conversions for `65..=4096`-bit fixed integers.
 
 use super::arithmetic::WidePolicy;
 use super::{WideEmitter, ensure_wide_slot, is_wide_integer, limbs};
@@ -564,7 +563,8 @@ pub(crate) fn emit_compare(
     let ml_reg = e.const_u64(u64::from(max_limbs))?;
     e.store_u64(cstate, 0, ml_reg)?;
 
-    // Check sign mismatch first:
+    // Check sign mismatch first: when the signs differ we already know the
+    // ordering and `init_ord != 0` skips the MSB-to-LSB limb loop entirely.
     // If a_neg == 1 && b_neg == 0 -> ord = 1 (lt)
     // If a_neg == 0 && b_neg == 1 -> ord = 2 (gt)
     // Else -> ord = 0 (eq, enter loop)

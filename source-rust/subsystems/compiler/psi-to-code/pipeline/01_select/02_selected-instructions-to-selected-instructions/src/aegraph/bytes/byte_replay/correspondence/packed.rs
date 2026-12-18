@@ -1,6 +1,12 @@
-//! 128-bit value proofs. Both 64-bit lanes of a packed
-//! XOR independently apply XOR at every bit. No carry can cross a lane.
-//! Check the graph, instruction and ordered register bindings separately.
+// 128-bit packed-vector correspondence proofs. For single-instruction vector regions we
+// check the opcode, 4-byte encoding cost, zero flag/implicit effects, ordered external
+// leaf bindings, and exact single-choice graph shape directly; multi-instruction packed
+// regions delegate to `regions::verify`, and mixed scalar-arithmetic regions with isolated
+// vector zeros or copies are handled via `isolated`.
+//
+// Scope boundary: single-row proofs accept only pure 128-bit register operations without
+// constant premises, and every packed lane operation treats its lanes independently (no
+// carry across lanes, no mixing between scalar and vector banks).
 #[path = "packed/isolated.rs"]
 pub(super) mod isolated;
 #[path = "packed/regions.rs"]

@@ -1,3 +1,5 @@
+// Single-register carrier normalization policy for integer widens, exact casts, and representation views.
+
 use legalized_operations::LegalizedScalarInstructionKind;
 
 pub(crate) fn normalization(

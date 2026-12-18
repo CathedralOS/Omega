@@ -1,6 +1,14 @@
-//! Paired extraction experiment. Every tile covers its root and at most
-//! one more operation, either a literal or a shift of a free input.
-//! See Koes and Goldstein, CGO 2008, section 4, listings 1–4.
+// Paired DAG-extraction test harness comparing Omega's production DP extractor
+// against NOLTIS (Koes and Goldstein, CGO 2008, section 4, listings 1-4) on
+// generated families of shift-plus-literal expression DAGs. Every tile covers
+// its root and at most one interior operation (either a literal or a shift of
+// a free input), and `Case::build` constructs both the live `AeGraph` and the
+// matching `Problem` demand graph so we can compare byte costs directly against
+// exact oracles.
+
+// Provenance: implements the two-pass overlap-resolution heuristic from Koes
+// and Goldstein (CGO 2008, listings 1-4). Offline minimum-cut and bipartite-
+// matching optimality certificates for the same demand graphs live in `cover.rs`.
 use super::byte_oracle::{Choice, Graph, solve, verify};
 use super::*;
 use register_environment::baseline_target_register_environment;
@@ -10,20 +18,20 @@ const EMPTY_COVER_NODE: u32 = u32::MAX;
 const NO_INTERIOR: u32 = u32::MAX;
 
 struct Tiling {
-    costs: Vec<i64>,
-    plan: Vec<Option<usize>>,
-    cover_head: Vec<u32>,
-    cover_counts: Vec<u32>,
-    cover_nodes: Vec<(u32, u32)>,
+    costs: Vec<i64>,              // Bottom-up tree-DP byte cost per class.
+    plan: Vec<Option<usize>>, // Selected choice index for each reachable class (`None` if unreachable).
+    cover_head: Vec<u32>, // Head of intrusive linked list of covering roots per class (`EMPTY_COVER_NODE` if empty).
+    cover_counts: Vec<u32>, // Number of selected tiles covering each class (>1 marks an overlap).
+    cover_nodes: Vec<(u32, u32)>, // Intrusive `(covering_root, next_node)` pool indexed by `cover_head`.
 }
 
 // Each class starts with the unfused source operation. Interior entries
 // name the source operation swallowed by each alternative. Class numbers
 // are in producer-first order. No choice can cut through two operations.
 struct Problem {
-    graph: Graph,
-    interior_offsets: Vec<u32>,
-    interior_entries: Vec<u32>,
+    graph: Graph,               // Demand graph of priced tile alternatives.
+    interior_offsets: Vec<u32>, // CSR offsets into `interior_entries`, one per class plus sentinel.
+    interior_entries: Vec<u32>, // Swallowed interior class ID per choice, or `NO_INTERIOR`.
 }
 
 impl Problem {

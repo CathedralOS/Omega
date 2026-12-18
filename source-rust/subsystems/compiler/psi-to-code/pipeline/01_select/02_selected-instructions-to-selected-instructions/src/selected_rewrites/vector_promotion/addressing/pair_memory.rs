@@ -1,16 +1,6 @@
-/*
-  AArch64 adjacent 64-bit GPR and 128-bit vector load/store pairing:
-  - `Load64(base, off)` + `Load64(base, off + 8)` -> `Load64Pair(base, off)` (`ldp xt1, xt2, [xn, #off]`)
-  - `Store(base, off, 8)` + `Store(base, off + 8, 8)` -> `Store64Pair(base, off)` (`stp xt1, xt2, [xn, #off]`)
-  - `PackedLoad128(base, off)` + `PackedLoad128(base, off + 16)` -> `PackedLoad128Pair(base, off)` (`ldp qt1, qt2, [xn, #off]`)
-  - `PackedStore128(base, off)` + `PackedStore128(base, off + 16)` -> `PackedStore128Pair(base, off)` (`stp qt1, qt2, [xn, #off]`)
-
-  Handles both ascending and descending offset orders, pairs across pure ALU
-  instructions (placing `Load*Pair` at the first instruction and `Store*Pair`
-  at the second so value-computing instructions stay before `stp`), and pairs
-  across provably disjoint memory accesses (same base at disjoint offsets, or
-  non-escaping `Local` / pre-call `Outgoing` frame slots).
-*/
+// Pairs adjacent AArch64 64-bit GPR and 128-bit vector loads/stores into `ldp`/`stp`
+// (`Load64Pair`, `Store64Pair`, `PackedLoad128Pair`, `PackedStore128Pair`) across pure ALU
+// and provably memory-disjoint intervening instructions.
 
 use super::cleanup::merge_provenance_into;
 use super::*;

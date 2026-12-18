@@ -1,3 +1,6 @@
+// Extracts backing pointers, element strides, and `(backing, length)` view words from
+// byte/element views and lowers `UpgradeMutability` descriptor conversions.
+
 use super::super::runtime_address::{
     cross_references, footprint, projection_base, projection_origin, scale,
 };
