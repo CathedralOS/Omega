@@ -336,3 +336,193 @@ public machine test_wired_all_descriptor_dataflow_analysis_entrypoints()
     let cache: |sr|::PreparedFlowCache = |ep|::flow_cache_empty();
     assert_true(cache.len == 0u64);
 }
+
+public machine test_unbounded_storage_and_results_slices_past_caps()
+    satisfies DescriptorDataflowAnalysisTests::run
+    crashes? Trap
+{
+    // 1. CSR write-target normalization past 4-target and 4-segment legacy caps:
+    // 6 targets on flat 36-segment CSR (each target up to 6 segments):
+    // - span 0 (root 1): 6 segs [F(0), F(1), F(2), F(3), F(4), Case(5)] -> truncated to len 5
+    // - span 1 (root 1): 6 segs [F(0), F(1), F(2), F(3), F(4), F(9)] -> covered by span 0!
+    // - spans 2..5 (roots 2..5): distinct 6-field paths -> all kept -> out_len == 5 (> legacy cap 4!)
+    mutable seg_kinds: [u64; 36];
+    mutable seg_ids: [u64; 36];
+    init_csr_segs(@mutable seg_kinds[..], @mutable seg_ids[..], 0u64);
+    seg_kinds[5u64] = 1u64;
+    seg_ids[11u64] = 9u64;
+    let spans: [|sr|::WriteTargetSpan; 6] = [
+        |sr|::WriteTargetSpan { root: 1u64, seg_start: 0u64, seg_len: 6u64 },
+        |sr|::WriteTargetSpan { root: 1u64, seg_start: 6u64, seg_len: 6u64 },
+        |sr|::WriteTargetSpan { root: 2u64, seg_start: 12u64, seg_len: 6u64 },
+        |sr|::WriteTargetSpan { root: 3u64, seg_start: 18u64, seg_len: 6u64 },
+        |sr|::WriteTargetSpan { root: 4u64, seg_start: 24u64, seg_len: 6u64 },
+        |sr|::WriteTargetSpan { root: 5u64, seg_start: 30u64, seg_len: 6u64 }
+    ];
+    mutable norm_out: [|sr|::WriteTargetSpan; 6];
+    let norm_ok: |sr|::WriteTargetNormResult = |ep|::normalize_sorted_write_targets_slices(@spans[..], @seg_kinds[..], @seg_ids[..], @mutable norm_out[..]);
+    assert_true(norm_ok.ok && norm_ok.out_len == 5u64);
+    assert_true(norm_out[0u64].root == 1u64 && norm_out[0u64].seg_len == 5u64);
+    assert_true(norm_out[4u64].root == 5u64 && norm_out[4u64].seg_len == 6u64);
+    assert_true(|ep|::leading_field_count_slice(@seg_kinds[0u64..6u64]) == 5u64);
+    assert_true(|ep|::write_target_contains_slices(1u64, @seg_kinds[0u64..5u64], @seg_ids[0u64..5u64], 1u64, @seg_kinds[6u64..12u64], @seg_ids[6u64..12u64]));
+    // Negative twin A: mismatched kind/id lengths fail closed (`false`).
+    assert_true(!|ep|::write_target_contains_slices(1u64, @seg_kinds[0u64..5u64], @seg_ids[0u64..4u64], 1u64, @seg_kinds[6u64..12u64], @seg_ids[6u64..12u64]));
+    // Negative twin B: undersized output buffer (4 < 5) fails closed (`!ok`).
+    let norm_ovf: |sr|::WriteTargetNormResult = |ep|::normalize_sorted_write_targets_slices(
+        @spans[..],
+        @seg_kinds[..],
+        @seg_ids[..],
+        @mutable norm_out[0u64..4u64]
+    );
+    assert_true(!norm_ovf.ok);
+    // Negative twin C: out-of-bounds span fails closed (`!ok`).
+    let bad_span: [|sr|::WriteTargetSpan; 1] = [|sr|::WriteTargetSpan { root: 1u64, seg_start: 34u64, seg_len: 5u64 }];
+    let norm_oob: |sr|::WriteTargetNormResult = |ep|::normalize_sorted_write_targets_slices(@bad_span[..], @seg_kinds[..], @seg_ids[..], @mutable norm_out[..]);
+    assert_true(!norm_oob.ok);
+
+    // 2. classify_local_return_backing_slice past legacy 4-return cap (10 returns).
+    mutable obs10: [|sr|::ReturnSlotObservation; 10];
+    init_def_obs(@mutable obs10[..], 0u64);
+    assert_true(|ep|::classify_local_return_backing_slice(@obs10[..]) == 2u64);
+    obs10[9u64] = |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false };
+    assert_true(|ep|::classify_local_return_backing_slice(@obs10[..]) == 1u64);
+
+    // 3. Sorted slice-backed PreparedFlowCache past legacy 8-entry cap (20 entries, reverse + mid + overwrite + O(log N) lookup).
+    mutable c_ids: [u64; 20];
+    mutable c_handles: [u64; 20];
+    let c_len: u64 = fill_sorted_cache_desc(@mutable c_ids[..], @mutable c_handles[..], 0u64, 20u64);
+    assert_true(c_len == 20u64 && c_ids[0u64] == 1u64 && c_ids[19u64] == 20u64);
+    // Overwrite existing entry at full capacity succeeds without growing length.
+    let c_upd: |sr|::PreparedFlowCacheSliceResult = |ep|::install_prepared_flow_slices(@mutable c_ids[..], @mutable c_handles[..], 20u64, 11u64, 1111u64);
+    assert_true(c_upd.ok && c_upd.len == 20u64);
+    let c_hit: |sr|::PreparedFlowLookup = |ep|::lookup_prepared_flow_slices(@c_ids[..], @c_handles[..], 20u64, 11u64);
+    assert_true(c_hit.found && c_hit.flow_handle == 1111u64);
+    let c_miss: |sr|::PreparedFlowLookup = |ep|::lookup_prepared_flow_slices(@c_ids[..], @c_handles[..], 20u64, 99u64);
+    assert_true(!c_miss.found);
+    // Negative twin: inserting 21st distinct key fails closed (`!ok`).
+    let c_ovf: |sr|::PreparedFlowCacheSliceResult = |ep|::install_prepared_flow_slices(@mutable c_ids[..], @mutable c_handles[..], 20u64, 21u64, 210u64);
+    assert_true(!c_ovf.ok && c_ovf.len == 20u64);
+
+    // 4. Slice-backed PreparedFlowTable past legacy 64-row / 128-slot cap (80 rows over non-power-of-two 170 slots).
+    mutable t_rows: [|sr|::PreparedFlowRow; 80];
+    mutable t_slots: [u64; 170];
+    let h16: |sr|::PreparedFlowTableHeader = fill_flow_table_slices(
+        @mutable t_rows[..],
+        @mutable t_slots[..],
+        |ep|::prepared_flow_table_header_empty(),
+        0u64,
+        16u64
+    );
+    assert_true(!h16.using_open_slots && h16.row_count == 16u64);
+    // Negative twin: promotion on 17th row into undersized 17-slot table fails closed without mutating header.
+    mutable tiny_slots: [u64; 17];
+    let bad_promo: |sr|::PreparedFlowInstallSliceResult = |ep|::prepared_flow_table_install_slices(
+        @mutable t_rows[..],
+        @mutable tiny_slots[..],
+        h16,
+        9999u64,
+        99u64
+    );
+    assert_true(!bad_promo.ok && !bad_promo.using_open_slots && bad_promo.row_count == 16u64);
+
+    let h80: |sr|::PreparedFlowTableHeader = fill_flow_table_slices(@mutable t_rows[..], @mutable t_slots[..], h16, 16u64, 80u64);
+    assert_true(h80.using_open_slots && h80.row_count == 80u64);
+    // Overwrite existing row at full capacity succeeds.
+    let t_upd: |sr|::PreparedFlowInstallSliceResult = |ep|::prepared_flow_table_install_slices(@mutable t_rows[..], @mutable t_slots[..], h80, 750u64, 7575u64);
+    assert_true(t_upd.ok && t_upd.row_count == 80u64);
+    let t_hit0: |sr|::PreparedFlowLookup = |ep|::prepared_flow_table_get_slices(@t_rows[..], @t_slots[..], h80, 0u64);
+    let t_hit75: |sr|::PreparedFlowLookup = |ep|::prepared_flow_table_get_slices(@t_rows[..], @t_slots[..], h80, 750u64);
+    let t_miss: |sr|::PreparedFlowLookup = |ep|::prepared_flow_table_get_slices(@t_rows[..], @t_slots[..], h80, 123456u64);
+    assert_true(t_hit0.found && t_hit0.flow_handle == 100u64);
+    assert_true(t_hit75.found && t_hit75.flow_handle == 7575u64);
+    assert_true(!t_miss.found);
+    // Negative twin: 81st distinct row fails closed (`!ok`).
+    let t_ovf: |sr|::PreparedFlowInstallSliceResult = |ep|::prepared_flow_table_install_slices(@mutable t_rows[..], @mutable t_slots[..], h80, 8888u64, 88u64);
+    assert_true(!t_ovf.ok && t_ovf.row_count == 80u64);
+
+    machine init_csr_segs(
+        kinds: @mutable [u64],
+        ids: @mutable [u64],
+        idx: u64
+    )
+        requires kinds.length == 36u64 && ids.length == 36u64 && idx <= 36u64
+        terminates by 36u64 - idx
+    {
+        transition (idx == 36u64) {
+            true -> {},
+            false -> {
+                kinds[idx] = 0u64;
+                ids[idx] = idx % 6u64;
+                init_csr_segs(kinds, ids, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_def_obs(
+        obs: @mutable [|sr|::ReturnSlotObservation],
+        idx: u64
+    )
+        requires idx <= obs.length
+        terminates by obs.length - idx
+    {
+        transition (idx == obs.length) {
+            true -> {},
+            false -> {
+                obs[idx] = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true };
+                init_def_obs(obs, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_sorted_cache_desc(
+        ids: @mutable [u64],
+        handles: @mutable [u64],
+        step: u64,
+        total: u64
+    ) -> u64
+        requires total <= 20u64 && step <= total && ids.length == 20u64 && handles.length == 20u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition (step == total) {
+            true -> step,
+            false -> {
+                let id: u64 = total - step;
+                let res: |sr|::PreparedFlowCacheSliceResult = |ep|::install_prepared_flow_slices(ids, handles, step, id, id * 10u64);
+                assert_true(res.ok && res.len == step + 1u64);
+                fill_sorted_cache_desc(ids, handles, step + 1u64, total)
+            }
+        }
+    }
+
+    machine fill_flow_table_slices(
+        rows: @mutable [|sr|::PreparedFlowRow],
+        slots: @mutable [u64],
+        hdr: |sr|::PreparedFlowTableHeader,
+        step: u64,
+        limit: u64
+    ) -> |sr|::PreparedFlowTableHeader
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition (step == limit) {
+            true -> hdr,
+            false -> {
+                let res: |sr|::PreparedFlowInstallSliceResult = |ep|::prepared_flow_table_install_slices(rows, slots, hdr, step * 10u64, step * 10u64 + 100u64);
+                assert_true(res.ok && res.row_count == step + 1u64);
+                fill_flow_table_slices(
+                    rows,
+                    slots,
+                    |sr|::PreparedFlowTableHeader {
+                        row_count: res.row_count,
+                        using_open_slots: res.using_open_slots
+                    },
+                    step + 1u64,
+                    limit
+                )
+            }
+        }
+    }
+}

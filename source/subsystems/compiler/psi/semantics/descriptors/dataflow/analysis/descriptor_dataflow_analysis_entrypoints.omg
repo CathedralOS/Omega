@@ -60,3 +60,80 @@ public machine flow_cache_empty(
 {
     |sr|::flow_cache_empty()
 }
+
+public machine leading_field_count_slice(
+    kinds: @[u64]
+) -> u64
+    ensures result <= kinds.length
+{
+    |sr|::leading_field_count_slice(kinds)
+}
+
+public machine write_target_contains_slices(
+    prior_root: u64,
+    prior_kinds: @[u64],
+    prior_ids: @[u64],
+    other_root: u64,
+    other_kinds: @[u64],
+    other_ids: @[u64]
+) -> bool {
+    |sr|::write_target_contains_slices(prior_root, prior_kinds, prior_ids, other_root, other_kinds, other_ids)
+}
+
+public machine normalize_sorted_write_targets_slices(
+    src: @[|sr|::WriteTargetSpan],
+    seg_kinds: @[u64],
+    seg_ids: @[u64],
+    out: @mutable [|sr|::WriteTargetSpan]
+) -> |sr|::WriteTargetNormResult {
+    |sr|::normalize_sorted_write_targets_slices(src, seg_kinds, seg_ids, out)
+}
+
+public machine classify_local_return_backing_slice(
+    obs: @[|sr|::ReturnSlotObservation]
+) -> u64 {
+    |sr|::classify_local_return_backing_slice(obs)
+}
+
+public machine lookup_prepared_flow_slices(
+    ids: @[u64],
+    handles: @[u64],
+    len: u64,
+    id: u64
+) -> |sr|::PreparedFlowLookup {
+    |sr|::lookup_prepared_flow_slices(ids, handles, len, id)
+}
+
+public machine install_prepared_flow_slices(
+    ids: @mutable [u64],
+    handles: @mutable [u64],
+    len: u64,
+    id: u64,
+    handle: u64
+) -> |sr|::PreparedFlowCacheSliceResult {
+    |sr|::install_prepared_flow_slices(ids, handles, len, id, handle)
+}
+
+public machine prepared_flow_table_header_empty(
+) -> |sr|::PreparedFlowTableHeader {
+    |sr|::prepared_flow_table_header_empty()
+}
+
+public machine prepared_flow_table_get_slices(
+    rows: @[|sr|::PreparedFlowRow],
+    slots: @[u64],
+    hdr: |sr|::PreparedFlowTableHeader,
+    machine_id: u64
+) -> |sr|::PreparedFlowLookup {
+    |sr|::prepared_flow_table_get_slices(rows, slots, hdr, machine_id)
+}
+
+public machine prepared_flow_table_install_slices(
+    rows: @mutable [|sr|::PreparedFlowRow],
+    slots: @mutable [u64],
+    hdr: |sr|::PreparedFlowTableHeader,
+    machine_id: u64,
+    flow_handle: u64
+) -> |sr|::PreparedFlowInstallSliceResult {
+    |sr|::prepared_flow_table_install_slices(rows, slots, hdr, machine_id, flow_handle)
+}

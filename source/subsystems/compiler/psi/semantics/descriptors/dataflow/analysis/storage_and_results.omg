@@ -1,6 +1,18 @@
 // 1:1 Omega port of write-target normalization, local return backing
 // classification, and sorted prepared-flow cache from
 // `descriptors/dataflow/analysis/{storage_queries.rs, results.rs, analysis.rs}`.
+// Flat CSR write-target span over caller-owned segment kind/id slices.
+public data WriteTargetSpan [copy] {
+    root: u64;
+    seg_start: u64;
+    seg_len: u64;
+}
+
+public data WriteTargetNormResult [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
 // Storage write target with up to 4 segments (kind: 0 = Field, 1 = Case, 2 = Index, 3 = Referent).
 public data WriteTarget [copy] {
     root: u64;
@@ -24,34 +36,6 @@ public machine write_target_empty(
         kinds: [0u64, 0u64, 0u64, 0u64],
         ids: [0u64, 0u64, 0u64, 0u64]
     }
-}
-
-machine pick_u64(
-    cond: bool,
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_u64_8(
-    arr: [u64; 8],
-    slot: u64,
-    val: u64
-) -> [u64; 8] {
-    [
-        pick_u64(slot == 0u64, val, arr[0u64]),
-        pick_u64(slot == 1u64, val, arr[1u64]),
-        pick_u64(slot == 2u64, val, arr[2u64]),
-        pick_u64(slot == 3u64, val, arr[3u64]),
-        pick_u64(slot == 4u64, val, arr[4u64]),
-        pick_u64(slot == 5u64, val, arr[5u64]),
-        pick_u64(slot == 6u64, val, arr[6u64]),
-        pick_u64(slot == 7u64, val, arr[7u64])
-    ]
 }
 
 machine pick_wt(
@@ -79,24 +63,35 @@ machine set_wt_4(
 }
 
 // Count leading Field (kind == 0) segments to widen sum-case payload paths.
-machine leading_field_count(
-    wt: WriteTarget,
-    idx: u64
+machine leading_field_end_slice_loop(
+    kinds: @[u64],
+    idx: u64,
+    end: u64
 ) -> u64
-    requires wt.len <= 4u64
-    requires idx <= wt.len
-    ensures result <= 4u64
-    terminates by wt.len - idx
+    requires end <= kinds.length
+    requires idx <= end
+    ensures result >= idx
+    ensures result <= end
+    ensures result <= kinds.length
+    terminates by end - idx
 {
-    transition (idx < wt.len) {
+    transition (idx < end) {
         false -> idx,
         true -> {
-            transition (wt.kinds[idx] == 0u64) {
+            transition (kinds[idx] == 0u64) {
                 false -> idx,
-                true -> leading_field_count(wt, idx + 1u64)
+                true -> leading_field_end_slice_loop(kinds, idx + 1u64, end)
             }
         }
     }
+}
+
+public machine leading_field_count_slice(
+    kinds: @[u64]
+) -> u64
+    ensures result <= kinds.length
+{
+    leading_field_end_slice_loop(kinds, 0u64, kinds.length)
 }
 
 public machine truncate_to_field_prefix(
@@ -105,33 +100,55 @@ public machine truncate_to_field_prefix(
     requires wt.len <= 4u64
     ensures result.len <= 4u64
 {
-    let n: u64 = leading_field_count(wt, 0u64);
+    let n: u64 = leading_field_count_slice(@wt.kinds[0u64..wt.len]);
     WriteTarget { root: wt.root, len: n, kinds: wt.kinds, ids: wt.ids }
 }
 
-machine wt_prefix_loop(
-    prior: WriteTarget,
-    other: WriteTarget,
+machine wt_prefix_slice_loop(
+    prior_kinds: @[u64],
+    prior_ids: @[u64],
+    other_kinds: @[u64],
+    other_ids: @[u64],
     idx: u64
 ) -> bool
-    requires prior.len <= 4u64
-    requires other.len <= 4u64
-    requires prior.len <= other.len
-    requires idx <= prior.len
-    terminates by prior.len - idx
+    requires prior_kinds.length == prior_ids.length
+    requires other_kinds.length == other_ids.length
+    requires prior_kinds.length <= other_kinds.length
+    requires idx <= prior_kinds.length
+    terminates by prior_kinds.length - idx
 {
-    transition (idx < prior.len) {
+    transition (idx < prior_kinds.length) {
         false -> true,
         true -> {
-            transition (prior.kinds[idx] == other.kinds[idx] && prior.ids[idx] == other.ids[idx]) {
+            transition (prior_kinds[idx] == other_kinds[idx] && prior_ids[idx] == other_ids[idx]) {
                 false -> false,
-                true -> wt_prefix_loop(prior, other, idx + 1u64)
+                true -> wt_prefix_slice_loop(prior_kinds, prior_ids, other_kinds, other_ids, idx + 1u64)
             }
         }
     }
 }
 
 // True if `prior` covers `other` (same root and field prefix of `other`).
+// Fails closed (`false`) if segment kind/id slice lengths disagree.
+public machine write_target_contains_slices(
+    prior_root: u64,
+    prior_kinds: @[u64],
+    prior_ids: @[u64],
+    other_root: u64,
+    other_kinds: @[u64],
+    other_ids: @[u64]
+) -> bool {
+    transition (prior_kinds.length != prior_ids.length || other_kinds.length != other_ids.length) {
+        true -> false,
+        false -> {
+            transition (prior_root != other_root || prior_kinds.length > other_kinds.length) {
+                true -> false,
+                false -> wt_prefix_slice_loop(prior_kinds, prior_ids, other_kinds, other_ids, 0u64)
+            }
+        }
+    }
+}
+
 public machine write_target_contains(
     prior: WriteTarget,
     other: WriteTarget
@@ -139,10 +156,115 @@ public machine write_target_contains(
     requires prior.len <= 4u64
     requires other.len <= 4u64
 {
-    transition (prior.root != other.root || prior.len > other.len) {
-        true -> false,
-        false -> wt_prefix_loop(prior, other, 0u64)
+    write_target_contains_slices(
+        prior.root,
+        @prior.kinds[0u64..prior.len],
+        @prior.ids[0u64..prior.len],
+        other.root,
+        @other.kinds[0u64..other.len],
+        @other.ids[0u64..other.len]
+    )
+}
+
+// Mirrors `normalize_write_targets` over arbitrary CSR-backed sorted write target spans.
+// Fails closed (`ok: false`) if any span exceeds `seg_kinds`/`seg_ids` or `out` lacks capacity.
+machine normalize_sorted_write_targets_slice_loop(
+    src: @[WriteTargetSpan],
+    seg_kinds: @[u64],
+    seg_ids: @[u64],
+    out: @mutable [WriteTargetSpan],
+    idx: u64,
+    out_len: u64,
+    has_prev: bool,
+    prev_root: u64,
+    prev_start: u64,
+    prev_end: u64
+) -> WriteTargetNormResult
+    requires idx <= src.length
+    requires out_len <= out.length
+    requires seg_kinds.length == seg_ids.length
+    requires prev_start <= prev_end
+    requires prev_end <= seg_kinds.length
+    terminates by src.length - idx
+{
+    transition (idx == src.length) {
+        true -> WriteTargetNormResult { ok: true, out_len: out_len },
+        false -> {
+            let raw: WriteTargetSpan = src[idx];
+            transition (raw.seg_start <= seg_kinds.length && raw.seg_len <= seg_kinds.length - raw.seg_start) {
+                false -> WriteTargetNormResult { ok: false, out_len: out_len },
+                true -> {
+                    let raw_end: u64 = raw.seg_start + raw.seg_len;
+                    let cur_end: u64 = leading_field_end_slice_loop(seg_kinds, raw.seg_start, raw_end);
+                    let cur: WriteTargetSpan = WriteTargetSpan {
+                        root: raw.root,
+                        seg_start: raw.seg_start,
+                        seg_len: cur_end - raw.seg_start
+                    };
+                    let covered: bool = match has_prev {
+                        false -> false,
+                        true ->
+                            write_target_contains_slices(
+                                prev_root,
+                                @seg_kinds[prev_start..prev_end],
+                                @seg_ids[prev_start..prev_end],
+                                cur.root,
+                                @seg_kinds[raw.seg_start..cur_end],
+                                @seg_ids[raw.seg_start..cur_end]
+                            )
+                    };
+                    transition (covered) {
+                        true ->
+                            normalize_sorted_write_targets_slice_loop(
+                                src,
+                                seg_kinds,
+                                seg_ids,
+                                out,
+                                idx + 1u64,
+                                out_len,
+                                has_prev,
+                                prev_root,
+                                prev_start,
+                                prev_end
+                            ),
+                        false -> {
+                            transition (out_len < out.length) {
+                                false -> WriteTargetNormResult { ok: false, out_len: out_len },
+                                true -> {
+                                    out[out_len] = cur;
+                                    normalize_sorted_write_targets_slice_loop(
+                                        src,
+                                        seg_kinds,
+                                        seg_ids,
+                                        out,
+                                        idx + 1u64,
+                                        out_len + 1u64,
+                                        true,
+                                        cur.root,
+                                        raw.seg_start,
+                                        cur_end
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+public machine normalize_sorted_write_targets_slices(
+    src: @[WriteTargetSpan],
+    seg_kinds: @[u64],
+    seg_ids: @[u64],
+    out: @mutable [WriteTargetSpan]
+) -> WriteTargetNormResult {
+    let common_len: u64 = match seg_kinds.length <= seg_ids.length {
+        true -> seg_kinds.length,
+        false -> seg_ids.length
+    };
+    normalize_sorted_write_targets_slice_loop(src, @seg_kinds[0u64..common_len], @seg_ids[0u64..common_len], out, 0u64, 0u64, false, 0u64, 0u64, 0u64)
 }
 
 // Mirrors `normalize_write_targets` on an already-sorted list of write targets
@@ -216,30 +338,16 @@ public data ReturnSlotObservation [copy] {
     all_local_nonempty: bool;
 }
 
-public machine classify_local_return_backing(
-    return_count: u64,
-    obs: [ReturnSlotObservation; 4]
-) -> u64
-    requires return_count <= 4u64
-{
-    transition (return_count == 0u64) {
-        true -> 0u64,
-        false -> local_backing_loop(return_count, obs, 0u64, false, true)
-    }
-}
-
-machine local_backing_loop(
-    return_count: u64,
-    obs: [ReturnSlotObservation; 4],
+machine local_backing_slice_loop(
+    obs: @[ReturnSlotObservation],
     idx: u64,
     any_local: bool,
     every_return: bool
 ) -> u64
-    requires return_count <= 4u64
-    requires idx <= return_count
-    terminates by return_count - idx
+    requires idx <= obs.length
+    terminates by obs.length - idx
 {
-    transition (idx < return_count) {
+    transition (idx < obs.length) {
         false -> {
             transition (every_return) {
                 true -> 2u64,
@@ -253,12 +361,35 @@ machine local_backing_loop(
         },
         true -> {
             let cur: ReturnSlotObservation = obs[idx];
-            local_backing_loop(return_count, obs, idx + 1u64, any_local || cur.any_local, every_return && cur.all_local_nonempty)
+            local_backing_slice_loop(obs, idx + 1u64, any_local || cur.any_local, every_return && cur.all_local_nonempty)
         }
     }
 }
 
+public machine classify_local_return_backing_slice(
+    obs: @[ReturnSlotObservation]
+) -> u64 {
+    transition (obs.length == 0u64) {
+        true -> 0u64,
+        false -> local_backing_slice_loop(obs, 0u64, false, true)
+    }
+}
+
+public machine classify_local_return_backing(
+    return_count: u64,
+    obs: [ReturnSlotObservation; 4]
+) -> u64
+    requires return_count <= 4u64
+{
+    classify_local_return_backing_slice(@obs[0u64..return_count])
+}
+
 // Sorted per-machine prepared-flow cache mirroring `install_prepared_flow` in `analysis.rs`.
+public data PreparedFlowCacheSliceResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 public data PreparedFlowCache [copy] {
     len: u64;
     ids: [u64; 8];
@@ -276,52 +407,139 @@ public machine flow_cache_empty(
     }
 }
 
-machine cache_find_pos(
-    cache: PreparedFlowCache,
-    id: u64,
-    idx: u64
+// O(log N) lower-bound binary search over sorted prepared-flow IDs.
+machine cache_lower_bound_slice(
+    ids: @[u64],
+    lo: u64,
+    span: u64,
+    limit: u64,
+    id: u64
 ) -> u64
-    requires cache.len <= 8u64
-    requires idx <= cache.len
-    terminates by cache.len - idx
+    requires limit <= ids.length
+    requires lo <= limit
+    requires span <= limit - lo
+    ensures result <= limit
+    terminates by span
 {
-    transition (idx < cache.len) {
-        false -> idx,
-        true -> {
-            transition (cache.ids[idx] >= id) {
-                true -> idx,
-                false -> cache_find_pos(cache, id, idx + 1u64)
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < limit - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match ids[mid] < id {
+                        true -> cache_lower_bound_slice(ids, mid + 1u64, span_m1 - half, limit, id),
+                        false -> cache_lower_bound_slice(ids, lo, half, limit, id)
+                    }
+                },
+                false -> lo
             }
         }
     }
 }
 
-machine cache_shift_insert(
-    ids: [u64; 8],
-    handles: [u64; 8],
+machine cache_shift_right_slices(
+    ids: @mutable [u64],
+    handles: @mutable [u64],
     pos: u64,
-    id: u64,
-    handle: u64,
-    cursor: u64,
-    len: u64
-) -> PreparedFlowCache
-    requires len < 8u64
-    requires pos <= len
-    requires cursor <= len
-    ensures result.len == len + 1u64
-    terminates by cursor
+    cursor: u64
+)
+    requires cursor < ids.length
+    requires cursor < handles.length
+    requires pos <= cursor
+    terminates by cursor - pos
 {
-    transition (cursor > pos) {
+    transition (cursor == pos) {
+        true -> {},
         false -> {
-            let next_ids: [u64; 8] = set_u64_8(ids, pos, id);
-            let next_handles: [u64; 8] = set_u64_8(handles, pos, handle);
-            PreparedFlowCache { len: len + 1u64, ids: next_ids, handles: next_handles }
-        },
-        true -> {
             let prev: u64 = cursor - 1u64;
-            let next_ids: [u64; 8] = set_u64_8(ids, cursor, ids[prev]);
-            let next_handles: [u64; 8] = set_u64_8(handles, cursor, handles[prev]);
-            cache_shift_insert(next_ids, next_handles, pos, id, handle, prev, len)
+            ids[cursor] = ids[prev];
+            handles[cursor] = handles[prev];
+            cache_shift_right_slices(ids, handles, pos, prev)
+        }
+    }
+}
+
+// O(log N) lookup over sorted slice-backed prepared-flow cache.
+public machine lookup_prepared_flow_slices(
+    ids: @[u64],
+    handles: @[u64],
+    len: u64,
+    id: u64
+) -> PreparedFlowLookup {
+    transition (len > ids.length || len > handles.length) {
+        true -> PreparedFlowLookup { found: false, flow_handle: 0u64 },
+        false -> {
+            let pos: u64 = cache_lower_bound_slice(ids, 0u64, len, len, id);
+            transition (pos < len && ids[pos] == id) {
+                true -> PreparedFlowLookup { found: true, flow_handle: handles[pos] },
+                false -> PreparedFlowLookup { found: false, flow_handle: 0u64 }
+            }
+        }
+    }
+}
+
+// Unbounded sorted-slice prepared-flow cache install (O(1) sorted append, O(log N) lookup/overwrite,
+// fail-closed `ok: false` when caller-owned slices are full or `len` is invalid).
+public machine install_prepared_flow_slices(
+    ids: @mutable [u64],
+    handles: @mutable [u64],
+    len: u64,
+    id: u64,
+    handle: u64
+) -> PreparedFlowCacheSliceResult {
+    transition (len > ids.length || len > handles.length) {
+        true -> PreparedFlowCacheSliceResult { ok: false, len: len },
+        false -> {
+            transition (len == 0u64) {
+                true -> {
+                    transition (ids.length == 0u64 || handles.length == 0u64) {
+                        true -> PreparedFlowCacheSliceResult { ok: false, len: 0u64 },
+                        false -> {
+                            ids[0u64] = id;
+                            handles[0u64] = handle;
+                            PreparedFlowCacheSliceResult { ok: true, len: 1u64 }
+                        }
+                    }
+                },
+                false -> {
+                    let last_idx: u64 = len - 1u64;
+                    transition (ids[last_idx] < id) {
+                        true -> {
+                            transition (len < ids.length && len < handles.length) {
+                                false -> PreparedFlowCacheSliceResult { ok: false, len: len },
+                                true -> {
+                                    ids[len] = id;
+                                    handles[len] = handle;
+                                    PreparedFlowCacheSliceResult { ok: true, len: len + 1u64 }
+                                }
+                            }
+                        },
+                        false -> {
+                            let pos: u64 = cache_lower_bound_slice(ids, 0u64, len, len, id);
+                            transition (pos < len && ids[pos] == id) {
+                                true -> {
+                                    handles[pos] = handle;
+                                    PreparedFlowCacheSliceResult { ok: true, len: len }
+                                },
+                                false -> {
+                                    transition (len < ids.length && len < handles.length) {
+                                        false -> PreparedFlowCacheSliceResult { ok: false, len: len },
+                                        true -> {
+                                            cache_shift_right_slices(ids, handles, pos, len);
+                                            ids[pos] = id;
+                                            handles[pos] = handle;
+                                            PreparedFlowCacheSliceResult { ok: true, len: len + 1u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -334,48 +552,14 @@ public machine install_prepared_flow(
     requires cache.len <= 8u64
     ensures result.len <= 8u64
 {
-    transition (cache.len == 0u64) {
-        true -> {
-            let next_ids: [u64; 8] = set_u64_8(cache.ids, 0u64, id);
-            let next_handles: [u64; 8] = set_u64_8(cache.handles, 0u64, handle);
-            PreparedFlowCache { len: 1u64, ids: next_ids, handles: next_handles }
-        },
-        false -> {
-            let last_idx: u64 = cache.len - 1u64;
-            transition (cache.ids[last_idx] < id) {
-                true -> {
-                    transition (cache.len < 8u64) {
-                        false -> cache,
-                        true -> {
-                            let next_ids: [u64; 8] = set_u64_8(cache.ids, cache.len, id);
-                            let next_handles: [u64; 8] = set_u64_8(cache.handles, cache.len, handle);
-                            PreparedFlowCache { len: cache.len + 1u64, ids: next_ids, handles: next_handles }
-                        }
-                    }
-                },
-                false -> {
-                    let pos: u64 = cache_find_pos(cache, id, 0u64);
-                    transition (pos < cache.len) {
-                        false -> cache,
-                        true -> {
-                            transition (cache.ids[pos] == id) {
-                                true -> {
-                                    let next_handles: [u64; 8] = set_u64_8(cache.handles, pos, handle);
-                                    PreparedFlowCache { len: cache.len, ids: cache.ids, handles: next_handles }
-                                },
-                                false -> {
-                                    transition (cache.len < 8u64) {
-                                        false -> cache,
-                                        true -> cache_shift_insert(cache.ids, cache.handles, pos, id, handle, cache.len, cache.len)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable ids: [u64; 8] = cache.ids;
+    mutable handles: [u64; 8] = cache.handles;
+    let res: PreparedFlowCacheSliceResult = install_prepared_flow_slices(@mutable ids[..], @mutable handles[..], cache.len, id, handle);
+    let next_len: u64 = match res.ok && res.len <= 8u64 {
+        true -> res.len,
+        false -> cache.len
+    };
+    PreparedFlowCache { len: next_len, ids: ids, handles: handles }
 }
 
 // 1:1 mirror of `analysis.rs::PreparedFlowTable` and `StorageQueries`:
@@ -395,11 +579,27 @@ public data PreparedFlowLookup [copy] {
     flow_handle: u64;
 }
 
+public data PreparedFlowTableHeader [copy] {
+    row_count: u64;
+    using_open_slots: bool;
+}
+
+public data PreparedFlowInstallSliceResult [copy] {
+    ok: bool;
+    row_count: u64;
+    using_open_slots: bool;
+}
+
 public data PreparedFlowTable {
     row_count: u64;
     using_open_slots: bool;
     rows: [PreparedFlowRow; 64];
     slots: [u64; 128];
+}
+
+public machine prepared_flow_table_header_empty(
+) -> PreparedFlowTableHeader {
+    PreparedFlowTableHeader { row_count: 0u64, using_open_slots: false }
 }
 
 public machine prepared_flow_table_init(
@@ -424,123 +624,126 @@ machine prepared_flow_machine_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine flow_table_clear_slots_step(
-    table: @mutable PreparedFlowTable,
+machine flow_table_clear_slots_slices(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= FLOW_TABLE_SLOT_COUNT
-    terminates by FLOW_TABLE_SLOT_COUNT - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index == FLOW_TABLE_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            table.slots[slot_index] = FLOW_TABLE_EMPTY_SLOT;
-            flow_table_clear_slots_step(table, slot_index + 1u64)
+            slots[slot_index] = FLOW_TABLE_EMPTY_SLOT;
+            flow_table_clear_slots_slices(slots, slot_index + 1u64)
         }
     }
 }
 
-machine flow_table_place_slot_step(
-    table: @mutable PreparedFlowTable,
+machine flow_table_place_slot_slices(
+    slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-)
-    requires slot_index < FLOW_TABLE_SLOT_COUNT
-    requires probe_step <= FLOW_TABLE_SLOT_COUNT
-    terminates by FLOW_TABLE_SLOT_COUNT - probe_step
+) -> bool
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == FLOW_TABLE_SLOT_COUNT {
-        true -> {},
+    transition probe_step == slots.length {
+        true -> false,
         false ->
-            match table.slots[slot_index] == FLOW_TABLE_EMPTY_SLOT {
+            match slots[slot_index] == FLOW_TABLE_EMPTY_SLOT {
                 true -> {
-                    table.slots[slot_index] = row_position;
+                    slots[slot_index] = row_position;
+                    true
                 },
                 false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                    flow_table_place_slot_step(table, probe_step + 1u64, next_slot, row_position)
+                    let next_slot: u64 = match slot_index + 1u64 == slots.length {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    flow_table_place_slot_slices(slots, probe_step + 1u64, next_slot, row_position)
                 }
             }
     }
 }
 
-machine flow_table_rebuild_slots_step(
-    table: @mutable PreparedFlowTable,
+machine flow_table_rebuild_slots_slices_step(
+    rows: @[PreparedFlowRow],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-)
-    requires row_count <= FLOW_TABLE_MAX_ROWS
+) -> bool
+    requires slots.length > 0u64
+    requires row_count <= rows.length
     requires row_position <= row_count
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> {},
+        true -> true,
         false -> {
-            let start_slot: u64 = prepared_flow_machine_hash(table.rows[row_position].machine_id) & 127u64;
-            flow_table_place_slot_step(table, 0u64, start_slot, row_position);
-            flow_table_rebuild_slots_step(table, row_position + 1u64, row_count)
+            let start_slot: u64 = prepared_flow_machine_hash(rows[row_position].machine_id) % slots.length;
+            match flow_table_place_slot_slices(slots, 0u64, start_slot, row_position) {
+                false -> false,
+                true -> flow_table_rebuild_slots_slices_step(rows, slots, row_position + 1u64, row_count)
+            }
         }
     }
 }
 
-machine flow_table_rebuild_slots(
-    table: @mutable PreparedFlowTable,
-    row_count: u64
-)
-    requires row_count <= FLOW_TABLE_MAX_ROWS
-{
-    flow_table_clear_slots_step(table, 0u64);
-    flow_table_rebuild_slots_step(table, 0u64, row_count);
-    table.using_open_slots = true;
-}
-
-machine flow_table_find_linear_step(
-    table: @PreparedFlowTable,
+machine flow_table_find_linear_slices(
+    rows: @[PreparedFlowRow],
     row_position: u64,
     row_count: u64,
     machine_id: u64
 ) -> u64
-    requires row_count <= FLOW_TABLE_MAX_ROWS
+    requires row_count <= rows.length
     requires row_position <= row_count
-    ensures result <= FLOW_TABLE_MAX_ROWS
+    ensures result <= row_count
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> FLOW_TABLE_MAX_ROWS,
+        true -> row_count,
         false ->
-            match table.rows[row_position].machine_id == machine_id {
+            match rows[row_position].machine_id == machine_id {
                 true -> row_position,
-                false -> flow_table_find_linear_step(table, row_position + 1u64, row_count, machine_id)
+                false -> flow_table_find_linear_slices(rows, row_position + 1u64, row_count, machine_id)
             }
     }
 }
 
-machine flow_table_find_open_step(
-    table: @PreparedFlowTable,
+machine flow_table_find_open_slices(
+    rows: @[PreparedFlowRow],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     machine_id: u64
 ) -> u64
-    requires row_count <= FLOW_TABLE_MAX_ROWS
-    requires slot_index < FLOW_TABLE_SLOT_COUNT
-    requires probe_step <= FLOW_TABLE_SLOT_COUNT
-    ensures result <= FLOW_TABLE_MAX_ROWS
-    terminates by FLOW_TABLE_SLOT_COUNT - probe_step
+    requires slots.length > 0u64
+    requires row_count <= rows.length
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result <= row_count
+    terminates by slots.length - probe_step
 {
-    transition probe_step == FLOW_TABLE_SLOT_COUNT {
-        true -> FLOW_TABLE_MAX_ROWS,
+    transition probe_step == slots.length {
+        true -> row_count,
         false -> {
-            let candidate_row: u64 = table.slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == FLOW_TABLE_EMPTY_SLOT {
-                true -> FLOW_TABLE_MAX_ROWS,
+                true -> row_count,
                 false ->
-                    match candidate_row < row_count && table.rows[candidate_row].machine_id == machine_id {
+                    match candidate_row < row_count && rows[candidate_row].machine_id == machine_id {
                         true -> candidate_row,
                         false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                            flow_table_find_open_step(table, probe_step + 1u64, next_slot, row_count, machine_id)
+                            let next_slot: u64 = match slot_index + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            flow_table_find_open_slices(rows, slots, probe_step + 1u64, next_slot, row_count, machine_id)
                         }
                     }
             }
@@ -548,20 +751,123 @@ machine flow_table_find_open_step(
     }
 }
 
-machine flow_table_find_row(
-    table: @PreparedFlowTable,
+machine flow_table_find_row_slices(
+    rows: @[PreparedFlowRow],
+    slots: @[u64],
     row_count: u64,
+    using_open_slots: bool,
     machine_id: u64
 ) -> u64
-    requires row_count <= FLOW_TABLE_MAX_ROWS
-    ensures result <= FLOW_TABLE_MAX_ROWS
+    requires row_count <= rows.length
+    ensures result <= row_count
 {
-    match table.using_open_slots {
+    match using_open_slots && slots.length > 0u64 {
         true -> {
-            let start_slot: u64 = prepared_flow_machine_hash(machine_id) & 127u64;
-            flow_table_find_open_step(table, 0u64, start_slot, row_count, machine_id)
+            let start_slot: u64 = prepared_flow_machine_hash(machine_id) % slots.length;
+            flow_table_find_open_slices(rows, slots, 0u64, start_slot, row_count, machine_id)
         },
-        false -> flow_table_find_linear_step(table, 0u64, row_count, machine_id)
+        false -> flow_table_find_linear_slices(rows, 0u64, row_count, machine_id)
+    }
+}
+
+public machine prepared_flow_table_get_slices(
+    rows: @[PreparedFlowRow],
+    slots: @[u64],
+    hdr: PreparedFlowTableHeader,
+    machine_id: u64
+) -> PreparedFlowLookup {
+    match hdr.row_count > rows.length || (hdr.using_open_slots && slots.length == 0u64) {
+        true -> PreparedFlowLookup { found: false, flow_handle: 0u64 },
+        false -> {
+            let row_position: u64 = flow_table_find_row_slices(rows, slots, hdr.row_count, hdr.using_open_slots, machine_id);
+            match row_position < hdr.row_count {
+                true -> PreparedFlowLookup { found: true, flow_handle: rows[row_position].flow_handle },
+                false -> PreparedFlowLookup { found: false, flow_handle: 0u64 }
+            }
+        }
+    }
+}
+
+public machine prepared_flow_table_install_slices(
+    rows: @mutable [PreparedFlowRow],
+    slots: @mutable [u64],
+    hdr: PreparedFlowTableHeader,
+    machine_id: u64,
+    flow_handle: u64
+) -> PreparedFlowInstallSliceResult {
+    match hdr.row_count > rows.length || (hdr.using_open_slots && slots.length == 0u64) {
+        true -> PreparedFlowInstallSliceResult {
+                ok: false,
+                row_count: hdr.row_count,
+                using_open_slots: hdr.using_open_slots
+            },
+        false -> {
+            let existing_position: u64 = flow_table_find_row_slices(rows, slots, hdr.row_count, hdr.using_open_slots, machine_id);
+            match existing_position < hdr.row_count {
+                true -> {
+                    rows[existing_position].flow_handle = flow_handle;
+                    PreparedFlowInstallSliceResult {
+                        ok: true,
+                        row_count: hdr.row_count,
+                        using_open_slots: hdr.using_open_slots
+                    }
+                },
+                false ->
+                    match hdr.row_count < rows.length && hdr.row_count < FLOW_TABLE_EMPTY_SLOT {
+                        false -> PreparedFlowInstallSliceResult {
+                                ok: false,
+                                row_count: hdr.row_count,
+                                using_open_slots: hdr.using_open_slots
+                            },
+                        true -> {
+                            let next_count: u64 = hdr.row_count + 1u64;
+                            match hdr.using_open_slots {
+                                true ->
+                                    match slots.length <= next_count {
+                                        true -> PreparedFlowInstallSliceResult { ok: false, row_count: hdr.row_count, using_open_slots: true },
+                                        false -> {
+                                            rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                                            let start_slot: u64 = prepared_flow_machine_hash(machine_id) % slots.length;
+                                            let placed: bool = flow_table_place_slot_slices(slots, 0u64, start_slot, hdr.row_count);
+                                            PreparedFlowInstallSliceResult {
+                                                ok: placed,
+                                                row_count: match placed {
+                                                    true -> next_count,
+                                                    false -> hdr.row_count
+                                                },
+                                                using_open_slots: true
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match next_count > FLOW_TABLE_INLINE_LIMIT {
+                                        false -> {
+                                            rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                                            PreparedFlowInstallSliceResult { ok: true, row_count: next_count, using_open_slots: false }
+                                        },
+                                        true ->
+                                            match slots.length <= next_count {
+                                                true -> PreparedFlowInstallSliceResult { ok: false, row_count: hdr.row_count, using_open_slots: false },
+                                                false -> {
+                                                    rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                                                    flow_table_clear_slots_slices(slots, 0u64);
+                                                    let rebuilt: bool = flow_table_rebuild_slots_slices_step(rows, slots, 0u64, next_count);
+                                                    PreparedFlowInstallSliceResult {
+                                                        ok: rebuilt,
+                                                        row_count: match rebuilt {
+                                                            true -> next_count,
+                                                            false -> hdr.row_count
+                                                        },
+                                                        using_open_slots: rebuilt
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -573,14 +879,15 @@ public machine prepared_flow_table_get(
         true -> table.row_count,
         false -> FLOW_TABLE_MAX_ROWS
     };
-    let row_position: u64 = flow_table_find_row(table, row_count, machine_id);
-    match row_position < row_count {
-        true -> PreparedFlowLookup {
-                found: true,
-                flow_handle: table.rows[row_position].flow_handle
-            },
-        false -> PreparedFlowLookup { found: false, flow_handle: 0u64 }
-    }
+    prepared_flow_table_get_slices(
+        @table.rows[..],
+        @table.slots[..],
+        PreparedFlowTableHeader {
+            row_count: row_count,
+            using_open_slots: table.using_open_slots
+        },
+        machine_id
+    )
 }
 
 public machine prepared_flow_table_install(
@@ -588,38 +895,22 @@ public machine prepared_flow_table_install(
     machine_id: u64,
     flow_handle: u64
 ) -> bool {
-    let row_count: u64 = table.row_count;
-    match row_count <= FLOW_TABLE_MAX_ROWS {
+    let res: PreparedFlowInstallSliceResult = prepared_flow_table_install_slices(
+        @mutable table.rows[..],
+        @mutable table.slots[..],
+        PreparedFlowTableHeader {
+            row_count: table.row_count,
+            using_open_slots: table.using_open_slots
+        },
+        machine_id,
+        flow_handle
+    );
+    match res.ok {
         false -> false,
         true -> {
-            let existing_position: u64 = flow_table_find_row(table, row_count, machine_id);
-            match existing_position < row_count {
-                true -> {
-                    table.rows[existing_position].flow_handle = flow_handle;
-                    true
-                },
-                false ->
-                    match row_count < FLOW_TABLE_MAX_ROWS {
-                        false -> false,
-                        true -> {
-                            table.rows[row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
-                            let next_count: u64 = row_count + 1u64;
-                            table.row_count = next_count;
-                            match table.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = prepared_flow_machine_hash(machine_id) & 127u64;
-                                    flow_table_place_slot_step(table, 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > FLOW_TABLE_INLINE_LIMIT {
-                                        true -> flow_table_rebuild_slots(table, next_count),
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
+            table.row_count = res.row_count;
+            table.using_open_slots = res.using_open_slots;
+            true
         }
     }
 }
