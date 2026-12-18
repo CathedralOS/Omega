@@ -135,6 +135,13 @@ machine response(
             |group_response|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
         },
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, vm, 0),
+        call.result_tag == |tags|::CALL_RESULT_UNIT && |group_response|::tag_site(@companion.calls[..count], call.site, 0) -> {
+            host.last_serial = call.serial;
+            match |group_response|::tag(@mutable host.roots, host.registrations.owner.activation_id, semantic, types, vm) {
+                true -> |requests|::Response::Unit { serial: call.serial },
+                false -> |binding_response|::refuse()
+            }
+        },
         call.result_tag == |tags|::CALL_RESULT_UNIT && host.native_bindings.count > 0 -> {
             let invocation: u64 = host.registrations.owner.activation_id;
             transition |native|::commit(@mutable host.native_bindings, @mutable host.roots, invocation, semantic, identities, types, vm) {

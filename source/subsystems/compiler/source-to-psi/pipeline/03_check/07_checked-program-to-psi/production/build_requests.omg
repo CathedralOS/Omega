@@ -20,6 +20,7 @@ public data Request [copy] {
     // The path indexes service_names. The result waits for a Product answer.
     case ProductQuery(query: |queries|::Query);
     case ExtendReach;
+    case ConfigureTestTag;
     case RegisterPath;
     case RegisterBundled;
     case RegisterGit;
@@ -456,6 +457,8 @@ public machine classify(
             let formals: @[u32] = @typed.pool.args[first..first + count];
             let plan: u32 = shared(@typed.pool, formals[0]);
             transition {
+                formals.length == 2 && result == |types|::TYPE_UNIT && |symbols|::name_equals(@resolved.names, name, "configure_test_tag") && settings_loan(resolved, typed, formals[0]) && |views|::shared_bytes(@typed.pool, formals[1]) ->
+                    Request::ConfigureTestTag,
                 !installed_record(resolved, typed, plan, "BuildPlan") || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan -> Request::Unsupported,
                 // Each extension returns the next options handle. The host
                 // checks the issued identities of the prior set and service.

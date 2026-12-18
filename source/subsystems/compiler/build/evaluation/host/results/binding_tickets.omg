@@ -88,6 +88,21 @@ public data GroupLayout [copy] {
     settings_reference: u64;
 }
 
+// One Build may configure a registration more than once, interleaved
+// with other groups. A tag belongs to the execution, not its source site.
+public data GroupTag [copy] {
+    registration: u64;
+    start: u64;
+    length: u64;
+}
+
+public data GroupTags [copy] {
+    rows: [GroupTag; 1024];
+    count: u64;
+    bytes: [u8; 65536];
+    used: u64;
+}
+
 public data Group [copy] {
     settings_root: u64;
     index: u64;
@@ -155,6 +170,7 @@ public data Activation {
     group_layout: GroupLayout;
     group_sites: u64;
     groups: [Group; 512];
+    tags: GroupTags;
     group_count: u64;
 }
 
@@ -205,6 +221,8 @@ public machine begin(
     host.native_sites = 0;
     host.group_sites = 0;
     host.group_count = 0;
+    host.tags.count = 0;
+    host.tags.used = 0;
     host.root_count = 0;
     host.committed = 0;
     host.count = 0;
@@ -783,7 +801,7 @@ machine record_native(
 
 // A group argument must resolve to an execution. A failed lookup cannot
 // satisfy any provider form, including an ordinary Product selection.
-machine issued_group(
+public machine issued_group(
     host: @Activation,
     root: u64,
     end: u64
@@ -865,6 +883,8 @@ public machine finish(
             host.provider_count = 0;
             host.native_count = 0;
             host.group_count = 0;
+            host.tags.count = 0;
+            host.tags.used = 0;
             Completion::Refused
         }
     }

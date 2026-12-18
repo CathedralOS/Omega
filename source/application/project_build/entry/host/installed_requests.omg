@@ -215,6 +215,7 @@ machine collect(
                             rows.unsafe_selections = rows.unsafe_selections +| 1;
                             true
                         },
+                        |source|::Request::ConfigureTestTag -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         |source|::Request::ExtendReach -> {
                             rows.extends = true;
