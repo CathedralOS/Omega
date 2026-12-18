@@ -6,6 +6,14 @@ public trait TheoremCitationsTests {
         reaches none;
 }
 
+public data TheoremCitationsTestFn = machine() crashes? Trap;
+
+public machine run_theorem_citations_test<const Test: TheoremCitationsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -411,6 +419,277 @@ public machine test_unbounded_theorem_citations_slices()
                 apps[idx].arg_value_ids[0u64] = idx + 1u64;
                 apps[idx].arg_scalar_types[0u64] = 64u64;
                 fill_40_subject_apps(apps, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
+    satisfies TheoremCitationsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Machine 20 (callee) has 20 proof formals (> MAX_PROOF_FORMALS 16).
+    // Machine 10 (caller) has 20 proof formals and 40 ops (> MAX_OPERATIONS 32),
+    // with op index 39 calling machine 20 and supplying all 20 citations.
+    // Carriers table has 20 sorted entries (> 8, exercising binary-search CarrierLookup).
+    mutable carriers: [|tc|::MathematicalCarrier; 20];
+    fill_20_carriers(@mutable carriers[..], 0u64);
+
+    mutable formals: [|tc|::ErasedProofFormal; 40];
+    fill_40_formals(@mutable formals[..], 0u64);
+
+    mutable ops: [|tc|::CallOperation; 40];
+    fill_40_ops(@mutable ops[..], 0u64);
+
+    // Put machine 20 before machine 10 to exercise heapsort_callees on flat headers.
+    let machines: [|tc|::FlatMachineHeader; 2] = [
+        |tc|::FlatMachineHeader {
+            machine_id: 20u64,
+            formal_start: 0u32,
+            formal_count: 20u32,
+            op_start: 0u32,
+            op_count: 0u32
+        },
+        |tc|::FlatMachineHeader {
+            machine_id: 10u64,
+            formal_start: 20u32,
+            formal_count: 20u32,
+            op_start: 0u32,
+            op_count: 40u32
+        }
+    ];
+
+    mutable parameters: [|tc|::TheoremParameterRow; 40];
+    fill_40_params(@mutable parameters[..], 0u64);
+
+    mutable citations: [|tc|::TheoremCitationRow; 20];
+    fill_20_citations(@mutable citations[..], 0u64);
+
+    let apps_hdr: [|tc|::FlatApplicationHeader; 1] = [|tc|::FlatApplicationHeader { machine_id: 10u64, edge_id: 1u64, source_block: 1u64, arg_start: 0u32, arg_count: 20u32 }];
+
+    require_true(|tc|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @apps_hdr[..]) == |tc|::STATUS_OK);
+
+    mutable logical_callees: [u64; 2];
+    require_true(|tc|::validate_theorem_supply_sites_flat(@machines[..], @formals[..], @ops[..], @parameters[..], @citations[..], @mutable logical_callees[..]) == |tc|::STATUS_OK);
+
+    // Forwarded instantiation at formal position 19 (> MAX_PROOF_FORMALS 16) succeeds.
+    require_true(|tc|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10u64,
+        20u64,
+        19u64,
+        |tc|::SOURCE_FORMAL,
+        19u64,
+        0u64,
+        0u64
+    ) == |tc|::STATUS_OK);
+
+    // Negative twin 1: dropping the 20th citation fails closed with STATUS_MISSING_PROOF_SOURCE.
+    require_true(|tc|::validate_theorem_supply_sites_flat(
+        @machines[..],
+        @formals[..],
+        @ops[..],
+        @parameters[..],
+        @citations[0u64..19u64],
+        @mutable logical_callees[..]
+    ) == |tc|::STATUS_MISSING_PROOF_SOURCE);
+
+    // Negative twin 2: out-of-bounds formal_count fails closed with STATUS_CAPACITY_EXCEEDED.
+    let bad_machines: [|tc|::FlatMachineHeader; 1] = [|tc|::FlatMachineHeader { machine_id: 20u64, formal_start: 30u32, formal_count: 20u32, op_start: 0u32, op_count: 0u32 }];
+    require_true(|tc|::validate_parameters_roster_flat(@bad_machines[..], @formals[..], @carriers[..], @parameters[0u64..0u64], @apps_hdr[0u64..0u64]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 3: carrier mismatch at formal 19 fails closed.
+    carriers[19u64].carrier_key = 9999u64;
+    formals[39u64].type_identity = 100u64;
+    require_true(|tc|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10u64,
+        20u64,
+        19u64,
+        |tc|::SOURCE_FORMAL,
+        19u64,
+        0u64,
+        0u64
+    ) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+
+    // Flat application subjects with 20 args (> MAX_ARGS 16) and 40 reverse-ordered decls (heapsort + dense-slot find_decl).
+    mutable decls40: [|tc|::ScalarDeclaration; 40];
+    fill_40_rev_decls(@mutable decls40[..], 0u64);
+    mutable args20: [|tc|::ApplicationArg; 20];
+    fill_20_args(@mutable args20[..], 0u64);
+    mutable dom4: [bool; 16];
+    dom4[0u64] = true;
+    dom4[1u64] = true;
+    dom4[5u64] = true;
+    mutable sorted40: [|tc|::ScalarDeclaration; 40];
+    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom4[..], 4u64, @apps_hdr[..], @args20[..], @mutable sorted40[..]) == |tc|::STATUS_OK);
+
+    // Negative twin 4: non-dominating 20th arg (index 19) fails closed.
+    let bad_apps_hdr: [|tc|::FlatApplicationHeader; 1] = [|tc|::FlatApplicationHeader { machine_id: 10u64, edge_id: 1u64, source_block: 2u64, arg_start: 0u32, arg_count: 20u32 }];
+    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom4[..], 4u64, @bad_apps_hdr[..], @args20[..], @mutable sorted40[..]) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+
+    machine fill_20_carriers(
+        carriers: @mutable [|tc|::MathematicalCarrier],
+        i: u64
+    )
+        requires carriers.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+        reaches none
+    {
+        transition i < 20u64 {
+            true -> {
+                carriers[i] = |tc|::MathematicalCarrier {
+                    type_identity: 100u64 + i,
+                    carrier_key: 500u64 + i,
+                    has_non_empty_text: true
+                };
+                fill_20_carriers(carriers, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_40_formals(
+        formals: @mutable [|tc|::ErasedProofFormal],
+        i: u64
+    )
+        requires formals.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+        reaches none
+    {
+        transition i < 40u64 {
+            true -> {
+                let pos: u64 = match i < 20u64 {
+                    true -> i,
+                    false -> i - 20u64
+                };
+                formals[i] = |tc|::ErasedProofFormal {
+                    is_generic_parameter: true,
+                    generic_source_pos: pos,
+                    type_identity: 100u64 + pos
+                };
+                fill_40_formals(formals, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_40_ops(
+        ops: @mutable [|tc|::CallOperation],
+        i: u64
+    )
+        requires ops.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+        reaches none
+    {
+        transition i < 40u64 {
+            true -> {
+                ops[i] = match i == 39u64 {
+                    true -> |tc|::CallOperation {
+                            op_id: 700u64,
+                            is_call: true,
+                            has_required_contract: false,
+                            callee_machine_id: 20u64,
+                            actual_count: 20u64
+                        },
+                    false ->
+                        |tc|::CallOperation {
+                            op_id: 100u64 + i,
+                            is_call: false,
+                            has_required_contract: false,
+                            callee_machine_id: 0u64,
+                            actual_count: 0u64
+                        }
+                };
+                fill_40_ops(ops, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_40_params(
+        params: @mutable [|tc|::TheoremParameterRow],
+        i: u64
+    )
+        requires params.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+        reaches none
+    {
+        transition i < 40u64 {
+            true -> {
+                params[i] = match i < 20u64 {
+                    true -> |tc|::TheoremParameterRow { machine_id: 10u64, proof_position: i },
+                    false -> |tc|::TheoremParameterRow { machine_id: 20u64, proof_position: i - 20u64 }
+                };
+                fill_40_params(params, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_20_citations(
+        citations: @mutable [|tc|::TheoremCitationRow],
+        i: u64
+    )
+        requires citations.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+        reaches none
+    {
+        transition i < 20u64 {
+            true -> {
+                citations[i] = |tc|::TheoremCitationRow {
+                    machine_id: 10u64,
+                    is_operation_site: true,
+                    site_op_id: 700u64,
+                    proof_position: i,
+                    source_kind: |tc|::SOURCE_FORMAL,
+                    source_id: i,
+                    instantiation_count: 0u64,
+                    derivation_count: 0u64
+                };
+                fill_20_citations(citations, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_40_rev_decls(
+        decls: @mutable [|tc|::ScalarDeclaration],
+        i: u64
+    )
+        requires decls.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+        reaches none
+    {
+        transition i < 40u64 {
+            true -> {
+                decls[i] = |tc|::ScalarDeclaration { value_id: 40u64 - i, scalar_type: 64u64, def_block: 0u64 };
+                fill_40_rev_decls(decls, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_20_args(
+        args: @mutable [|tc|::ApplicationArg],
+        i: u64
+    )
+        requires args.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+        reaches none
+    {
+        transition i < 20u64 {
+            true -> {
+                args[i] = |tc|::ApplicationArg { value_id: i + 1u64, scalar_type: 64u64 };
+                fill_20_args(args, i + 1u64)
             },
             false -> {}
         }

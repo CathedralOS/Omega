@@ -75,6 +75,38 @@ pub fn theorem_citation_context<'a>(
     })
 }
 
+struct CarrierLookup<'a> {
+    carriers: &'a [terminal_psi::TerminalMathematicalCarrier],
+    sorted: bool,
+}
+
+impl<'a> CarrierLookup<'a> {
+    fn new(module: &'a TerminalModule) -> Self {
+        let carriers = module.types.mathematical_carriers.as_slice();
+        let sorted = carriers.len() > 8 && carriers.is_sorted_by_key(|row| row.type_identity);
+        Self { carriers, sorted }
+    }
+
+    #[inline]
+    fn find(
+        &self,
+        type_identity: terminal_psi::TerminalIdentityIndex,
+    ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
+        if self.sorted {
+            let pos = self
+                .carriers
+                .partition_point(|row| row.type_identity < type_identity);
+            self.carriers
+                .get(pos)
+                .filter(|row| row.type_identity == type_identity)
+        } else {
+            self.carriers
+                .iter()
+                .find(|row| row.type_identity == type_identity)
+        }
+    }
+}
+
 /// Return the proof that the recorded source actually supplies. Callers may
 /// install it during checking, or compare it with received artifact bytes.
 pub fn theorem_citation_actual(
@@ -83,28 +115,34 @@ pub fn theorem_citation_actual(
     budget: &mut Budget,
 ) -> Result<ProofTerm, &'static str> {
     let context = theorem_citation_context(module, citation)?;
-    theorem_citation_actual_with_context(module, citation, &context, budget)
+    let carriers = CarrierLookup::new(module);
+    theorem_citation_actual_with_context(module, citation, &context, &carriers, budget)
 }
 
 fn theorem_citation_actual_with_context(
     module: &TerminalModule,
     citation: &TheoremCitation,
     context: &TheoremCitationContext<'_>,
+    carriers: &CarrierLookup<'_>,
     budget: &mut Budget,
 ) -> Result<ProofTerm, &'static str> {
     let expected = &context.callee.contract.erased_proof_formals[citation.proof_position as usize];
-    let carrier = module
-        .types
-        .mathematical_carriers
-        .iter()
-        .find(|row| row.type_identity == expected.type_identity)
+    let carrier = carriers
+        .find(expected.type_identity)
         .ok_or("theorem supply has no expected mathematical carrier")?;
     match citation.source {
         TheoremSource::Formal(position) => {
             if !citation.instantiation.is_empty() {
                 return Err("forwarded theorem acquired an instantiation");
             }
-            validate_forwarded_theorem(module, citation, context, position, &carrier.carrier_key)?;
+            validate_forwarded_theorem(
+                module,
+                citation,
+                context,
+                carriers,
+                position,
+                &carrier.carrier_key,
+            )?;
             Ok(ProofTerm::InvocationFormal { position })
         }
         TheoremSource::Named(source) => {
@@ -115,6 +153,7 @@ fn theorem_citation_actual_with_context(
             for (position, supply) in citation.instantiation.iter().enumerate() {
                 validate_instantiation(
                     module,
+                    carriers,
                     context.owner,
                     source,
                     position,
@@ -165,6 +204,7 @@ fn validate_forwarded_theorem(
     module: &TerminalModule,
     citation: &TheoremCitation,
     context: &TheoremCitationContext<'_>,
+    carriers: &CarrierLookup<'_>,
     position: u32,
     expected_key: &[u8],
 ) -> Result<(), &'static str> {
@@ -178,11 +218,8 @@ fn validate_forwarded_theorem(
         .erased_proof_formals
         .get(position as usize)
         .ok_or("forwarded theorem has no exact invocation formal")?;
-    let source_carrier = module
-        .types
-        .mathematical_carriers
-        .iter()
-        .find(|row| row.type_identity == source.type_identity)
+    let source_carrier = carriers
+        .find(source.type_identity)
         .ok_or("forwarded theorem lost its mathematical type")?;
     if source_carrier.carrier_key != expected_key {
         return Err("forwarded theorem has another complete implication");
@@ -196,10 +233,10 @@ pub fn validate_theorem_evidence(
     module: &TerminalModule,
     budget: &mut Budget,
 ) -> Result<(), &'static str> {
-    validate_theorem_supply_sites(module)?;
+    let contexts = validate_theorem_supply_sites_collecting(module, true)?;
+    let carriers = CarrierLookup::new(module);
     let allowance = budget.remaining();
-    for citation in &module.proofs.theorem_citations {
-        let context = theorem_citation_context(module, citation)?;
+    for (citation, context) in module.proofs.theorem_citations.iter().zip(&contexts) {
         let actual = context
             .actuals
             .get(citation.proof_position as usize)
@@ -208,7 +245,8 @@ pub fn validate_theorem_evidence(
             != theorem_citation_actual_with_context(
                 module,
                 citation,
-                &context,
+                context,
+                &carriers,
                 &mut Budget::new(allowance),
             )?
         {
@@ -216,7 +254,7 @@ pub fn validate_theorem_evidence(
         }
     }
     for application in &module.proofs.theorem_applications {
-        validate_application_supplies(module, application, |expected, key, supply| {
+        validate_application_supplies(module, &carriers, application, |expected, key, supply| {
             named_supply(module, expected, key, supply, &mut Budget::new(allowance))
         })?;
     }
@@ -321,6 +359,19 @@ fn rows_for_machine<T>(
 }
 
 pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'static str> {
+    validate_theorem_supply_sites_collecting(module, false)?;
+    Ok(())
+}
+
+fn validate_theorem_supply_sites_collecting<'a>(
+    module: &'a TerminalModule,
+    collect_contexts: bool,
+) -> Result<Vec<TheoremCitationContext<'a>>, &'static str> {
+    let mut contexts = if collect_contexts {
+        Vec::with_capacity(module.proofs.theorem_citations.len())
+    } else {
+        Vec::new()
+    };
     let mut previous = None;
     for citation in &module.proofs.theorem_citations {
         let key = (citation.machine, citation.site, citation.proof_position);
@@ -333,6 +384,9 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
             .actuals
             .get(citation.proof_position as usize)
             .ok_or("call lost an explicit theorem argument")?;
+        if collect_contexts {
+            contexts.push(context);
+        }
     }
     let mut logical_callees: Vec<_> = module
         .machines
@@ -347,7 +401,7 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
         })
         .collect();
     if logical_callees.is_empty() {
-        return Ok(());
+        return Ok(contexts);
     }
     if logical_callees.len() > 1 && !logical_callees.is_sorted_by_key(|machine| machine.id) {
         logical_callees.sort_unstable_by_key(|machine| machine.id);
@@ -406,7 +460,7 @@ pub fn validate_theorem_supply_sites(module: &TerminalModule) -> Result<(), &'st
             }
         }
     }
-    Ok(())
+    Ok(contexts)
 }
 
 /// Validate the lowered source's correspondence between a declared implication
@@ -451,16 +505,13 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
         }
         Ok(())
     })?;
-    validate_theorem_supply_sites(module)?;
-    for citation in &module.proofs.theorem_citations {
-        let context = theorem_citation_context(module, citation)?;
+    let contexts = validate_theorem_supply_sites_collecting(module, true)?;
+    let carriers = CarrierLookup::new(module);
+    for (citation, context) in module.proofs.theorem_citations.iter().zip(&contexts) {
         let expected =
             &context.callee.contract.erased_proof_formals[citation.proof_position as usize];
-        let carrier = module
-            .types
-            .mathematical_carriers
-            .iter()
-            .find(|row| row.type_identity == expected.type_identity)
+        let carrier = carriers
+            .find(expected.type_identity)
             .ok_or("theorem supply has no expected mathematical carrier")?;
         let actual = context
             .actuals
@@ -473,7 +524,8 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
                 validate_forwarded_theorem(
                     module,
                     citation,
-                    &context,
+                    context,
+                    &carriers,
                     source,
                     &carrier.carrier_key,
                 )?;
@@ -491,6 +543,7 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
                 for (position, supply) in citation.instantiation.iter().enumerate() {
                     validate_instantiation(
                         module,
+                        &carriers,
                         context.owner,
                         source,
                         position,
@@ -523,7 +576,7 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
         }
     }
     for application in &module.proofs.theorem_applications {
-        validate_application_supplies(module, application, |expected, _, supply| {
+        validate_application_supplies(module, &carriers, application, |expected, _, supply| {
             recorded_supply(module, expected, supply)
         })?;
     }
@@ -539,6 +592,7 @@ fn validate_parameters_with(
     }) {
         return Err("logical parameters are duplicated or unordered");
     }
+    let carriers = CarrierLookup::new(module);
     for row in &module.proofs.theorem_parameters {
         let parameter =
             terminal_semantics::theorems::parameter(module, row.machine, row.proof_position)?;
@@ -546,11 +600,8 @@ fn validate_parameters_with(
             .machine(row.machine)
             .ok_or("logical parameter has no owning machine")?;
         let formal = &owner.contract.erased_proof_formals[row.proof_position as usize];
-        let carrier = module
-            .types
-            .mathematical_carriers
-            .iter()
-            .find(|row| row.type_identity == formal.type_identity)
+        let carrier = carriers
+            .find(formal.type_identity)
             .ok_or("logical parameter has no retained mathematical carrier")?;
         if module
             .identities
@@ -664,12 +715,28 @@ fn validate_application_subjects(
     if applications.is_empty() {
         return Ok(());
     }
-    let mut declarations: Vec<_> = machine
-        .parameters
-        .iter()
-        .chain(&machine.contract.erased_scalar_formals)
-        .map(|value| (value.id, value.scalar_type, machine.entry))
-        .collect();
+    let declaration_capacity = machine.parameters.len()
+        + machine.contract.erased_scalar_formals.len()
+        + machine
+            .blocks
+            .iter()
+            .map(|block| {
+                block.parameters.len()
+                    + block
+                        .operations
+                        .iter()
+                        .filter(|operation| operation.result.scalar_ref().is_some())
+                        .count()
+            })
+            .sum::<usize>();
+    let mut declarations = Vec::with_capacity(declaration_capacity);
+    declarations.extend(
+        machine
+            .parameters
+            .iter()
+            .chain(&machine.contract.erased_scalar_formals)
+            .map(|value| (value.id, value.scalar_type, machine.entry)),
+    );
     for block in &machine.blocks {
         declarations.extend(
             block
@@ -750,6 +817,7 @@ fn recorded_roles(
 /// `check` with the alias contract and its expected implication key.
 fn validate_instantiation(
     module: &TerminalModule,
+    carriers: &CarrierLookup<'_>,
     owner: &terminal_psi::TerminalMachine,
     cited: semantic_vocabulary::MachineId,
     position: usize,
@@ -762,7 +830,7 @@ fn validate_instantiation(
         .machine(cited)
         .ok_or("instantiated theorem has no source machine")?;
     let key = carrier_key(
-        module,
+        carriers,
         &cited_machine.contract.erased_proof_formals[position as usize],
     )?;
     match supply.source {
@@ -776,7 +844,7 @@ fn validate_instantiation(
                 .erased_proof_formals
                 .get(source as usize)
                 .ok_or("forwarded theorem has no exact invocation formal")?;
-            if carrier_key(module, formal)? != key {
+            if carrier_key(carriers, formal)? != key {
                 return Err("forwarded theorem has another complete implication");
             }
             Ok(())
@@ -791,14 +859,11 @@ fn validate_instantiation(
 }
 
 fn carrier_key<'a>(
-    module: &'a TerminalModule,
+    carriers: &CarrierLookup<'a>,
     formal: &terminal_psi::ErasedProofFormal,
 ) -> Result<&'a [u8], &'static str> {
-    module
-        .types
-        .mathematical_carriers
-        .iter()
-        .find(|row| row.type_identity == formal.type_identity)
+    carriers
+        .find(formal.type_identity)
         .map(|row| row.carrier_key.as_slice())
         .ok_or("theorem formal has no mathematical carrier")
 }
@@ -887,6 +952,7 @@ fn implication_key(
 /// must state the same implication; a named one is handed to `check`.
 fn validate_application_supplies(
     module: &TerminalModule,
+    carriers: &CarrierLookup<'_>,
     application: &terminal_psi::TheoremApplication,
     mut check: impl FnMut(
         &terminal_psi::TheoremContract,
@@ -922,7 +988,7 @@ fn validate_application_supplies(
                     .erased_proof_formals
                     .get(source as usize)
                     .ok_or("forwarded theorem has no exact invocation formal")?;
-                if carrier_key(module, formal)? != key.as_slice() {
+                if carrier_key(carriers, formal)? != key.as_slice() {
                     return Err("forwarded theorem has another complete implication");
                 }
             }
@@ -930,4 +996,74 @@ fn validate_application_supplies(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CarrierLookup;
+    use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier};
+
+    #[test]
+    fn carrier_lookup_uses_binary_search_when_sorted_and_falls_back_when_unsorted() {
+        let sorted_rows: Vec<TerminalMathematicalCarrier> = (0..16u32)
+            .map(|index| TerminalMathematicalCarrier {
+                type_identity: TerminalIdentityIndex(index * 3 + 1),
+                carrier_key: vec![index as u8],
+            })
+            .collect();
+        let lookup = CarrierLookup {
+            carriers: &sorted_rows,
+            sorted: sorted_rows.len() > 8 && sorted_rows.is_sorted_by_key(|row| row.type_identity),
+        };
+        assert!(lookup.sorted);
+        assert_eq!(
+            lookup
+                .find(TerminalIdentityIndex(1))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[0u8][..])
+        );
+        assert_eq!(
+            lookup
+                .find(TerminalIdentityIndex(46))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[15u8][..])
+        );
+        assert!(lookup.find(TerminalIdentityIndex(2)).is_none());
+
+        // Duplicate keys return the first matching row, matching `Iterator::find`.
+        let mut with_dup = sorted_rows.clone();
+        with_dup[5].type_identity = with_dup[4].type_identity;
+        let dup_lookup = CarrierLookup {
+            carriers: &with_dup,
+            sorted: with_dup.len() > 8 && with_dup.is_sorted_by_key(|row| row.type_identity),
+        };
+        assert!(dup_lookup.sorted);
+        assert_eq!(
+            dup_lookup
+                .find(with_dup[4].type_identity)
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[4u8][..])
+        );
+
+        // Unsorted carriers fall back to linear scan without failing to find entries.
+        let mut unsorted = sorted_rows;
+        unsorted.swap(0, 15);
+        let unsorted_lookup = CarrierLookup {
+            carriers: &unsorted,
+            sorted: unsorted.len() > 8 && unsorted.is_sorted_by_key(|row| row.type_identity),
+        };
+        assert!(!unsorted_lookup.sorted);
+        assert_eq!(
+            unsorted_lookup
+                .find(TerminalIdentityIndex(1))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[0u8][..])
+        );
+        assert_eq!(
+            unsorted_lookup
+                .find(TerminalIdentityIndex(46))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[15u8][..])
+        );
+    }
 }
