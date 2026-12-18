@@ -3696,3 +3696,341 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     require_ok(st_blk == |pl|::ASSIGN_OK);
     require_ok(homes_out[4u64] == 0u16 && homes_out[3u64] != 0u16);
 }
+
+machine init_unbounded_recolor_domains_loop(
+    domains: @mutable [|rc|::RecolorDomain],
+    homes: @mutable [u16],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= domains.length && limit <= homes.length && limit <= 4294967295u64 && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true -> {
+            let is_bulk_preserved: bool = idx < 70u64;
+            let mask: u64 = match is_bulk_preserved {
+                true -> 96u64,
+                false -> 1u64
+            };
+            let home_v: u16 = match is_bulk_preserved {
+                true -> 5u16,
+                false -> 0u16
+            };
+            domains[idx] = |rc|::RecolorDomain {
+                leader_vreg: idx as u32,
+                members_start: 0u32,
+                members_len: 0u32,
+                candidates_mask: mask,
+                conflicts_start: 0u32,
+                conflicts_len: 0u32,
+                affinities_start: 0u32,
+                affinities_len: 0u32
+            };
+            homes[idx] = home_v;
+            init_unbounded_recolor_domains_loop(domains, homes, idx + 1u64, limit)
+        },
+        _ -> {}
+    }
+}
+
+machine all_range_eq_u16_loop(
+    homes: @[u16],
+    idx: u64,
+    limit: u64,
+    expected: u16
+) -> bool
+    requires limit <= homes.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true ->
+            match homes[idx] == expected {
+                false -> false,
+                true -> all_range_eq_u16_loop(homes, idx + 1u64, limit, expected)
+            },
+        _ -> true
+    }
+}
+
+public machine test_recolor_unbounded_slices_1030_domains_70_group_and_fail_closed()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1030 domains (> legacy RECOLOR_MAX_DOMAINS = 1024):
+    // - dom 0..69 (70 domains > legacy 64 group_members cap): preserved view 5, cands {5, 6}
+    // - dom 70..1022: neutral domains on view 0
+    // - dom 1023: singly-occupied preserved view 4, cands {4, 7}
+    // - dom 1024 (unplaced, cands {1}) <-> dom 1025 (view 1, cands {1, 2}): tests unbounded `recolor_repair`
+    // - dom 1026..1029: Kempe 2-color swap above index 1024 (dom 1026 -> 1, dom 1027 -> 0)
+    let aliases: [u64; 8] = [1u64, 2u64, 4u64, 8u64, 16u64, 32u64, 64u64, 128u64];
+    let pres_cost: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 4u8, 4u8, 0u8, 0u8];
+    let no_extra: [u32; 1] = [0u32];
+    let conflicts: [u32; 4] = [1025u32, 1024u32, 1027u32, 1026u32];
+    let affs: [|rc|::WeightedAffinity; 4] = [
+        |rc|::WeightedAffinity {
+            partner_vreg: 1028u32,
+            has_partner_domain: true,
+            partner_domain: 1028u32,
+            weight: 2u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 1029u32,
+            has_partner_domain: true,
+            partner_domain: 1029u32,
+            weight: 2u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 1026u32,
+            has_partner_domain: true,
+            partner_domain: 1026u32,
+            weight: 2u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 1027u32,
+            has_partner_domain: true,
+            partner_domain: 1027u32,
+            weight: 2u16
+        }
+    ];
+    mutable domains: [|rc|::RecolorDomain; 1030];
+    mutable homes: [u16; 1030];
+    init_unbounded_recolor_domains_loop(@mutable domains[..], @mutable homes[..], 0u64, 1030u64);
+
+    // Singly-occupied preserved view 4 on dom 1023 -> retires to view 7 during exchange_improve_into.
+    domains[1023u64] = |rc|::RecolorDomain {
+        leader_vreg: 1023u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 144u64,
+        conflicts_start: 0u32,
+        conflicts_len: 0u32,
+        affinities_start: 0u32,
+        affinities_len: 0u32
+    };
+    homes[1023u64] = 4u16;
+
+    // Repair pair above index 1024: dom 1024 unplaced (needs view 1), blocked by dom 1025 (on view 1, can move to view 2).
+    domains[1024u64] = |rc|::RecolorDomain {
+        leader_vreg: 1024u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 2u64,
+        conflicts_start: 0u32,
+        conflicts_len: 1u32,
+        affinities_start: 0u32,
+        affinities_len: 0u32
+    };
+    domains[1025u64] = |rc|::RecolorDomain {
+        leader_vreg: 1025u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 6u64,
+        conflicts_start: 1u32,
+        conflicts_len: 1u32,
+        affinities_start: 0u32,
+        affinities_len: 0u32
+    };
+    homes[1024u64] = |rc|::RECOLOR_VIEW_NONE;
+    homes[1025u64] = 1u16;
+
+    // Kempe swap above index 1024: dom 1026 (0, wants 1) <-> dom 1027 (1, wants 0).
+    domains[1026u64] = |rc|::RecolorDomain {
+        leader_vreg: 1026u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 3u64,
+        conflicts_start: 2u32,
+        conflicts_len: 1u32,
+        affinities_start: 0u32,
+        affinities_len: 1u32
+    };
+    domains[1027u64] = |rc|::RecolorDomain {
+        leader_vreg: 1027u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 3u64,
+        conflicts_start: 3u32,
+        conflicts_len: 1u32,
+        affinities_start: 1u32,
+        affinities_len: 1u32
+    };
+    domains[1028u64] = |rc|::RecolorDomain {
+        leader_vreg: 1028u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 2u64,
+        conflicts_start: 0u32,
+        conflicts_len: 0u32,
+        affinities_start: 2u32,
+        affinities_len: 1u32
+    };
+    domains[1029u64] = |rc|::RecolorDomain {
+        leader_vreg: 1029u32,
+        members_start: 0u32,
+        members_len: 0u32,
+        candidates_mask: 1u64,
+        conflicts_start: 0u32,
+        conflicts_len: 0u32,
+        affinities_start: 3u32,
+        affinities_len: 1u32
+    };
+    homes[1026u64] = 0u16;
+    homes[1027u64] = 1u16;
+    homes[1028u64] = 1u16;
+    homes[1029u64] = 0u16;
+
+    // 1. Unbounded `recolor_repair` succeeds at domain index 1024 (> 1024).
+    require_ok(|rc|::recolor_repair(1030u64, @domains[..], @no_extra[..], @conflicts[..], @affs[..], @aliases[..], @pres_cost[..], 1024u64, @mutable homes[..]));
+    require_ok(homes[1024u64] == 1u16 && homes[1025u64] == 2u16);
+
+    mutable colors: [u16; 1030];
+    mutable change_domain: [u64; 128];
+    mutable change_old_view: [u16; 128];
+    mutable view_counts: [u16; 64];
+    mutable group_members: [u64; 72];
+    mutable membership_epoch: [u64; 1030];
+
+    // 2. Fail-closed undersized slices mutate nothing and return false.
+    require_ok(!|hae|::ha_exchange_improve_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[0u64..1029u64],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable view_counts[..],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(!|hae|::ha_exchange_improve_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable view_counts[0u64..63u64],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(!|hae|::ha_recolor_coalesce_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        4096u64,
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable view_counts[..],
+        @mutable membership_epoch[0u64..1029u64]
+    ));
+    require_ok(!|hae|::ha_exchange_refine_groups_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable group_members[0u64..1u64],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(!|hae|::ha_exchange_refine_groups_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[0u64..0u64],
+        @mutable change_old_view[..],
+        @mutable group_members[..],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(homes[1023u64] == 4u16 && homes[1026u64] == 0u16 && homes[1027u64] == 1u16 && all_range_eq_u16_loop(@homes[..], 0u64, 70u64, 5u16));
+
+    // 3. Unbounded `ha_recolor_coalesce_into` swaps dom 1026/1027 and retires dom 1023 from preserved view 4 -> 7.
+    require_ok(|hae|::ha_recolor_coalesce_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        4096u64,
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable view_counts[..],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(homes[1023u64] == 7u16 && homes[1026u64] == 1u16 && homes[1027u64] == 0u16);
+    require_ok(all_range_eq_u16_loop(@homes[..], 0u64, 70u64, 5u16));
+
+    // 4. Fail-closed bulk retirement when `group_members` has only 64 slots for 70 preserved users: none move.
+    require_ok(|hae|::ha_exchange_refine_groups_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable group_members[0u64..64u64],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(all_range_eq_u16_loop(@homes[..], 0u64, 70u64, 5u16));
+
+    // 5. With 72-slot `group_members` (> 64 legacy cap), all 70 preserved users retire cleanly from view 5 -> view 6!
+    require_ok(|hae|::ha_exchange_refine_groups_into(
+        1030u64,
+        @domains[..],
+        @no_extra[..],
+        @conflicts[..],
+        @affs[..],
+        @aliases[..],
+        @pres_cost[..],
+        8192u64,
+        @mutable homes[..],
+        @mutable colors[..],
+        @mutable change_domain[..],
+        @mutable change_old_view[..],
+        @mutable group_members[..],
+        @mutable membership_epoch[..]
+    ));
+    require_ok(all_range_eq_u16_loop(@homes[..], 0u64, 70u64, 6u16));
+}
