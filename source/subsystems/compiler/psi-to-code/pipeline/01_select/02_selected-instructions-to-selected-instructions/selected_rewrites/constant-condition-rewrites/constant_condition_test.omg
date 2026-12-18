@@ -772,3 +772,250 @@ public machine test_wired_all_constant_condition_entrypoints(
     bufs.units[0u64] = 2u16;
     require_true(bufs.units[0u64] == 2u16);
 }
+
+public machine test_dead_compare_heapsort_compaction_and_bsearch(
+    bufs: @mutable TestBufs
+)
+    satisfies ConstantConditionTests::run
+    crashes? Trap
+{
+    // 1. 72 unsorted compare units (48 unique reverse-interleaved across defs + clobbers + 24 duplicates)
+    //    compacted into an exact 48-slot output buffer, plus 32-slot fail-closed twin.
+    mutable raw_units: [u16; 72];
+    fill_raw_units(@mutable raw_units[..], 0u64);
+    mutable sorted_units: [u16; 48];
+    let u_ok: |dc|::CollectUnitsResult = |dc|::collect_sorted_compare_units(@raw_units[..], 0u32, 40u32, 40u32, 32u32, @mutable sorted_units[..]);
+    require_true(u_ok.ok && u_ok.len == 48u64);
+    verify_48_units(@sorted_units[..], 0u64);
+
+    // Negative twin: 32-slot buffer fails closed on 48 unique units.
+    mutable small_units: [u16; 32];
+    let u_small: |dc|::CollectUnitsResult = |dc|::collect_sorted_compare_units(@raw_units[..], 0u32, 40u32, 40u32, 32u32, @mutable small_units[..]);
+    require_true(!u_small.ok);
+
+    // 2. 72 unsorted reaching EventSites (48 unique reverse-interleaved in block 0 positions 0..47 + 24 duplicates)
+    //    compacted into an exact 48-slot unit_sites_scratch buffer inside admit_shadowed_compare,
+    //    followed by O(log n) binary-search lookup in audit_stable_paths.
+    let blocks: [|dc|::CfgBlockInfo; 1] = [|dc|::CfgBlockInfo { block_id: 200u32, inst_start: 0u32, inst_len: 49u32, succ_start: 0u32, succ_len: 0u32, pred_start: 0u32, pred_len: 0u32 }];
+    let flag_unit: [u16; 1] = [5u16];
+    mutable insts: [|dc|::CfgInstSummary; 50];
+    fill_50_insts(@mutable insts[..], 0u64);
+    mutable all_sites: [|dc|::EventSite; 72];
+    fill_72_sites(@mutable all_sites[..], 0u64);
+
+    let op0: |dc|::CompareOperand = |dc|::CompareOperand {
+        operand: 0u16,
+        vreg: 1u32,
+        is_use_only: true,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false,
+        vreg_exists: true,
+        vreg_class: 0u16,
+        row_operand: 0u16,
+        row_is_use: true,
+        row_class: 0u16
+    };
+    let op1: |dc|::CompareOperand = |dc|::CompareOperand {
+        operand: 1u16,
+        vreg: 2u32,
+        is_use_only: true,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false,
+        vreg_exists: true,
+        vreg_class: 0u16,
+        row_operand: 1u16,
+        row_is_use: true,
+        row_class: 0u16
+    };
+    let victim: |dc|::CompareInstructionInfo = |dc|::CompareInstructionInfo {
+        id: 48u32,
+        semantic_kind: |cb|::SEM_COMPARE_I64,
+        block_index: 0u32,
+        compare_index: 48u32,
+        block_id: 200u32,
+        operand_count: 2u8,
+        op0: op0,
+        op1: op1,
+        has_immediate: false,
+        immediate_bits: 0u64,
+        implicit_uses_len: 0u32,
+        implicit_defs_start: 0u32,
+        implicit_defs_len: 1u32,
+        clobbers_start: 0u32,
+        clobbers_len: 0u32,
+        row_valid: true,
+        row_operand_count: 2u8,
+        row_units_match: true,
+        has_call: false,
+        has_memory_access: false,
+        is_vreg_origin: false
+    };
+    let reaching: [|dc|::ReachingUnitSites; 1] = [|dc|::ReachingUnitSites { unit: 5u16, sites_start: 0u32, sites_len: 72u32, valid_reaching: true }];
+    let written_vregs: [u32; 0] = [];
+    let pred_edges: [|dc|::PredEdgeInfo; 0] = [];
+    let edge_params: [u32; 0] = [];
+    let vreg_has_lit: [bool; 4] = [false, false, false, false];
+    let vreg_lit_bits: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let acc: |dc|::DeadCompareAccounting = |dc|::DeadCompareAccounting {
+        rewrite_scan: 10u64,
+        function_scan: 50u64,
+        vreg_count: 4u64,
+        call_count: 0u64,
+        memory_access_count: 0u64,
+        edge_count: 0u64,
+        transport_rows: 0u64,
+        walk_setup_base: 4u64,
+        per_unit_base: 6u64,
+        cone_elements: 2u64
+    };
+    mutable out_units: [u16; 4];
+    mutable unit_sites_48: [|dc|::EventSite; 48];
+    mutable audited: [u32; 8];
+    mutable visited: [bool; 64];
+    mutable frontier: [|dc|::EventSite; 64];
+
+    let ok_shadow: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(
+        |dc|::SHADOW_MODE_REDUNDANT,
+        victim,
+        @blocks[..],
+        @insts[..],
+        @flag_unit[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        @vreg_has_lit[..],
+        @vreg_lit_bits[..],
+        @reaching[..],
+        @all_sites[..],
+        acc,
+        100000u64,
+        @mutable out_units[..],
+        @mutable unit_sites_48[..],
+        @mutable audited[..],
+        @mutable visited[..],
+        @mutable frontier[..]
+    );
+    require_true(ok_shadow.status == |dc|::DC_OK);
+    // Verify unit_sites_48 was sorted and deduplicated to exact 0..47 ascending order.
+    require_true(|dc|::valid_sorted_unit_sites(@blocks[..], @unit_sites_48[..], 48u64));
+    require_true(unit_sites_48[0u64].position == 0u32 && unit_sites_48[47u64].position == 47u32);
+
+    // Negative twin: 32-slot unit_sites_scratch fails closed on 48 unique agreeing sites.
+    mutable unit_sites_32: [|dc|::EventSite; 32];
+    let small_shadow: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(
+        |dc|::SHADOW_MODE_REDUNDANT,
+        victim,
+        @blocks[..],
+        @insts[..],
+        @flag_unit[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        @vreg_has_lit[..],
+        @vreg_lit_bits[..],
+        @reaching[..],
+        @all_sites[..],
+        acc,
+        100000u64,
+        @mutable out_units[..],
+        @mutable unit_sites_32[..],
+        @mutable audited[..],
+        @mutable visited[..],
+        @mutable frontier[..]
+    );
+    require_true(small_shadow.status == |dc|::DC_ERR_UNSUPPORTED_USE);
+
+    bufs.units[0u64] = 5u16;
+    require_true(bufs.units[0u64] == 5u16);
+
+    machine fill_raw_units(
+        out: @mutable [u16],
+        idx: u64
+    )
+        requires idx <= out.length && out.length == 72u64
+        terminates by out.length - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                let unique_id: u64 = match idx < 48u64 {
+                    true -> ((47u64 - idx) * 7u64 + 5u64) % 48u64,
+                    false -> ((idx - 48u64) * 2u64) % 48u64
+                };
+                out[idx] = (100u64 + unique_id) as u16;
+                fill_raw_units(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_48_units(
+        arr: @[u16],
+        idx: u64
+    )
+        requires idx <= arr.length && arr.length == 48u64
+        terminates by arr.length - idx
+        crashes? Trap
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                require_true(arr[idx] == ((100u64 + idx) as u16));
+                verify_48_units(arr, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_50_insts(
+        out: @mutable [|dc|::CfgInstSummary],
+        idx: u64
+    )
+        requires idx <= out.length && out.length == 50u64
+        terminates by out.length - idx
+    {
+        transition idx < 50u64 {
+            false -> {},
+            true -> {
+                out[idx] = |dc|::CfgInstSummary {
+                    uses_start: 0u32,
+                    uses_len: 0u32,
+                    defs_start: 0u32,
+                    defs_len: 1u32,
+                    clobbers_start: 0u32,
+                    clobbers_len: 0u32,
+                    writes_start: 0u32,
+                    writes_len: 0u32,
+                    semantic_kind: |cb|::SEM_COMPARE_I64,
+                    operand_count: 2u8,
+                    op0_vreg: 1u32,
+                    op1_vreg: 2u32,
+                    has_immediate: false,
+                    immediate_bits: 0u64,
+                    canonical_compare: true
+                };
+                fill_50_insts(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_72_sites(
+        out: @mutable [|dc|::EventSite],
+        idx: u64
+    )
+        requires idx <= out.length && out.length == 72u64
+        terminates by out.length - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                let pos_id: u64 = match idx < 48u64 {
+                    true -> ((47u64 - idx) * 7u64 + 13u64) % 48u64,
+                    false -> ((idx - 48u64) * 2u64) % 48u64
+                };
+                out[idx] = |dc|::EventSite { block_index: 0u32, position: pos_id as u32 };
+                fill_72_sites(out, idx + 1u64)
+            }
+        }
+    }
+}
