@@ -47,25 +47,25 @@ public data CeilingOwnerResult [copy] {
 
 machine bsearch_machine_decl(
     entries: @[MachineDeclEntry],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    rem: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u64
 ) -> MachineDeclLookup
-    requires lo <= hi, hi <= entries.length
-    terminates by rem
+    requires low_index <= entries.length, remaining_span <= entries.length - low_index
+    terminates by remaining_span
 {
-    transition rem == 0u64 || lo == hi {
+    transition remaining_span == 0u64 {
         true -> MachineDeclLookup { found: false, proof_decl_id: 0u32 },
         _ -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition mid >= lo && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= entries.length - low_index {
                 true -> {
-                    let cur: MachineDeclEntry = entries[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let cur: MachineDeclEntry = entries[mid_index];
                     transition {
                         cur.machine_id == target -> MachineDeclLookup { found: true, proof_decl_id: cur.proof_decl_id },
-                        cur.machine_id < target -> bsearch_machine_decl(entries, mid + 1u64, hi, target, rem - 1u64),
-                        _ -> bsearch_machine_decl(entries, lo, mid, target, rem - 1u64)
+                        cur.machine_id < target -> bsearch_machine_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        _ -> bsearch_machine_decl(entries, low_index, half_span, target)
                     }
                 },
                 _ -> MachineDeclLookup { found: false, proof_decl_id: 0u32 }
@@ -93,41 +93,41 @@ public machine declaration_for_machine(
                     let cand: MachineDeclEntry = entries[probe];
                     transition cand.machine_id == machine_id {
                         true -> MachineDeclLookup { found: true, proof_decl_id: cand.proof_decl_id },
-                        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id, 64u64)
+                        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id)
                     }
                 },
-                _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id, 64u64)
+                _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id)
             }
         },
-        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id, 64u64)
+        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id)
     }
 }
 
 machine bsearch_boundary_decl(
     entries: @[BoundaryDeclEntry],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    rem: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u64
 ) -> BoundaryDeclLookup
-    requires lo <= hi, hi <= entries.length
-    terminates by rem
+    requires low_index <= entries.length, remaining_span <= entries.length - low_index
+    terminates by remaining_span
 {
-    transition rem == 0u64 || lo == hi {
+    transition remaining_span == 0u64 {
         true -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false },
         _ -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition mid >= lo && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= entries.length - low_index {
                 true -> {
-                    let cur: BoundaryDeclEntry = entries[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let cur: BoundaryDeclEntry = entries[mid_index];
                     transition {
                         cur.boundary_id == target -> BoundaryDeclLookup {
                                 found: true,
                                 proof_decl_id: cur.proof_decl_id,
                                 executable: cur.executable
                             },
-                        cur.boundary_id < target -> bsearch_boundary_decl(entries, mid + 1u64, hi, target, rem - 1u64),
-                        _ -> bsearch_boundary_decl(entries, lo, mid, target, rem - 1u64)
+                        cur.boundary_id < target -> bsearch_boundary_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        _ -> bsearch_boundary_decl(entries, low_index, half_span, target)
                     }
                 },
                 _ -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false }
@@ -159,37 +159,37 @@ public machine declaration_for_boundary(
                                 proof_decl_id: cand.proof_decl_id,
                                 executable: cand.executable
                             },
-                        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id, 64u64)
+                        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id)
                     }
                 },
-                _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id, 64u64)
+                _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id)
             }
         },
-        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id, 64u64)
+        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id)
     }
 }
 
 machine bsearch_u64(
     sorted: @[u64],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    rem: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u64
 ) -> bool
-    requires lo <= hi, hi <= sorted.length
-    terminates by rem
+    requires low_index <= sorted.length, remaining_span <= sorted.length - low_index
+    terminates by remaining_span
 {
-    transition rem == 0u64 || lo == hi {
+    transition remaining_span == 0u64 {
         true -> false,
         _ -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition mid >= lo && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= sorted.length - low_index {
                 true -> {
-                    let v: u64 = sorted[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let value: u64 = sorted[mid_index];
                     transition {
-                        v == target -> true,
-                        v < target -> bsearch_u64(sorted, mid + 1u64, hi, target, rem - 1u64),
-                        _ -> bsearch_u64(sorted, lo, mid, target, rem - 1u64)
+                        value == target -> true,
+                        value < target -> bsearch_u64(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        _ -> bsearch_u64(sorted, low_index, half_span, target)
                     }
                 },
                 _ -> false
@@ -210,7 +210,7 @@ public machine classify_proof_scope_machine(
         true -> logical_req_count,
         _ -> logical_requirements_sorted.length
     };
-    transition bsearch_u64(logical_requirements_sorted, 0u64, lim, machine_id, 64u64) {
+    transition bsearch_u64(logical_requirements_sorted, 0u64, lim, machine_id) {
         true -> SCOPE_UNAVAILABLE_LOGICAL_REQ,
         _ -> {
             transition !has_declaration && has_check_form_envelope {

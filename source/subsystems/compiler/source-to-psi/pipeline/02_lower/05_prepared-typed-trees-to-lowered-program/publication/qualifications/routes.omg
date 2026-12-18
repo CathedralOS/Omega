@@ -72,42 +72,35 @@ public machine route_eq(
 machine sift_down_routes(
     routes: @mutable [EstablishmentRouteRow],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= routes.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < routes.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match route_lt(routes[left_child], routes[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_length - largest_child < heap_length - root_index && route_lt(routes[root_index], routes[largest_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match route_lt(routes[root_index], routes[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < routes.length {
-                        true ->
-                            match route_lt(routes[largest_with_left], routes[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: EstablishmentRouteRow = routes[root_index];
-                            routes[root_index] = routes[largest_index];
-                            routes[largest_index] = saved_root;
-                            sift_down_routes(routes, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: EstablishmentRouteRow = routes[root_index];
+                    routes[root_index] = routes[largest_child];
+                    routes[largest_child] = saved_root;
+                    sift_down_routes(routes, heap_length, largest_child)
                 }
             }
         }
@@ -127,7 +120,7 @@ machine build_routes_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_routes(routes, heap_length, root_index, 64u64);
+            sift_down_routes(routes, heap_length, root_index);
             build_routes_heap(routes, heap_length, root_index)
         }
     }
@@ -147,7 +140,7 @@ machine extract_routes_heap(
             let top_route: EstablishmentRouteRow = routes[0u64];
             routes[0u64] = routes[last_index];
             routes[last_index] = top_route;
-            sift_down_routes(routes, last_index, 0u64, 64u64);
+            sift_down_routes(routes, last_index, 0u64);
             extract_routes_heap(routes, last_index)
         }
     }

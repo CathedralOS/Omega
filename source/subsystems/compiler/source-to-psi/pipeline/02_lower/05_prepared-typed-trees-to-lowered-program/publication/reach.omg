@@ -161,46 +161,38 @@ machine lower_bound_u64_loop(
 
 machine reach_sift_down_u64(
     arr: @mutable [u64],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    requires heap_len <= arr.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition fuel == 0u64 {
-        true -> {},
-        false -> {
-            transition root < 9223372036854775807u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    transition left < heap_len {
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match arr[left] < arr[right] {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            transition best_child < heap_len && arr[root] < arr[best_child] {
-                                true -> {
-                                    let tmp: u64 = arr[root];
-                                    arr[root] = arr[best_child];
-                                    arr[best_child] = tmp;
-                                    reach_sift_down_u64(arr, best_child, heap_len, fuel - 1u64)
-                                },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match arr[left_child] < arr[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            transition heap_len - best_child < heap_len - root_index && arr[root_index] < arr[best_child] {
+                true -> {
+                    let saved_root: u64 = arr[root_index];
+                    arr[root_index] = arr[best_child];
+                    arr[best_child] = saved_root;
+                    reach_sift_down_u64(arr, best_child, heap_len)
                 },
                 _ -> {}
             }
-        }
+        },
+        _ -> {}
     }
 }
 
@@ -216,7 +208,7 @@ machine reach_heapify_u64(
         true -> {},
         false -> {
             let root: u64 = idx - 1u64;
-            reach_sift_down_u64(arr, root, len, 64u64);
+            reach_sift_down_u64(arr, root, len);
             reach_heapify_u64(arr, root, len)
         }
     }
@@ -236,7 +228,7 @@ machine reach_drain_heap_u64(
             let top: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = top;
-            reach_sift_down_u64(arr, 0u64, last, 64u64);
+            reach_sift_down_u64(arr, 0u64, last);
             reach_drain_heap_u64(arr, last)
         }
     }

@@ -106,29 +106,29 @@ public data InternSetOutcome [copy] {
 machine bsearch_scalar_domain_loop(
     domains: @[ScalarDomainRow],
     target_id: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> FoundIdx
-    requires lo <= hi
-    requires hi <= domains.length
+    requires low_index <= domains.length
+    requires remaining_span <= domains.length - low_index
     ensures result.found == false || result.index < domains.length
-    terminates by steps
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= domains.length - low_index {
                 false -> FoundIdx { found: false, index: 0u64 },
                 true -> {
-                    let row_id: u64 = domains[mid].id;
+                    let mid_index: u64 = low_index + half_span;
+                    let row_id: u64 = domains[mid_index].id;
                     match row_id == target_id {
-                        true -> FoundIdx { found: true, index: mid },
+                        true -> FoundIdx { found: true, index: mid_index },
                         false ->
                             match row_id < target_id {
-                                true -> bsearch_scalar_domain_loop(domains, target_id, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_scalar_domain_loop(domains, target_id, lo, mid, steps - 1u64)
+                                true -> bsearch_scalar_domain_loop(domains, target_id, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_scalar_domain_loop(domains, target_id, low_index, half_span)
                             }
                     }
                 }
@@ -148,39 +148,39 @@ public machine find_scalar_domain_idx(
             let dense: u64 = target_id - 1u64;
             match domains[dense].id == target_id {
                 true -> FoundIdx { found: true, index: dense },
-                false -> bsearch_scalar_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+                false -> bsearch_scalar_domain_loop(domains, target_id, 0u64, domains.length)
             }
         },
-        false -> bsearch_scalar_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+        false -> bsearch_scalar_domain_loop(domains, target_id, 0u64, domains.length)
     }
 }
 
 machine bsearch_structural_domain_loop(
     domains: @[StructuralDomainRow],
     target_id: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> FoundIdx
-    requires lo <= hi
-    requires hi <= domains.length
+    requires low_index <= domains.length
+    requires remaining_span <= domains.length - low_index
     ensures result.found == false || result.index < domains.length
-    terminates by steps
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= domains.length - low_index {
                 false -> FoundIdx { found: false, index: 0u64 },
                 true -> {
-                    let row_id: u64 = domains[mid].id;
+                    let mid_index: u64 = low_index + half_span;
+                    let row_id: u64 = domains[mid_index].id;
                     match row_id == target_id {
-                        true -> FoundIdx { found: true, index: mid },
+                        true -> FoundIdx { found: true, index: mid_index },
                         false ->
                             match row_id < target_id {
-                                true -> bsearch_structural_domain_loop(domains, target_id, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_structural_domain_loop(domains, target_id, lo, mid, steps - 1u64)
+                                true -> bsearch_structural_domain_loop(domains, target_id, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_structural_domain_loop(domains, target_id, low_index, half_span)
                             }
                     }
                 }
@@ -200,39 +200,39 @@ public machine find_structural_domain_idx(
             let dense: u64 = target_id - 1u64;
             match domains[dense].id == target_id {
                 true -> FoundIdx { found: true, index: dense },
-                false -> bsearch_structural_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+                false -> bsearch_structural_domain_loop(domains, target_id, 0u64, domains.length)
             }
         },
-        false -> bsearch_structural_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+        false -> bsearch_structural_domain_loop(domains, target_id, 0u64, domains.length)
     }
 }
 
 machine bsearch_scalar_set_loop(
     sets: @[ScalarSetRow],
     target_id: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> FoundIdx
-    requires lo <= hi
-    requires hi <= sets.length
+    requires low_index <= sets.length
+    requires remaining_span <= sets.length - low_index
     ensures result.found == false || result.index < sets.length
-    terminates by steps
+    terminates by remaining_span
 {
-    match lo == hi || steps == 0u64 {
+    transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= sets.length - low_index {
                 false -> FoundIdx { found: false, index: 0u64 },
                 true -> {
-                    let row_id: u64 = sets[mid].id;
+                    let mid_index: u64 = low_index + half_span;
+                    let row_id: u64 = sets[mid_index].id;
                     match row_id == target_id {
-                        true -> FoundIdx { found: true, index: mid },
+                        true -> FoundIdx { found: true, index: mid_index },
                         false ->
                             match row_id < target_id {
-                                true -> bsearch_scalar_set_loop(sets, target_id, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_scalar_set_loop(sets, target_id, lo, mid, steps - 1u64)
+                                true -> bsearch_scalar_set_loop(sets, target_id, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_scalar_set_loop(sets, target_id, low_index, half_span)
                             }
                     }
                 }
@@ -252,10 +252,10 @@ public machine find_scalar_set_idx(
             let dense: u64 = target_id - 1u64;
             match sets[dense].id == target_id {
                 true -> FoundIdx { found: true, index: dense },
-                false -> bsearch_scalar_set_loop(sets, target_id, 0u64, sets.length, sets.length)
+                false -> bsearch_scalar_set_loop(sets, target_id, 0u64, sets.length)
             }
         },
-        false -> bsearch_scalar_set_loop(sets, target_id, 0u64, sets.length, sets.length)
+        false -> bsearch_scalar_set_loop(sets, target_id, 0u64, sets.length)
     }
 }
 
@@ -704,42 +704,35 @@ public machine structural_establishments(
 machine sift_down_u64(
     buf: @mutable [u64],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < buf.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match buf[left_child] < buf[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_length - largest_child < heap_length - root_index && buf[root_index] < buf[largest_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
-                        true ->
-                            match buf[largest_with_left] < buf[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u64 = buf[root_index];
-                            buf[root_index] = buf[largest_index];
-                            buf[largest_index] = saved_root;
-                            sift_down_u64(buf, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = buf[root_index];
+                    buf[root_index] = buf[largest_child];
+                    buf[largest_child] = saved_root;
+                    sift_down_u64(buf, heap_length, largest_child)
                 }
             }
         }
@@ -759,7 +752,7 @@ machine build_u64_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index, 64u64);
+            sift_down_u64(buf, heap_length, root_index);
             build_u64_heap(buf, heap_length, root_index)
         }
     }
@@ -779,7 +772,7 @@ machine extract_u64_heap(
             let top_value: u64 = buf[0u64];
             buf[0u64] = buf[last_index];
             buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64, 64u64);
+            sift_down_u64(buf, last_index, 0u64);
             extract_u64_heap(buf, last_index)
         }
     }
