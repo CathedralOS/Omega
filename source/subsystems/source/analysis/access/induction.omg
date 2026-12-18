@@ -120,43 +120,36 @@ machine u64_non_decreasing_loop(
 
 machine sift_down_u64_loop(
     values: @mutable [u64],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= values.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match values[root] < values[left] {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match values[best_l] < values[right] {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = values[root];
-                            values[root] = values[best];
-                            values[best] = tmp;
-                            sift_down_u64_loop(values, best, end, fuel - 1u64)
-                        }
-                    }
+                    let saved_value: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_value;
+                    sift_down_u64_loop(values, largest_child, heap_size)
                 }
             }
         }
@@ -175,29 +168,29 @@ machine build_u64_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_u64_loop(values, root, count, 64u64);
-            build_u64_heap_loop(values, count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_u64_loop(values, root_index, count);
+            build_u64_heap_loop(values, count, root_index)
         }
     }
 }
 
 machine drain_u64_heap_loop(
     values: @mutable [u64],
-    end: u64
+    heap_size: u64
 )
-    requires end <= values.length
-    terminates by end
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: u64 = values[0u64];
-            values[0u64] = values[last];
-            values[last] = top;
-            sift_down_u64_loop(values, 0u64, last, 64u64);
-            drain_u64_heap_loop(values, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64_loop(values, 0u64, last_index);
+            drain_u64_heap_loop(values, last_index)
         }
     }
 }
@@ -256,43 +249,36 @@ machine transfers_non_decreasing_loop(
 
 machine sift_down_transfer_loop(
     edges: @mutable [TransferEdge],
-    root: u64,
-    end: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= edges.length
-    requires root < end
-    terminates by fuel
+    requires heap_size <= edges.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match transfer_less(edges[left_child], edges[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && transfer_less(edges[root_index], edges[largest_child]) {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match transfer_less(edges[root], edges[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match transfer_less(edges[best_l], edges[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: TransferEdge = edges[root];
-                            edges[root] = edges[best];
-                            edges[best] = tmp;
-                            sift_down_transfer_loop(edges, best, end, fuel - 1u64)
-                        }
-                    }
+                    let saved_edge: TransferEdge = edges[root_index];
+                    edges[root_index] = edges[largest_child];
+                    edges[largest_child] = saved_edge;
+                    sift_down_transfer_loop(edges, largest_child, heap_size)
                 }
             }
         }
@@ -311,29 +297,29 @@ machine build_transfer_heap_loop(
     transition next_start == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_start - 1u64;
-            sift_down_transfer_loop(edges, root, count, 64u64);
-            build_transfer_heap_loop(edges, count, root)
+            let root_index: u64 = next_start - 1u64;
+            sift_down_transfer_loop(edges, root_index, count);
+            build_transfer_heap_loop(edges, count, root_index)
         }
     }
 }
 
 machine drain_transfer_heap_loop(
     edges: @mutable [TransferEdge],
-    end: u64
+    heap_size: u64
 )
-    requires end <= edges.length
-    terminates by end
+    requires heap_size <= edges.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: TransferEdge = edges[0u64];
-            edges[0u64] = edges[last];
-            edges[last] = top;
-            sift_down_transfer_loop(edges, 0u64, last, 64u64);
-            drain_transfer_heap_loop(edges, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_edge: TransferEdge = edges[0u64];
+            edges[0u64] = edges[last_index];
+            edges[last_index] = top_edge;
+            sift_down_transfer_loop(edges, 0u64, last_index);
+            drain_transfer_heap_loop(edges, last_index)
         }
     }
 }
