@@ -322,6 +322,18 @@ public data RequirementCrashCeiling [copy] {
     allowed_crashes: u8;
 }
 
+public data CaseTypeEquation [copy] {
+    owner: u32;
+    case_symbol: u32;
+    param_position: u32;
+    required_type: u32;
+}
+
+public data BoundaryProviderSelection [copy] {
+    requirement_member: u32;
+    provider_machine: u32;
+}
+
 public data LoweredCrashRoute [copy] {
     machine_id: u32;
     cause: u32;
@@ -551,6 +563,16 @@ public data LoweredProgram {
     // One-based trait requirement symbol satisfied by each lowered machine
     // (`0` when the machine is not a trait conformance/realization provider).
     machine_requirement: [u32; MAX_LOWERED_MACHINES];
+    // Explicit result lifetime binder on each lowered machine and bitmask of
+    // parameter positions carrying that same written lifetime.
+    machine_result_lifetime_binder: [bool; MAX_LOWERED_MACHINES];
+    machine_result_lifetime_params: [u64; MAX_LOWERED_MACHINES];
+    // Case-specific type equations recovered from generic data `requires` clauses.
+    case_type_equations: [CaseTypeEquation; MAX_LOWERED_MACHINES];
+    case_type_equation_count: u64;
+    // Build-selected provider machine edges for boundary requirements.
+    boundary_provider_selections: [BoundaryProviderSelection; MAX_LOWERED_MACHINES];
+    boundary_provider_selection_count: u64;
     crash_route_count: u64;
     // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
     crash_route_first: [u32; MAX_LOWERED_MACHINES];
@@ -772,6 +794,89 @@ public machine record_machine_requirement(
     }
 }
 
+public machine record_machine_result_lifetime(
+    program: @mutable LoweredProgram,
+    machine_slot_start: u32,
+    has_binder: bool,
+    param_mask: u64
+) {
+    let limit: u64 = program.machine_count as u64;
+    let start: u64 = machine_slot_start as u64;
+    transition !has_binder || start >= limit || limit > MAX_LOWERED_MACHINES {
+        true -> {},
+        false -> fill(program, start, limit, param_mask)
+    }
+
+    machine fill(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64,
+        param_mask: u64
+    )
+        requires slot <= limit && limit <= MAX_LOWERED_MACHINES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                program.machine_result_lifetime_binder[slot] = true;
+                program.machine_result_lifetime_params[slot] = param_mask;
+                fill(program, slot + 1u64, limit, param_mask)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine record_case_type_equation(
+    program: @mutable LoweredProgram,
+    owner: u32,
+    case_symbol: u32,
+    param_position: u32,
+    required_type: u32
+) {
+    let count: u64 = program.case_type_equation_count;
+    transition owner == 0u32 || case_symbol == 0u32 || required_type == 0u32 || !is_ok(program) {
+        true -> {},
+        false -> {
+            transition count < MAX_LOWERED_MACHINES {
+                true -> {
+                    program.case_type_equations[count] = CaseTypeEquation {
+                        owner: owner,
+                        case_symbol: case_symbol,
+                        param_position: param_position,
+                        required_type: required_type
+                    };
+                    program.case_type_equation_count = count + 1u64;
+                },
+                false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, owner)
+            }
+        }
+    }
+}
+
+public machine record_boundary_provider_selection(
+    program: @mutable LoweredProgram,
+    requirement_member: u32,
+    provider_machine: u32
+) {
+    let count: u64 = program.boundary_provider_selection_count;
+    transition requirement_member == 0u32 || provider_machine == 0u32 || !is_ok(program) {
+        true -> {},
+        false -> {
+            transition count < MAX_LOWERED_MACHINES {
+                true -> {
+                    program.boundary_provider_selections[count] = BoundaryProviderSelection {
+                        requirement_member: requirement_member,
+                        provider_machine: provider_machine
+                    };
+                    program.boundary_provider_selection_count = count + 1u64;
+                },
+                false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, requirement_member)
+            }
+        }
+    }
+}
+
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
@@ -819,6 +924,10 @@ public machine init_lowered_program(
     program.boundary_crash_count = 0;
     program.requirement_crash_ceiling_count = 0;
     program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+    program.machine_result_lifetime_binder = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+    program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+    program.case_type_equation_count = 0;
+    program.boundary_provider_selection_count = 0;
     bump_crash_route_epoch(program);
     program.crash_route_indexed_count = 0u64;
     program.crash_route_min_machine_id = 0u32;

@@ -299,6 +299,14 @@ machine emit(
                             );
                             let req_sym: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
                             |lpir|::record_machine_requirement(program, before, req_sym);
+                            let sym_slot: u64 = (symbol as u64) -| 1u64;
+                            match symbol > 0u32 && sym_slot < typed.result_lifetime_deps.length {
+                                true -> {
+                                    let deps: |tside|::ResultLifetimeDeps = typed.result_lifetime_deps[sym_slot];
+                                    |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
+                                },
+                                false -> {}
+                            };
                         }
                     }
                 },
@@ -582,6 +590,13 @@ machine emit(
                                                     |rside|::KIND_STATE
                                                 );
                                                 |lpir|::record_machine_requirement(program, before, req_sym);
+                                            },
+                                            false -> {}
+                                        };
+                                        match member_symbol > 0u32 && mem_slot < typed.result_lifetime_deps.length {
+                                            true -> {
+                                                let deps: |tside|::ResultLifetimeDeps = typed.result_lifetime_deps[mem_slot];
+                                                |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
                                             },
                                             false -> {}
                                         };

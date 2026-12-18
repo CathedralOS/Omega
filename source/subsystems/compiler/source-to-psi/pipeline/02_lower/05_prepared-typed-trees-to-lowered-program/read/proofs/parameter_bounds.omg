@@ -249,6 +249,10 @@ machine visit(
                     let term: |rel|::PageHandle = typed.fact_values[slot];
                     match term.arena_index == value.arena_index && term.generation == value.generation {
                         true -> {
+                            match owner {
+                                Target::Record { symbol, subject } -> retain_case_type_equations(tables, resolved, typed, symbol, subject, term, program, 16u32),
+                                _ -> {}
+                            };
                             read_term(source, tables, resolved, typed, prepared, owner, term, program)
                         },
                         false -> {
@@ -3865,6 +3869,169 @@ machine case_equality(
                     true
                 }
             }
+        }
+    }
+}
+
+// Extract case-specific type equations (such as `(self in Value::Integer) && T == i32`)
+// from generic data `requires` disjunctions so Stage 06 can prune infeasible
+// match arms per specialization and refuse mismatched feasible join arms.
+machine retain_case_type_equations(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    owner: u32,
+    self_symbol: u32,
+    expr: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram,
+    depth: u32
+)
+    terminates by depth
+{
+    let idx: u64 = expr.arena_index as u64;
+    transition {
+        depth == 0u32 || idx == 0u64 || idx > tables.expressions.nodes.length || !|ir|::is_ok(program) -> {},
+        _ -> walk_disjunction(tables, resolved, typed, owner, self_symbol, idx - 1u64, program, depth)
+    }
+
+    machine walk_disjunction(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        self_symbol: u32,
+        slot: u64,
+        program: @mutable |ir|::LoweredProgram,
+        fuel: u32
+    )
+        terminates by fuel
+    {
+        transition {
+            fuel == 0u32 || slot >= tables.expressions.nodes.length || !|ir|::is_ok(program) -> {},
+            _ -> {
+                let pair: Pair = binary_pair(tables, typed, slot);
+                match pair.valid && (pair.operator in |exprs|::BinaryOperator::Or) {
+                    true -> {
+                        walk_disjunction(tables, resolved, typed, owner, self_symbol, pair.left, program, fuel - 1u32);
+                        walk_disjunction(tables, resolved, typed, owner, self_symbol, pair.right, program, fuel - 1u32);
+                    },
+                    false -> {
+                        let variant: u32 = find_branch_case(tables, resolved, typed, owner, self_symbol, slot, program, 8u32);
+                        match variant != 0u32 {
+                            true -> collect_branch_equations(tables, resolved, typed, owner, variant, slot, program, 8u32),
+                            false -> {}
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_branch_case(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        self_symbol: u32,
+        slot: u64,
+        program: @|ir|::LoweredProgram,
+        fuel: u32
+    ) -> u32
+        terminates by fuel
+    {
+        transition {
+            fuel == 0u32 || slot >= tables.expressions.nodes.length -> 0u32,
+            _ -> {
+                let direct: u32 = |data_bounds|::case_symbol(tables, resolved, typed, slot, owner, self_symbol, program);
+                transition direct != 0u32 {
+                    true -> direct,
+                    false -> {
+                        let pair: Pair = binary_pair(tables, typed, slot);
+                        match pair.valid && (pair.operator in |exprs|::BinaryOperator::And) {
+                            true -> {
+                                let from_left: u32 = find_branch_case(tables, resolved, typed, owner, self_symbol, pair.left, program, fuel - 1u32);
+                                match from_left != 0u32 {
+                                    true -> from_left,
+                                    false -> find_branch_case(tables, resolved, typed, owner, self_symbol, pair.right, program, fuel - 1u32)
+                                }
+                            },
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_branch_equations(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        case_symbol: u32,
+        slot: u64,
+        program: @mutable |ir|::LoweredProgram,
+        fuel: u32
+    )
+        terminates by fuel
+    {
+        transition {
+            fuel == 0u32 || slot >= tables.expressions.nodes.length || !|ir|::is_ok(program) -> {},
+            _ -> {
+                let pair: Pair = binary_pair(tables, typed, slot);
+                match {
+                    !pair.valid -> {},
+                    pair.operator in |exprs|::BinaryOperator::And -> {
+                        collect_branch_equations(tables, resolved, typed, owner, case_symbol, pair.left, program, fuel - 1u32);
+                        collect_branch_equations(tables, resolved, typed, owner, case_symbol, pair.right, program, fuel - 1u32);
+                    },
+                    pair.operator in |exprs|::BinaryOperator::Equal ->
+                        try_record_type_equality(resolved, typed, owner, case_symbol, pair.left, pair.right, program),
+                    _ -> {}
+                }
+            }
+        }
+    }
+
+    machine try_record_type_equality(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        case_symbol: u32,
+        left_slot: u64,
+        right_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) {
+        transition left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length {
+            true -> {},
+            false -> {
+                let left_ty: u32 = typed.expr_types[left_slot];
+                let right_ty: u32 = typed.expr_types[right_slot];
+                let left_kind: u8 = |tside|::type_kind(@typed.pool, left_ty);
+                let right_kind: u8 = |tside|::type_kind(@typed.pool, right_ty);
+                match {
+                    left_kind == |tside|::TY_KIND_GENERIC_PARAM && right_ty != |tside|::TYPE_NONE && right_kind != |tside|::TY_KIND_GENERIC_PARAM ->
+                        record_param_eq(resolved, owner, case_symbol, |tside|::type_data_a(@typed.pool, left_ty), right_ty, program),
+                    right_kind == |tside|::TY_KIND_GENERIC_PARAM && left_ty != |tside|::TYPE_NONE && left_kind != |tside|::TY_KIND_GENERIC_PARAM ->
+                        record_param_eq(resolved, owner, case_symbol, |tside|::type_data_a(@typed.pool, right_ty), left_ty, program),
+                    _ -> {}
+                }
+            }
+        }
+    }
+
+    machine record_param_eq(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        case_symbol: u32,
+        param_sym: u32,
+        required_type: u32,
+        program: @mutable |ir|::LoweredProgram
+    ) {
+        let slot: u64 = (param_sym as u64) -| 1u64;
+        match param_sym > 0u32 && slot < resolved.symbol_parent.length && slot < resolved.symbol_decl_index.length && resolved.symbol_parent[slot] == owner {
+            true -> |ir|::record_case_type_equation(program, owner, case_symbol, resolved.symbol_decl_index[slot], required_type),
+            false -> {}
         }
     }
 }
