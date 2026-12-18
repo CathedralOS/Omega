@@ -1329,7 +1329,13 @@ machine find_entry_block_slot(
     }
 }
 
-machine copy_scalar_intervals(
+// The entry values dominate each exit. Narrow only this block's copy,
+// including arguments to a call whose result is returned on this edge.
+machine seed_branch(
+    input: @CanonicalPublishInput,
+    body: @|scalar|::ScalarBodyResult,
+    entry_ops: @[|scalar|::ScalarOperation],
+    block: u64,
     src: @[|ranges|::ScalarInterval; 256],
     dst: @mutable [|ranges|::ScalarInterval; 256],
     index: u64
@@ -1340,8 +1346,8 @@ machine copy_scalar_intervals(
     match index == 256u64 {
         true -> {},
         false -> {
-            dst[index] = src[index];
-            copy_scalar_intervals(src, dst, index + 1u64)
+            dst[index] = |scalar|::guarded_range(@input.blocks, body, entry_ops, @input.args[..], block, index, src[index]);
+            seed_branch(input, body, entry_ops, block, src, dst, index + 1u64)
         }
     }
 }
@@ -1351,6 +1357,7 @@ machine check_all_return_blocks(
     m_idx: u64,
     spec: PublishedMachineSpec,
     entry_env: @[|ranges|::ScalarInterval; 256],
+    entry_ops: @[|scalar|::ScalarOperation],
     prop: |evidence|::ScalarContractProp,
     offset: u64,
     found_return: bool
@@ -1370,7 +1377,13 @@ machine check_all_return_blocks(
                         true -> false,
                         false -> {
                             mutable branch_env: [|ranges|::ScalarInterval; 256];
-                            copy_scalar_intervals(entry_env, @mutable branch_env, 0u64);
+                            let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
+                                first_block: spec.first_block,
+                                block_count: spec.block_count,
+                                entry_block: spec.entry_block,
+                                ..
+                            };
+                            seed_branch(input, @body, entry_ops, bslot, entry_env, @mutable branch_env, 0);
                             match row.id == spec.entry_block {
                                 true -> {},
                                 false -> eval_block_ops_intervals(input, m_idx, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)
@@ -1378,11 +1391,11 @@ machine check_all_return_blocks(
                             match row.exit {
                                 |scalar|::ScalarExit::Return { value,.. } ->
                                     match return_value_proves_prop(input, spec, @branch_env, value, prop) {
-                                        true -> check_all_return_blocks(input, m_idx, spec, entry_env, prop, offset + 1u64, true),
+                                        true -> check_all_return_blocks(input, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, true),
                                         false -> false
                                     },
                                 |scalar|::ScalarExit::ReturnUnit { .. } -> false,
-                                _ -> check_all_return_blocks(input, m_idx, spec, entry_env, prop, offset + 1u64, found_return)
+                                _ -> check_all_return_blocks(input, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, found_return)
                             }
                         }
                     }
@@ -1418,7 +1431,18 @@ machine valid_conditional_guarantee(
                         true -> {
                             let entry_row: |scalar|::ScalarBlock = input.blocks.rows[entry_slot];
                             eval_block_ops_intervals(input, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable env, 0u64);
-                            check_all_return_blocks(input, m_idx, spec, @env, prop, 0u64, false)
+                            let start: u64 = entry_row.first_op;
+                            let count: u64 = entry_row.op_count;
+                            start <= input.ops.length && count <= input.ops.length - start && check_all_return_blocks(
+                                input,
+                                m_idx,
+                                spec,
+                                @env,
+                                @input.ops[start..start + count],
+                                prop,
+                                0,
+                                false
+                            )
                         }
                     }
                 }

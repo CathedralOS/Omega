@@ -8324,6 +8324,45 @@ public machine test_direct_call_requirements_follow_the_published_callee(
     require_ok(!|call_arguments|::bind_requirements(@mutable bufs.workspace.input, @bodies[..]));
 }
 
+public machine test_result_bound_follows_the_return_edge(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let local: u32 = |lowered_ir|::append_local(@mutable program, 100, |typed_table|::TYPE_U64, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    let entry: u32 = program.machines[0].entry_block;
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, local, 0, 0);
+    let ten: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 10);
+    let below: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_LT, |typed_table|::TYPE_BOOL, value, ten, 0);
+    let yes: u32 = |lowered_ir|::append_block(@mutable program);
+    let floor: u32 = |lowered_ir|::append_inst(@mutable program, yes, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 10);
+    let no: u32 = |lowered_ir|::append_block(@mutable program);
+    let unchanged: u32 = |lowered_ir|::append_inst(@mutable program, no, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, local, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_BRANCH, below, 0, yes, no);
+    |lowered_ir|::set_block_terminator(@mutable program, yes, |lowered_ir|::TERM_RETURN, floor, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, no, |lowered_ir|::TERM_RETURN, unchanged, 0, 0, 0);
+    program.machines[0].block_count = 3;
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 10i128, maximum: 18446744073709551615i128 };
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = program.machine_count;
+    let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]
+    );
+    require_ok(result.ok && result.written > 0 && bufs.workspace.input.machines[0].contract_ensure_count == 1);
+    |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_BRANCH, below, 0, no, yes);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_conditional_requires_and_ensures_contracts(
     bufs: @mutable CanonicalPsiartTestBufs
 )

@@ -5391,7 +5391,7 @@ data EdgeEvidence [copy] {
 // Trace only unambiguous incoming edges. A Boolean block parameter can
 // select between two transfers to the same successor when the other
 // transfer contradicts the branch taken at the use.
-machine guarded_range(
+public machine guarded_range(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     prior: @[ScalarOperation],
