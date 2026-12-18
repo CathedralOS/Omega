@@ -35,6 +35,35 @@ fn require_exact_native_declaration_abi(
     Ok(())
 }
 
+#[derive(Default)]
+struct UnanimousCallbackSummary<'input> {
+    first: Option<&'input NativeCallbackArgumentProposal>,
+    count: usize,
+    unanimous: bool,
+}
+
+impl<'input> UnanimousCallbackSummary<'input> {
+    fn record(&mut self, callback: &'input NativeCallbackArgumentProposal) {
+        match self.first {
+            None => {
+                self.first = Some(callback);
+                self.count = 1;
+                self.unanimous = true;
+            }
+            Some(first) => {
+                self.count += 1;
+                if self.unanimous
+                    && (callback.registrar_boundary_entry_plan
+                        != first.registrar_boundary_entry_plan
+                        || callback.registrar_context != first.registrar_context)
+                {
+                    self.unanimous = false;
+                }
+            }
+        }
+    }
+}
+
 struct ImportCoverageRows<'input> {
     boundary: BoundaryMachineId,
     requirement: &'input str,
@@ -44,7 +73,7 @@ struct ImportCoverageRows<'input> {
     native_binding_count: usize,
     external: Option<&'input calling_conventions::ExternalBindingRow>,
     external_count: usize,
-    callbacks: Vec<&'input NativeCallbackArgumentProposal>,
+    callbacks: UnanimousCallbackSummary<'input>,
 }
 
 pub(super) fn derive_source_evaluated_mechanisms(
@@ -131,19 +160,15 @@ pub(super) fn derive_source_evaluated_mechanisms(
                     super::external_calling_application(external, provider_plan, &abi)?
                         .plan
                         .plan();
-                match rows.callbacks.as_slice() {
-                    [] => crate::normalized_foreign_terminal_mechanism(
+                match rows.callbacks.first {
+                    None => crate::normalized_foreign_terminal_mechanism(
                         evaluated.locator(),
                         boundary_entry_plan,
                         None,
                     ),
-                    [first, rest @ ..]
-                        if first.registrar_boundary_entry_plan == *boundary_entry_plan
-                            && rest.iter().all(|callback| {
-                                callback.registrar_boundary_entry_plan
-                                    == *boundary_entry_plan
-                                    && callback.registrar_context == first.registrar_context
-                            }) =>
+                    Some(first)
+                        if rows.callbacks.unanimous
+                            && first.registrar_boundary_entry_plan == *boundary_entry_plan =>
                     {
                         crate::normalized_foreign_terminal_mechanism(
                             evaluated.locator(),
@@ -151,9 +176,9 @@ pub(super) fn derive_source_evaluated_mechanisms(
                             Some(&first.registrar_context),
                         )
                     }
-                    callbacks => Err(format!(
+                    Some(_) => Err(format!(
                         "retained implementation contract rejoins {} exact native callbacks with no unique matching registrar plan",
-                        callbacks.len(),
+                        rows.callbacks.count,
                     )),
                 }
                 .map_err(|error| {
@@ -312,7 +337,7 @@ fn join_import_coverage_rows<'input>(
                 native_binding_count: 0,
                 external: None,
                 external_count: 0,
-                callbacks: Vec::new(),
+                callbacks: UnanimousCallbackSummary::default(),
             });
         } else if let Err(position) = demanded.binary_search_by_key(boundary, |row| row.boundary) {
             demanded.insert(
@@ -326,7 +351,7 @@ fn join_import_coverage_rows<'input>(
                     native_binding_count: 0,
                     external: None,
                     external_count: 0,
-                    callbacks: Vec::new(),
+                    callbacks: UnanimousCallbackSummary::default(),
                 },
             );
         }
@@ -490,7 +515,7 @@ fn join_import_coverage_rows<'input>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         })?;
-        rows.callbacks.push(callback);
+        rows.callbacks.record(callback);
     }
 
     Ok(demanded)
