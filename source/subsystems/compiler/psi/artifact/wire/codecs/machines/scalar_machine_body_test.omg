@@ -238,6 +238,122 @@ public machine test_unit_result_matches_the_terminator()
     require_true(!decode(@unit_bytes[..]).ok);
 }
 
+// Rust linux_x86_64: start() crashes Trap { die(); }. Declaration
+// 15783..15842 and machine 33906..34223 in the semantic section.
+// SHA-256 f5c44a240c429df56ab4a4bc471b33b1f955723cdba5129c88ae2ff8ccf3b75b.
+public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 376];
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\xb6\0\0\0\xb7\0\0\0\xb5\0\0\0\0\0\0\0\xb8\0\0\0\xb9\0\0\0\xca\xc0\xb5\x59\xde\x0a\x26\xb3\x13\x68\x6e\xb9\xdd\x79\x1c\xdd\x30\xbc\xf8\x2e\xda\x52\x5b\x4f\xf7\xfa\x23\x0e\xf5\0\x67\x70\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 59, "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        102,
+        "\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        148,
+        "\x13\x01\0\0\0\0\0\0\0\0\0\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        270,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\0\x01\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        328,
+        "\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    mutable decl: [u8; 59];
+    require_true(|bytes|::write_bytes(@mutable decl[..], 0, @wire[..59]).ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 211, @decl[..]).ok);
+    mutable sites: [|body|::CallSite; 1];
+    sites[0] = |body|::CallSite {
+        block: 1,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_EDGE, id: 1 },
+        callee: 32,
+        ..
+    };
+    mutable table: |body|::ScalarBlocks;
+    mutable ops: [|body|::ScalarOperation; 1];
+    let caller: |body|::ScalarBodyResult = read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true);
+    require_true(caller.ok && caller.next_offset == wire.length && caller.operation_count == 1 && caller.site_count == 1 && caller.tail_count == 0);
+    require_true(ops[0].invoke_no_normal && ops[0].kind == |body|::UNIT_CALL && ops[0].callee == 32 && ops[0].id == 0);
+    require_true(
+        match table.rows[0].exit {
+            |body|::ScalarExit::Crash { edge, cause } -> edge == 1 && cause == 1,
+            _ -> false
+        }
+    );
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        declared_must_crash: true,
+        crash_mask: |body|::CRASH_MASK_TRAP,
+        ..
+    };
+    callee.result.scalar_type = |body|::unit_result_type();
+    mutable params: [|body|::ScalarValue; 0];
+    mutable args: [u64; 0];
+    require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+    callee.declared_must_crash = false;
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+    callee.declared_must_crash = true;
+    callee.crash_mask = |body|::CRASH_MASK_ABORT;
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, false).ok);
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..0], @mutable table, true).ok);
+    sites[0].location.tag = |formation|::TAG_CALL_SITE_OPERATION;
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+    sites[0].location.tag = |formation|::TAG_CALL_SITE_EDGE;
+    wire[83] = 2; // Formation names another edge.
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+    wire[83] = 1;
+    wire[149] = 2; // Terminator names another edge.
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+    wire[149] = 1;
+    wire[159] = 31; // The proof site still names die.
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+
+    machine read(
+        raw: @[u8],
+        sites: @[|body|::CallSite],
+        ops: @mutable [|body|::ScalarOperation],
+        table: @mutable |body|::ScalarBlocks,
+        native: bool
+    ) -> |body|::ScalarBodyResult {
+        mutable types: [u32; 1];
+        mutable parameters: [|body|::ScalarValue; 0];
+        mutable arguments: [u64; 0];
+        mutable heads: [u64; 0];
+        |body|::reset_blocks(table);
+        |body|::read_for_target(
+            raw,
+            59,
+            1,
+            0,
+            59,
+            @mutable types[..],
+            @mutable parameters[..],
+            ops,
+            sites,
+            @mutable arguments[..],
+            0,
+            table,
+            @mutable heads[..],
+            native
+        )
+    }
+}
+
 // Rust PSIART of main() crashes? Trap with 2u64 >>! 64u64, SHA-256
 // 6d289b6217b1657819fc983d2eb2f32d176d6f8851e52f35319fe6171ce85650.
 // Checked declaration 56595..56654 and machine 97502..97911.
