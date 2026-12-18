@@ -65,6 +65,15 @@ public machine prov_id_slice_cmp(
     |acc|::id_slice_cmp(bytes, spans, count, a_id, b_id)
 }
 
+public machine prov_id_slice_text_valid(
+    bytes: @[u8],
+    spans: @[|acc|::TextSpan],
+    count: u64,
+    id: u32
+) -> bool {
+    |acc|::id_slice_text_valid(bytes, spans, count, id)
+}
+
 public machine prov_accepted_binding_validate_and_reintern_permissions_into(
     role: u8,
     normalized_schema_digest: @[u8; 32],
@@ -161,6 +170,70 @@ public machine prov_plan_report_fingerprint_slice_checked(
     out: @mutable u64
 ) -> bool {
     |pl|::provider_plan_report_fingerprint_slice_checked(header, rows, order_scratch, out)
+}
+
+public machine prov_plan_identity_digest_slice(
+    header: @|pl|::ProviderPlanHeader,
+    rows: @[|pl|::ProviderPlanRowRecord],
+    order_scratch: @mutable [u64],
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32]
+    requires rows.length <= order_scratch.length
+{
+    |pl|::provider_plan_identity_digest_slice(header, rows, order_scratch, enc)
+}
+
+public machine prov_plan_report_fingerprint_slice(
+    header: @|pl|::ProviderPlanHeader,
+    rows: @[|pl|::ProviderPlanRowRecord],
+    order_scratch: @mutable [u64]
+) -> u64
+    requires rows.length <= order_scratch.length
+{
+    |pl|::provider_plan_report_fingerprint_slice(header, rows, order_scratch)
+}
+
+public machine prov_admit_provider_plan_into_roster(
+    header: |smv|::PlanHeaderCheck,
+    service_reach_ids: @[u64],
+    row_binding_checks: @[|smv|::ProviderRowBindingCheck],
+    schema_slots: @[|smv|::SchemaMethodSlot],
+    selected_row_bindings: @[|smv|::SelectedRowBinding],
+    check_coverage: bool,
+    origin_pkg_id: u64,
+    has_provider_type: bool,
+    schema_methods: @[|sel|::SchemaMethodSummary],
+    plan_rows: @[|sel|::PlanRowSummary],
+    plan: |sr|::PlanDescriptor,
+    identities: @mutable [u64],
+    boundary_slots: @mutable [u64],
+    plan_count: u64,
+    settled_identities: @mutable [u64],
+    settled_count: u64
+) -> |prov|::ProviderPlanAdmissionResult
+    requires schema_slots.length <= 64u64
+    requires plan_count <= identities.length
+    requires plan_count <= boundary_slots.length
+    requires settled_count <= settled_identities.length
+{
+    |prov|::admit_provider_plan_into_roster(
+        header,
+        service_reach_ids,
+        row_binding_checks,
+        schema_slots,
+        selected_row_bindings,
+        check_coverage,
+        origin_pkg_id,
+        has_provider_type,
+        schema_methods,
+        plan_rows,
+        plan,
+        identities,
+        boundary_slots,
+        plan_count,
+        settled_identities,
+        settled_count
+    )
 }
 
 public machine prov_recover_and_verify_provider_closure_slice(
