@@ -96,6 +96,192 @@ public machine oar_rpath_eq(
     |ret|::rpath_eq(a, b)
 }
 
+public machine oar_ref_transfer_counts_init(
+) -> |ret|::RefTransferCounts
+    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64
+{
+    |ret|::ref_transfer_counts_init()
+}
+
+public machine oar_rpath_slice_eq(
+    a: @[|ret|::RefPathSeg],
+    b: @[|ret|::RefPathSeg]
+) -> bool {
+    |ret|::rpath_slice_eq(a, b)
+}
+
+public machine oar_rpath_slice_starts_with(
+    haystack: @[|ret|::RefPathSeg],
+    prefix: @[|ret|::RefPathSeg]
+) -> bool {
+    |ret|::rpath_slice_starts_with(haystack, prefix)
+}
+
+public machine oar_lower_establish_trusted_into(
+    counts: @mutable |ret|::RefTransferCounts,
+    homes: @mutable [|ret|::LiveHomeSlot],
+    views: @mutable [|ret|::LiveViewSlot],
+    refs: @mutable [|ret|::FlatLiveRefSlot],
+    spec: @|ret|::EstablishTrustedSpec
+) -> |ret|::RefLoweringOut {
+    |ret|::lower_establish_trusted_into(counts, homes, views, refs, spec)
+}
+
+public machine oar_lower_establish_reference_into(
+    counts: @mutable |ret|::RefTransferCounts,
+    homes: @mutable [|ret|::LiveHomeSlot],
+    refs: @mutable [|ret|::FlatLiveRefSlot],
+    spec: @|ret|::EstablishRefSpec
+) -> |ret|::RefLoweringOut {
+    |ret|::lower_establish_reference_into(counts, homes, refs, spec)
+}
+
+public machine oar_lower_establish_fixed_array_view_into(
+    counts: @mutable |ret|::RefTransferCounts,
+    homes: @mutable [|ret|::LiveHomeSlot],
+    refs: @mutable [|ret|::FlatLiveRefSlot],
+    spec: @|ret|::EstablishFixedArrayViewSpec
+) -> |ret|::RefLoweringOut {
+    |ret|::lower_establish_fixed_array_view_into(counts, homes, refs, spec)
+}
+
+public machine oar_lower_establish_access_reference_into(
+    counts: @mutable |ret|::RefTransferCounts,
+    homes: @mutable [|ret|::LiveHomeSlot],
+    refs: @mutable [|ret|::FlatLiveRefSlot],
+    spec: @|ret|::EstablishAccessRefSpec
+) -> |ret|::RefLoweringOut {
+    |ret|::lower_establish_access_reference_into(counts, homes, refs, spec)
+}
+
+public machine oar_retain_access_result_into(
+    counts: @mutable |ret|::RefTransferCounts,
+    refs: @mutable [|ret|::FlatLiveRefSlot],
+    path_segs: @mutable [|ret|::RefPathSeg],
+    result_place: u64,
+    path: @[|ret|::RefPathSeg],
+    carrier_type: u64,
+    backing_carrier: u64,
+    normalized_source_ok: bool,
+    leaf_type_found: bool
+) -> u8 {
+    |ret|::retain_access_result_into(counts, refs, path_segs, result_place, path, carrier_type, backing_carrier, normalized_source_ok, leaf_type_found)
+}
+
+public machine oar_validate_storage_cursor_with_path(
+    spec: @|ret|::FlatStorageCursorSpec,
+    path: @[|ret|::RefPathSeg]
+) -> |ret|::StorageCursorOut {
+    |ret|::validate_storage_cursor_with_path(spec, path)
+}
+
+public machine oar_classify_referent_step_origins_from(
+    origins: @[|ret|::OriginStepSpec]
+) -> u8 {
+    |ret|::classify_referent_step_origins_from(origins)
+}
+
+public machine oar_element_view_relative_path_matches_slices(
+    prefix: @[|ret|::RefPathSeg],
+    stored: @[|ret|::RefPathSeg]
+) -> bool {
+    |ret|::element_view_relative_path_matches_slices(prefix, stored)
+}
+
+public machine oar_normalize_element_view_slot_into(
+    prefix: @[|ret|::RefPathSeg],
+    parent_is_elem_view: @[bool],
+    out: @mutable [|ret|::RefPathSeg]
+) -> |ret|::NormalizeElementViewOut
+    ensures result.count <= out.length
+{
+    |ret|::normalize_element_view_slot_into(prefix, parent_is_elem_view, out)
+}
+
+public machine oar_validate_copied_leaf_from(
+    counts: @|ret|::RefTransferCounts,
+    homes: @[|ret|::LiveHomeSlot],
+    refs: @[|ret|::FlatLiveRefSlot],
+    spec: @|ret|::CopiedLeafCheckSpec
+) -> |ret|::RefLoweringOut {
+    |ret|::validate_copied_leaf_from(counts, homes, refs, spec)
+}
+
+public machine oar_validate_block_scalar_parameters_into(
+    params: @[|ret|::BlockScalarParamSpec],
+    seen_scratch: @mutable [u64]
+) -> u8 {
+    |ret|::validate_block_scalar_parameters_into(params, seen_scratch)
+}
+
+public machine oar_re_home_bound_references_into(
+    counts: @mutable |ret|::RefTransferCounts,
+    refs: @mutable [|ret|::FlatLiveRefSlot],
+    path_segs: @mutable [|ret|::RefPathSeg],
+    bindings: @[|ret|::FlatRehomeBindingSpec],
+    binding_path_segs: @[|ret|::RefPathSeg],
+    param_count: u64,
+    borrowed_capture_ok: bool,
+    src_indices_scratch: @mutable [u64],
+    new_refs_scratch: @mutable [|ret|::FlatLiveRefSlot],
+    new_path_segs_scratch: @mutable [|ret|::RefPathSeg]
+) -> |ret|::RefLoweringOut {
+    |ret|::re_home_bound_references_into(
+        counts,
+        refs,
+        path_segs,
+        bindings,
+        binding_path_segs,
+        param_count,
+        borrowed_capture_ok,
+        src_indices_scratch,
+        new_refs_scratch,
+        new_path_segs_scratch
+    )
+}
+
+public machine oar_validate_successor_edge_from(
+    counts: @|ret|::RefTransferCounts,
+    refs: @[|ret|::FlatLiveRefSlot],
+    path_segs: @[|ret|::RefPathSeg],
+    edge: @|ret|::FlatSuccessorEdgeHeader,
+    structural_bindings: @[|ret|::FlatStructuralEdgeBindingSpec],
+    binding_path_segs: @[|ret|::RefPathSeg],
+    scalar_bindings: @[|ret|::ScalarEdgeBindingSpec]
+) -> u8 {
+    |ret|::validate_successor_edge_from(counts, refs, path_segs, edge, structural_bindings, binding_path_segs, scalar_bindings)
+}
+
+public machine oar_validate_terminator_successors_from(
+    counts: @|ret|::RefTransferCounts,
+    refs: @[|ret|::FlatLiveRefSlot],
+    path_segs: @[|ret|::RefPathSeg],
+    term_kind: u8,
+    first_edge: @|ret|::FlatSuccessorEdgeHeader,
+    first_structural: @[|ret|::FlatStructuralEdgeBindingSpec],
+    first_binding_path_segs: @[|ret|::RefPathSeg],
+    first_scalar: @[|ret|::ScalarEdgeBindingSpec],
+    second_edge: @|ret|::FlatSuccessorEdgeHeader,
+    second_structural: @[|ret|::FlatStructuralEdgeBindingSpec],
+    second_binding_path_segs: @[|ret|::RefPathSeg],
+    second_scalar: @[|ret|::ScalarEdgeBindingSpec]
+) -> u8 {
+    |ret|::validate_terminator_successors_from(
+        counts,
+        refs,
+        path_segs,
+        term_kind,
+        first_edge,
+        first_structural,
+        first_binding_path_segs,
+        first_scalar,
+        second_edge,
+        second_structural,
+        second_binding_path_segs,
+        second_scalar
+    )
+}
+
 // 3. stored_calls.omg
 public machine oar_structural_access_covers(
     available_access: u8,

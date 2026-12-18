@@ -24,6 +24,14 @@ public const MAX_VALS: u64 = 16u64;
 public const MAX_BINDINGS: u64 = 16u64;
 public const MAX_ORIGINS: u64 = 8u64;
 
+const FIND_NOT_FOUND: u8 = 0u8;
+const FIND_FOUND: u8 = 1u8;
+const FIND_INVALID: u8 = 2u8;
+
+const CROSS_NO: u8 = 0u8;
+const CROSS_YES: u8 = 1u8;
+const CROSS_INVALID: u8 = 2u8;
+
 // Path segment kinds
 public const RSEG_FIELD: u8 = 1u8;
 public const RSEG_CASE: u8 = 2u8;
@@ -117,6 +125,25 @@ public data RefTransferState [copy] {
     ref_count: u64;
 }
 
+public data RefTransferCounts [copy] {
+    home_count: u64;
+    view_count: u64;
+    ref_count: u64;
+    path_seg_count: u64;
+}
+
+public data FlatLiveRefSlot [copy] {
+    carrier_place: u64;
+    path_offset: u64;
+    path_len: u64;
+    carrier_type: u64;
+    referent_type: u64;
+    carrier_access: u8;
+    active: bool;
+    has_captured_access: bool;
+    has_rep_view_origin: bool;
+}
+
 public data RefLoweringOut [copy] {
     err: u8;
     op_id: u64;
@@ -129,6 +156,18 @@ public data RefLoweringOut [copy] {
     inserted_home: bool;
     rehomed_count: u64;
     copied_count: u64;
+}
+
+public machine ref_transfer_counts_init(
+) -> RefTransferCounts
+    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64
+{
+    RefTransferCounts {
+        home_count: 0u64,
+        view_count: 0u64,
+        ref_count: 0u64,
+        path_seg_count: 0u64
+    }
 }
 
 machine err_ret(
@@ -170,7 +209,7 @@ machine access_admits_source(
 }
 
 // ---------------------------------------------------------------------------
-// Path & live-state helpers
+// Path & live-state slice helpers
 // ---------------------------------------------------------------------------
 
 machine rseg_eq(
@@ -180,21 +219,31 @@ machine rseg_eq(
     a.kind == b.kind && a.id == b.id
 }
 
-machine rpath_eq_loop(
-    a: @RefPath,
-    b: @RefPath,
+machine rpath_slice_eq_loop(
+    a: @[RefPathSeg],
+    b: @[RefPathSeg],
     idx: u64
 ) -> bool
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
 {
-    match idx >= a.len || idx >= MAX_REF_PATH || idx >= b.len {
-        true -> a.len == b.len,
-        false ->
-            match rseg_eq(a.segs[idx], b.segs[idx]) {
+    transition idx < a.length {
+        false -> true,
+        true ->
+            match rseg_eq(a[idx], b[idx]) {
                 false -> false,
-                true -> rpath_eq_loop(a, b, idx + 1u64)
+                true -> rpath_slice_eq_loop(a, b, idx + 1u64)
             }
+    }
+}
+
+public machine rpath_slice_eq(
+    a: @[RefPathSeg],
+    b: @[RefPathSeg]
+) -> bool {
+    match a.length == b.length {
+        false -> false,
+        true -> rpath_slice_eq_loop(a, b, 0u64)
     }
 }
 
@@ -202,27 +251,37 @@ public machine rpath_eq(
     a: @RefPath,
     b: @RefPath
 ) -> bool {
-    match a.len != b.len || a.len > MAX_REF_PATH {
-        true -> false,
-        false -> rpath_eq_loop(a, b, 0u64)
+    match a.len == b.len && a.len <= MAX_REF_PATH {
+        false -> false,
+        true -> rpath_slice_eq(@a.segs[0u64..a.len], @b.segs[0u64..b.len])
     }
 }
 
-machine rpath_starts_with_loop(
-    haystack: @RefPath,
-    prefix: @RefPath,
+machine rpath_slice_starts_with_loop(
+    haystack: @[RefPathSeg],
+    prefix: @[RefPathSeg],
     idx: u64
 ) -> bool
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+    requires prefix.length <= haystack.length && idx <= prefix.length
+    terminates by prefix.length - idx
 {
-    match idx >= prefix.len || idx >= MAX_REF_PATH || idx >= haystack.len {
-        true -> idx >= prefix.len,
-        false ->
-            match rseg_eq(haystack.segs[idx], prefix.segs[idx]) {
+    transition idx < prefix.length {
+        false -> true,
+        true ->
+            match rseg_eq(haystack[idx], prefix[idx]) {
                 false -> false,
-                true -> rpath_starts_with_loop(haystack, prefix, idx + 1u64)
+                true -> rpath_slice_starts_with_loop(haystack, prefix, idx + 1u64)
             }
+    }
+}
+
+public machine rpath_slice_starts_with(
+    haystack: @[RefPathSeg],
+    prefix: @[RefPathSeg]
+) -> bool {
+    match prefix.length <= haystack.length {
+        false -> false,
+        true -> rpath_slice_starts_with_loop(haystack, prefix, 0u64)
     }
 }
 
@@ -230,169 +289,373 @@ public machine rpath_starts_with(
     haystack: @RefPath,
     prefix: @RefPath
 ) -> bool {
-    match prefix.len > haystack.len || prefix.len > MAX_REF_PATH || haystack.len > MAX_REF_PATH {
-        true -> false,
-        false -> rpath_starts_with_loop(haystack, prefix, 0u64)
+    match prefix.len <= haystack.len && haystack.len <= MAX_REF_PATH {
+        false -> false,
+        true -> rpath_slice_starts_with(@haystack.segs[0u64..haystack.len], @prefix.segs[0u64..prefix.len])
     }
 }
 
-machine rpath_contains_kind_from_loop(
-    p: @RefPath,
+machine rpath_slice_contains_kind_loop(
+    p: @[RefPathSeg],
     kind: u8,
     idx: u64
 ) -> bool
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+    requires idx <= p.length
+    terminates by p.length - idx
 {
-    match idx >= p.len || idx >= MAX_REF_PATH {
-        true -> false,
-        false ->
-            match p.segs[idx].kind == kind {
+    transition idx < p.length {
+        false -> false,
+        true ->
+            match p[idx].kind == kind {
                 true -> true,
-                false -> rpath_contains_kind_from_loop(p, kind, idx + 1u64)
+                false -> rpath_slice_contains_kind_loop(p, kind, idx + 1u64)
             }
     }
 }
 
-machine rpath_only_static_members_loop(
-    p: @RefPath,
+public machine rpath_slice_contains_kind(
+    p: @[RefPathSeg],
+    kind: u8
+) -> bool {
+    rpath_slice_contains_kind_loop(p, kind, 0u64)
+}
+
+machine rpath_slice_only_static_members_loop(
+    p: @[RefPathSeg],
     idx: u64
 ) -> bool
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+    requires idx <= p.length
+    terminates by p.length - idx
 {
-    match idx >= p.len || idx >= MAX_REF_PATH {
-        true -> true,
-        false -> {
-            let k: u8 = p.segs[idx].kind;
+    transition idx < p.length {
+        false -> true,
+        true -> {
+            let k: u8 = p[idx].kind;
             match k == RSEG_FIELD || k == RSEG_CASE || k == RSEG_FIXED_INDEX {
                 false -> false,
-                true -> rpath_only_static_members_loop(p, idx + 1u64)
+                true -> rpath_slice_only_static_members_loop(p, idx + 1u64)
             }
         }
     }
 }
 
-machine find_home_loop(
-    st: @RefTransferState,
-    place: u64,
+public machine rpath_slice_only_static_members(
+    p: @[RefPathSeg]
+) -> bool {
+    rpath_slice_only_static_members_loop(p, 0u64)
+}
+
+machine copy_rpath_segs_loop(
+    src: @[RefPathSeg],
+    dst: @mutable [RefPathSeg],
     idx: u64
-) -> u64
-    requires idx <= MAX_HOMES
-    terminates by MAX_HOMES - idx
+)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
 {
-    match idx >= st.home_count || idx >= MAX_HOMES {
-        true -> MAX_HOMES,
-        false ->
-            match st.homes[idx].active && st.homes[idx].place == place {
-                true -> idx,
-                false -> find_home_loop(st, place, idx + 1u64)
-            }
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_rpath_segs_loop(src, dst, idx + 1u64)
+        }
     }
 }
 
-machine find_view_loop(
-    st: @RefTransferState,
-    place: u64,
-    idx: u64
-) -> u64
-    requires idx <= MAX_VIEWS
-    terminates by MAX_VIEWS - idx
-{
-    match idx >= st.view_count || idx >= MAX_VIEWS {
-        true -> MAX_VIEWS,
-        false ->
-            match st.views[idx].active && st.views[idx].place == place {
-                true -> idx,
-                false -> find_view_loop(st, place, idx + 1u64)
-            }
-    }
-}
-
-machine has_any_ref_for_place_loop(
-    st: @RefTransferState,
+machine has_home_slice_loop(
+    homes: @[LiveHomeSlot],
+    home_count: u64,
     place: u64,
     idx: u64
 ) -> bool
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+    requires home_count <= homes.length && idx <= home_count
+    terminates by home_count - idx
 {
-    match idx >= st.ref_count || idx >= MAX_REFS {
-        true -> false,
-        false ->
-            match st.refs[idx].active && st.refs[idx].carrier_place == place {
+    transition idx < home_count {
+        false -> false,
+        true ->
+            match homes[idx].active && homes[idx].place == place {
                 true -> true,
-                false -> has_any_ref_for_place_loop(st, place, idx + 1u64)
+                false -> has_home_slice_loop(homes, home_count, place, idx + 1u64)
             }
     }
 }
 
-machine find_ref_exact_loop(
-    st: @RefTransferState,
+machine has_view_slice_loop(
+    views: @[LiveViewSlot],
+    view_count: u64,
     place: u64,
-    path: @RefPath,
     idx: u64
-) -> u64
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+) -> bool
+    requires view_count <= views.length && idx <= view_count
+    terminates by view_count - idx
 {
-    match idx >= st.ref_count || idx >= MAX_REFS {
-        true -> MAX_REFS,
-        false ->
-            match st.refs[idx].active && st.refs[idx].carrier_place == place && rpath_eq(@st.refs[idx].path, path) {
-                true -> idx,
-                false -> find_ref_exact_loop(st, place, path, idx + 1u64)
+    transition idx < view_count {
+        false -> false,
+        true ->
+            match views[idx].active && views[idx].place == place {
+                true -> true,
+                false -> has_view_slice_loop(views, view_count, place, idx + 1u64)
             }
     }
 }
 
-machine insert_home(
-    st: @mutable RefTransferState,
-    slot: LiveHomeSlot
-) -> bool {
-    let existing: u64 = find_home_loop(st, slot.place, 0u64);
-    match existing < MAX_HOMES || st.home_count >= MAX_HOMES {
-        true -> false,
-        false -> {
-            let pos: u64 = st.home_count;
-            st.homes[pos] = slot;
-            st.homes[pos].active = true;
-            st.home_count = pos + 1u64;
-            true
+machine has_any_flat_ref_for_place_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    place: u64,
+    idx: u64
+) -> bool
+    requires ref_count <= refs.length && idx <= ref_count
+    terminates by ref_count - idx
+{
+    transition idx < ref_count {
+        false -> false,
+        true ->
+            match refs[idx].active && refs[idx].carrier_place == place {
+                true -> true,
+                false -> has_any_flat_ref_for_place_loop(refs, ref_count, place, idx + 1u64)
+            }
+    }
+}
+
+machine has_root_flat_ref_for_place_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    place: u64,
+    idx: u64
+) -> bool
+    requires ref_count <= refs.length && idx <= ref_count
+    terminates by ref_count - idx
+{
+    transition idx < ref_count {
+        false -> false,
+        true ->
+            match refs[idx].active && refs[idx].carrier_place == place && refs[idx].path_len == 0u64 {
+                true -> true,
+                false -> has_root_flat_ref_for_place_loop(refs, ref_count, place, idx + 1u64)
+            }
+    }
+}
+
+machine find_flat_ref_exact_checked_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    path_segs: @[RefPathSeg],
+    path_seg_count: u64,
+    place: u64,
+    path: @[RefPathSeg],
+    idx: u64
+) -> u8
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
+    terminates by ref_count - idx
+{
+    transition idx < ref_count {
+        false -> FIND_NOT_FOUND,
+        true -> {
+            let r: FlatLiveRefSlot = refs[idx];
+            match !r.active {
+                true -> find_flat_ref_exact_checked_loop(refs, ref_count, path_segs, path_seg_count, place, path, idx + 1u64),
+                false ->
+                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                        false -> FIND_INVALID,
+                        true ->
+                            match r.carrier_place == place && rpath_slice_eq(@path_segs[r.path_offset..r.path_offset + r.path_len], path) {
+                                true -> FIND_FOUND,
+                                false -> find_flat_ref_exact_checked_loop(refs, ref_count, path_segs, path_seg_count, place, path, idx + 1u64)
+                            }
+                    }
+            }
         }
     }
 }
 
-machine insert_view(
-    st: @mutable RefTransferState,
-    slot: LiveViewSlot
+machine insert_flat_ref_with_path(
+    counts: @mutable RefTransferCounts,
+    refs: @mutable [FlatLiveRefSlot],
+    path_segs: @mutable [RefPathSeg],
+    carrier_place: u64,
+    path: @[RefPathSeg],
+    carrier_type: u64,
+    referent_type: u64,
+    carrier_access: u8,
+    has_captured_access: bool,
+    has_rep_view_origin: bool
 ) -> bool {
-    let existing: u64 = find_view_loop(st, slot.place, 0u64);
-    match existing < MAX_VIEWS || st.view_count >= MAX_VIEWS {
-        true -> false,
-        false -> {
-            let pos: u64 = st.view_count;
-            st.views[pos] = slot;
-            st.views[pos].active = true;
-            st.view_count = pos + 1u64;
-            true
+    match counts.ref_count <= refs.length && counts.path_seg_count <= path_segs.length {
+        false -> false,
+        true -> {
+            let found: u8 = find_flat_ref_exact_checked_loop(refs, counts.ref_count, path_segs, counts.path_seg_count, carrier_place, path, 0u64);
+            match found != FIND_NOT_FOUND {
+                true -> false,
+                false ->
+                    match counts.ref_count < refs.length && path.length <= path_segs.length - counts.path_seg_count {
+                        false -> false,
+                        true -> {
+                            let seg_start: u64 = counts.path_seg_count;
+                            copy_rpath_segs_loop(path, @mutable path_segs[seg_start..seg_start + path.length], 0u64);
+                            let pos: u64 = counts.ref_count;
+                            refs[pos] = FlatLiveRefSlot {
+                                carrier_place: carrier_place,
+                                path_offset: seg_start,
+                                path_len: path.length,
+                                carrier_type: carrier_type,
+                                referent_type: referent_type,
+                                carrier_access: carrier_access,
+                                active: true,
+                                has_captured_access: has_captured_access,
+                                has_rep_view_origin: has_rep_view_origin
+                            };
+                            counts.path_seg_count = seg_start + path.length;
+                            counts.ref_count = pos + 1u64;
+                            true
+                        }
+                    }
+            }
         }
     }
 }
 
-machine insert_ref(
+// ---------------------------------------------------------------------------
+// Legacy RefTransferState <-> flat slice bridge helpers
+// ---------------------------------------------------------------------------
+
+data UnpackLegacyOutcome [copy] {
+    counts: RefTransferCounts;
+    ok: bool;
+}
+
+machine unpack_legacy_refs_loop(
+    st: @RefTransferState,
+    ref_limit: u64,
+    flat_refs: @mutable [FlatLiveRefSlot],
+    path_segs: @mutable [RefPathSeg],
+    idx: u64,
+    seg_cursor: u64
+) -> UnpackLegacyOutcome
+    requires ref_limit <= MAX_REFS && ref_limit <= flat_refs.length && idx <= ref_limit && seg_cursor <= path_segs.length
+    terminates by ref_limit - idx
+{
+    transition idx < ref_limit {
+        false ->
+            UnpackLegacyOutcome {
+                counts: RefTransferCounts {
+                    home_count: st.home_count,
+                    view_count: st.view_count,
+                    ref_count: ref_limit,
+                    path_seg_count: seg_cursor
+                },
+                ok: true
+            },
+        true -> {
+            let r: LiveRefSlot = st.refs[idx];
+            match !r.active {
+                true -> {
+                    flat_refs[idx] = FlatLiveRefSlot {
+                        carrier_place: r.carrier_place,
+                        path_offset: seg_cursor,
+                        path_len: 0u64,
+                        carrier_type: r.carrier_type,
+                        referent_type: r.referent_type,
+                        carrier_access: r.carrier_access,
+                        active: false,
+                        has_captured_access: r.has_captured_access,
+                        has_rep_view_origin: r.has_rep_view_origin
+                    };
+                    unpack_legacy_refs_loop(st, ref_limit, flat_refs, path_segs, idx + 1u64, seg_cursor)
+                },
+                false ->
+                    match r.path.len <= MAX_REF_PATH && r.path.len <= path_segs.length - seg_cursor {
+                        false -> UnpackLegacyOutcome { counts: ref_transfer_counts_init(), ok: false },
+                        true -> {
+                            copy_rpath_segs_loop(@r.path.segs[0u64..r.path.len], @mutable path_segs[seg_cursor..seg_cursor + r.path.len], 0u64);
+                            flat_refs[idx] = FlatLiveRefSlot {
+                                carrier_place: r.carrier_place,
+                                path_offset: seg_cursor,
+                                path_len: r.path.len,
+                                carrier_type: r.carrier_type,
+                                referent_type: r.referent_type,
+                                carrier_access: r.carrier_access,
+                                active: true,
+                                has_captured_access: r.has_captured_access,
+                                has_rep_view_origin: r.has_rep_view_origin
+                            };
+                            unpack_legacy_refs_loop(st, ref_limit, flat_refs, path_segs, idx + 1u64, seg_cursor + r.path.len)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine unpack_legacy_refs(
+    st: @RefTransferState,
+    flat_refs: @mutable [FlatLiveRefSlot],
+    path_segs: @mutable [RefPathSeg]
+) -> UnpackLegacyOutcome
+    requires flat_refs.length == MAX_REFS
+{
+    let ref_limit: u64 = match st.ref_count <= MAX_REFS {
+        true -> st.ref_count,
+        false -> MAX_REFS
+    };
+    unpack_legacy_refs_loop(st, ref_limit, flat_refs, path_segs, 0u64, 0u64)
+}
+
+machine pack_legacy_refs_loop(
+    flat_refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    path_segs: @[RefPathSeg],
+    path_seg_count: u64,
     st: @mutable RefTransferState,
-    slot: LiveRefSlot
-) -> bool {
-    let existing: u64 = find_ref_exact_loop(st, slot.carrier_place, @slot.path, 0u64);
-    match existing < MAX_REFS || st.ref_count >= MAX_REFS {
-        true -> false,
+    idx: u64
+) -> bool
+    requires ref_count <= MAX_REFS && ref_count <= flat_refs.length && path_seg_count <= path_segs.length && idx <= ref_count
+    terminates by ref_count - idx
+{
+    transition idx < ref_count {
         false -> {
-            let pos: u64 = st.ref_count;
-            st.refs[pos] = slot;
-            st.refs[pos].active = true;
-            st.ref_count = pos + 1u64;
+            st.ref_count = ref_count;
             true
+        },
+        true -> {
+            let r: FlatLiveRefSlot = flat_refs[idx];
+            match !r.active {
+                true -> {
+                    let empty_path: RefPath;
+                    st.refs[idx] = LiveRefSlot {
+                        active: false,
+                        carrier_place: r.carrier_place,
+                        path: empty_path,
+                        carrier_type: r.carrier_type,
+                        referent_type: r.referent_type,
+                        carrier_access: r.carrier_access,
+                        has_captured_access: r.has_captured_access,
+                        has_rep_view_origin: r.has_rep_view_origin
+                    };
+                    pack_legacy_refs_loop(flat_refs, ref_count, path_segs, path_seg_count, st, idx + 1u64)
+                },
+                false ->
+                    match r.path_len <= MAX_REF_PATH && r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                        false -> false,
+                        true -> {
+                            mutable p: RefPath;
+                            p.len = r.path_len;
+                            copy_rpath_segs_loop(@path_segs[r.path_offset..r.path_offset + r.path_len], @mutable p.segs[0u64..r.path_len], 0u64);
+                            st.refs[idx] = LiveRefSlot {
+                                active: true,
+                                carrier_place: r.carrier_place,
+                                path: p,
+                                carrier_type: r.carrier_type,
+                                referent_type: r.referent_type,
+                                carrier_access: r.carrier_access,
+                                has_captured_access: r.has_captured_access,
+                                has_rep_view_origin: r.has_rep_view_origin
+                            };
+                            pack_legacy_refs_loop(flat_refs, ref_count, path_segs, path_seg_count, st, idx + 1u64)
+                        }
+                    }
+            }
         }
     }
 }
@@ -429,86 +692,41 @@ public data EstablishTrustedSpec [copy] {
     formation_indices_ok: bool;
 }
 
-public machine lower_establish_trusted(
-    st: @mutable RefTransferState,
+public machine lower_establish_trusted_into(
+    counts: @mutable RefTransferCounts,
+    homes: @mutable [LiveHomeSlot],
+    views: @mutable [LiveViewSlot],
+    refs: @mutable [FlatLiveRefSlot],
     spec: @EstablishTrustedSpec
 ) -> RefLoweringOut {
-    let empty_path: RefPath;
-    let has_home: bool = find_home_loop(st, spec.result_place, 0u64) < MAX_HOMES;
-    let has_root_ref: bool = find_ref_exact_loop(st, spec.result_place, @empty_path, 0u64) < MAX_REFS;
-    match spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE || !spec.result_claims_empty || !spec.result_qual_estabs_empty || has_home || has_root_ref
-            || !spec.result_home_ok {
-        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-        false ->
-            match spec.kind == TRUSTED_UPGRADE_VIEW {
-                true ->
-                    match !spec.descriptor_projection_ok || spec.source_access != |oar|::ACCESS_SHARED_BORROW || !spec.from_is_native_view_desc
-                            || !spec.result_is_native_view_desc || !spec.upgrade_shapes_match {
-                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                        false -> {
-                            let h_ok: bool = insert_home(
-                                st,
-                                LiveHomeSlot {
-                                    active: true,
-                                    place: spec.result_place,
-                                    op_id: spec.op_id,
-                                    structural_type: spec.result_type,
-                                    access: |oar|::ACCESS_OWNED,
-                                    multiplicity: |oar|::MULTIPLICITY_AFFINE
-                                }
-                            );
-                            match !h_ok {
+    match counts.home_count <= homes.length && counts.view_count <= views.length && counts.ref_count <= refs.length {
+        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        true -> {
+            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_root_ref: bool = has_root_flat_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            match spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE || !spec.result_claims_empty || !spec.result_qual_estabs_empty || has_home
+                    || has_root_ref || !spec.result_home_ok {
+                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false ->
+                    match spec.kind == TRUSTED_UPGRADE_VIEW {
+                        true ->
+                            match !spec.descriptor_projection_ok || spec.source_access != |oar|::ACCESS_SHARED_BORROW || !spec.from_is_native_view_desc
+                                    || !spec.result_is_native_view_desc || !spec.upgrade_shapes_match {
                                 true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                                 false ->
-                                    RefLoweringOut {
-                                        err: RET_OK,
-                                        op_id: spec.op_id,
-                                        result_place: spec.result_place,
-                                        carrier_type: spec.result_type,
-                                        referent_type: 0u64,
-                                        pointee_appended_referent: false,
-                                        inserted_view: false,
-                                        inserted_ref: false,
-                                        inserted_home: true,
-                                        rehomed_count: 0u64,
-                                        copied_count: 0u64
-                                    }
-                            }
-                        }
-                    },
-                false ->
-                    match spec.kind == TRUSTED_BORROW_AT_SLICE {
-                        true ->
-                            match !spec.has_native_slice_access {
-                                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                false -> {
-                                    let v_ok: bool = insert_view(
-                                        st,
-                                        LiveViewSlot {
-                                            active: true,
-                                            place: spec.result_place,
-                                            op_id: spec.op_id,
-                                            structural_type: spec.result_type
-                                        }
-                                    );
-                                    let h_ok: bool = match v_ok {
-                                        true ->
-                                            insert_home(
-                                                st,
-                                                LiveHomeSlot {
-                                                    active: true,
-                                                    place: spec.result_place,
-                                                    op_id: spec.op_id,
-                                                    structural_type: spec.result_type,
-                                                    access: |oar|::ACCESS_OWNED,
-                                                    multiplicity: |oar|::MULTIPLICITY_AFFINE
-                                                }
-                                            ),
-                                        false -> false
-                                    };
-                                    match !h_ok {
-                                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                        false ->
+                                    match counts.home_count < homes.length {
+                                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                        true -> {
+                                            let h_pos: u64 = counts.home_count;
+                                            homes[h_pos] = LiveHomeSlot {
+                                                active: true,
+                                                place: spec.result_place,
+                                                op_id: spec.op_id,
+                                                structural_type: spec.result_type,
+                                                access: |oar|::ACCESS_OWNED,
+                                                multiplicity: |oar|::MULTIPLICITY_AFFINE
+                                            };
+                                            counts.home_count = h_pos + 1u64;
                                             RefLoweringOut {
                                                 err: RET_OK,
                                                 op_id: spec.op_id,
@@ -516,128 +734,196 @@ public machine lower_establish_trusted(
                                                 carrier_type: spec.result_type,
                                                 referent_type: 0u64,
                                                 pointee_appended_referent: false,
-                                                inserted_view: true,
+                                                inserted_view: false,
                                                 inserted_ref: false,
                                                 inserted_home: true,
                                                 rehomed_count: 0u64,
                                                 copied_count: 0u64
                                             }
+                                        }
                                     }
-                                }
                             },
                         false ->
-                            match spec.kind == TRUSTED_BORROW_AT_REF {
+                            match spec.kind == TRUSTED_BORROW_AT_SLICE {
                                 true ->
-                                    match !spec.result_is_reference || !is_reading_borrow(spec.result_ref_access) || !spec.address_scalar_admitted
-                                            || !spec.has_native_roots {
+                                    match !spec.has_native_slice_access {
                                         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                                         false -> {
-                                            let r_ok: bool = insert_ref(
-                                                st,
-                                                LiveRefSlot {
-                                                    active: true,
-                                                    carrier_place: spec.result_place,
-                                                    path: empty_path,
-                                                    carrier_type: spec.result_type,
-                                                    referent_type: spec.result_ref_referent,
-                                                    carrier_access: spec.result_ref_access,
-                                                    has_captured_access: false,
-                                                    has_rep_view_origin: false
-                                                }
-                                            );
-                                            let h_ok: bool = match r_ok {
-                                                true ->
-                                                    insert_home(
-                                                        st,
-                                                        LiveHomeSlot {
-                                                            active: true,
-                                                            place: spec.result_place,
-                                                            op_id: spec.op_id,
-                                                            structural_type: spec.result_type,
-                                                            access: |oar|::ACCESS_OWNED,
-                                                            multiplicity: |oar|::MULTIPLICITY_AFFINE
-                                                        }
-                                                    ),
-                                                false -> false
-                                            };
-                                            match !h_ok {
-                                                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                false ->
+                                            let has_view: bool = has_view_slice_loop(views, counts.view_count, spec.result_place, 0u64);
+                                            match !has_view && counts.view_count < views.length && counts.home_count < homes.length {
+                                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                true -> {
+                                                    let v_pos: u64 = counts.view_count;
+                                                    views[v_pos] = LiveViewSlot {
+                                                        active: true,
+                                                        place: spec.result_place,
+                                                        op_id: spec.op_id,
+                                                        structural_type: spec.result_type
+                                                    };
+                                                    counts.view_count = v_pos + 1u64;
+                                                    let h_pos: u64 = counts.home_count;
+                                                    homes[h_pos] = LiveHomeSlot {
+                                                        active: true,
+                                                        place: spec.result_place,
+                                                        op_id: spec.op_id,
+                                                        structural_type: spec.result_type,
+                                                        access: |oar|::ACCESS_OWNED,
+                                                        multiplicity: |oar|::MULTIPLICITY_AFFINE
+                                                    };
+                                                    counts.home_count = h_pos + 1u64;
                                                     RefLoweringOut {
                                                         err: RET_OK,
                                                         op_id: spec.op_id,
                                                         result_place: spec.result_place,
                                                         carrier_type: spec.result_type,
-                                                        referent_type: spec.result_ref_referent,
+                                                        referent_type: 0u64,
                                                         pointee_appended_referent: false,
-                                                        inserted_view: false,
-                                                        inserted_ref: true,
+                                                        inserted_view: true,
+                                                        inserted_ref: false,
                                                         inserted_home: true,
                                                         rehomed_count: 0u64,
                                                         copied_count: 0u64
                                                     }
+                                                }
                                             }
                                         }
                                     },
                                 false ->
-                                    match spec.kind == TRUSTED_UPGRADE_REF {
+                                    match spec.kind == TRUSTED_BORROW_AT_REF {
                                         true ->
-                                            match !spec.result_is_reference || spec.source_access != |oar|::ACCESS_SHARED_BORROW || !spec.source_from_found
-                                                    || !spec.upgrade_shapes_match || !spec.normalized_source_ok || !spec.formation_indices_ok {
+                                            match !spec.result_is_reference || !is_reading_borrow(spec.result_ref_access) || !spec.address_scalar_admitted
+                                                    || !spec.has_native_roots {
                                                 true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                false -> {
-                                                    let r_ok: bool = insert_ref(
-                                                        st,
-                                                        LiveRefSlot {
-                                                            active: true,
-                                                            carrier_place: spec.result_place,
-                                                            path: empty_path,
-                                                            carrier_type: spec.result_type,
-                                                            referent_type: spec.result_ref_referent,
-                                                            carrier_access: spec.result_ref_access,
-                                                            has_captured_access: false,
-                                                            has_rep_view_origin: false
-                                                        }
-                                                    );
-                                                    let h_ok: bool = match r_ok {
-                                                        true ->
-                                                            insert_home(
-                                                                st,
-                                                                LiveHomeSlot {
-                                                                    active: true,
-                                                                    place: spec.result_place,
-                                                                    op_id: spec.op_id,
-                                                                    structural_type: spec.result_type,
-                                                                    access: |oar|::ACCESS_OWNED,
-                                                                    multiplicity: |oar|::MULTIPLICITY_AFFINE
-                                                                }
-                                                            ),
-                                                        false -> false
-                                                    };
-                                                    match !h_ok {
-                                                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                        false ->
+                                                false ->
+                                                    match counts.ref_count < refs.length && counts.home_count < homes.length {
+                                                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                        true -> {
+                                                            let r_pos: u64 = counts.ref_count;
+                                                            refs[r_pos] = FlatLiveRefSlot {
+                                                                carrier_place: spec.result_place,
+                                                                path_offset: 0u64,
+                                                                path_len: 0u64,
+                                                                carrier_type: spec.result_type,
+                                                                referent_type: spec.result_ref_referent,
+                                                                carrier_access: spec.result_ref_access,
+                                                                active: true,
+                                                                has_captured_access: false,
+                                                                has_rep_view_origin: false
+                                                            };
+                                                            counts.ref_count = r_pos + 1u64;
+                                                            let h_pos: u64 = counts.home_count;
+                                                            homes[h_pos] = LiveHomeSlot {
+                                                                active: true,
+                                                                place: spec.result_place,
+                                                                op_id: spec.op_id,
+                                                                structural_type: spec.result_type,
+                                                                access: |oar|::ACCESS_OWNED,
+                                                                multiplicity: |oar|::MULTIPLICITY_AFFINE
+                                                            };
+                                                            counts.home_count = h_pos + 1u64;
                                                             RefLoweringOut {
                                                                 err: RET_OK,
                                                                 op_id: spec.op_id,
                                                                 result_place: spec.result_place,
                                                                 carrier_type: spec.result_type,
                                                                 referent_type: spec.result_ref_referent,
-                                                                pointee_appended_referent: true,
+                                                                pointee_appended_referent: false,
                                                                 inserted_view: false,
                                                                 inserted_ref: true,
                                                                 inserted_home: true,
                                                                 rehomed_count: 0u64,
                                                                 copied_count: 0u64
                                                             }
+                                                        }
                                                     }
-                                                }
                                             },
-                                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
+                                        false ->
+                                            match spec.kind == TRUSTED_UPGRADE_REF {
+                                                true ->
+                                                    match !spec.result_is_reference || spec.source_access != |oar|::ACCESS_SHARED_BORROW || !spec.source_from_found
+                                                            || !spec.upgrade_shapes_match || !spec.normalized_source_ok || !spec.formation_indices_ok {
+                                                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                        false ->
+                                                            match counts.ref_count < refs.length && counts.home_count < homes.length {
+                                                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                                                true -> {
+                                                                    let r_pos: u64 = counts.ref_count;
+                                                                    refs[r_pos] = FlatLiveRefSlot {
+                                                                        carrier_place: spec.result_place,
+                                                                        path_offset: 0u64,
+                                                                        path_len: 0u64,
+                                                                        carrier_type: spec.result_type,
+                                                                        referent_type: spec.result_ref_referent,
+                                                                        carrier_access: spec.result_ref_access,
+                                                                        active: true,
+                                                                        has_captured_access: false,
+                                                                        has_rep_view_origin: false
+                                                                    };
+                                                                    counts.ref_count = r_pos + 1u64;
+                                                                    let h_pos: u64 = counts.home_count;
+                                                                    homes[h_pos] = LiveHomeSlot {
+                                                                        active: true,
+                                                                        place: spec.result_place,
+                                                                        op_id: spec.op_id,
+                                                                        structural_type: spec.result_type,
+                                                                        access: |oar|::ACCESS_OWNED,
+                                                                        multiplicity: |oar|::MULTIPLICITY_AFFINE
+                                                                    };
+                                                                    counts.home_count = h_pos + 1u64;
+                                                                    RefLoweringOut {
+                                                                        err: RET_OK,
+                                                                        op_id: spec.op_id,
+                                                                        result_place: spec.result_place,
+                                                                        carrier_type: spec.result_type,
+                                                                        referent_type: spec.result_ref_referent,
+                                                                        pointee_appended_referent: true,
+                                                                        inserted_view: false,
+                                                                        inserted_ref: true,
+                                                                        inserted_home: true,
+                                                                        rehomed_count: 0u64,
+                                                                        copied_count: 0u64
+                                                                    }
+                                                                }
+                                                            }
+                                                    },
+                                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
+                                            }
                                     }
                             }
                     }
             }
+        }
+    }
+}
+
+public machine lower_establish_trusted(
+    st: @mutable RefTransferState,
+    spec: @EstablishTrustedSpec
+) -> RefLoweringOut {
+    mutable flat_refs: [FlatLiveRefSlot; 16];
+    mutable path_segs: [RefPathSeg; 128];
+    let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+    match !unpacked.ok {
+        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false -> {
+            mutable counts: RefTransferCounts = unpacked.counts;
+            let out: RefLoweringOut = lower_establish_trusted_into(@mutable counts, @mutable st.homes[..], @mutable st.views[..], @mutable flat_refs[..], spec);
+            match out.err != RET_OK {
+                true -> out,
+                false -> {
+                    st.home_count = counts.home_count;
+                    st.view_count = counts.view_count;
+                    match counts.ref_count <= MAX_REFS && counts.path_seg_count <= 128u64 {
+                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        true ->
+                            match pack_legacy_refs_loop(@flat_refs[..], counts.ref_count, @path_segs[..], counts.path_seg_count, st, 0u64) {
+                                true -> out,
+                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -659,69 +945,100 @@ public data EstablishRefSpec [copy] {
     result_home_ok: bool;
 }
 
+public machine lower_establish_reference_into(
+    counts: @mutable RefTransferCounts,
+    homes: @mutable [LiveHomeSlot],
+    refs: @mutable [FlatLiveRefSlot],
+    spec: @EstablishRefSpec
+) -> RefLoweringOut {
+    match counts.home_count <= homes.length && counts.ref_count <= refs.length {
+        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        true -> {
+            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_refs: bool = has_any_flat_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            let compat: bool = match spec.storage_mode == EST_STORAGE_NO_SCALAR {
+                true -> spec.storage_ref_compatible,
+                false ->
+                    match spec.storage_mode == EST_STORAGE_WITH_SCALAR {
+                        true -> spec.storage_source_compatible || spec.storage_region_compatible,
+                        false -> spec.plain_projection_compatible
+                    }
+            };
+            match !spec.has_referent || spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE || has_home || has_refs || !compat || !spec.formation_indices_ok
+                    || !spec.normalized_source_ok || !spec.result_home_ok {
+                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false ->
+                    match counts.ref_count < refs.length && counts.home_count < homes.length {
+                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        true -> {
+                            let r_pos: u64 = counts.ref_count;
+                            refs[r_pos] = FlatLiveRefSlot {
+                                carrier_place: spec.result_place,
+                                path_offset: 0u64,
+                                path_len: 0u64,
+                                carrier_type: spec.result_type,
+                                referent_type: spec.referent_type,
+                                carrier_access: spec.result_ref_access,
+                                active: true,
+                                has_captured_access: false,
+                                has_rep_view_origin: spec.storage_mode != EST_STORAGE_NONE
+                            };
+                            counts.ref_count = r_pos + 1u64;
+                            let h_pos: u64 = counts.home_count;
+                            homes[h_pos] = LiveHomeSlot {
+                                active: true,
+                                place: spec.result_place,
+                                op_id: spec.op_id,
+                                structural_type: spec.result_type,
+                                access: |oar|::ACCESS_OWNED,
+                                multiplicity: |oar|::MULTIPLICITY_AFFINE
+                            };
+                            counts.home_count = h_pos + 1u64;
+                            RefLoweringOut {
+                                err: RET_OK,
+                                op_id: spec.op_id,
+                                result_place: spec.result_place,
+                                carrier_type: spec.result_type,
+                                referent_type: spec.referent_type,
+                                pointee_appended_referent: false,
+                                inserted_view: false,
+                                inserted_ref: true,
+                                inserted_home: true,
+                                rehomed_count: 0u64,
+                                copied_count: 0u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine lower_establish_reference(
     st: @mutable RefTransferState,
     spec: @EstablishRefSpec
 ) -> RefLoweringOut {
-    let has_home: bool = find_home_loop(st, spec.result_place, 0u64) < MAX_HOMES;
-    let has_refs: bool = has_any_ref_for_place_loop(st, spec.result_place, 0u64);
-    let compat: bool = match spec.storage_mode == EST_STORAGE_NO_SCALAR {
-        true -> spec.storage_ref_compatible,
-        false ->
-            match spec.storage_mode == EST_STORAGE_WITH_SCALAR {
-                true -> spec.storage_source_compatible || spec.storage_region_compatible,
-                false -> spec.plain_projection_compatible
-            }
-    };
-    match !spec.has_referent || spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE || has_home || has_refs || !compat || !spec.formation_indices_ok
-            || !spec.normalized_source_ok || !spec.result_home_ok {
+    mutable flat_refs: [FlatLiveRefSlot; 16];
+    mutable path_segs: [RefPathSeg; 128];
+    let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+    match !unpacked.ok {
         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
-            let empty_path: RefPath;
-            let r_ok: bool = insert_ref(
-                st,
-                LiveRefSlot {
-                    active: true,
-                    carrier_place: spec.result_place,
-                    path: empty_path,
-                    carrier_type: spec.result_type,
-                    referent_type: spec.referent_type,
-                    carrier_access: spec.result_ref_access,
-                    has_captured_access: false,
-                    has_rep_view_origin: spec.storage_mode != EST_STORAGE_NONE
-                }
-            );
-            let h_ok: bool = match r_ok {
-                true ->
-                    insert_home(
-                        st,
-                        LiveHomeSlot {
-                            active: true,
-                            place: spec.result_place,
-                            op_id: spec.op_id,
-                            structural_type: spec.result_type,
-                            access: |oar|::ACCESS_OWNED,
-                            multiplicity: |oar|::MULTIPLICITY_AFFINE
-                        }
-                    ),
-                false -> false
-            };
-            match !h_ok {
-                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false ->
-                    RefLoweringOut {
-                        err: RET_OK,
-                        op_id: spec.op_id,
-                        result_place: spec.result_place,
-                        carrier_type: spec.result_type,
-                        referent_type: spec.referent_type,
-                        pointee_appended_referent: false,
-                        inserted_view: false,
-                        inserted_ref: true,
-                        inserted_home: true,
-                        rehomed_count: 0u64,
-                        copied_count: 0u64
+            mutable counts: RefTransferCounts = unpacked.counts;
+            let out: RefLoweringOut = lower_establish_reference_into(@mutable counts, @mutable st.homes[..], @mutable flat_refs[..], spec);
+            match out.err != RET_OK {
+                true -> out,
+                false -> {
+                    st.home_count = counts.home_count;
+                    match counts.ref_count <= MAX_REFS && counts.path_seg_count <= 128u64 {
+                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        true ->
+                            match pack_legacy_refs_loop(@flat_refs[..], counts.ref_count, @path_segs[..], counts.path_seg_count, st, 0u64) {
+                                true -> out,
+                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
+                            }
                     }
+                }
             }
         }
     }
@@ -744,68 +1061,99 @@ public data EstablishFixedArrayViewSpec [copy] {
     result_home_ok: bool;
 }
 
+public machine lower_establish_fixed_array_view_into(
+    counts: @mutable RefTransferCounts,
+    homes: @mutable [LiveHomeSlot],
+    refs: @mutable [FlatLiveRefSlot],
+    spec: @EstablishFixedArrayViewSpec
+) -> RefLoweringOut {
+    match counts.home_count <= homes.length && counts.ref_count <= refs.length {
+        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        true -> {
+            let fixed_ok: bool = spec.referent_is_fixed_array && spec.referent_fixed_len == spec.requested_extent;
+            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_refs: bool = has_any_flat_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            match !spec.has_referent || !fixed_ok || !spec.source_leaf_is_view_desc || !is_reading_borrow(spec.source_access) || spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE
+                    || has_home || has_refs {
+                true -> err_ret(RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF),
+                false ->
+                    match !spec.formation_indices_ok || !spec.normalized_source_ok || !spec.result_home_ok {
+                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        false ->
+                            match counts.ref_count < refs.length && counts.home_count < homes.length {
+                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                true -> {
+                                    let r_pos: u64 = counts.ref_count;
+                                    refs[r_pos] = FlatLiveRefSlot {
+                                        carrier_place: spec.result_place,
+                                        path_offset: 0u64,
+                                        path_len: 0u64,
+                                        carrier_type: spec.result_type,
+                                        referent_type: spec.referent_type,
+                                        carrier_access: spec.source_access,
+                                        active: true,
+                                        has_captured_access: false,
+                                        has_rep_view_origin: false
+                                    };
+                                    counts.ref_count = r_pos + 1u64;
+                                    let h_pos: u64 = counts.home_count;
+                                    homes[h_pos] = LiveHomeSlot {
+                                        active: true,
+                                        place: spec.result_place,
+                                        op_id: spec.op_id,
+                                        structural_type: spec.result_type,
+                                        access: |oar|::ACCESS_OWNED,
+                                        multiplicity: |oar|::MULTIPLICITY_AFFINE
+                                    };
+                                    counts.home_count = h_pos + 1u64;
+                                    RefLoweringOut {
+                                        err: RET_OK,
+                                        op_id: spec.op_id,
+                                        result_place: spec.result_place,
+                                        carrier_type: spec.result_type,
+                                        referent_type: spec.referent_type,
+                                        pointee_appended_referent: false,
+                                        inserted_view: false,
+                                        inserted_ref: true,
+                                        inserted_home: true,
+                                        rehomed_count: 0u64,
+                                        copied_count: 0u64
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 public machine lower_establish_fixed_array_view(
     st: @mutable RefTransferState,
     spec: @EstablishFixedArrayViewSpec
 ) -> RefLoweringOut {
-    let fixed_ok: bool = spec.referent_is_fixed_array && spec.referent_fixed_len == spec.requested_extent;
-    let has_home: bool = find_home_loop(st, spec.result_place, 0u64) < MAX_HOMES;
-    let has_refs: bool = has_any_ref_for_place_loop(st, spec.result_place, 0u64);
-    match !spec.has_referent || !fixed_ok || !spec.source_leaf_is_view_desc || !is_reading_borrow(spec.source_access) || spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE
-            || has_home || has_refs {
-        true -> err_ret(RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF),
-        false ->
-            match !spec.formation_indices_ok || !spec.normalized_source_ok || !spec.result_home_ok {
-                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+    mutable flat_refs: [FlatLiveRefSlot; 16];
+    mutable path_segs: [RefPathSeg; 128];
+    let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+    match !unpacked.ok {
+        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false -> {
+            mutable counts: RefTransferCounts = unpacked.counts;
+            let out: RefLoweringOut = lower_establish_fixed_array_view_into(@mutable counts, @mutable st.homes[..], @mutable flat_refs[..], spec);
+            match out.err != RET_OK {
+                true -> out,
                 false -> {
-                    let empty_path: RefPath;
-                    let r_ok: bool = insert_ref(
-                        st,
-                        LiveRefSlot {
-                            active: true,
-                            carrier_place: spec.result_place,
-                            path: empty_path,
-                            carrier_type: spec.result_type,
-                            referent_type: spec.referent_type,
-                            carrier_access: spec.source_access,
-                            has_captured_access: false,
-                            has_rep_view_origin: false
-                        }
-                    );
-                    let h_ok: bool = match r_ok {
+                    st.home_count = counts.home_count;
+                    match counts.ref_count <= MAX_REFS && counts.path_seg_count <= 128u64 {
+                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                         true ->
-                            insert_home(
-                                st,
-                                LiveHomeSlot {
-                                    active: true,
-                                    place: spec.result_place,
-                                    op_id: spec.op_id,
-                                    structural_type: spec.result_type,
-                                    access: |oar|::ACCESS_OWNED,
-                                    multiplicity: |oar|::MULTIPLICITY_AFFINE
-                                }
-                            ),
-                        false -> false
-                    };
-                    match !h_ok {
-                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                        false ->
-                            RefLoweringOut {
-                                err: RET_OK,
-                                op_id: spec.op_id,
-                                result_place: spec.result_place,
-                                carrier_type: spec.result_type,
-                                referent_type: spec.referent_type,
-                                pointee_appended_referent: false,
-                                inserted_view: false,
-                                inserted_ref: true,
-                                inserted_home: true,
-                                rehomed_count: 0u64,
-                                copied_count: 0u64
+                            match pack_legacy_refs_loop(@flat_refs[..], counts.ref_count, @path_segs[..], counts.path_seg_count, st, 0u64) {
+                                true -> out,
+                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
                             }
                     }
                 }
             }
+        }
     }
 }
 
@@ -827,64 +1175,127 @@ public data EstablishAccessRefSpec [copy] {
     result_home_ok: bool;
 }
 
+public machine lower_establish_access_reference_into(
+    counts: @mutable RefTransferCounts,
+    homes: @mutable [LiveHomeSlot],
+    refs: @mutable [FlatLiveRefSlot],
+    spec: @EstablishAccessRefSpec
+) -> RefLoweringOut {
+    match counts.home_count <= homes.length && counts.ref_count <= refs.length {
+        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        true -> {
+            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_refs: bool = has_any_flat_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            match !spec.result_is_reference || !spec.result_is_affine_plain || !is_reading_borrow(spec.result_access) || !is_reading_borrow(spec.source_access)
+                    || !access_admits_source(spec.result_access, spec.source_access) || has_home || has_refs || !spec.source_schema_found || spec.matching_plan_count != 1u64
+                    || !spec.backing_valid || !spec.formation_indices_ok || !spec.normalized_source_ok || spec.origin_has_rep_view || !spec.result_home_ok {
+                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false ->
+                    match counts.ref_count < refs.length && counts.home_count < homes.length {
+                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        true -> {
+                            let r_pos: u64 = counts.ref_count;
+                            refs[r_pos] = FlatLiveRefSlot {
+                                carrier_place: spec.result_place,
+                                path_offset: 0u64,
+                                path_len: 0u64,
+                                carrier_type: spec.result_type,
+                                referent_type: spec.carrier_type,
+                                carrier_access: spec.result_access,
+                                active: true,
+                                has_captured_access: true,
+                                has_rep_view_origin: false
+                            };
+                            counts.ref_count = r_pos + 1u64;
+                            let h_pos: u64 = counts.home_count;
+                            homes[h_pos] = LiveHomeSlot {
+                                active: true,
+                                place: spec.result_place,
+                                op_id: spec.op_id,
+                                structural_type: spec.result_type,
+                                access: |oar|::ACCESS_OWNED,
+                                multiplicity: |oar|::MULTIPLICITY_AFFINE
+                            };
+                            counts.home_count = h_pos + 1u64;
+                            RefLoweringOut {
+                                err: RET_OK,
+                                op_id: spec.op_id,
+                                result_place: spec.result_place,
+                                carrier_type: spec.result_type,
+                                referent_type: spec.carrier_type,
+                                pointee_appended_referent: false,
+                                inserted_view: false,
+                                inserted_ref: true,
+                                inserted_home: true,
+                                rehomed_count: 0u64,
+                                copied_count: 0u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine lower_establish_access_reference(
     st: @mutable RefTransferState,
     spec: @EstablishAccessRefSpec
 ) -> RefLoweringOut {
-    let has_home: bool = find_home_loop(st, spec.result_place, 0u64) < MAX_HOMES;
-    let has_refs: bool = has_any_ref_for_place_loop(st, spec.result_place, 0u64);
-    match !spec.result_is_reference || !spec.result_is_affine_plain || !is_reading_borrow(spec.result_access) || !is_reading_borrow(spec.source_access)
-            || !access_admits_source(spec.result_access, spec.source_access) || has_home || has_refs || !spec.source_schema_found || spec.matching_plan_count != 1u64
-            || !spec.backing_valid || !spec.formation_indices_ok || !spec.normalized_source_ok || spec.origin_has_rep_view || !spec.result_home_ok {
+    mutable flat_refs: [FlatLiveRefSlot; 16];
+    mutable path_segs: [RefPathSeg; 128];
+    let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+    match !unpacked.ok {
         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
-            let empty_path: RefPath;
-            let r_ok: bool = insert_ref(
-                st,
-                LiveRefSlot {
-                    active: true,
-                    carrier_place: spec.result_place,
-                    path: empty_path,
-                    carrier_type: spec.result_type,
-                    referent_type: spec.carrier_type,
-                    carrier_access: spec.result_access,
-                    has_captured_access: true,
-                    has_rep_view_origin: false
-                }
-            );
-            let h_ok: bool = match r_ok {
-                true ->
-                    insert_home(
-                        st,
-                        LiveHomeSlot {
-                            active: true,
-                            place: spec.result_place,
-                            op_id: spec.op_id,
-                            structural_type: spec.result_type,
-                            access: |oar|::ACCESS_OWNED,
-                            multiplicity: |oar|::MULTIPLICITY_AFFINE
-                        }
-                    ),
-                false -> false
-            };
-            match !h_ok {
-                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false ->
-                    RefLoweringOut {
-                        err: RET_OK,
-                        op_id: spec.op_id,
-                        result_place: spec.result_place,
-                        carrier_type: spec.result_type,
-                        referent_type: spec.carrier_type,
-                        pointee_appended_referent: false,
-                        inserted_view: false,
-                        inserted_ref: true,
-                        inserted_home: true,
-                        rehomed_count: 0u64,
-                        copied_count: 0u64
+            mutable counts: RefTransferCounts = unpacked.counts;
+            let out: RefLoweringOut = lower_establish_access_reference_into(@mutable counts, @mutable st.homes[..], @mutable flat_refs[..], spec);
+            match out.err != RET_OK {
+                true -> out,
+                false -> {
+                    st.home_count = counts.home_count;
+                    match counts.ref_count <= MAX_REFS && counts.path_seg_count <= 128u64 {
+                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        true ->
+                            match pack_legacy_refs_loop(@flat_refs[..], counts.ref_count, @path_segs[..], counts.path_seg_count, st, 0u64) {
+                                true -> out,
+                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
+                            }
                     }
+                }
             }
         }
+    }
+}
+
+public machine retain_access_result_into(
+    counts: @mutable RefTransferCounts,
+    refs: @mutable [FlatLiveRefSlot],
+    path_segs: @mutable [RefPathSeg],
+    result_place: u64,
+    path: @[RefPathSeg],
+    carrier_type: u64,
+    backing_carrier: u64,
+    normalized_source_ok: bool,
+    leaf_type_found: bool
+) -> u8 {
+    match !normalized_source_ok || !leaf_type_found {
+        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+        false ->
+            match insert_flat_ref_with_path(
+                    counts,
+                    refs,
+                    path_segs,
+                    result_place,
+                    path,
+                    carrier_type,
+                    backing_carrier,
+                    |oar|::ACCESS_SHARED_BORROW,
+                    true,
+                    false
+                ) {
+                true -> RET_OK,
+                false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW
+            }
     }
 }
 
@@ -897,25 +1308,42 @@ public machine retain_access_result(
     normalized_source_ok: bool,
     leaf_type_found: bool
 ) -> u8 {
-    match !normalized_source_ok || !leaf_type_found {
-        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-        false ->
-            match insert_ref(
-                    st,
-                    LiveRefSlot {
-                        active: true,
-                        carrier_place: result_place,
-                        path: path,
-                        carrier_type: carrier_type,
-                        referent_type: backing_carrier,
-                        carrier_access: |oar|::ACCESS_SHARED_BORROW,
-                        has_captured_access: true,
-                        has_rep_view_origin: false
+    match path.len <= MAX_REF_PATH {
+        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+        true -> {
+            mutable flat_refs: [FlatLiveRefSlot; 16];
+            mutable path_segs: [RefPathSeg; 128];
+            let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+            match !unpacked.ok {
+                true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> {
+                    mutable counts: RefTransferCounts = unpacked.counts;
+                    let err: u8 = retain_access_result_into(
+                        @mutable counts,
+                        @mutable flat_refs[..],
+                        @mutable path_segs[..],
+                        result_place,
+                        @path.segs[0u64..path.len],
+                        carrier_type,
+                        backing_carrier,
+                        normalized_source_ok,
+                        leaf_type_found
+                    );
+                    match err != RET_OK {
+                        true -> err,
+                        false ->
+                            match counts.ref_count <= MAX_REFS && counts.path_seg_count <= 128u64 {
+                                false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                true ->
+                                    match pack_legacy_refs_loop(@flat_refs[..], counts.ref_count, @path_segs[..], counts.path_seg_count, st, 0u64) {
+                                        true -> RET_OK,
+                                        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                                    }
+                            }
                     }
-                ) {
-                true -> RET_OK,
-                false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                }
             }
+        }
     }
 }
 
@@ -939,13 +1367,28 @@ public data StorageCursorSpec [copy] {
     selected_referent: u64;
 }
 
+public data FlatStorageCursorSpec [copy] {
+    root_type: u64;
+    selected_type: u64;
+    expected_type: u64;
+    selected_referent: u64;
+    has_exact_path: bool;
+    has_root_place: bool;
+    source_contract_found: bool;
+    leaf_found: bool;
+    has_param_or_block_param: bool;
+    param_type_matches_root: bool;
+    selected_is_reference: bool;
+}
+
 public data StorageCursorOut [copy] {
     err: u8;
     appended_referent: bool;
 }
 
-public machine validate_storage_cursor(
-    spec: @StorageCursorSpec
+public machine validate_storage_cursor_with_path(
+    spec: @FlatStorageCursorSpec,
+    path: @[RefPathSeg]
 ) -> StorageCursorOut {
     match !spec.has_exact_path || !spec.has_root_place || !spec.source_contract_found || !spec.leaf_found {
         true -> StorageCursorOut {
@@ -956,7 +1399,7 @@ public machine validate_storage_cursor(
             match spec.selected_type == spec.expected_type {
                 true -> StorageCursorOut { err: RET_OK, appended_referent: false },
                 false -> {
-                    let static_ok: bool = spec.path.len <= MAX_REF_PATH && rpath_only_static_members_loop(@spec.path, 0u64);
+                    let static_ok: bool = rpath_slice_only_static_members(path);
                     match !spec.has_param_or_block_param || !spec.param_type_matches_root || !static_ok || !spec.selected_is_reference || spec.selected_referent != spec.expected_type {
                         true -> StorageCursorOut {
                                 err: RET_ERR_UNSUPPORTED_CONTROL_FLOW,
@@ -969,23 +1412,51 @@ public machine validate_storage_cursor(
     }
 }
 
+public machine validate_storage_cursor(
+    spec: @StorageCursorSpec
+) -> StorageCursorOut {
+    let flat: FlatStorageCursorSpec = FlatStorageCursorSpec {
+        root_type: spec.root_type,
+        selected_type: spec.selected_type,
+        expected_type: spec.expected_type,
+        selected_referent: spec.selected_referent,
+        has_exact_path: spec.has_exact_path,
+        has_root_place: spec.has_root_place,
+        source_contract_found: spec.source_contract_found,
+        leaf_found: spec.leaf_found,
+        has_param_or_block_param: spec.has_param_or_block_param,
+        param_type_matches_root: spec.param_type_matches_root,
+        selected_is_reference: spec.selected_is_reference
+    };
+    match spec.path.len <= MAX_REF_PATH {
+        true -> validate_storage_cursor_with_path(@flat, @spec.path.segs[0u64..spec.path.len]),
+        false ->
+            match spec.selected_type == spec.expected_type {
+                true -> validate_storage_cursor_with_path(@flat, @spec.path.segs[0u64..0u64]),
+                false -> StorageCursorOut {
+                        err: RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        appended_referent: false
+                    }
+            }
+    }
+}
+
 public data OriginStepSpec [copy] {
     base_kind: u8;
     cursor_ok: bool;
 }
 
-machine classify_origin_step_loop(
-    origins: @[OriginStepSpec; 8],
-    count: u64,
+machine classify_origin_step_slice_loop(
+    origins: @[OriginStepSpec],
     saw_local: bool,
     saw_external: bool,
     idx: u64
 ) -> u8
-    requires idx <= MAX_ORIGINS
-    terminates by MAX_ORIGINS - idx
+    requires idx <= origins.length
+    terminates by origins.length - idx
 {
-    match idx >= count || idx >= MAX_ORIGINS {
-        true ->
+    transition idx < origins.length {
+        false ->
             match saw_external {
                 true ->
                     match !saw_local {
@@ -994,49 +1465,65 @@ machine classify_origin_step_loop(
                     },
                 false -> REGIONS_LOCAL_OK
             },
-        false -> {
+        true -> {
             let o: OriginStepSpec = origins[idx];
             match o.base_kind == ORIG_BASE_INCOMING_CONTENTS || o.base_kind == ORIG_BASE_NATIVE_ADDRESS {
-                true -> classify_origin_step_loop(origins, count, saw_local, true, idx + 1u64),
+                true -> classify_origin_step_slice_loop(origins, saw_local, true, idx + 1u64),
                 false ->
                     match !o.cursor_ok {
                         true -> REGIONS_ERR,
-                        false -> classify_origin_step_loop(origins, count, true, saw_external, idx + 1u64)
+                        false -> classify_origin_step_slice_loop(origins, true, saw_external, idx + 1u64)
                     }
             }
         }
     }
 }
 
+public machine classify_referent_step_origins_from(
+    origins: @[OriginStepSpec]
+) -> u8 {
+    classify_origin_step_slice_loop(origins, false, false, 0u64)
+}
+
 public machine classify_referent_step_origins(
     origins: @[OriginStepSpec; 8],
     count: u64
 ) -> u8 {
-    match count > MAX_ORIGINS {
-        true -> REGIONS_ERR,
-        false -> classify_origin_step_loop(origins, count, false, false, 0u64)
+    match count <= MAX_ORIGINS {
+        false -> REGIONS_ERR,
+        true -> classify_referent_step_origins_from(@origins[0u64..count])
     }
 }
 
-machine elem_view_rel_match_loop(
-    prefix: @RefPath,
-    stored: @RefPath,
+machine elem_view_rel_match_slice_loop(
+    prefix: @[RefPathSeg],
+    stored: @[RefPathSeg],
     idx: u64
 ) -> bool
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+    requires prefix.length <= stored.length && idx <= prefix.length
+    terminates by prefix.length - idx
 {
-    match idx >= prefix.len || idx >= MAX_REF_PATH || idx >= stored.len {
-        true -> idx >= prefix.len,
-        false -> {
-            let sel: RefPathSeg = prefix.segs[idx];
-            let res: RefPathSeg = stored.segs[idx];
+    transition idx < prefix.length {
+        false -> true,
+        true -> {
+            let sel: RefPathSeg = prefix[idx];
+            let res: RefPathSeg = stored[idx];
             let ok: bool = rseg_eq(res, sel) || (sel.kind == RSEG_RUNTIME_INDEX && res.kind == RSEG_FIXED_INDEX);
             match !ok {
                 true -> false,
-                false -> elem_view_rel_match_loop(prefix, stored, idx + 1u64)
+                false -> elem_view_rel_match_slice_loop(prefix, stored, idx + 1u64)
             }
         }
+    }
+}
+
+public machine element_view_relative_path_matches_slices(
+    prefix: @[RefPathSeg],
+    stored: @[RefPathSeg]
+) -> bool {
+    match prefix.length <= stored.length {
+        false -> false,
+        true -> elem_view_rel_match_slice_loop(prefix, stored, 0u64)
     }
 }
 
@@ -1044,9 +1531,9 @@ public machine element_view_relative_path_matches(
     prefix: @RefPath,
     stored: @RefPath
 ) -> bool {
-    match prefix.len > stored.len || prefix.len > MAX_REF_PATH || stored.len > MAX_REF_PATH {
-        true -> false,
-        false -> elem_view_rel_match_loop(prefix, stored, 0u64)
+    match prefix.len <= stored.len && stored.len <= MAX_REF_PATH {
+        false -> false,
+        true -> element_view_relative_path_matches_slices(@prefix.segs[0u64..prefix.len], @stored.segs[0u64..stored.len])
     }
 }
 
@@ -1054,25 +1541,46 @@ public data NormalizeSlotAcc [copy] {
     out: RefPath;
 }
 
-machine normalize_elem_view_slot_loop(
-    prefix: @RefPath,
-    parent_is_elem_view: @[bool; 8],
-    acc: @mutable NormalizeSlotAcc,
+public data NormalizeElementViewOut [copy] {
+    count: u64;
+    err: u8;
+}
+
+machine normalize_elem_view_slot_slice_loop(
+    prefix: @[RefPathSeg],
+    parent_is_elem_view: @[bool],
+    out: @mutable [RefPathSeg],
     idx: u64
-) -> u8
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+)
+    requires prefix.length <= parent_is_elem_view.length && prefix.length <= out.length && idx <= prefix.length
+    terminates by prefix.length - idx
 {
-    match idx >= prefix.len || idx >= MAX_REF_PATH {
-        true -> 0u8,
-        false -> {
-            let s: RefPathSeg = prefix.segs[idx];
+    transition idx < prefix.length {
+        false -> {},
+        true -> {
+            let s: RefPathSeg = prefix[idx];
             let is_idx: bool = s.kind == RSEG_FIXED_INDEX || s.kind == RSEG_RUNTIME_INDEX;
-            acc.out.segs[idx] = match is_idx && parent_is_elem_view[idx] {
+            out[idx] = match is_idx && parent_is_elem_view[idx] {
                 true -> RefPathSeg { kind: RSEG_ALL_ELEMENTS, id: 0u64 },
                 false -> s
             };
-            normalize_elem_view_slot_loop(prefix, parent_is_elem_view, acc, idx + 1u64)
+            normalize_elem_view_slot_slice_loop(prefix, parent_is_elem_view, out, idx + 1u64)
+        }
+    }
+}
+
+public machine normalize_element_view_slot_into(
+    prefix: @[RefPathSeg],
+    parent_is_elem_view: @[bool],
+    out: @mutable [RefPathSeg]
+) -> NormalizeElementViewOut
+    ensures result.count <= out.length
+{
+    match prefix.length <= parent_is_elem_view.length && prefix.length <= out.length {
+        false -> NormalizeElementViewOut { count: 0u64, err: RET_ERR_UNSUPPORTED_CONTROL_FLOW },
+        true -> {
+            normalize_elem_view_slot_slice_loop(prefix, parent_is_elem_view, out, 0u64);
+            NormalizeElementViewOut { count: prefix.length, err: RET_OK }
         }
     }
 }
@@ -1082,11 +1590,16 @@ public machine normalize_element_view_slot(
     parent_is_elem_view: @[bool; 8]
 ) -> RefPath {
     mutable acc: NormalizeSlotAcc;
-    acc.out.len = match prefix.len <= MAX_REF_PATH {
+    let clamped: u64 = match prefix.len <= MAX_REF_PATH {
         true -> prefix.len,
         false -> MAX_REF_PATH
     };
-    let _: u8 = normalize_elem_view_slot_loop(prefix, parent_is_elem_view, @mutable acc, 0u64);
+    acc.out.len = clamped;
+    let _: NormalizeElementViewOut = normalize_element_view_slot_into(
+        @prefix.segs[0u64..clamped],
+        @parent_is_elem_view[0u64..clamped],
+        @mutable acc.out.segs[0u64..clamped]
+    );
     acc.out
 }
 
@@ -1113,8 +1626,10 @@ public data CopiedLeafCheckSpec [copy] {
     has_arrival_param: bool;
 }
 
-public machine validate_copied_leaf(
-    st: @RefTransferState,
+public machine validate_copied_leaf_from(
+    counts: @RefTransferCounts,
+    homes: @[LiveHomeSlot],
+    refs: @[FlatLiveRefSlot],
     spec: @CopiedLeafCheckSpec
 ) -> RefLoweringOut {
     match !spec.contains_reference {
@@ -1132,40 +1647,58 @@ public machine validate_copied_leaf(
                 rehomed_count: 0u64,
                 copied_count: 0u64
             },
-        false -> {
-            let has_home: bool = find_home_loop(st, spec.result_place, 0u64) < MAX_HOMES;
-            let has_refs: bool = has_any_ref_for_place_loop(st, spec.result_place, 0u64);
-            match !spec.source_type_found || !spec.leaf_matches_storage_type || has_home || has_refs || spec.regions_status == REGIONS_ERR {
-                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                false -> {
-                    let pkg_bad: bool = spec.has_package && (!spec.relative_empty || !spec.package_open_ok);
-                    let packed_ok: bool = spec.regions_status == REGIONS_LOCAL_OK && spec.matched_resident && spec.is_packed_witness && spec.expected_ref_access == spec.actual_ref_access;
-                    let exact_ok: bool = spec.expected_carrier_type == spec.actual_carrier_type && spec.expected_referent == spec.actual_referent;
-                    let elem_fallback: bool = spec.regions_status == REGIONS_LOCAL_OK && !spec.matched_resident && spec.indexes_element_view && spec.has_arrival_param;
-                    let need_match: bool = spec.regions_status == REGIONS_EXTERNAL_NONE || spec.matched_resident || elem_fallback;
-                    match pkg_bad || (need_match && !packed_ok && !exact_ok) {
+        false ->
+            match counts.home_count <= homes.length && counts.ref_count <= refs.length {
+                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                true -> {
+                    let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+                    let has_refs: bool = has_any_flat_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+                    match !spec.source_type_found || !spec.leaf_matches_storage_type || has_home || has_refs || spec.regions_status == REGIONS_ERR {
                         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-                        false ->
-                            RefLoweringOut {
-                                err: RET_OK,
-                                op_id: 0u64,
-                                result_place: spec.result_place,
-                                carrier_type: spec.expected_carrier_type,
-                                referent_type: spec.expected_referent,
-                                pointee_appended_referent: false,
-                                inserted_view: false,
-                                inserted_ref: false,
-                                inserted_home: false,
-                                rehomed_count: 0u64,
-                                copied_count: match need_match {
-                                    true -> 1u64,
-                                    false -> 0u64
-                                }
+                        false -> {
+                            let pkg_bad: bool = spec.has_package && (!spec.relative_empty || !spec.package_open_ok);
+                            let packed_ok: bool = spec.regions_status == REGIONS_LOCAL_OK && spec.matched_resident && spec.is_packed_witness && spec.expected_ref_access == spec.actual_ref_access;
+                            let exact_ok: bool = spec.expected_carrier_type == spec.actual_carrier_type && spec.expected_referent == spec.actual_referent;
+                            let elem_fallback: bool = spec.regions_status == REGIONS_LOCAL_OK && !spec.matched_resident && spec.indexes_element_view
+                                && spec.has_arrival_param;
+                            let need_match: bool = spec.regions_status == REGIONS_EXTERNAL_NONE || spec.matched_resident || elem_fallback;
+                            match pkg_bad || (need_match && !packed_ok && !exact_ok) {
+                                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                false ->
+                                    RefLoweringOut {
+                                        err: RET_OK,
+                                        op_id: 0u64,
+                                        result_place: spec.result_place,
+                                        carrier_type: spec.expected_carrier_type,
+                                        referent_type: spec.expected_referent,
+                                        pointee_appended_referent: false,
+                                        inserted_view: false,
+                                        inserted_ref: false,
+                                        inserted_home: false,
+                                        rehomed_count: 0u64,
+                                        copied_count: match need_match {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    }
                             }
+                        }
                     }
                 }
             }
-        }
+    }
+}
+
+public machine validate_copied_leaf(
+    st: @RefTransferState,
+    spec: @CopiedLeafCheckSpec
+) -> RefLoweringOut {
+    mutable flat_refs: [FlatLiveRefSlot; 16];
+    mutable path_segs: [RefPathSeg; 128];
+    let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+    match !unpacked.ok {
+        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false -> validate_copied_leaf_from(@unpacked.counts, @st.homes[..], @flat_refs[..], spec)
     }
 }
 
@@ -1179,58 +1712,52 @@ public data BlockScalarParamSpec [copy] {
     shape_valid: bool;
 }
 
-data SeenValueSet [copy] {
-    ids: [u64; 16];
-    count: u64;
-}
-
-machine seen_contains_loop(
-    seen: @SeenValueSet,
-    val_id: u64,
+machine u64_slice_contains_loop(
+    arr: @[u64],
+    count: u64,
+    needle: u64,
     idx: u64
 ) -> bool
-    requires idx <= MAX_VALS
-    terminates by MAX_VALS - idx
+    requires count <= arr.length && idx <= count
+    terminates by count - idx
 {
-    match idx >= seen.count || idx >= MAX_VALS {
-        true -> false,
-        false ->
-            match seen.ids[idx] == val_id {
+    transition idx < count {
+        false -> false,
+        true ->
+            match arr[idx] == needle {
                 true -> true,
-                false -> seen_contains_loop(seen, val_id, idx + 1u64)
+                false -> u64_slice_contains_loop(arr, count, needle, idx + 1u64)
             }
     }
 }
 
-machine validate_block_params_loop(
-    params: @[BlockScalarParamSpec; 16],
-    count: u64,
-    seen: @mutable SeenValueSet,
+machine validate_block_params_slice_loop(
+    params: @[BlockScalarParamSpec],
+    seen_scratch: @mutable [u64],
+    seen_count: u64,
     idx: u64
 ) -> u8
-    requires idx <= MAX_VALS
-    terminates by MAX_VALS - idx
+    requires seen_count <= seen_scratch.length && idx <= params.length
+    terminates by params.length - idx
 {
-    match idx >= count || idx >= MAX_VALS {
-        true -> RET_OK,
-        false -> {
+    transition idx < params.length {
+        false -> RET_OK,
+        true -> {
             let p: BlockScalarParamSpec = params[idx];
             match p.is_entry_block {
-                true -> validate_block_params_loop(params, count, seen, idx + 1u64),
+                true -> validate_block_params_slice_loop(params, seen_scratch, seen_count, idx + 1u64),
                 false ->
                     match !p.shape_valid {
                         true -> RET_ERR_VALUE_TYPE_MISMATCH,
                         false ->
-                            match seen_contains_loop(seen, p.value_id, 0u64) {
+                            match u64_slice_contains_loop(seen_scratch, seen_count, p.value_id, 0u64) {
                                 true -> RET_ERR_DUPLICATE_VALUE,
                                 false ->
-                                    match seen.count >= MAX_VALS {
-                                        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                        false -> {
-                                            let slot: u64 = seen.count;
-                                            seen.ids[slot] = p.value_id;
-                                            seen.count = slot + 1u64;
-                                            validate_block_params_loop(params, count, seen, idx + 1u64)
+                                    match seen_count < seen_scratch.length {
+                                        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                        true -> {
+                                            seen_scratch[seen_count] = p.value_id;
+                                            validate_block_params_slice_loop(params, seen_scratch, seen_count + 1u64, idx + 1u64)
                                         }
                                     }
                             }
@@ -1240,15 +1767,22 @@ machine validate_block_params_loop(
     }
 }
 
+public machine validate_block_scalar_parameters_into(
+    params: @[BlockScalarParamSpec],
+    seen_scratch: @mutable [u64]
+) -> u8 {
+    validate_block_params_slice_loop(params, seen_scratch, 0u64, 0u64)
+}
+
 public machine validate_block_scalar_parameters(
     params: @[BlockScalarParamSpec; 16],
     count: u64
 ) -> u8 {
-    match count > MAX_VALS {
-        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-        false -> {
-            mutable seen: SeenValueSet;
-            validate_block_params_loop(params, count, @mutable seen, 0u64)
+    match count <= MAX_VALS {
+        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+        true -> {
+            mutable seen_buf: [u64; 16];
+            validate_block_scalar_parameters_into(@params[0u64..count], @mutable seen_buf[..])
         }
     }
 }
@@ -1266,285 +1800,536 @@ public data RehomeBindingSpec [copy] {
     new_carrier_type: u64;
 }
 
-data RehomeAcc [copy] {
-    src_indices: [u64; 16];
+public data FlatRehomeBindingSpec [copy] {
+    binding_param: u64;
+    param_place: u64;
+    arg_place: u64;
+    arg_path_offset: u64;
+    arg_path_len: u64;
+    new_carrier_type: u64;
+    param_access: u8;
+    param_multiplicity: u8;
+    arg_access: u8;
+    value_input_unrestricted: bool;
+    leaf_referent_matches: bool;
+}
+
+data FlatRehomeAccCounts [copy] {
     src_count: u64;
-    new_refs: [LiveRefSlot; 16];
     new_count: u64;
+    new_seg_count: u64;
+    err: u8;
 }
 
-machine src_idx_contains_loop(
-    acc: @RehomeAcc,
-    ref_idx: u64,
-    idx: u64
-) -> bool
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
-{
-    match idx >= acc.src_count || idx >= MAX_REFS {
-        true -> false,
-        false ->
-            match acc.src_indices[idx] == ref_idx {
-                true -> true,
-                false -> src_idx_contains_loop(acc, ref_idx, idx + 1u64)
-            }
-    }
-}
-
-machine dest_ref_contains_loop(
-    acc: @RehomeAcc,
+machine dest_flat_ref_contains_loop(
+    new_refs: @[FlatLiveRefSlot],
+    new_count: u64,
+    new_path_segs: @[RefPathSeg],
+    new_seg_count: u64,
     place: u64,
-    path: @RefPath,
-    idx: u64
-) -> bool
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
-{
-    match idx >= acc.new_count || idx >= MAX_REFS {
-        true -> false,
-        false ->
-            match acc.new_refs[idx].carrier_place == place && rpath_eq(@acc.new_refs[idx].path, path) {
-                true -> true,
-                false -> dest_ref_contains_loop(acc, place, path, idx + 1u64)
-            }
-    }
-}
-
-machine slice_relative_path_loop(
-    full: @RefPath,
-    prefix_len: u64,
-    out: @mutable RefPath,
+    path: @[RefPathSeg],
     idx: u64
 ) -> u8
-    requires idx <= MAX_REF_PATH
-    terminates by MAX_REF_PATH - idx
+    requires new_count <= new_refs.length && new_seg_count <= new_path_segs.length && idx <= new_count
+    terminates by new_count - idx
 {
-    match idx >= MAX_REF_PATH || prefix_len > MAX_REF_PATH || idx + prefix_len >= full.len || idx + prefix_len >= MAX_REF_PATH {
-        true -> 0u8,
-        false -> {
-            out.segs[idx] = full.segs[idx + prefix_len];
-            slice_relative_path_loop(full, prefix_len, out, idx + 1u64)
+    transition idx < new_count {
+        false -> FIND_NOT_FOUND,
+        true -> {
+            let nr: FlatLiveRefSlot = new_refs[idx];
+            match nr.path_offset <= new_seg_count && nr.path_len <= new_seg_count - nr.path_offset {
+                false -> FIND_INVALID,
+                true ->
+                    match nr.carrier_place == place && rpath_slice_eq(@new_path_segs[nr.path_offset..nr.path_offset + nr.path_len], path) {
+                        true -> FIND_FOUND,
+                        false -> dest_flat_ref_contains_loop(new_refs, new_count, new_path_segs, new_seg_count, place, path, idx + 1u64)
+                    }
+            }
         }
     }
 }
 
-machine capture_refs_for_binding_loop(
-    st: @RefTransferState,
-    b: @RehomeBindingSpec,
+machine capture_refs_for_binding_flat_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    path_segs: @[RefPathSeg],
+    path_seg_count: u64,
+    b: @FlatRehomeBindingSpec,
+    arg_path: @[RefPathSeg],
     copies: bool,
-    acc: @mutable RehomeAcc,
+    src_indices_scratch: @mutable [u64],
+    new_refs_scratch: @mutable [FlatLiveRefSlot],
+    new_path_segs_scratch: @mutable [RefPathSeg],
+    acc: FlatRehomeAccCounts,
     idx: u64
-) -> u8
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+) -> FlatRehomeAccCounts
+    requires ref_count <= refs.length
+        && path_seg_count <= path_segs.length
+        && acc.src_count <= src_indices_scratch.length
+        && acc.new_count <= new_refs_scratch.length
+        && acc.new_seg_count <= new_path_segs_scratch.length
+        && idx <= ref_count
+    ensures result.src_count <= src_indices_scratch.length
+        && result.new_count <= new_refs_scratch.length
+        && result.new_seg_count <= new_path_segs_scratch.length
+    terminates by ref_count - idx
 {
-    match idx >= st.ref_count || idx >= MAX_REFS {
-        true -> RET_OK,
-        false -> {
-            let r: LiveRefSlot = st.refs[idx];
-            match !r.active || r.carrier_place != b.arg_place || !rpath_starts_with(@r.path, @b.arg_path) {
-                true -> capture_refs_for_binding_loop(st, b, copies, acc, idx + 1u64),
-                false -> {
-                    let plen: u64 = b.arg_path.len;
-                    match plen > MAX_REF_PATH || r.path.len > MAX_REF_PATH || r.path.len < plen {
-                        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                        false -> {
-                            mutable rel: RefPath;
-                            rel.len = r.path.len - plen;
-                            let _: u8 = slice_relative_path_loop(@r.path, plen, @mutable rel, 0u64);
-                            match rpath_contains_kind_from_loop(@rel, RSEG_REFERENT, 0u64) {
-                                true -> capture_refs_for_binding_loop(st, b, copies, acc, idx + 1u64),
-                                false -> {
-                                    let dup_src: bool = !copies && src_idx_contains_loop(acc, idx, 0u64);
-                                    let dup_dst: bool = dest_ref_contains_loop(acc, b.param_place, @rel, 0u64);
-                                    let copy_bad: bool = copies && r.carrier_access != |oar|::ACCESS_SHARED_BORROW;
-                                    match dup_src || dup_dst || !b.leaf_referent_matches || copy_bad || acc.new_count >= MAX_REFS {
-                                        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+    transition idx < ref_count {
+        false -> acc,
+        true -> {
+            let r: FlatLiveRefSlot = refs[idx];
+            match !r.active {
+                true ->
+                    capture_refs_for_binding_flat_loop(
+                        refs,
+                        ref_count,
+                        path_segs,
+                        path_seg_count,
+                        b,
+                        arg_path,
+                        copies,
+                        src_indices_scratch,
+                        new_refs_scratch,
+                        new_path_segs_scratch,
+                        acc,
+                        idx + 1u64
+                    ),
+                false ->
+                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                        false ->
+                            FlatRehomeAccCounts {
+                                src_count: acc.src_count,
+                                new_count: acc.new_count,
+                                new_seg_count: acc.new_seg_count,
+                                err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                            },
+                        true ->
+                            match r.carrier_place != b.arg_place || r.path_len < arg_path.length {
+                                true ->
+                                    capture_refs_for_binding_flat_loop(
+                                        refs,
+                                        ref_count,
+                                        path_segs,
+                                        path_seg_count,
+                                        b,
+                                        arg_path,
+                                        copies,
+                                        src_indices_scratch,
+                                        new_refs_scratch,
+                                        new_path_segs_scratch,
+                                        acc,
+                                        idx + 1u64
+                                    ),
+                                false ->
+                                    match !rpath_slice_starts_with(@path_segs[r.path_offset..r.path_offset + r.path_len], arg_path) {
+                                        true ->
+                                            capture_refs_for_binding_flat_loop(
+                                                refs,
+                                                ref_count,
+                                                path_segs,
+                                                path_seg_count,
+                                                b,
+                                                arg_path,
+                                                copies,
+                                                src_indices_scratch,
+                                                new_refs_scratch,
+                                                new_path_segs_scratch,
+                                                acc,
+                                                idx + 1u64
+                                            ),
                                         false -> {
-                                            match !copies {
+                                            let full_end: u64 = r.path_offset + r.path_len;
+                                            let rel_len: u64 = r.path_len - arg_path.length;
+                                            let rel_start: u64 = full_end - rel_len;
+                                            match rpath_slice_contains_kind(@path_segs[rel_start..full_end], RSEG_REFERENT) {
                                                 true ->
-                                                    match acc.src_count >= MAX_REFS {
-                                                        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                        false -> {
-                                                            let si: u64 = acc.src_count;
-                                                            acc.src_indices[si] = idx;
-                                                            acc.src_count = si + 1u64;
-                                                            let ni: u64 = acc.new_count;
-                                                            acc.new_refs[ni] = LiveRefSlot {
-                                                                active: true,
-                                                                carrier_place: b.param_place,
-                                                                path: rel,
-                                                                carrier_type: b.new_carrier_type,
-                                                                referent_type: r.referent_type,
-                                                                carrier_access: r.carrier_access,
-                                                                has_captured_access: r.has_captured_access,
-                                                                has_rep_view_origin: r.has_rep_view_origin
-                                                            };
-                                                            acc.new_count = ni + 1u64;
-                                                            capture_refs_for_binding_loop(st, b, copies, acc, idx + 1u64)
-                                                        }
-                                                    },
+                                                    capture_refs_for_binding_flat_loop(
+                                                        refs,
+                                                        ref_count,
+                                                        path_segs,
+                                                        path_seg_count,
+                                                        b,
+                                                        arg_path,
+                                                        copies,
+                                                        src_indices_scratch,
+                                                        new_refs_scratch,
+                                                        new_path_segs_scratch,
+                                                        acc,
+                                                        idx + 1u64
+                                                    ),
                                                 false -> {
-                                                    let ni: u64 = acc.new_count;
-                                                    acc.new_refs[ni] = LiveRefSlot {
-                                                        active: true,
-                                                        carrier_place: b.param_place,
-                                                        path: rel,
-                                                        carrier_type: b.new_carrier_type,
-                                                        referent_type: r.referent_type,
-                                                        carrier_access: r.carrier_access,
-                                                        has_captured_access: r.has_captured_access,
-                                                        has_rep_view_origin: r.has_rep_view_origin
-                                                    };
-                                                    acc.new_count = ni + 1u64;
-                                                    capture_refs_for_binding_loop(st, b, copies, acc, idx + 1u64)
+                                                    let dup_src: bool = !copies && u64_slice_contains_loop(src_indices_scratch, acc.src_count, idx, 0u64);
+                                                    let dup_dst: u8 = dest_flat_ref_contains_loop(
+                                                        new_refs_scratch,
+                                                        acc.new_count,
+                                                        new_path_segs_scratch,
+                                                        acc.new_seg_count,
+                                                        b.param_place,
+                                                        @path_segs[rel_start..full_end],
+                                                        0u64
+                                                    );
+                                                    let copy_bad: bool = copies && r.carrier_access != |oar|::ACCESS_SHARED_BORROW;
+                                                    let seg_base: u64 = acc.new_seg_count;
+                                                    match dup_src || dup_dst != FIND_NOT_FOUND || !b.leaf_referent_matches || copy_bad {
+                                                        true ->
+                                                            FlatRehomeAccCounts {
+                                                                src_count: acc.src_count,
+                                                                new_count: acc.new_count,
+                                                                new_seg_count: acc.new_seg_count,
+                                                                err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                                                            },
+                                                        false -> {
+                                                            let u64_room: u64 = 18446744073709551615u64 - seg_base;
+                                                            match acc.new_count < new_refs_scratch.length && seg_base <= new_path_segs_scratch.length
+                                                                    && rel_len <= new_path_segs_scratch.length - seg_base && rel_len <= u64_room {
+                                                                false ->
+                                                                    FlatRehomeAccCounts {
+                                                                        src_count: acc.src_count,
+                                                                        new_count: acc.new_count,
+                                                                        new_seg_count: acc.new_seg_count,
+                                                                        err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                                                                    },
+                                                                true -> {
+                                                                    let seg_end: u64 = seg_base + rel_len;
+                                                                    match !copies {
+                                                                        true ->
+                                                                            match acc.src_count < src_indices_scratch.length {
+                                                                                false ->
+                                                                                    FlatRehomeAccCounts {
+                                                                                        src_count: acc.src_count,
+                                                                                        new_count: acc.new_count,
+                                                                                        new_seg_count: acc.new_seg_count,
+                                                                                        err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                                                                                    },
+                                                                                true -> {
+                                                                                    src_indices_scratch[acc.src_count] = idx;
+                                                                                    copy_rpath_segs_loop(
+                                                                                        @path_segs[rel_start..full_end],
+                                                                                        @mutable new_path_segs_scratch[seg_base..seg_end],
+                                                                                        0u64
+                                                                                    );
+                                                                                    new_refs_scratch[acc.new_count] = FlatLiveRefSlot {
+                                                                                        carrier_place: b.param_place,
+                                                                                        path_offset: seg_base,
+                                                                                        path_len: rel_len,
+                                                                                        carrier_type: b.new_carrier_type,
+                                                                                        referent_type: r.referent_type,
+                                                                                        carrier_access: r.carrier_access,
+                                                                                        active: true,
+                                                                                        has_captured_access: r.has_captured_access,
+                                                                                        has_rep_view_origin: r.has_rep_view_origin
+                                                                                    };
+                                                                                    let next_acc: FlatRehomeAccCounts = FlatRehomeAccCounts {
+                                                                                        src_count: acc.src_count + 1u64,
+                                                                                        new_count: acc.new_count + 1u64,
+                                                                                        new_seg_count: seg_end,
+                                                                                        err: RET_OK
+                                                                                    };
+                                                                                    capture_refs_for_binding_flat_loop(
+                                                                                        refs,
+                                                                                        ref_count,
+                                                                                        path_segs,
+                                                                                        path_seg_count,
+                                                                                        b,
+                                                                                        arg_path,
+                                                                                        copies,
+                                                                                        src_indices_scratch,
+                                                                                        new_refs_scratch,
+                                                                                        new_path_segs_scratch,
+                                                                                        next_acc,
+                                                                                        idx + 1u64
+                                                                                    )
+                                                                                }
+                                                                            },
+                                                                        false -> {
+                                                                            copy_rpath_segs_loop(
+                                                                                @path_segs[rel_start..full_end],
+                                                                                @mutable new_path_segs_scratch[seg_base..seg_end],
+                                                                                0u64
+                                                                            );
+                                                                            new_refs_scratch[acc.new_count] = FlatLiveRefSlot {
+                                                                                carrier_place: b.param_place,
+                                                                                path_offset: seg_base,
+                                                                                path_len: rel_len,
+                                                                                carrier_type: b.new_carrier_type,
+                                                                                referent_type: r.referent_type,
+                                                                                carrier_access: r.carrier_access,
+                                                                                active: true,
+                                                                                has_captured_access: r.has_captured_access,
+                                                                                has_rep_view_origin: r.has_rep_view_origin
+                                                                            };
+                                                                            let next_acc: FlatRehomeAccCounts = FlatRehomeAccCounts {
+                                                                                src_count: acc.src_count,
+                                                                                new_count: acc.new_count + 1u64,
+                                                                                new_seg_count: seg_end,
+                                                                                err: RET_OK
+                                                                            };
+                                                                            capture_refs_for_binding_flat_loop(
+                                                                                refs,
+                                                                                ref_count,
+                                                                                path_segs,
+                                                                                path_seg_count,
+                                                                                b,
+                                                                                arg_path,
+                                                                                copies,
+                                                                                src_indices_scratch,
+                                                                                new_refs_scratch,
+                                                                                new_path_segs_scratch,
+                                                                                next_acc,
+                                                                                idx + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine rehome_bindings_flat_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    path_segs: @[RefPathSeg],
+    path_seg_count: u64,
+    bindings: @[FlatRehomeBindingSpec],
+    binding_path_segs: @[RefPathSeg],
+    src_indices_scratch: @mutable [u64],
+    new_refs_scratch: @mutable [FlatLiveRefSlot],
+    new_path_segs_scratch: @mutable [RefPathSeg],
+    acc: FlatRehomeAccCounts,
+    idx: u64
+) -> FlatRehomeAccCounts
+    requires ref_count <= refs.length
+        && path_seg_count <= path_segs.length
+        && acc.src_count <= src_indices_scratch.length
+        && acc.new_count <= new_refs_scratch.length
+        && acc.new_seg_count <= new_path_segs_scratch.length
+        && idx <= bindings.length
+    ensures result.src_count <= src_indices_scratch.length
+        && result.new_count <= new_refs_scratch.length
+        && result.new_seg_count <= new_path_segs_scratch.length
+    terminates by bindings.length - idx
+{
+    transition idx < bindings.length {
+        false -> acc,
+        true -> {
+            let b: FlatRehomeBindingSpec = bindings[idx];
+            match b.arg_path_offset <= binding_path_segs.length && b.arg_path_len <= binding_path_segs.length - b.arg_path_offset {
+                false ->
+                    FlatRehomeAccCounts {
+                        src_count: acc.src_count,
+                        new_count: acc.new_count,
+                        new_seg_count: acc.new_seg_count,
+                        err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                    },
+                true ->
+                    match b.binding_param != b.param_place {
+                        true ->
+                            FlatRehomeAccCounts {
+                                src_count: acc.src_count,
+                                new_count: acc.new_count,
+                                new_seg_count: acc.new_seg_count,
+                                err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                            },
+                        false ->
+                            match b.param_access != |oar|::ACCESS_OWNED || b.arg_access != |oar|::ACCESS_OWNED {
+                                true ->
+                                    rehome_bindings_flat_loop(
+                                        refs,
+                                        ref_count,
+                                        path_segs,
+                                        path_seg_count,
+                                        bindings,
+                                        binding_path_segs,
+                                        src_indices_scratch,
+                                        new_refs_scratch,
+                                        new_path_segs_scratch,
+                                        acc,
+                                        idx + 1u64
+                                    ),
+                                false -> {
+                                    let copies: bool = b.param_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED;
+                                    match copies && !b.value_input_unrestricted {
+                                        true ->
+                                            FlatRehomeAccCounts {
+                                                src_count: acc.src_count,
+                                                new_count: acc.new_count,
+                                                new_seg_count: acc.new_seg_count,
+                                                err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                                            },
+                                        false -> {
+                                            let next_acc: FlatRehomeAccCounts = capture_refs_for_binding_flat_loop(
+                                                refs,
+                                                ref_count,
+                                                path_segs,
+                                                path_seg_count,
+                                                @b,
+                                                @binding_path_segs[b.arg_path_offset..b.arg_path_offset + b.arg_path_len],
+                                                copies,
+                                                src_indices_scratch,
+                                                new_refs_scratch,
+                                                new_path_segs_scratch,
+                                                acc,
+                                                0u64
+                                            );
+                                            match next_acc.err != RET_OK {
+                                                true -> next_acc,
+                                                false ->
+                                                    rehome_bindings_flat_loop(
+                                                        refs,
+                                                        ref_count,
+                                                        path_segs,
+                                                        path_seg_count,
+                                                        bindings,
+                                                        binding_path_segs,
+                                                        src_indices_scratch,
+                                                        new_refs_scratch,
+                                                        new_path_segs_scratch,
+                                                        next_acc,
+                                                        idx + 1u64
+                                                    )
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine rehome_bindings_loop(
-    st: @RefTransferState,
-    bindings: @[RehomeBindingSpec; 16],
-    count: u64,
-    acc: @mutable RehomeAcc,
-    idx: u64
-) -> u8
-    requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
-{
-    match idx >= count || idx >= MAX_BINDINGS {
-        true -> RET_OK,
-        false -> {
-            let b: RehomeBindingSpec = bindings[idx];
-            match b.binding_param != b.param_place {
-                true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false ->
-                    match b.param_access != |oar|::ACCESS_OWNED || b.arg_access != |oar|::ACCESS_OWNED {
-                        true -> rehome_bindings_loop(st, bindings, count, acc, idx + 1u64),
-                        false -> {
-                            let copies: bool = b.param_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED;
-                            match copies && !b.value_input_unrestricted {
-                                true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                false -> {
-                                    let c_err: u8 = capture_refs_for_binding_loop(st, @b, copies, acc, 0u64);
-                                    match c_err != RET_OK {
-                                        true -> c_err,
-                                        false -> rehome_bindings_loop(st, bindings, count, acc, idx + 1u64)
-                                    }
-                                }
-                            }
-                        }
                     }
             }
         }
     }
 }
 
-machine is_owned_param_place_loop(
-    bindings: @[RehomeBindingSpec; 16],
-    count: u64,
+machine is_owned_param_place_slice_loop(
+    bindings: @[FlatRehomeBindingSpec],
     place: u64,
     idx: u64
 ) -> bool
-    requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
 {
-    match idx >= count || idx >= MAX_BINDINGS {
-        true -> false,
-        false ->
+    transition idx < bindings.length {
+        false -> false,
+        true ->
             match bindings[idx].param_access == |oar|::ACCESS_OWNED && bindings[idx].param_place == place {
                 true -> true,
-                false -> is_owned_param_place_loop(bindings, count, place, idx + 1u64)
+                false -> is_owned_param_place_slice_loop(bindings, place, idx + 1u64)
             }
     }
 }
 
-machine drop_owned_param_refs_loop(
-    st: @mutable RefTransferState,
-    bindings: @[RehomeBindingSpec; 16],
-    count: u64,
+machine drop_owned_param_refs_flat_loop(
+    refs: @mutable [FlatLiveRefSlot],
+    ref_count: u64,
+    bindings: @[FlatRehomeBindingSpec],
     idx: u64
-) -> u8
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+)
+    requires ref_count <= refs.length && idx <= ref_count
+    terminates by ref_count - idx
 {
-    match idx >= st.ref_count || idx >= MAX_REFS {
-        true -> 0u8,
-        false -> {
-            let carrier: u64 = st.refs[idx].carrier_place;
-            match st.refs[idx].active && is_owned_param_place_loop(bindings, count, carrier, 0u64) {
+    transition idx < ref_count {
+        false -> {},
+        true -> {
+            let carrier: u64 = refs[idx].carrier_place;
+            match refs[idx].active && is_owned_param_place_slice_loop(bindings, carrier, 0u64) {
                 true -> {
-                    st.refs[idx].active = false;
+                    refs[idx].active = false;
                 },
                 false -> {}
             };
-            drop_owned_param_refs_loop(st, bindings, count, idx + 1u64)
+            drop_owned_param_refs_flat_loop(refs, ref_count, bindings, idx + 1u64)
         }
     }
 }
 
-machine deactivate_moved_srcs_loop(
-    st: @mutable RefTransferState,
-    acc: @RehomeAcc,
+machine deactivate_moved_srcs_flat_loop(
+    refs: @mutable [FlatLiveRefSlot],
+    src_indices: @[u64],
+    src_count: u64,
     idx: u64
-) -> u8
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+)
+    requires src_count <= src_indices.length && idx <= src_count
+    terminates by src_count - idx
 {
-    match idx >= acc.src_count || idx >= MAX_REFS {
-        true -> 0u8,
-        false -> {
-            let slot: u64 = acc.src_indices[idx];
-            match slot < MAX_REFS {
+    transition idx < src_count {
+        false -> {},
+        true -> {
+            let slot: u64 = src_indices[idx];
+            match slot < refs.length {
                 true -> {
-                    st.refs[slot].active = false;
+                    refs[slot].active = false;
                 },
                 false -> {}
             };
-            deactivate_moved_srcs_loop(st, acc, idx + 1u64)
+            deactivate_moved_srcs_flat_loop(refs, src_indices, src_count, idx + 1u64)
         }
     }
 }
 
-machine install_rehomed_refs_loop(
-    st: @mutable RefTransferState,
-    acc: @RehomeAcc,
+machine install_rehomed_refs_flat_loop(
+    counts: @mutable RefTransferCounts,
+    refs: @mutable [FlatLiveRefSlot],
+    path_segs: @mutable [RefPathSeg],
+    new_refs: @[FlatLiveRefSlot],
+    new_count: u64,
+    new_path_segs: @[RefPathSeg],
+    new_seg_count: u64,
     idx: u64
 ) -> u8
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+    requires new_count <= new_refs.length && new_seg_count <= new_path_segs.length && idx <= new_count
+    terminates by new_count - idx
 {
-    match idx >= acc.new_count || idx >= MAX_REFS {
-        true -> RET_OK,
-        false ->
-            match insert_ref(st, acc.new_refs[idx]) {
+    transition idx < new_count {
+        false -> RET_OK,
+        true -> {
+            let nr: FlatLiveRefSlot = new_refs[idx];
+            match nr.path_offset <= new_seg_count && nr.path_len <= new_seg_count - nr.path_offset {
                 false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                true -> install_rehomed_refs_loop(st, acc, idx + 1u64)
+                true ->
+                    match insert_flat_ref_with_path(
+                            counts,
+                            refs,
+                            path_segs,
+                            nr.carrier_place,
+                            @new_path_segs[nr.path_offset..nr.path_offset + nr.path_len],
+                            nr.carrier_type,
+                            nr.referent_type,
+                            nr.carrier_access,
+                            nr.has_captured_access,
+                            nr.has_rep_view_origin
+                        ) {
+                        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        true -> install_rehomed_refs_flat_loop(counts, refs, path_segs, new_refs, new_count, new_path_segs, new_seg_count, idx + 1u64)
+                    }
             }
+        }
     }
 }
 
-public machine re_home_bound_references(
-    st: @mutable RefTransferState,
-    bindings: @[RehomeBindingSpec; 16],
-    binding_count: u64,
+public machine re_home_bound_references_into(
+    counts: @mutable RefTransferCounts,
+    refs: @mutable [FlatLiveRefSlot],
+    path_segs: @mutable [RefPathSeg],
+    bindings: @[FlatRehomeBindingSpec],
+    binding_path_segs: @[RefPathSeg],
     param_count: u64,
-    borrowed_capture_ok: bool
+    borrowed_capture_ok: bool,
+    src_indices_scratch: @mutable [u64],
+    new_refs_scratch: @mutable [FlatLiveRefSlot],
+    new_path_segs_scratch: @mutable [RefPathSeg]
 ) -> RefLoweringOut {
-    match binding_count != param_count || binding_count > MAX_BINDINGS {
-        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
-        false ->
-            match binding_count == 0u64 {
+    match counts.ref_count <= refs.length && counts.path_seg_count <= path_segs.length && bindings.length == param_count {
+        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        true ->
+            match bindings.length == 0u64 {
                 true ->
                     RefLoweringOut {
                         err: RET_OK,
@@ -1563,36 +2348,175 @@ public machine re_home_bound_references(
                     match !borrowed_capture_ok {
                         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                         false -> {
-                            mutable acc: RehomeAcc;
-                            let r_err: u8 = rehome_bindings_loop(st, bindings, binding_count, @mutable acc, 0u64);
-                            match r_err != RET_OK {
-                                true -> err_ret(r_err),
-                                false -> {
-                                    _ = drop_owned_param_refs_loop(st, bindings, binding_count, 0u64);
-                                    _ = deactivate_moved_srcs_loop(st, @acc, 0u64);
-                                    let i_err: u8 = install_rehomed_refs_loop(st, @acc, 0u64);
-                                    match i_err != RET_OK {
-                                        true -> err_ret(i_err),
-                                        false ->
-                                            RefLoweringOut {
-                                                err: RET_OK,
-                                                op_id: 0u64,
-                                                result_place: 0u64,
-                                                carrier_type: 0u64,
-                                                referent_type: 0u64,
-                                                pointee_appended_referent: false,
-                                                inserted_view: false,
-                                                inserted_ref: false,
-                                                inserted_home: false,
-                                                rehomed_count: acc.new_count,
-                                                copied_count: 0u64
+                            let acc: FlatRehomeAccCounts = rehome_bindings_flat_loop(
+                                refs,
+                                counts.ref_count,
+                                path_segs,
+                                counts.path_seg_count,
+                                bindings,
+                                binding_path_segs,
+                                src_indices_scratch,
+                                new_refs_scratch,
+                                new_path_segs_scratch,
+                                FlatRehomeAccCounts {
+                                    src_count: 0u64,
+                                    new_count: 0u64,
+                                    new_seg_count: 0u64,
+                                    err: RET_OK
+                                },
+                                0u64
+                            );
+                            match acc.err != RET_OK {
+                                true -> err_ret(acc.err),
+                                false ->
+                                    match acc.new_count <= refs.length - counts.ref_count && acc.new_seg_count <= path_segs.length - counts.path_seg_count {
+                                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                        true -> {
+                                            drop_owned_param_refs_flat_loop(refs, counts.ref_count, bindings, 0u64);
+                                            deactivate_moved_srcs_flat_loop(refs, src_indices_scratch, acc.src_count, 0u64);
+                                            let i_err: u8 = install_rehomed_refs_flat_loop(
+                                                counts,
+                                                refs,
+                                                path_segs,
+                                                new_refs_scratch,
+                                                acc.new_count,
+                                                new_path_segs_scratch,
+                                                acc.new_seg_count,
+                                                0u64
+                                            );
+                                            match i_err != RET_OK {
+                                                true -> err_ret(i_err),
+                                                false ->
+                                                    RefLoweringOut {
+                                                        err: RET_OK,
+                                                        op_id: 0u64,
+                                                        result_place: 0u64,
+                                                        carrier_type: 0u64,
+                                                        referent_type: 0u64,
+                                                        pointee_appended_referent: false,
+                                                        inserted_view: false,
+                                                        inserted_ref: false,
+                                                        inserted_home: false,
+                                                        rehomed_count: acc.new_count,
+                                                        copied_count: 0u64
+                                                    }
                                             }
+                                        }
                                     }
-                                }
                             }
                         }
                     }
             }
+    }
+}
+
+data UnpackBindingsOutcome [copy] {
+    seg_count: u64;
+    ok: bool;
+}
+
+machine unpack_legacy_rehome_bindings_loop(
+    bindings: @[RehomeBindingSpec; 16],
+    count: u64,
+    flat_bindings: @mutable [FlatRehomeBindingSpec],
+    binding_path_segs: @mutable [RefPathSeg],
+    idx: u64,
+    seg_cursor: u64
+) -> UnpackBindingsOutcome
+    requires count <= MAX_BINDINGS && count <= flat_bindings.length && idx <= count && seg_cursor <= binding_path_segs.length
+    ensures result.seg_count <= binding_path_segs.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> UnpackBindingsOutcome { seg_count: seg_cursor, ok: true },
+        true -> {
+            let b: RehomeBindingSpec = bindings[idx];
+            match b.arg_path.len <= MAX_REF_PATH && b.arg_path.len <= binding_path_segs.length - seg_cursor {
+                false -> UnpackBindingsOutcome { seg_count: seg_cursor, ok: false },
+                true -> {
+                    copy_rpath_segs_loop(@b.arg_path.segs[0u64..b.arg_path.len], @mutable binding_path_segs[seg_cursor..seg_cursor + b.arg_path.len], 0u64);
+                    flat_bindings[idx] = FlatRehomeBindingSpec {
+                        binding_param: b.binding_param,
+                        param_place: b.param_place,
+                        arg_place: b.arg_place,
+                        arg_path_offset: seg_cursor,
+                        arg_path_len: b.arg_path.len,
+                        new_carrier_type: b.new_carrier_type,
+                        param_access: b.param_access,
+                        param_multiplicity: b.param_multiplicity,
+                        arg_access: b.arg_access,
+                        value_input_unrestricted: b.value_input_unrestricted,
+                        leaf_referent_matches: b.leaf_referent_matches
+                    };
+                    unpack_legacy_rehome_bindings_loop(bindings, count, flat_bindings, binding_path_segs, idx + 1u64, seg_cursor + b.arg_path.len)
+                }
+            }
+        }
+    }
+}
+
+public machine re_home_bound_references(
+    st: @mutable RefTransferState,
+    bindings: @[RehomeBindingSpec; 16],
+    binding_count: u64,
+    param_count: u64,
+    borrowed_capture_ok: bool
+) -> RefLoweringOut {
+    match binding_count == param_count && binding_count <= MAX_BINDINGS {
+        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+        true -> {
+            mutable flat_refs: [FlatLiveRefSlot; 16];
+            mutable path_segs: [RefPathSeg; 128];
+            let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+            match !unpacked.ok {
+                true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false -> {
+                    mutable flat_bindings: [FlatRehomeBindingSpec; 16];
+                    mutable bind_segs: [RefPathSeg; 128];
+                    let ub: UnpackBindingsOutcome = unpack_legacy_rehome_bindings_loop(
+                        bindings,
+                        binding_count,
+                        @mutable flat_bindings[..],
+                        @mutable bind_segs[..],
+                        0u64,
+                        0u64
+                    );
+                    match !ub.ok {
+                        true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        false -> {
+                            mutable counts: RefTransferCounts = unpacked.counts;
+                            mutable src_scratch: [u64; 16];
+                            mutable new_refs_scratch: [FlatLiveRefSlot; 16];
+                            mutable new_segs_scratch: [RefPathSeg; 128];
+                            let out: RefLoweringOut = re_home_bound_references_into(
+                                @mutable counts,
+                                @mutable flat_refs[..],
+                                @mutable path_segs[..],
+                                @flat_bindings[0u64..binding_count],
+                                @bind_segs[0u64..ub.seg_count],
+                                param_count,
+                                borrowed_capture_ok,
+                                @mutable src_scratch[..],
+                                @mutable new_refs_scratch[..],
+                                @mutable new_segs_scratch[..]
+                            );
+                            match out.err != RET_OK {
+                                true -> out,
+                                false ->
+                                    match counts.ref_count <= MAX_REFS && counts.path_seg_count <= 128u64 {
+                                        false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
+                                        true ->
+                                            match pack_legacy_refs_loop(@flat_refs[..], counts.ref_count, @path_segs[..], counts.path_seg_count, st, 0u64) {
+                                                true -> out,
+                                                false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1658,6 +2582,32 @@ public data StructuralEdgeBindingSpec [copy] {
     param_is_bounded_owned_bytes: bool;
 }
 
+public data FlatStructuralEdgeBindingSpec [copy] {
+    binding_param: u64;
+    param_place: u64;
+    param_type: u64;
+    arg_place: u64;
+    arg_path_offset: u64;
+    arg_path_len: u64;
+    descriptor_selected_type: u64;
+    argument_type: u64;
+    address_join_spec: AddressJoinArgSpec;
+    kind: u8;
+    param_access: u8;
+    param_multiplicity: u8;
+    arg_access: u8;
+    value_input_multiplicity: u8;
+    descriptor_projection_ok: bool;
+    storage_backs_view_param: bool;
+    param_contains_reference: bool;
+    value_input_ok: bool;
+    argument_type_found: bool;
+    descriptor_value_transfer_matches: bool;
+    borrowed_referent_matches: bool;
+    is_static_projection: bool;
+    param_is_bounded_owned_bytes: bool;
+}
+
 public data ScalarEdgeBindingSpec [copy] {
     binding_param: u64;
     param_value: u64;
@@ -1667,45 +2617,68 @@ public data ScalarEdgeBindingSpec [copy] {
     resolved_scalar_type: u8;
 }
 
-machine crosses_loan_leaf_loop(
-    st: @RefTransferState,
+public data FlatSuccessorEdgeHeader [copy] {
+    block_scalar_param_count: u64;
+    block_structural_param_count: u64;
+    target_block_found: bool;
+}
+
+machine crosses_loan_leaf_flat_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    path_segs: @[RefPathSeg],
+    path_seg_count: u64,
     place: u64,
-    arg_path: @RefPath,
+    arg_path: @[RefPathSeg],
     idx: u64
-) -> bool
-    requires idx <= MAX_REFS
-    terminates by MAX_REFS - idx
+) -> u8
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
+    terminates by ref_count - idx
 {
-    match idx >= st.ref_count || idx >= MAX_REFS {
-        true -> false,
-        false -> {
-            let r: LiveRefSlot = st.refs[idx];
-            match r.active && r.carrier_place == place && arg_path.len > r.path.len && rpath_starts_with(arg_path, @r.path) {
-                true -> true,
-                false -> crosses_loan_leaf_loop(st, place, arg_path, idx + 1u64)
+    transition idx < ref_count {
+        false -> CROSS_NO,
+        true -> {
+            let r: FlatLiveRefSlot = refs[idx];
+            match !r.active {
+                true -> crosses_loan_leaf_flat_loop(refs, ref_count, path_segs, path_seg_count, place, arg_path, idx + 1u64),
+                false ->
+                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                        false -> CROSS_INVALID,
+                        true ->
+                            match r.carrier_place == place && arg_path.length > r.path_len && rpath_slice_starts_with(
+                                    arg_path,
+                                    @path_segs[r.path_offset..r.path_offset + r.path_len]
+                                ) {
+                                true -> CROSS_YES,
+                                false -> crosses_loan_leaf_flat_loop(refs, ref_count, path_segs, path_seg_count, place, arg_path, idx + 1u64)
+                            }
+                    }
             }
         }
     }
 }
 
-machine validate_structural_bindings_loop(
-    st: @RefTransferState,
-    bindings: @[StructuralEdgeBindingSpec; 16],
-    count: u64,
+machine validate_structural_bindings_flat_loop(
+    refs: @[FlatLiveRefSlot],
+    ref_count: u64,
+    path_segs: @[RefPathSeg],
+    path_seg_count: u64,
+    bindings: @[FlatStructuralEdgeBindingSpec],
+    binding_path_segs: @[RefPathSeg],
     idx: u64
 ) -> u8
-    requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= bindings.length
+    terminates by bindings.length - idx
 {
-    match idx >= count || idx >= MAX_BINDINGS {
-        true -> RET_OK,
-        false -> {
-            let b: StructuralEdgeBindingSpec = bindings[idx];
+    transition idx < bindings.length {
+        false -> RET_OK,
+        true -> {
+            let b: FlatStructuralEdgeBindingSpec = bindings[idx];
             match b.kind == BIND_KIND_ADDRESS_JOIN {
                 true ->
                     match b.binding_param != b.param_place || !validate_address_join_argument(@b.address_join_spec) {
                         true -> RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH,
-                        false -> validate_structural_bindings_loop(st, bindings, count, idx + 1u64)
+                        false -> validate_structural_bindings_flat_loop(refs, ref_count, path_segs, path_seg_count, bindings, binding_path_segs, idx + 1u64)
                     },
                 false ->
                     match b.kind == BIND_KIND_DESCRIPTOR_JOIN {
@@ -1716,7 +2689,16 @@ machine validate_structural_bindings_loop(
                                     match b.binding_param != b.param_place || b.arg_access != b.param_access || (b.descriptor_selected_type != b.param_type
                                             && !b.storage_backs_view_param) {
                                         true -> RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH,
-                                        false -> validate_structural_bindings_loop(st, bindings, count, idx + 1u64)
+                                        false ->
+                                            validate_structural_bindings_flat_loop(
+                                                refs,
+                                                ref_count,
+                                                path_segs,
+                                                path_seg_count,
+                                                bindings,
+                                                binding_path_segs,
+                                                idx + 1u64
+                                            )
                                     }
                             },
                         false ->
@@ -1725,22 +2707,50 @@ machine validate_structural_bindings_loop(
                                 false ->
                                     match b.param_access == |oar|::ACCESS_OWNED && !b.value_input_ok {
                                         true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                        false -> {
-                                            let owned_contract_ok: bool = b.param_access != |oar|::ACCESS_OWNED || (b.arg_path.len > 0u64 || b.value_input_multiplicity == b.param_multiplicity);
-                                            let type_ok: bool = b.argument_type_found && match b.param_access == |oar|::ACCESS_OWNED {
-                                                true -> b.argument_type == b.param_type || b.descriptor_value_transfer_matches,
-                                                false -> b.borrowed_referent_matches
-                                            };
-                                            let crosses: bool = crosses_loan_leaf_loop(st, b.arg_place, @b.arg_path, 0u64);
-                                            let path_bad: bool = b.arg_path.len > 0u64 && (!b.is_static_projection || (b.param_access != |oar|::ACCESS_OWNED
-                                                && !b.param_is_bounded_owned_bytes));
-                                            let acc_ok: bool = b.param_access == |oar|::ACCESS_OWNED || is_reading_borrow(b.param_access);
-                                            match b.binding_param != b.param_place || !owned_contract_ok || !type_ok || b.arg_access != b.param_access
-                                                    || crosses || path_bad || !acc_ok {
-                                                true -> RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH,
-                                                false -> validate_structural_bindings_loop(st, bindings, count, idx + 1u64)
+                                        false ->
+                                            match b.arg_path_offset <= binding_path_segs.length && b.arg_path_len <= binding_path_segs.length - b.arg_path_offset {
+                                                false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                true -> {
+                                                    let owned_contract_ok: bool = b.param_access != |oar|::ACCESS_OWNED || (b.arg_path_len > 0u64
+                                                        || b.value_input_multiplicity == b.param_multiplicity);
+                                                    let type_ok: bool = b.argument_type_found && match b.param_access == |oar|::ACCESS_OWNED {
+                                                        true -> b.argument_type == b.param_type || b.descriptor_value_transfer_matches,
+                                                        false -> b.borrowed_referent_matches
+                                                    };
+                                                    let cross_status: u8 = crosses_loan_leaf_flat_loop(
+                                                        refs,
+                                                        ref_count,
+                                                        path_segs,
+                                                        path_seg_count,
+                                                        b.arg_place,
+                                                        @binding_path_segs[b.arg_path_offset..b.arg_path_offset + b.arg_path_len],
+                                                        0u64
+                                                    );
+                                                    match cross_status == CROSS_INVALID {
+                                                        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                        false -> {
+                                                            let crosses: bool = cross_status == CROSS_YES;
+                                                            let path_bad: bool = b.arg_path_len > 0u64 && (!b.is_static_projection || (b.param_access != |oar|::ACCESS_OWNED
+                                                                && !b.param_is_bounded_owned_bytes));
+                                                            let acc_ok: bool = b.param_access == |oar|::ACCESS_OWNED || is_reading_borrow(b.param_access);
+                                                            match b.binding_param != b.param_place || !owned_contract_ok || !type_ok || b.arg_access != b.param_access
+                                                                    || crosses || path_bad || !acc_ok {
+                                                                true -> RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH,
+                                                                false ->
+                                                                    validate_structural_bindings_flat_loop(
+                                                                        refs,
+                                                                        ref_count,
+                                                                        path_segs,
+                                                                        path_seg_count,
+                                                                        bindings,
+                                                                        binding_path_segs,
+                                                                        idx + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -1749,23 +2759,106 @@ machine validate_structural_bindings_loop(
     }
 }
 
-machine validate_scalar_bindings_loop(
-    bindings: @[ScalarEdgeBindingSpec; 16],
-    count: u64,
+machine validate_scalar_bindings_slice_loop(
+    bindings: @[ScalarEdgeBindingSpec],
     idx: u64
 ) -> u8
-    requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
 {
-    match idx >= count || idx >= MAX_BINDINGS {
-        true -> RET_OK,
-        false -> {
+    transition idx < bindings.length {
+        false -> RET_OK,
+        true -> {
             let s: ScalarEdgeBindingSpec = bindings[idx];
             match s.binding_param != s.param_value || s.binding_scalar_type != s.param_scalar_type || !s.resolved_scalar_found || s.resolved_scalar_type != s.param_scalar_type {
                 true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> validate_scalar_bindings_loop(bindings, count, idx + 1u64)
+                false -> validate_scalar_bindings_slice_loop(bindings, idx + 1u64)
             }
         }
+    }
+}
+
+public machine validate_successor_edge_from(
+    counts: @RefTransferCounts,
+    refs: @[FlatLiveRefSlot],
+    path_segs: @[RefPathSeg],
+    edge: @FlatSuccessorEdgeHeader,
+    structural_bindings: @[FlatStructuralEdgeBindingSpec],
+    binding_path_segs: @[RefPathSeg],
+    scalar_bindings: @[ScalarEdgeBindingSpec]
+) -> u8 {
+    match counts.ref_count <= refs.length && counts.path_seg_count <= path_segs.length {
+        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+        true ->
+            match !edge.target_block_found || scalar_bindings.length != edge.block_scalar_param_count || structural_bindings.length != edge.block_structural_param_count {
+                true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> {
+                    let s_err: u8 = validate_structural_bindings_flat_loop(
+                        refs,
+                        counts.ref_count,
+                        path_segs,
+                        counts.path_seg_count,
+                        structural_bindings,
+                        binding_path_segs,
+                        0u64
+                    );
+                    match s_err != RET_OK {
+                        true -> s_err,
+                        false -> validate_scalar_bindings_slice_loop(scalar_bindings, 0u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_terminator_successors_from(
+    counts: @RefTransferCounts,
+    refs: @[FlatLiveRefSlot],
+    path_segs: @[RefPathSeg],
+    term_kind: u8,
+    first_edge: @FlatSuccessorEdgeHeader,
+    first_structural: @[FlatStructuralEdgeBindingSpec],
+    first_binding_path_segs: @[RefPathSeg],
+    first_scalar: @[ScalarEdgeBindingSpec],
+    second_edge: @FlatSuccessorEdgeHeader,
+    second_structural: @[FlatStructuralEdgeBindingSpec],
+    second_binding_path_segs: @[RefPathSeg],
+    second_scalar: @[ScalarEdgeBindingSpec]
+) -> u8 {
+    match term_kind == TERM_NON_BRANCHING {
+        true -> RET_OK,
+        false ->
+            match term_kind == TERM_JUMP {
+                true -> validate_successor_edge_from(counts, refs, path_segs, first_edge, first_structural, first_binding_path_segs, first_scalar),
+                false ->
+                    match term_kind == TERM_CONDITIONAL {
+                        true -> {
+                            let e1: u8 = validate_successor_edge_from(
+                                counts,
+                                refs,
+                                path_segs,
+                                first_edge,
+                                first_structural,
+                                first_binding_path_segs,
+                                first_scalar
+                            );
+                            match e1 != RET_OK {
+                                true -> e1,
+                                false ->
+                                    validate_successor_edge_from(
+                                        counts,
+                                        refs,
+                                        path_segs,
+                                        second_edge,
+                                        second_structural,
+                                        second_binding_path_segs,
+                                        second_scalar
+                                    )
+                            }
+                        },
+                        false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW
+                    }
+            }
     }
 }
 
@@ -1779,6 +2872,58 @@ public data SuccessorEdgeSpec [copy] {
     scalar_bindings: [ScalarEdgeBindingSpec; 16];
 }
 
+machine unpack_legacy_structural_bindings_loop(
+    bindings: @[StructuralEdgeBindingSpec; 16],
+    count: u64,
+    flat_bindings: @mutable [FlatStructuralEdgeBindingSpec],
+    binding_path_segs: @mutable [RefPathSeg],
+    idx: u64,
+    seg_cursor: u64
+) -> UnpackBindingsOutcome
+    requires count <= MAX_BINDINGS && count <= flat_bindings.length && idx <= count && seg_cursor <= binding_path_segs.length
+    ensures result.seg_count <= binding_path_segs.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> UnpackBindingsOutcome { seg_count: seg_cursor, ok: true },
+        true -> {
+            let b: StructuralEdgeBindingSpec = bindings[idx];
+            match b.arg_path.len <= MAX_REF_PATH && b.arg_path.len <= binding_path_segs.length - seg_cursor {
+                false -> UnpackBindingsOutcome { seg_count: seg_cursor, ok: false },
+                true -> {
+                    copy_rpath_segs_loop(@b.arg_path.segs[0u64..b.arg_path.len], @mutable binding_path_segs[seg_cursor..seg_cursor + b.arg_path.len], 0u64);
+                    flat_bindings[idx] = FlatStructuralEdgeBindingSpec {
+                        binding_param: b.binding_param,
+                        param_place: b.param_place,
+                        param_type: b.param_type,
+                        arg_place: b.arg_place,
+                        arg_path_offset: seg_cursor,
+                        arg_path_len: b.arg_path.len,
+                        descriptor_selected_type: b.descriptor_selected_type,
+                        argument_type: b.argument_type,
+                        address_join_spec: b.address_join_spec,
+                        kind: b.kind,
+                        param_access: b.param_access,
+                        param_multiplicity: b.param_multiplicity,
+                        arg_access: b.arg_access,
+                        value_input_multiplicity: b.value_input_multiplicity,
+                        descriptor_projection_ok: b.descriptor_projection_ok,
+                        storage_backs_view_param: b.storage_backs_view_param,
+                        param_contains_reference: b.param_contains_reference,
+                        value_input_ok: b.value_input_ok,
+                        argument_type_found: b.argument_type_found,
+                        descriptor_value_transfer_matches: b.descriptor_value_transfer_matches,
+                        borrowed_referent_matches: b.borrowed_referent_matches,
+                        is_static_projection: b.is_static_projection,
+                        param_is_bounded_owned_bytes: b.param_is_bounded_owned_bytes
+                    };
+                    unpack_legacy_structural_bindings_loop(bindings, count, flat_bindings, binding_path_segs, idx + 1u64, seg_cursor + b.arg_path.len)
+                }
+            }
+        }
+    }
+}
+
 public machine validate_successor_edge(
     st: @RefTransferState,
     edge: @SuccessorEdgeSpec
@@ -1787,10 +2932,42 @@ public machine validate_successor_edge(
             || edge.structural_binding_count > MAX_BINDINGS || edge.scalar_binding_count > MAX_BINDINGS {
         true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
         false -> {
-            let s_err: u8 = validate_structural_bindings_loop(st, @edge.structural_bindings, edge.structural_binding_count, 0u64);
-            match s_err != RET_OK {
-                true -> s_err,
-                false -> validate_scalar_bindings_loop(@edge.scalar_bindings, edge.scalar_binding_count, 0u64)
+            mutable flat_refs: [FlatLiveRefSlot; 16];
+            mutable path_segs: [RefPathSeg; 128];
+            let unpacked: UnpackLegacyOutcome = unpack_legacy_refs(st, @mutable flat_refs[..], @mutable path_segs[..]);
+            match !unpacked.ok {
+                true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> {
+                    mutable flat_bindings: [FlatStructuralEdgeBindingSpec; 16];
+                    mutable bind_segs: [RefPathSeg; 128];
+                    let ub: UnpackBindingsOutcome = unpack_legacy_structural_bindings_loop(
+                        @edge.structural_bindings,
+                        edge.structural_binding_count,
+                        @mutable flat_bindings[..],
+                        @mutable bind_segs[..],
+                        0u64,
+                        0u64
+                    );
+                    match !ub.ok {
+                        true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        false -> {
+                            let header: FlatSuccessorEdgeHeader = FlatSuccessorEdgeHeader {
+                                block_scalar_param_count: edge.block_scalar_param_count,
+                                block_structural_param_count: edge.block_structural_param_count,
+                                target_block_found: edge.target_block_found
+                            };
+                            validate_successor_edge_from(
+                                @unpacked.counts,
+                                @flat_refs[..],
+                                @path_segs[..],
+                                @header,
+                                @flat_bindings[0u64..edge.structural_binding_count],
+                                @bind_segs[0u64..ub.seg_count],
+                                @edge.scalar_bindings[0u64..edge.scalar_binding_count]
+                            )
+                        }
+                    }
+                }
             }
         }
     }
