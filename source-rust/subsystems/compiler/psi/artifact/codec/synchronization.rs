@@ -148,7 +148,12 @@ impl crate::ClosedTerminalModule {
                             row @ SynchronizationRow::Atomic(_) => {
                                 write!(out, "e:{}", row.tag()).unwrap()
                             }
-                            _ => out.push('?'),
+                            SynchronizationRow::Other(_)
+                            | SynchronizationRow::MayBlock
+                            | SynchronizationRow::CallerTransfer
+                            | SynchronizationRow::Fence(_)
+                            | SynchronizationRow::CatalogCall
+                            | SynchronizationRow::ProcessExit(_) => out.push('?'),
                         }
                     }
                 }
@@ -235,7 +240,12 @@ impl SynchronizationRow {
         match self {
             Self::BoundaryCall(id) => Some((id.get(), false)),
             Self::ProcessExit(id) => Some((id.get(), true)),
-            _ => None,
+            Self::Other(_)
+            | Self::MayBlock
+            | Self::CallerTransfer
+            | Self::Atomic(_)
+            | Self::Fence(_)
+            | Self::CatalogCall => None,
         }
     }
 
@@ -546,7 +556,11 @@ fn first_unreviewed_with(
                         })
                     })
             }
-            _ => admit_row(row),
+            SynchronizationRow::Other(_)
+            | SynchronizationRow::MayBlock
+            | SynchronizationRow::CallerTransfer
+            | SynchronizationRow::Atomic(_)
+            | SynchronizationRow::CatalogCall => admit_row(row),
         };
         if !accepted {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));

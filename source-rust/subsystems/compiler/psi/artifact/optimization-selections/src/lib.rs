@@ -1,5 +1,6 @@
 //! Canonical target-neutral optimization request records, tags and identity encoding.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism:
 // `PsiOptimizationSelections` stores a subset of the closed 9-pass

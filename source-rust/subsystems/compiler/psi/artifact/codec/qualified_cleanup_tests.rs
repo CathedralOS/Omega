@@ -52,6 +52,15 @@ fn qualified_owned_cleanup_rejects_overlapping_whole_discard() {
             let rosters: Vec<_> = match &mut block.terminator {
                 Terminator::Jump {
                     cleanup_actions, ..
+                }
+                | Terminator::Return {
+                    cleanup_actions, ..
+                }
+                | Terminator::ReturnUnit {
+                    cleanup_actions, ..
+                }
+                | Terminator::ReturnStructural {
+                    cleanup_actions, ..
                 } => vec![cleanup_actions],
                 Terminator::Conditional {
                     when_true,
@@ -67,16 +76,21 @@ fn qualified_owned_cleanup_rejects_overlapping_whole_discard() {
                     .iter_mut()
                     .map(|case| &mut case.cleanup_actions)
                     .collect(),
-                _ => Vec::new(),
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => Vec::new(),
             };
             for actions in rosters {
-                let root = actions.iter().find_map(|action| match action {
-                    TerminalAffineCleanupAction::DiscardResidual(discard)
-                        if qualified_roots.contains(&discard.place) =>
+                let root = actions.iter().find_map(|action| {
+                    if let TerminalAffineCleanupAction::DiscardResidual(discard) = action
+                        && qualified_roots.contains(&discard.place)
                     {
                         Some(discard.place)
+                    } else {
+                        None
                     }
-                    _ => None,
                 });
                 if let Some(root) = root {
                     actions.push(TerminalAffineCleanupAction::DiscardRoot(root));

@@ -112,7 +112,16 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                             .exit_requirement(module)
                             .is_none()
                 }
-                _ => false,
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => false,
             })
         {
             return false;
@@ -222,12 +231,18 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                         None
                     }
                 }
-                _ => return false,
+                SynchronizationRow::Other(_)
+                | SynchronizationRow::MayBlock
+                | SynchronizationRow::CallerTransfer
+                | SynchronizationRow::Fence(_)
+                | SynchronizationRow::CatalogCall
+                | SynchronizationRow::BoundaryCall(_)
+                | SynchronizationRow::ProcessExit(_) => return false,
             };
             let (target, crossing) = match (target, instruction.suspension_crossing) {
                 (Some(target), Some(crossing)) => (target, crossing),
                 (None, None) => continue,
-                _ => return false,
+                (Some(_), None) | (None, Some(_)) => return false,
             };
             let key = (instruction.id, crossing);
             let Ok(index) =

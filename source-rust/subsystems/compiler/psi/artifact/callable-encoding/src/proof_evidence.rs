@@ -210,7 +210,12 @@ impl TermEncoding for ProofEvidenceTable {
             ProofRule::IntegerCastBound { root_bound, .. } => {
                 premises.push(root_bound);
             }
-            _ => {}
+            ProofRule::IntegerFloatExact
+            | ProofRule::StructuralCaseExhaustion
+            | ProofRule::Primitive(_)
+            | ProofRule::SemanticAxiom { .. }
+            | ProofRule::Assumption { .. }
+            | ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {}
         }
     }
 

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Host producer-trust authorization and contained-interpretation admission for canonical
 // Terminal Psi artifacts.
 //
@@ -16,7 +17,6 @@
 // full manifest identity). `only_authorization_records_host_acceptance` enforces across the
 // workspace that only this file calls the codec's execution-admission hooks. This crate
 // forbids `unsafe` code.
-
 #![forbid(unsafe_code)]
 
 #[path = "selection_questions/selection_questions.rs"]

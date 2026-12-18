@@ -1,5 +1,6 @@
 //! Canonical encodings of Psi declarations used by the artifact format and native program identities.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism:
 // This crate defines the canonical little-endian byte encodings shared between

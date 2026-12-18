@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We own the sealed Terminal Psi module (`ClosedTerminalModule`), the canonical
 // artifact envelope (`CanonicalTerminalArtifact`) with the execution-code views
 // that borrow or retain it, synchronization admission, and entry receipts. The
@@ -21,7 +22,6 @@
 // authorization of an exact producer and artifact stays outside this crate in
 // `psi_authorization`, separate from decoding, structural validation, and
 // carried proof data.
-
 #![forbid(unsafe_code)]
 
 pub use terminal_wire::*;
