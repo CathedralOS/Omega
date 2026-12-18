@@ -282,3 +282,129 @@ public machine test_copy_strategy_chunks_and_address_policies()
     };
     assert_true(ptr_copy && ptr_offset);
 }
+
+machine init_unbounded_descriptor_case(
+    bindings: @mutable [|core|::DescriptorBindingInput],
+    memory: @mutable [|core|::MemoryAccessRecord],
+    idx: u64
+)
+    requires bindings.length <= 512u64
+    requires memory.length >= bindings.length
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    transition idx == bindings.length {
+        true -> {},
+        false -> {
+            let rev: u64 = (bindings.length - 1u64) - idx;
+            let inst_id: u32 = (1000u64 + rev) as u32;
+            let src_slot: u32 = (10u64 + rev) as u32;
+            let is_even: bool = (idx & 1u64) == 0u64;
+            let dst_slot: u32 = match is_even {
+                true -> src_slot,
+                false -> (2000u64 + rev) as u32
+            };
+            bindings[idx] = |core|::DescriptorBindingInput {
+                is_whole_value: true,
+                source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
+                source_instruction_id: inst_id,
+                source_byte_offset: 0u32,
+                destination_slot_id: dst_slot
+            };
+            memory[idx] = |core|::MemoryAccessRecord {
+                instruction_id: inst_id,
+                is_address_local: true,
+                local_slot_id: src_slot
+            };
+            init_unbounded_descriptor_case(bindings, memory, idx + 1u64)
+        }
+    }
+}
+
+public machine test_direct_descriptor_plan_unbounded_300_bindings_and_twins()
+    satisfies EdgeTransferDescriptorsTests::run
+    crashes? Trap
+{
+    // 300 bindings (> 256 legacy cap) in descending instruction_id order.
+    mutable bindings: [|core|::DescriptorBindingInput; 300];
+    mutable memory: [|core|::MemoryAccessRecord; 301];
+    init_unbounded_descriptor_case(@mutable bindings[..], @mutable memory[..], 0u64);
+    memory[300u64] = |core|::MemoryAccessRecord {
+        instruction_id: 99999u32,
+        is_address_local: false,
+        local_slot_id: 0u32
+    };
+    mutable scratch: [|core|::ResolvedBindingEntry; 300];
+    mutable self_noops: [bool; 300];
+
+    let ok_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @bindings[..],
+        @memory[0u64..300u64],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(ok_plan.direct_allowed && ok_plan.stored_binding_count == 300u64);
+    assert_true(self_noops[0u64] && !self_noops[1u64] && self_noops[298u64] && !self_noops[299u64]);
+
+    // Positive twin: shared source instruction read by two non-self-writing bindings (297 & 299)
+    // exercises multi-entry matching runs in apply_access_to_matching_run.
+    let saved_299: |core|::DescriptorBindingInput = bindings[299u64];
+    bindings[299u64] = |core|::DescriptorBindingInput {
+        is_whole_value: true,
+        source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
+        source_instruction_id: bindings[297u64].source_instruction_id,
+        source_byte_offset: 0u32,
+        destination_slot_id: 9001u32
+    };
+    let shared_src_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @bindings[..],
+        @memory[0u64..300u64],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(shared_src_plan.direct_allowed && shared_src_plan.stored_binding_count == 300u64);
+    assert_true(!self_noops[299u64]);
+
+    // Negative twin: binding 299 also reads slot of self-noop binding 0 (first_reader == owner_index
+    // with second adjacent reader) -> must reject direct stores.
+    bindings[299u64] = |core|::DescriptorBindingInput {
+        is_whole_value: true,
+        source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
+        source_instruction_id: bindings[0u64].source_instruction_id,
+        source_byte_offset: 0u32,
+        destination_slot_id: 9002u32
+    };
+    let second_reader_conflict: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @bindings[..],
+        @memory[0u64..300u64],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(!second_reader_conflict.direct_allowed);
+
+    // Negative twin: binding 299 writes to slot read by binding 0 -> conflict rejects direct stores.
+    bindings[299u64] = saved_299;
+    bindings[299u64].destination_slot_id = bindings[0u64].destination_slot_id;
+    let dst_conflict: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @bindings[..],
+        @memory[0u64..300u64],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(!dst_conflict.direct_allowed);
+    bindings[299u64] = saved_299;
+
+    // Negative twin: ambiguous second AddressLocal record for binding 299's instruction -> rejects.
+    memory[300u64] = |core|::MemoryAccessRecord {
+        instruction_id: bindings[299u64].source_instruction_id,
+        is_address_local: true,
+        local_slot_id: 8888u32
+    };
+    let ambig_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @bindings[..],
+        @memory[..],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(!ambig_plan.direct_allowed);
+}
