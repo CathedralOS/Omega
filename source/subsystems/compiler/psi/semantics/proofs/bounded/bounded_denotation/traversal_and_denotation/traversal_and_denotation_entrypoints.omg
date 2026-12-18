@@ -18,6 +18,32 @@ public machine traversal_and_denotation_check_proof_dag(
     |traversal|::check_proof_dag(nodes, root, ambient_count, visited_scope, visited_flag, work_node, work_kind, scope_stack, local_flags)
 }
 
+public machine traversal_and_denotation_check_proof_dag_with_budget(
+    nodes: @[|traversal|::ProofDagNode],
+    root: u64,
+    ambient_count: u64,
+    visited_scope: @mutable [u64],
+    visited_flag: @mutable [bool],
+    work_node: @mutable [u64],
+    work_kind: @mutable [u8],
+    scope_stack: @mutable [u64],
+    local_flags: @mutable [bool],
+    max_expansions: u64
+) -> |traversal|::TraversalResult {
+    |traversal|::check_proof_dag_with_budget(
+        nodes,
+        root,
+        ambient_count,
+        visited_scope,
+        visited_flag,
+        work_node,
+        work_kind,
+        scope_stack,
+        local_flags,
+        max_expansions
+    )
+}
+
 public machine traversal_and_denotation_is_canonical_connective(
     rows: @[|denotation|::PropRow],
     is_conjunction: bool,

@@ -171,3 +171,135 @@ public machine test_wired_all_traversal_and_denotation_entrypoints()
     };
     require_true(is_ne);
 }
+
+data LargeProofDagScratch {
+    nodes: [|dst|::ProofDagNode; 4200];
+    visited_scope: [u64; 4200];
+    visited_flag: [bool; 4200];
+    work_node: [u64; 8410];
+    work_kind: [u8; 8410];
+    scope_stack: [u64; 64];
+    local_flags: [bool; 4205];
+}
+
+public machine test_lifted_256_cap_proof_dag_4200_nodes()
+    satisfies TraversalAndDenotationTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeProofDagScratch;
+    fill_dag(@mutable scratch.nodes[..], 0u64);
+
+    // Positive: 4,200-node Binary diamond chain (> old 256 cap) where every Binary(i) references (i-1) and leaf 0.
+    let res_ok: |dst|::TraversalResult = |entrypoints|::traversal_and_denotation_check_proof_dag(
+        @scratch.nodes[..],
+        4199u64,
+        1u64,
+        @mutable scratch.visited_scope[..],
+        @mutable scratch.visited_flag[..],
+        @mutable scratch.work_node[..],
+        @mutable scratch.work_kind[..],
+        @mutable scratch.scope_stack[..],
+        @mutable scratch.local_flags[..]
+    );
+    require_true(res_ok.ok && !res_ok.used_leaf_fast_path && res_ok.nodes_checked == 4200u64 && res_ok.cache_hits == 4198u64);
+
+    // Negative twin 1: explicit budget below 4,200 fails closed.
+    clear_visited(@mutable scratch.visited_flag[..], @mutable scratch.visited_scope[..], 0u64);
+    let res_low_budget: |dst|::TraversalResult = |entrypoints|::traversal_and_denotation_check_proof_dag_with_budget(
+        @scratch.nodes[..],
+        4199u64,
+        1u64,
+        @mutable scratch.visited_scope[..],
+        @mutable scratch.visited_flag[..],
+        @mutable scratch.work_node[..],
+        @mutable scratch.work_kind[..],
+        @mutable scratch.scope_stack[..],
+        @mutable scratch.local_flags[..],
+        100u64
+    );
+    require_true(!res_low_budget.ok);
+
+    // Negative twin 2: cyclic proof DAG fails closed instead of looping or admitting.
+    clear_visited(@mutable scratch.visited_flag[..], @mutable scratch.visited_scope[..], 0u64);
+    scratch.nodes[0u64] = |dst|::ProofDagNode {
+        rule: |dst|::ProofRuleKind::Unary,
+        assumption_index: 0u64,
+        child_a: 4199u64,
+        child_b: 0u64
+    };
+    let res_cycle: |dst|::TraversalResult = |entrypoints|::traversal_and_denotation_check_proof_dag(
+        @scratch.nodes[..],
+        4199u64,
+        1u64,
+        @mutable scratch.visited_scope[..],
+        @mutable scratch.visited_flag[..],
+        @mutable scratch.work_node[..],
+        @mutable scratch.work_kind[..],
+        @mutable scratch.scope_stack[..],
+        @mutable scratch.local_flags[..]
+    );
+    require_true(!res_cycle.ok);
+
+    machine fill_dag(
+        nodes: @mutable [|dst|::ProofDagNode],
+        idx: u64
+    )
+        requires nodes.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                match idx == 0u64 {
+                    true -> {
+                        nodes[0u64] = |dst|::ProofDagNode {
+                            rule: |dst|::ProofRuleKind::LeafPrimitive,
+                            assumption_index: 0u64,
+                            child_a: 0u64,
+                            child_b: 0u64
+                        };
+                    },
+                    false -> {
+                        match idx == 1u64 {
+                            true -> {
+                                nodes[1u64] = |dst|::ProofDagNode {
+                                    rule: |dst|::ProofRuleKind::Unary,
+                                    assumption_index: 0u64,
+                                    child_a: 0u64,
+                                    child_b: 0u64
+                                };
+                            },
+                            false -> {
+                                nodes[idx] = |dst|::ProofDagNode {
+                                    rule: |dst|::ProofRuleKind::Binary,
+                                    assumption_index: 0u64,
+                                    child_a: idx - 1u64,
+                                    child_b: 0u64
+                                };
+                            }
+                        }
+                    }
+                };
+                fill_dag(nodes, idx + 1u64)
+            }
+        }
+    }
+
+    machine clear_visited(
+        flags: @mutable [bool],
+        scopes: @mutable [u64],
+        idx: u64
+    )
+        requires flags.length == scopes.length && idx <= flags.length
+        terminates by flags.length - idx
+    {
+        transition idx < flags.length {
+            false -> {},
+            true -> {
+                flags[idx] = false;
+                scopes[idx] = 0u64;
+                clear_visited(flags, scopes, idx + 1u64)
+            }
+        }
+    }
+}
