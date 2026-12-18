@@ -43,3 +43,41 @@ public machine traffic_count_recovery_rewrites(
 ) -> |tr|::RecoveryRewriteCounts {
     |tr|::count_recovery_rewrites(transformations, history_len)
 }
+
+public machine traffic_minimum_spill_traffic_with_scratch(
+    requests: @[|sch|::SpillRequest],
+    request_count: u64,
+    slots: @mutable [u32],
+    dp_a: @mutable [|sch|::StateEntry],
+    dp_b: @mutable [|sch|::StateEntry]
+) -> |sch|::MinimumTrafficResult
+    requires request_count <= requests.length
+{
+    |sch|::minimum_spill_traffic_with_scratch(requests, request_count, slots, dp_a, dp_b)
+}
+
+public machine traffic_measure_block_traffic_with_scratch(
+    rows: @[|sc|::TrafficInstructionRow],
+    row_count: u64,
+    requests: @mutable [|sch|::SpillRequest],
+    slots: @mutable [u32],
+    dp_a: @mutable [|sch|::StateEntry],
+    dp_b: @mutable [|sch|::StateEntry],
+    totals: @mutable |tr|::TrafficTotals
+)
+    requires row_count <= rows.length
+{
+    |tr|::measure_block_traffic_with_scratch(rows, row_count, requests, slots, dp_a, dp_b, totals);
+}
+
+public machine traffic_collect_initial_copies_csr(
+    fn_inst_offsets: @[u32],
+    inst_ids: @[u32],
+    inst_kinds: @[u8],
+    out_offsets: @mutable [u32],
+    out_ids: @mutable [u32]
+) -> |tr|::InitialCopiesBuildOutcome
+    ensures result.total_copies <= out_ids.length
+{
+    |tr|::collect_initial_copies_csr(fn_inst_offsets, inst_ids, inst_kinds, out_offsets, out_ids)
+}
