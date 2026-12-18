@@ -577,3 +577,81 @@ public machine test_private_missing_base_directory_mode_and_ancestry()
     assert_true(!|store|::directory_mode_allows_custody_ancestry(509u64, false));
     assert_true(|store|::directory_mode_allows_custody_ancestry(511u64, true));
 }
+
+machine populate_70_lru_entries(
+    entries: @mutable [|store|::LruEntry],
+    dirty_flags: @mutable [bool],
+    entry_cursor: u64,
+    entry_count: u64
+)
+    requires entry_count == 70u64 && entries.length >= 70u64 && dirty_flags.length >= 70u64 && entry_cursor <= entry_count
+    terminates by entry_count - entry_cursor
+{
+    transition (entry_cursor < entry_count) {
+        false -> {},
+        true -> {
+            // Reverse mtime order so index 69 is oldest (mtime 1) and index 0 is newest (mtime 70).
+            // Index 69 is protected; indices 68..64 (past the 64-bit mask boundary!) are oldest unprotected.
+            entries[entry_cursor] = |store|::LruEntry {
+                mtime_secs: 70u64 - entry_cursor,
+                name_id: entry_cursor + 1u64,
+                byte_len: 1000u64,
+                is_stage: false,
+                is_symlink: false,
+                is_regular_file: true,
+                is_protected: entry_cursor == 69u64
+            };
+            dirty_flags[entry_cursor] = true;
+            populate_70_lru_entries(entries, dirty_flags, entry_cursor + 1u64, entry_count)
+        }
+    }
+}
+
+public machine test_lru_eviction_unbounded_with_scratch()
+    satisfies BundledArtifactStoreAndStorageTests::run
+    crashes? Trap
+{
+    mutable entries: [|store|::LruEntry; 70];
+    mutable candidates: [|store|::LruCandidate; 70];
+    mutable evicted_flags: [bool; 70];
+    populate_70_lru_entries(@mutable entries[..], @mutable evicted_flags[..], 0u64, 70u64);
+
+    // Total = 70,000 bytes; max_bytes = 60,000 -> high water target = 45,000 (3/4 of 60,000).
+    // Need to evict 25,000 bytes (25 oldest unprotected entries: indices 68 down to 44).
+    // Entry 69 is protected and MUST NOT be evicted; entries 68..64 exceed the 64-bit mask boundary.
+    let plan: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @entries[..],
+        70u64,
+        60000u64,
+        @mutable candidates[..],
+        @mutable evicted_flags[..]
+    );
+    assert_true(plan.valid);
+    assert_eq_u64(plan.total_before, 70000u64);
+    assert_eq_u64(plan.target_bytes, 45000u64);
+    assert_eq_u64(plan.evicted_count, 25u64);
+    assert_eq_u64(plan.evicted_bytes, 25000u64);
+    assert_true(!evicted_flags[69u64]);
+    assert_true(evicted_flags[68u64] && evicted_flags[64u64] && evicted_flags[44u64]);
+    assert_true(!evicted_flags[43u64] && !evicted_flags[0u64]);
+
+    // Undersized candidate scratch (69 for 70 entries) fails closed.
+    let short_cand: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @entries[..],
+        70u64,
+        60000u64,
+        @mutable candidates[0u64..69u64],
+        @mutable evicted_flags[..]
+    );
+    assert_true(!short_cand.valid);
+
+    // Undersized evicted_flags_out (69 for 70 entries) fails closed.
+    let short_flags: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @entries[..],
+        70u64,
+        60000u64,
+        @mutable candidates[..],
+        @mutable evicted_flags[0u64..69u64]
+    );
+    assert_true(!short_flags.valid);
+}

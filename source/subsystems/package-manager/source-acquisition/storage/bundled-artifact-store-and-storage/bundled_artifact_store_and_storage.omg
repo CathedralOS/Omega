@@ -442,40 +442,58 @@ data CollectSummary [copy] {
     total_bytes: u64;
 }
 
-machine collect_candidates_loop(
-    entries: @[LruEntry; 8],
-    count: u64,
-    idx: u64,
-    candidates: @mutable [LruCandidate; 8],
+machine clear_evicted_flags(
+    evicted_flags: @mutable [bool],
+    entry_count: u64,
+    entry_cursor: u64
+)
+    requires entry_count <= evicted_flags.length && entry_cursor <= entry_count
+    terminates by entry_count - entry_cursor
+{
+    transition (entry_cursor < entry_count) {
+        false -> {},
+        true -> {
+            evicted_flags[entry_cursor] = false;
+            clear_evicted_flags(evicted_flags, entry_count, entry_cursor + 1u64)
+        }
+    }
+}
+
+machine collect_candidates_slice_loop(
+    entries: @[LruEntry],
+    entry_count: u64,
+    entry_cursor: u64,
+    candidates: @mutable [LruCandidate],
     cand_len: u64,
     total_bytes: u64
 ) -> CollectSummary
-    requires count <= 8u64
-    requires idx <= count
-    requires cand_len <= idx
-    ensures result.cand_len <= count
-    terminates by count - idx
+    requires entry_count <= entries.length
+    requires entry_count <= candidates.length
+    requires entry_cursor <= entry_count
+    requires cand_len <= entry_cursor
+    ensures result.cand_len <= entry_count
+    terminates by entry_count - entry_cursor
 {
-    transition (idx >= count) {
+    transition (entry_cursor >= entry_count) {
         true -> CollectSummary { cand_len: cand_len, total_bytes: total_bytes },
         false -> {
-            let entry: LruEntry = entries[idx];
+            let entry: LruEntry = entries[entry_cursor];
             let usable: bool = !entry.is_stage && !entry.is_symlink && entry.is_regular_file;
             transition (usable) {
-                false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, total_bytes),
+                false -> collect_candidates_slice_loop(entries, entry_count, entry_cursor + 1u64, candidates, cand_len, total_bytes),
                 true -> {
                     let next_total: u64 = saturating_add_u64(total_bytes, entry.byte_len);
                     transition (!entry.is_protected) {
                         true -> {
                             candidates[cand_len] = LruCandidate {
-                                source_index: idx,
+                                source_index: entry_cursor,
                                 mtime_secs: entry.mtime_secs,
                                 name_id: entry.name_id,
                                 byte_len: entry.byte_len
                             };
-                            collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len + 1u64, next_total)
+                            collect_candidates_slice_loop(entries, entry_count, entry_cursor + 1u64, candidates, cand_len + 1u64, next_total)
                         },
-                        false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, next_total)
+                        false -> collect_candidates_slice_loop(entries, entry_count, entry_cursor + 1u64, candidates, cand_len, next_total)
                     }
                 }
             }
@@ -483,71 +501,124 @@ machine collect_candidates_loop(
     }
 }
 
-machine find_min_candidate_loop(
-    candidates: @[LruCandidate; 8],
-    cand_len: u64,
-    idx: u64,
-    best_idx: u64
-) -> u64
-    requires cand_len <= 8u64
-    requires idx <= cand_len
-    requires best_idx < cand_len
-    ensures result < cand_len
-    terminates by cand_len - idx
+machine sift_down_candidate(
+    candidates: @mutable [LruCandidate],
+    heap_length: u64,
+    root_pos: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= candidates.length
+    requires root_pos < heap_length
+    terminates by steps_remaining
 {
-    transition (idx >= cand_len) {
-        true -> best_idx,
-        false -> {
-            transition (candidate_is_older(candidates[idx], candidates[best_idx])) {
-                true -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx),
-                false -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, best_idx)
-            }
-        }
-    }
-}
-
-machine sort_candidates_loop(
-    candidates: @mutable [LruCandidate; 8],
-    cand_len: u64,
-    idx: u64
-) -> u64
-    requires cand_len <= 8u64
-    requires idx <= cand_len
-    terminates by cand_len - idx
-{
-    transition (idx >= cand_len) {
-        true -> idx,
-        false -> {
-            let min_pos: u64 = find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx);
-            transition (min_pos != idx) {
+    transition (steps_remaining > 0u64 && root_pos < 1073741824u64) {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_pos * 2u64 + 1u64;
+            transition (left_child < heap_length && left_child < candidates.length) {
+                false -> {},
                 true -> {
-                    let tmp: LruCandidate = candidates[idx];
-                    candidates[idx] = candidates[min_pos];
-                    candidates[min_pos] = tmp;
-                    sort_candidates_loop(candidates, cand_len, idx + 1u64)
-                },
-                false -> sort_candidates_loop(candidates, cand_len, idx + 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let newest_with_left: u64 = match candidate_is_older(candidates[root_pos], candidates[left_child]) {
+                        true -> left_child,
+                        false -> root_pos
+                    };
+                    let newest_pos: u64 = match right_child < heap_length && right_child < candidates.length {
+                        true ->
+                            match candidate_is_older(candidates[newest_with_left], candidates[right_child]) {
+                                true -> right_child,
+                                false -> newest_with_left
+                            },
+                        false -> newest_with_left
+                    };
+                    transition (newest_pos == root_pos) {
+                        true -> {},
+                        false -> {
+                            let saved_root: LruCandidate = candidates[root_pos];
+                            candidates[root_pos] = candidates[newest_pos];
+                            candidates[newest_pos] = saved_root;
+                            sift_down_candidate(candidates, heap_length, newest_pos, steps_remaining - 1u64)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-machine evict_candidates_loop(
-    candidates: @[LruCandidate; 8],
+machine build_candidate_heap(
+    candidates: @mutable [LruCandidate],
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= candidates.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    transition (next_root == 0u64) {
+        true -> {},
+        false -> {
+            let root_pos: u64 = next_root - 1u64;
+            sift_down_candidate(candidates, heap_length, root_pos, 64u64);
+            build_candidate_heap(candidates, heap_length, root_pos)
+        }
+    }
+}
+
+machine extract_candidate_heap(
+    candidates: @mutable [LruCandidate],
+    heap_length: u64
+)
+    requires heap_length <= candidates.length
+    terminates by heap_length
+{
+    transition (heap_length <= 1u64) {
+        true -> {},
+        false -> {
+            let last_pos: u64 = heap_length - 1u64;
+            let top_cand: LruCandidate = candidates[0u64];
+            candidates[0u64] = candidates[last_pos];
+            candidates[last_pos] = top_cand;
+            sift_down_candidate(candidates, last_pos, 0u64, 64u64);
+            extract_candidate_heap(candidates, last_pos)
+        }
+    }
+}
+
+machine sort_candidates_heapsort(
+    candidates: @mutable [LruCandidate],
+    cand_len: u64
+)
+    requires cand_len <= candidates.length
+{
+    transition (cand_len <= 1u64) {
+        true -> {},
+        false -> {
+            build_candidate_heap(candidates, cand_len, cand_len / 2u64);
+            extract_candidate_heap(candidates, cand_len);
+        }
+    }
+}
+
+machine evict_candidates_slice_loop(
+    candidates: @[LruCandidate],
     cand_len: u64,
-    idx: u64,
+    cand_cursor: u64,
+    entry_count: u64,
     target_bytes: u64,
     remaining_bytes: u64,
     evicted_bytes: u64,
     evicted_count: u64,
-    evicted_mask: u64
+    evicted_mask: u64,
+    evicted_flags_out: @mutable [bool]
 ) -> LruEvictionPlan
-    requires cand_len <= 8u64
-    requires idx <= cand_len
-    requires evicted_count <= idx
-    terminates by cand_len - idx
+    requires cand_len <= candidates.length
+    requires cand_cursor <= cand_len
+    requires entry_count <= evicted_flags_out.length
+    requires evicted_count <= cand_cursor
+    terminates by cand_len - cand_cursor
 {
-    transition (idx >= cand_len || remaining_bytes <= target_bytes) {
+    transition (cand_cursor >= cand_len || remaining_bytes <= target_bytes) {
         true ->
             LruEvictionPlan {
                 valid: true,
@@ -558,8 +629,8 @@ machine evict_candidates_loop(
                 evicted_mask: evicted_mask
             },
         false -> {
-            let cand: LruCandidate = candidates[idx];
-            transition (cand.source_index >= 8u64) {
+            let cand: LruCandidate = candidates[cand_cursor];
+            transition (cand.source_index >= entry_count) {
                 true ->
                     LruEvictionPlan {
                         valid: false,
@@ -572,14 +643,106 @@ machine evict_candidates_loop(
                 false -> {
                     let next_remaining: u64 = saturating_sub_u64(remaining_bytes, cand.byte_len);
                     let next_evicted_bytes: u64 = saturating_add_u64(evicted_bytes, cand.byte_len);
-                    let next_mask: u64 = evicted_mask | (1u64 << cand.source_index);
-                    evict_candidates_loop(candidates, cand_len, idx + 1u64, target_bytes, next_remaining, next_evicted_bytes, evicted_count + 1u64, next_mask)
+                    evicted_flags_out[cand.source_index] = true;
+                    let next_mask: u64 = match cand.source_index < 64u64 {
+                        true -> evicted_mask | (1u64 << cand.source_index),
+                        false -> evicted_mask
+                    };
+                    evict_candidates_slice_loop(
+                        candidates,
+                        cand_len,
+                        cand_cursor + 1u64,
+                        entry_count,
+                        target_bytes,
+                        next_remaining,
+                        next_evicted_bytes,
+                        evicted_count + 1u64,
+                        next_mask,
+                        evicted_flags_out
+                    )
                 }
             }
         }
     }
 }
 
+// Unbounded caller-owned-slice LRU eviction planner with O(N log N) heapsort.
+// Lifts the legacy 8-entry array cap and 64-bit mask cap: clears
+// `evicted_flags_out[0..raw_count]` on entry and marks every evicted source index
+// in `evicted_flags_out` (also populating `evicted_mask` for indices < 64).
+public machine plan_lru_eviction_with_scratch(
+    entries: @[LruEntry],
+    raw_count: u64,
+    max_bytes: u64,
+    candidates_scratch: @mutable [LruCandidate],
+    evicted_flags_out: @mutable [bool]
+) -> LruEvictionPlan {
+    let target: u64 = cache_high_water_bytes(max_bytes);
+    transition (raw_count > entries.length || raw_count > candidates_scratch.length || raw_count > evicted_flags_out.length || raw_count > 1073741824u64) {
+        true -> LruEvictionPlan {
+                valid: false,
+                total_before: 0u64,
+                target_bytes: target,
+                evicted_bytes: 0u64,
+                evicted_count: 0u64,
+                evicted_mask: 0u64
+            },
+        false -> {
+            clear_evicted_flags(evicted_flags_out, raw_count, 0u64);
+            transition (max_bytes == U64_MAX_VALUE) {
+                true -> LruEvictionPlan {
+                        valid: true,
+                        total_before: 0u64,
+                        target_bytes: target,
+                        evicted_bytes: 0u64,
+                        evicted_count: 0u64,
+                        evicted_mask: 0u64
+                    },
+                false -> {
+                    let summary: CollectSummary = collect_candidates_slice_loop(entries, raw_count, 0u64, candidates_scratch, 0u64, 0u64);
+                    let cand_len: u64 = summary.cand_len;
+                    let total_bytes: u64 = summary.total_bytes;
+                    transition (total_bytes <= max_bytes) {
+                        true ->
+                            LruEvictionPlan {
+                                valid: true,
+                                total_before: total_bytes,
+                                target_bytes: target,
+                                evicted_bytes: 0u64,
+                                evicted_count: 0u64,
+                                evicted_mask: 0u64
+                            },
+                        false -> {
+                            sort_candidates_heapsort(candidates_scratch, cand_len);
+                            let result: LruEvictionPlan = evict_candidates_slice_loop(
+                                @candidates_scratch[..],
+                                cand_len,
+                                0u64,
+                                raw_count,
+                                target,
+                                total_bytes,
+                                0u64,
+                                0u64,
+                                0u64,
+                                evicted_flags_out
+                            );
+                            LruEvictionPlan {
+                                valid: result.valid,
+                                total_before: total_bytes,
+                                target_bytes: target,
+                                evicted_bytes: result.evicted_bytes,
+                                evicted_count: result.evicted_count,
+                                evicted_mask: result.evicted_mask
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fixed-capacity (8-entry) compatibility wrapper over `plan_lru_eviction_with_scratch`.
 public machine plan_lru_eviction(
     entries: @[LruEntry; 8],
     raw_count: u64,
@@ -596,51 +759,15 @@ public machine plan_lru_eviction(
                 evicted_mask: 0u64
             },
         false -> {
-            transition (max_bytes == U64_MAX_VALUE) {
-                true -> LruEvictionPlan {
-                        valid: true,
-                        total_before: 0u64,
-                        target_bytes: target,
-                        evicted_bytes: 0u64,
-                        evicted_count: 0u64,
-                        evicted_mask: 0u64
-                    },
-                false -> {
-                    let empty: LruCandidate = LruCandidate {
-                        source_index: 0u64,
-                        mtime_secs: 0u64,
-                        name_id: 0u64,
-                        byte_len: 0u64
-                    };
-                    mutable candidates: [LruCandidate; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
-                    let summary: CollectSummary = collect_candidates_loop(entries, raw_count, 0u64, @mutable candidates, 0u64, 0u64);
-                    let cand_len: u64 = summary.cand_len;
-                    let total_bytes: u64 = summary.total_bytes;
-                    transition (total_bytes <= max_bytes) {
-                        true ->
-                            LruEvictionPlan {
-                                valid: true,
-                                total_before: total_bytes,
-                                target_bytes: target,
-                                evicted_bytes: 0u64,
-                                evicted_count: 0u64,
-                                evicted_mask: 0u64
-                            },
-                        false -> {
-                            _ = sort_candidates_loop(@mutable candidates, cand_len, 0u64);
-                            let result: LruEvictionPlan = evict_candidates_loop(@candidates, cand_len, 0u64, target, total_bytes, 0u64, 0u64, 0u64);
-                            LruEvictionPlan {
-                                valid: result.valid,
-                                total_before: total_bytes,
-                                target_bytes: target,
-                                evicted_bytes: result.evicted_bytes,
-                                evicted_count: result.evicted_count,
-                                evicted_mask: result.evicted_mask
-                            }
-                        }
-                    }
-                }
-            }
+            let empty: LruCandidate = LruCandidate {
+                source_index: 0u64,
+                mtime_secs: 0u64,
+                name_id: 0u64,
+                byte_len: 0u64
+            };
+            mutable candidates: [LruCandidate; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
+            mutable evicted_flags: [bool; 8] = [false, false, false, false, false, false, false, false];
+            plan_lru_eviction_with_scratch(@entries[..], raw_count, max_bytes, @mutable candidates[..], @mutable evicted_flags[..])
         }
     }
 }
