@@ -4457,18 +4457,19 @@ public machine test_provider_options_use_source_labels_and_declared_storage(
     require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
     label(@mutable bufs.workspace.input, 2, "Unknown");
     require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
-    bufs.workspace.input.structural_types[0].case_count = 16;
-    bufs.workspace.input.structural_case_count = 17;
-    targets(@mutable bufs.workspace.input, 16);
+    let count: u64 = |selections|::TARGET_COUNT as u64;
+    bufs.workspace.input.structural_types[0].case_count = count;
+    bufs.workspace.input.structural_case_count = 1 + (|selections|::TARGET_COUNT as u64);
+    targets(@mutable bufs.workspace.input, |selections|::TARGET_COUNT as u64);
     let platform: |options|::Shape = |options|::shape(@bufs.workspace.input, 1, true);
     require_ok(platform.storage == 1 && platform.target);
-    match |options|::read(@platform, 1, 16) {
+    match |options|::read(@platform, 1, count + 1 - (|selections|::TARGET_LINUX_X86_64 as u64)) {
         |options|::Choice::Target { code } -> require_ok(code == |selections|::TARGET_LINUX_X86_64),
         _ -> {
             crash Trap;
         }
     };
-    label(@mutable bufs.workspace.input, 15, "linux_x86_64");
+    label(@mutable bufs.workspace.input, 1, "linux_x86_64");
     require_ok(|options|::shape(@bufs.workspace.input, 1, true).storage == 0);
     require_ok(|selections|::product_target_from_canonical_name("linux_x86_64") == |selections|::TARGET_LINUX_X86_64);
     require_ok(|selections|::product_target_from_canonical_name("LinuxX86_64") == |selections|::TARGET_NONE);
@@ -4489,7 +4490,7 @@ machine targets(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     left: u64
 )
-    requires left <= 16
+    requires left <= (|selections|::TARGET_COUNT as u64)
     terminates by left
     crashes? Trap
 {
@@ -4497,7 +4498,7 @@ machine targets(
         false -> {},
         true -> {
             mutable text: [u8; 32];
-            let length: u64 = |selections|::product_target_write_source_case((16 - left) as u8, @mutable text[..], 0).next_pos;
+            let length: u64 = |selections|::product_target_write_source_case(((|selections|::TARGET_COUNT as u64) - left) as u8, @mutable text[..], 0).next_pos;
             match length > 0 && length <= text.length {
                 true -> label(input, left, @text[..length]),
                 false -> {
@@ -4590,12 +4591,12 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
         multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
         descriptor_cleanup: true,
         first_case: 1,
-        case_count: 16,
+        case_count: |selections|::TARGET_COUNT as u64,
         ..
     };
     bufs.workspace.input.structural_types[1] = |canonical_publish|::PublishedStructuralTypeSpec { id: 2, .. };
-    bufs.workspace.input.structural_case_count = 17;
-    targets(@mutable bufs.workspace.input, 16);
+    bufs.workspace.input.structural_case_count = 1 + (|selections|::TARGET_COUNT as u64);
+    targets(@mutable bufs.workspace.input, |selections|::TARGET_COUNT as u64);
     require_ok(target > 0 && (target as u64) <= bufs.workspace.storage_types.ids.length);
     bufs.workspace.storage_types.ids[(target -1) as u64] = 1;
     program.inst_count = 4;
@@ -4689,7 +4690,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
     typed.selection_names = zero_value::<|resolved_table|::NamePool>();
     let saved: |providers|::Binding = bufs.workspace.boundaries.requests.providers.rows[0];
     require_ok(saved.prepare.operation_id == 5 && saved.select.operation_id == 8 && !saved.targeted);
-    require_ok(saved.option.storage == 1 && saved.option.target && saved.option.cases[1] == 16);
+    require_ok(saved.option.storage == 1 && saved.option.target && saved.option.cases[|selections|::TARGET_LINUX_X86_64 as u64] == (|selections|::TARGET_COUNT as u64) + 1 - (|selections|::TARGET_LINUX_X86_64 as u64));
     require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.providers.names, saved.request.provider.name, "|hosted|::LinuxX64"));
     require_ok(!|providers|::retain(
         @typed,
