@@ -589,6 +589,22 @@ public machine test_array_initialization_csr_24_and_coverage_96()
     assert_true(!|entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]).has_vacancy);
     assert_true(!|entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..], 88u64, true, 128u64).found);
 
+    // Direct CSR & slice containing-row + zeroed-element facade checks (positive and fail-closed).
+    let csr_hit: |ai|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true);
+    let csr_miss: |ai|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segs[..], 9999u64, @deep_live[..], true);
+    assert_true(csr_hit.found && csr_hit.initialized && csr_hit.structural_type == 522u64 && !csr_miss.found);
+    assert_true(|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..]));
+    assert_true(!|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]));
+
+    let slice_rows: [|ai|::InitRow; 2] = [
+        mk_row(10u64, 1u64, 5u64, 0u64, 41u64, true, |ai|::VALUE_ZEROED_ELEMENTS),
+        mk_row(10u64, 2u64, 5u64, 6u64, 42u64, false, |ai|::VALUE_ZEROED_ELEMENTS)
+    ];
+    let target_seg: [u64; 2] = [5u64, 7u64];
+    let slice_hit: |ai|::ContainingMatch = |entry|::find_containing_row_slice(@slice_rows[..], 2u64, 10u64, @target_seg[..], true);
+    let slice_miss: |ai|::ContainingMatch = |entry|::find_containing_row_slice(@slice_rows[..], 2u64, 99u64, @target_seg[..], true);
+    assert_true(slice_hit.found && slice_hit.initialized && slice_hit.structural_type == 41u64 && !slice_miss.found);
+
     // 2. 96-element (> legacy 64-bit mask cap) extent coverage with scratch
     mutable observed96: [u64; 96];
     mutable seen96: [bool; 96];

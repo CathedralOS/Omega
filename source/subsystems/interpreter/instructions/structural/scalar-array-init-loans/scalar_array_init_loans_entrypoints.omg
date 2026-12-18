@@ -162,3 +162,40 @@ public machine fixed_array_indices_cover_extent_with_scratch(
 {
     |ai|::fixed_array_indices_cover_extent_with_scratch(observed_indices, entry_count, array_length, seen)
 }
+
+public machine find_containing_row_slice(
+    rows: @[|ai|::InitRow],
+    row_count: u64,
+    home_identity: u64,
+    home_segments: @[u64],
+    strict: bool
+) -> |ai|::ContainingMatch
+    requires row_count <= rows.length
+{
+    |ai|::find_containing_row_slice(rows, row_count, home_identity, home_segments, strict)
+}
+
+public machine find_containing_row_csr(
+    rows: @[|ai|::InitRowHeader],
+    row_count: u64,
+    row_segments: @[u64],
+    home_identity: u64,
+    home_segments: @[u64],
+    strict: bool
+) -> |ai|::ContainingMatch
+    requires row_count <= rows.length
+{
+    |ai|::find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, strict)
+}
+
+public machine is_zeroed_element_csr(
+    rows: @[|ai|::InitRowHeader],
+    row_count: u64,
+    row_segments: @[u64],
+    home_identity: u64,
+    home_segments: @[u64]
+) -> bool
+    requires row_count <= rows.length
+{
+    |ai|::is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments)
+}
