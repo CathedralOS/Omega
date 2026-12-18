@@ -54,6 +54,26 @@ public machine alpha_encode_package(
     |enc|::encode_package(program, base_address, imports, out, exported_symbols)
 }
 
+public machine alpha_encode_package_relocatable(
+    program: @|bound|::BoundFramedMachineProgram,
+    base_address: u64,
+    imports: @[|enc|::AlphaPackageSymbol],
+    out: @mutable [u8],
+    exported_symbols: @mutable [|enc|::AlphaPackageSymbol],
+    pending_patches: @mutable [|enc|::AlphaCallPatch]
+) -> |enc|::RelocatablePackageOutcome {
+    |enc|::encode_package_relocatable(program, base_address, imports, out, exported_symbols, pending_patches)
+}
+
+public machine alpha_patch_package_calls(
+    tape: @mutable [u8],
+    base_address: u64,
+    patches: @[|enc|::AlphaCallPatch],
+    symbols: @[|enc|::AlphaPackageSymbol]
+) -> bool {
+    |enc|::patch_package_calls(tape, base_address, patches, symbols)
+}
+
 public machine alpha_encode_entry_stub(
     entry_address: u64,
     out: @mutable [u8]

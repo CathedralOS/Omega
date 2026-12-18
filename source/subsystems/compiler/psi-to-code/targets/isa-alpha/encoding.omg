@@ -27,6 +27,23 @@ public data PackageOutcome [copy] {
     case Ready(length: u64, symbol_count: u64);
 }
 
+// Unresolved direct-call site emitted by `encode_package_relocatable` for
+// cross-package or multi-batch linking via `patch_package_calls`.
+public data AlphaCallPatch [copy] {
+    patch_offset: u64;
+    target_machine_id: u64;
+    parameter_count: u64;
+    indirect_result: bool;
+}
+
+public data RelocatablePackageOutcome [copy] {
+    case Unsupported;
+    case BufferTooSmall;
+    case SymbolBufferTooSmall;
+    case PatchBufferTooSmall;
+    case Ready(length: u64, symbol_count: u64, patch_count: u64);
+}
+
 // Closed-world Alpha runtime service IDs dispatched by `SEL_OP_CALL_EXTERNAL`.
 public const ALPHA_SERVICE_CONSOLE_READ: u64 = 1u64;
 public const ALPHA_SERVICE_CONSOLE_WRITE_BYTE: u64 = 2u64;
@@ -36,6 +53,10 @@ public const ALPHA_SERVICE_ABORT: u64 = 5u64;
 public const ALPHA_SERVICE_HEAP_ALLOC: u64 = 6u64;
 
 const ALPHA_MAX_HEAP_ALLOC_BYTES: u64 = 1073741824u64;
+
+data PatchCursor {
+    count: u64;
+}
 
 data ResolvedCallee [copy] {
     found: bool;
@@ -93,6 +114,8 @@ public machine encode_package(
     exported_symbols: @mutable [AlphaPackageSymbol]
 ) -> PackageOutcome {
     mutable t: |tape|::Tape;
+    mutable no_patches: [AlphaCallPatch; 0];
+    mutable patch_cursor: PatchCursor;
     transition {
         !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || !imports_valid(program, imports, 0u64) -> PackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> PackageOutcome::SymbolBufferTooSmall,
@@ -104,14 +127,15 @@ public machine encode_package(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, imports, 0u64) -> PackageOutcome::Unsupported,
+                !functions(@mutable t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) -> PackageOutcome::Unsupported,
                 t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
                     let end_address: u64 = t.length;
                     let length: u64 = end_address - base_address;
                     t.length = base_address;
                     t.writing = true;
-                    transition functions(@mutable t, out, program, imports, 0u64) && t.length == end_address {
+                    patch_cursor.count = 0u64;
+                    transition functions(@mutable t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
                             populate_exports(@t, program, exported_symbols, 0u64);
@@ -121,6 +145,81 @@ public machine encode_package(
                 }
             }
         }
+    }
+}
+
+// Encodes a package or function batch at `base_address` while recording
+// `AlphaCallPatch` entries for direct calls whose targets are not yet in the
+// local batch or `imports`. Call `patch_package_calls` once all packages or
+// batches have exported their `AlphaPackageSymbol` entries.
+public machine encode_package_relocatable(
+    program: @|bound|::BoundFramedMachineProgram,
+    base_address: u64,
+    imports: @[AlphaPackageSymbol],
+    out: @mutable [u8],
+    exported_symbols: @mutable [AlphaPackageSymbol],
+    pending_patches: @mutable [AlphaCallPatch]
+) -> RelocatablePackageOutcome {
+    mutable t: |tape|::Tape;
+    mutable patch_cursor: PatchCursor;
+    transition {
+        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || !imports_valid(program, imports, 0u64) -> RelocatablePackageOutcome::Unsupported,
+        exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
+        _ -> {
+            t.base_address = base_address;
+            t.length = base_address;
+            t.functions_sorted = match program.function_count > 1u64 {
+                true -> functions_are_sorted(program, 1u64, program.function_count),
+                false -> true
+            };
+            transition {
+                !functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) -> RelocatablePackageOutcome::Unsupported,
+                t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall,
+                patch_cursor.count > pending_patches.length -> RelocatablePackageOutcome::PatchBufferTooSmall,
+                _ -> {
+                    let end_address: u64 = t.length;
+                    let length: u64 = end_address - base_address;
+                    let expected_patches: u64 = patch_cursor.count;
+                    t.length = base_address;
+                    t.writing = true;
+                    patch_cursor.count = 0u64;
+                    transition functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
+                            && patch_cursor.count == expected_patches {
+                        false -> RelocatablePackageOutcome::Unsupported,
+                        true -> {
+                            populate_exports(@t, program, exported_symbols, 0u64);
+                            RelocatablePackageOutcome::Ready {
+                                length: length,
+                                symbol_count: program.function_count,
+                                patch_count: expected_patches
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates and applies all `patches` against `symbols` into `tape` (whose
+// byte 0 corresponds to Alpha address `base_address`). Fails closed without
+// mutating `tape` if any symbol is duplicated or out of range, any callee is
+// missing, any signature disagrees, or any patch offset falls out of bounds.
+public machine patch_package_calls(
+    tape: @mutable [u8],
+    base_address: u64,
+    patches: @[AlphaCallPatch],
+    symbols: @[AlphaPackageSymbol]
+) -> bool {
+    transition base_address > |tape|::MAX_BYTES || !symbols_table_valid(symbols, 0u64) || !validate_call_patches(
+            tape.length,
+            base_address,
+            patches,
+            symbols,
+            0u64
+        ) {
+        true -> false,
+        false -> apply_call_patches(tape, base_address, patches, symbols, 0u64)
     }
 }
 
@@ -223,6 +322,129 @@ machine imports_valid(
                 true -> false,
                 false -> imports_valid(program, imports, index + 1u64)
             }
+        }
+    }
+}
+
+machine symbols_table_valid(
+    symbols: @[AlphaPackageSymbol],
+    index: u64
+) -> bool
+    requires index <= symbols.length
+    terminates by symbols.length - index
+{
+    transition index >= symbols.length {
+        true -> true,
+        false -> {
+            let entry: AlphaPackageSymbol = symbols[index];
+            transition entry.address >= |tape|::MAX_BYTES || entry.parameter_count > |bound|::MAX_PARAMETERS || import_has_duplicate(
+                    symbols,
+                    entry.machine_id,
+                    index + 1u64
+                ) {
+                true -> false,
+                false -> symbols_table_valid(symbols, index + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_call_patches(
+    tape_length: u64,
+    base_address: u64,
+    patches: @[AlphaCallPatch],
+    symbols: @[AlphaPackageSymbol],
+    index: u64
+) -> bool
+    requires index <= patches.length
+    terminates by patches.length - index
+{
+    transition index >= patches.length {
+        true -> true,
+        false -> {
+            let patch: AlphaCallPatch = patches[index];
+            let resolved: ResolvedCallee = find_import(symbols, patch.target_machine_id, 0u64);
+            transition {
+                !resolved.found || resolved.parameter_count != patch.parameter_count || resolved.indirect_result != patch.indirect_result -> false,
+                patch.patch_offset < base_address -> false,
+                _ -> {
+                    let rel: u64 = patch.patch_offset - base_address;
+                    transition rel > tape_length || tape_length - rel < 8u64 {
+                        true -> false,
+                        false -> validate_call_patches(tape_length, base_address, patches, symbols, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_word_le(
+    tape: @mutable [u8],
+    offset: u64,
+    bits: u64
+)
+    requires tape.length >= 8u64 && offset <= tape.length - 8u64
+{
+    tape[offset] = (bits & 255u64) as u8;
+    tape[offset + 1u64] = ((bits >> 8u64) & 255u64) as u8;
+    tape[offset + 2u64] = ((bits >> 16u64) & 255u64) as u8;
+    tape[offset + 3u64] = ((bits >> 24u64) & 255u64) as u8;
+    tape[offset + 4u64] = ((bits >> 32u64) & 255u64) as u8;
+    tape[offset + 5u64] = ((bits >> 40u64) & 255u64) as u8;
+    tape[offset + 6u64] = ((bits >> 48u64) & 255u64) as u8;
+    tape[offset + 7u64] = ((bits >> 56u64) & 255u64) as u8;
+}
+
+machine apply_call_patches(
+    tape: @mutable [u8],
+    base_address: u64,
+    patches: @[AlphaCallPatch],
+    symbols: @[AlphaPackageSymbol],
+    index: u64
+) -> bool
+    requires index <= patches.length
+    terminates by patches.length - index
+{
+    transition index >= patches.length {
+        true -> true,
+        false -> {
+            let patch: AlphaCallPatch = patches[index];
+            let resolved: ResolvedCallee = find_import(symbols, patch.target_machine_id, 0u64);
+            transition !resolved.found || patch.patch_offset < base_address {
+                true -> false,
+                false -> {
+                    let rel: u64 = patch.patch_offset - base_address;
+                    transition tape.length < 8u64 || rel > tape.length - 8u64 {
+                        true -> false,
+                        false -> {
+                            write_word_le(tape, rel, resolved.address);
+                            apply_call_patches(tape, base_address, patches, symbols, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_call_patch(
+    writing: bool,
+    patches: @mutable [AlphaCallPatch],
+    patch_cursor: @mutable PatchCursor,
+    entry: AlphaCallPatch
+) -> bool {
+    let slot: u64 = patch_cursor.count;
+    transition {
+        writing && slot >= patches.length -> false,
+        writing -> {
+            patches[slot] = entry;
+            patch_cursor.count = slot + 1u64;
+            true
+        },
+        _ -> {
+            patch_cursor.count = slot +% 1u64;
+            true
         }
     }
 }
@@ -746,6 +968,9 @@ machine instructions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
+    allow_unresolved: bool,
+    patches: @mutable [AlphaCallPatch],
+    patch_cursor: @mutable PatchCursor,
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool,
     term: @|bound|::BoundTerminatorEntry,
@@ -762,29 +987,39 @@ machine instructions(
             transition {
                 op.opcode == |selected|::SEL_OP_CALL_EXTERNAL -> {
                     transition emit_external_service(t, out, program, func, @op) {
-                        true -> instructions(t, out, program, imports, func, blocks_sorted, term, index + 1, remaining - 1),
+                        true ->
+                            instructions(t, out, program, imports, allow_unresolved, patches, patch_cursor, func, blocks_sorted, term, index + 1, remaining - 1),
                         false -> false
                     }
                 },
                 op.opcode != |selected|::SEL_OP_CALL_DIRECT -> {
                     transition |operations|::emit(t, out, func, @op) {
-                        true -> instructions(t, out, program, imports, func, blocks_sorted, term, index + 1, remaining - 1),
+                        true ->
+                            instructions(t, out, program, imports, allow_unresolved, patches, patch_cursor, func, blocks_sorted, term, index + 1, remaining - 1),
                         false -> false
                     }
                 },
                 _ -> {
                     let callee: ResolvedCallee = resolve_direct_callee(@$t, program, imports, op.call_target_id);
+                    let deferred: bool = !callee.found && allow_unresolved;
                     let indirect: bool = op.result_storage_bytes != 0u16;
                     let unit: bool = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
                     let invalid_pair: bool = op.high_result.present && (indirect || unit || (op.high_result.preg == op.destination_preg && op.high_result.spill_slot == op.destination_spill_slot));
+                    let bad_callee: bool = match callee.found {
+                        true -> callee.parameter_count != op.call_arg_count || callee.indirect_result != indirect,
+                        false -> !allow_unresolved || op.call_arg_count > |bound|::MAX_PARAMETERS
+                    };
                     transition {
-                        !callee.found || callee.parameter_count != op.call_arg_count || callee.indirect_result != indirect || invalid_pair -> false,
+                        bad_callee || invalid_pair -> false,
                         !|bound|::contains_arguments(@program.arguments, op.call_arg_start, op.call_arg_count) -> false,
                         !|frame|::marshal(t, out, func, @program.arguments.rows[op.call_arg_start..op.call_arg_start + op.call_arg_count], op.outgoing_bytes) ->
                             false,
                         indirect && !|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 0u8) -> false,
                         _ -> {
-                            let address: u64 = callee.address;
+                            let address: u64 = match deferred {
+                                true -> 0u64,
+                                false -> callee.address
+                            };
                             let forwards_result: bool = term.terminator_kind == |selected|::SEL_TERM_RETURN_VALUE && !term.high_result.present
                                 && term.condition_preg == op.destination_preg && term.condition_spill_slot == op.destination_spill_slot;
                             transition op.outgoing_bytes == 0 && remaining == 1 && !op.high_result.present && !indirect && (forwards_result || (unit
@@ -792,8 +1027,23 @@ machine instructions(
                                 true -> {
                                     |frame|::leave(t, out, func);
                                     |tape|::byte(t, out, |tape|::JMP);
+                                    let patch_offset: u64 = t.length;
                                     |tape|::word(t, out, address);
-                                    true
+                                    match deferred {
+                                        false -> true,
+                                        true ->
+                                            record_call_patch(
+                                                t.writing,
+                                                patches,
+                                                patch_cursor,
+                                                AlphaCallPatch {
+                                                    patch_offset: patch_offset,
+                                                    target_machine_id: op.call_target_id,
+                                                    parameter_count: op.call_arg_count,
+                                                    indirect_result: indirect
+                                                }
+                                            )
+                                    }
                                 },
                                 false -> {
                                     match op.outgoing_bytes != 0 {
@@ -804,7 +1054,23 @@ machine instructions(
                                         false -> {}
                                     };
                                     |tape|::byte(t, out, |tape|::CALL);
+                                    let patch_offset: u64 = t.length;
                                     |tape|::word(t, out, address);
+                                    let patch_ok: bool = match deferred {
+                                        false -> true,
+                                        true ->
+                                            record_call_patch(
+                                                t.writing,
+                                                patches,
+                                                patch_cursor,
+                                                AlphaCallPatch {
+                                                    patch_offset: patch_offset,
+                                                    target_machine_id: op.call_target_id,
+                                                    parameter_count: op.call_arg_count,
+                                                    indirect_result: indirect
+                                                }
+                                            )
+                                    };
                                     match op.outgoing_bytes != 0 {
                                         true -> {
                                             |tape|::immediate(t, out, 3, op.outgoing_bytes as u64);
@@ -813,6 +1079,7 @@ machine instructions(
                                         false -> {}
                                     };
                                     let write_ok: bool = match {
+                                        !patch_ok -> false,
                                         indirect ->
                                             unit || (|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 7u8)
                                                 && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7u8)),
@@ -828,7 +1095,21 @@ machine instructions(
                                         _ -> unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
                                     };
                                     transition write_ok {
-                                        true -> instructions(t, out, program, imports, func, blocks_sorted, term, index + 1, remaining - 1),
+                                        true ->
+                                            instructions(
+                                                t,
+                                                out,
+                                                program,
+                                                imports,
+                                                allow_unresolved,
+                                                patches,
+                                                patch_cursor,
+                                                func,
+                                                blocks_sorted,
+                                                term,
+                                                index + 1,
+                                                remaining - 1
+                                            ),
                                         false -> false
                                     }
                                 }
@@ -842,7 +1123,7 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], func: @|bound|::BoundFunctionEntry, blocks_sorted: bool, index: u64, remaining: u64)
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], allow_unresolved: bool, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool, index: u64, remaining: u64)
     -> bool
     terminates by remaining
 {
@@ -857,13 +1138,16 @@ machine
                     out,
                     program,
                     imports,
+                    allow_unresolved,
+                    patches,
+                    patch_cursor,
                     func,
                     blocks_sorted,
                     @program.terminators[index],
                     block.instructions_start,
                     block.instructions_len
                 ) {
-                true -> blocks (t, out, program, imports, func, blocks_sorted, index + 1, remaining - 1),
+                true -> blocks (t, out, program, imports, allow_unresolved, patches, patch_cursor, func, blocks_sorted, index + 1, remaining - 1),
                 false -> false
             }
         }
@@ -875,6 +1159,9 @@ machine functions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
+    allow_unresolved: bool,
+    patches: @mutable [AlphaCallPatch],
+    patch_cursor: @mutable PatchCursor,
     index: u64
 ) -> bool
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
@@ -898,8 +1185,9 @@ machine functions(
                     transition {
                         program.blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, @func, blocks_sorted, func.entry_block_id, false) ->
                             false,
-                        !blocks (t, out, program, imports, @func, blocks_sorted, func.blocks_start, func.blocks_len) -> false,
-                        _ -> functions(t, out, program, imports, index + 1)
+                        !blocks (t, out, program, imports, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
+                            false,
+                        _ -> functions(t, out, program, imports, allow_unresolved, patches, patch_cursor, index + 1)
                     }
                 }
             }
@@ -918,8 +1206,10 @@ machine generate(
         false -> false,
         true -> {
             let address: u64 = t.functions[entry];
+            mutable no_patches: [AlphaCallPatch; 0];
+            mutable patch_cursor: PatchCursor;
             emit_entry_stub(t, out, address);
-            functions(t, out, program, imports, 0)
+            functions(t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0)
         }
     }
 }
