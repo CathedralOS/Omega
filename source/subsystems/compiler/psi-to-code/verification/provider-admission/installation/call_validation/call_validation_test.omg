@@ -565,3 +565,659 @@ public machine test_unbounded_installed_provider_calls_into()
     );
     require_true(hdr_oob.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && hdr_oob.call_count == 0u64);
 }
+
+machine fill_csr_proj_quals(
+    pool: @mutable [u64],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 100 && n <= pool.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            pool[i] = 100u64 + i * 10u64;
+            fill_csr_proj_quals(pool, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_domains_sorted(
+    domains: @mutable [|ir|::DomainDecl],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 100 && n <= domains.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            domains[i] = |ir|::DomainDecl {
+                domain_id: 500u64 + i,
+                has_projection: true,
+                projection: |ir|::ContentProjection { projection_id: i + 1u64, algebra_id: (i + 1u64) * 10u64 }
+            };
+            fill_csr_domains_sorted(domains, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_param_quals_12(
+    pqs: @mutable [|ir|::CsrParamQual],
+    i: u64
+)
+    requires i <= 12u64 && pqs.length >= 14u64
+    terminates by 12u64 - i
+{
+    transition i < 12u64 {
+        true -> {
+            // Insert domains 519..508 in reverse order for param 5, path 42 (> old 4 params & > old 8 projections).
+            pqs[i] = |ir|::CsrParamQual { param_index: 5u64, path_hash: 42u64, domain_id: 519u64 - i };
+            fill_csr_param_quals_12(pqs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_content_projs_12(
+    projs: @mutable [|ir|::ContentProjection],
+    i: u64
+)
+    requires i <= 12u64 && projs.length >= 12u64
+    terminates by 12u64 - i
+{
+    transition i < 12u64 {
+        true -> {
+            // Domains 508..519 correspond to domain indices 8..19 -> projection_id 9..20 (sorted ascending).
+            let dom_idx: u64 = 8u64 + i;
+            projs[i] = |ir|::ContentProjection {
+                projection_id: dom_idx + 1u64,
+                algebra_id: (dom_idx + 1u64) * 10u64
+            };
+            fill_csr_content_projs_12(projs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_claims_and_receipts_12(
+    claims: @mutable [|ir|::EntryClaimRow],
+    receipts: @mutable [|ir|::CompletionReceipt],
+    i: u64
+)
+    requires i <= 12u64 && claims.length >= 12u64 && receipts.length >= 12u64
+    terminates by 12u64 - i
+{
+    transition i < 12u64 {
+        true -> {
+            // Claim 0 uses param 5, path 42 (has 12 content projections); claims 1..11 use params 0..5 with unique paths (no content projections).
+            let param: u64 = match i == 0u64 {
+                true -> 5u64,
+                _ -> i % 6u64
+            };
+            let path: u64 = match i == 0u64 {
+                true -> 42u64,
+                _ -> 100u64 + i
+            };
+            claims[i] = |ir|::EntryClaimRow {
+                param_index: param,
+                valid_param: true,
+                path_hash: path,
+                claim_id: 700u64 + i
+            };
+            // Store receipts in reverse order to exercise non-trivial matching & pigeonhole stamping.
+            let rev: u64 = 11u64 - i;
+            receipts[rev] = |ir|::CompletionReceipt {
+                argument_index: param,
+                path_hash: path,
+                claim_id: 800u64 + i,
+                source_has_content: i == 0u64
+            };
+            fill_csr_claims_and_receipts_12(claims, receipts, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_tables_sorted(
+    inst: @mutable [|ir|::InstalledConformance],
+    bdecl: @mutable [|ir|::CsrBoundaryDecl],
+    mach: @mutable [|ir|::CsrTerminalMachine],
+    i: u64
+)
+    requires i <= 20u64 && inst.length >= 20u64 && bdecl.length >= 20u64 && mach.length >= 21u64
+    terminates by 20u64 - i
+{
+    transition i < 20u64 {
+        true -> {
+            let bid: u64 = 101u64 + i;
+            let cid: u64 = 201u64 + i;
+            let req_id: u64 = 9000u64 + bid;
+            let is_ext: bool = i == 0u64;
+            let sig_params: u64 = match is_ext {
+                true -> 0u64,
+                _ -> 6u64
+            };
+            inst[i] = |ir|::InstalledConformance {
+                boundary_id: bid,
+                candidate_machine: cid,
+                requirement_identity: req_id,
+                sig_param_count: sig_params
+            };
+
+            let b_res: |ir|::CsrResultDescriptor = match is_ext {
+                true ->
+                    |ir|::CsrResultDescriptor {
+                        kind: |ir|::RES_UNIT,
+                        value_id: 0u64,
+                        type_id: 0u64,
+                        multiplicity: 0u64,
+                        qual_hash: 0u64,
+                        proj_qual_start: 0u64,
+                        proj_qual_len: 0u64
+                    },
+                _ ->
+                    |ir|::CsrResultDescriptor {
+                        kind: |ir|::RES_STRUCTURAL,
+                        value_id: 0u64,
+                        type_id: 55u64,
+                        multiplicity: 1u64,
+                        qual_hash: 777u64,
+                        proj_qual_start: 0u64,
+                        proj_qual_len: 6u64
+                    }
+            };
+            let b_flags: u64 = match is_ext {
+                true -> |ir|::BDECL_FLAG_EXTERNAL_ERASED + |ir|::BDECL_FLAG_ACCEPTS_RESULT,
+                _ -> |ir|::BDECL_FLAG_ACCEPTS_RESULT
+            };
+            let b_pq_len: u64 = match is_ext {
+                true -> 0u64,
+                _ -> 14u64
+            };
+            let b_scalar: u64 = match is_ext {
+                true -> 2u64,
+                _ -> 0u64
+            };
+            let b_comp: u64 = match is_ext {
+                true -> 7u64,
+                _ -> 0u64
+            };
+            bdecl[i] = |ir|::CsrBoundaryDecl {
+                boundary_id: bid,
+                identity: req_id,
+                completion_kind: b_comp,
+                scalar_param_count: b_scalar,
+                structural_param_count: sig_params,
+                param_qual_start: 0u64,
+                param_qual_len: b_pq_len,
+                result: b_res,
+                flags: b_flags
+            };
+
+            // Candidate machine has 7 projected quals (superset of boundary's 6) and 12 entry claims.
+            let m_res: |ir|::CsrResultDescriptor = match is_ext {
+                true -> b_res,
+                _ ->
+                    |ir|::CsrResultDescriptor {
+                        kind: |ir|::RES_STRUCTURAL,
+                        value_id: 0u64,
+                        type_id: 55u64,
+                        multiplicity: 1u64,
+                        qual_hash: 777u64,
+                        proj_qual_start: 0u64,
+                        proj_qual_len: 7u64
+                    }
+            };
+            let m_claims_len: u64 = match is_ext {
+                true -> 0u64,
+                _ -> 12u64
+            };
+            let m_cclaims_len: u64 = match is_ext {
+                true -> 0u64,
+                _ -> 1u64
+            };
+            // Caller machine 10 lives at mach[0] so mach is strictly sorted (10, 201..220).
+            mach[i + 1u64] = |ir|::CsrTerminalMachine {
+                machine_id: cid,
+                scalar_param_count: b_scalar,
+                structural_param_count: sig_params,
+                entry_claim_start: 0u64,
+                entry_claim_len: m_claims_len,
+                content_claim_start: 0u64,
+                content_claim_len: m_cclaims_len,
+                result: m_res,
+                abs_result: m_res,
+                return_claim_paths_ok: 1u64
+            };
+            fill_csr_tables_sorted(inst, bdecl, mach, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_ops_40(
+    ops: @mutable [|ir|::CsrPlanOp],
+    i: u64
+)
+    requires i <= 40u64 && ops.length >= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            let slot: u64 = i % 20u64;
+            let bid: u64 = 101u64 + slot;
+            let is_ext: bool = slot == 0u64;
+            let op_kind: u64 = match is_ext {
+                true -> |ir|::OP_EXTERNAL_COMPLETION,
+                _ -> |ir|::OP_BOUNDARY_CALL
+            };
+            let res: |ir|::CsrResultDescriptor = match is_ext {
+                true ->
+                    |ir|::CsrResultDescriptor {
+                        kind: |ir|::RES_UNIT,
+                        value_id: 0u64,
+                        type_id: 0u64,
+                        multiplicity: 0u64,
+                        qual_hash: 0u64,
+                        proj_qual_start: 0u64,
+                        proj_qual_len: 0u64
+                    },
+                _ ->
+                    |ir|::CsrResultDescriptor {
+                        kind: |ir|::RES_STRUCTURAL,
+                        value_id: 0u64,
+                        type_id: 55u64,
+                        multiplicity: 1u64,
+                        qual_hash: 777u64,
+                        proj_qual_start: 0u64,
+                        proj_qual_len: 6u64
+                    }
+            };
+            let ext_k: u64 = match is_ext {
+                true -> 7u64,
+                _ -> 0u64
+            };
+            let s_args: u64 = match is_ext {
+                true -> 2u64,
+                _ -> 0u64
+            };
+            let st_args: u64 = match is_ext {
+                true -> 0u64,
+                _ -> 6u64
+            };
+            let rec_len: u64 = match is_ext {
+                true -> 0u64,
+                _ -> 12u64
+            };
+            ops[i] = |ir|::CsrPlanOp {
+                caller_machine: 10u64,
+                op_kind: op_kind,
+                site_id: 1u64 + i,
+                boundary_id: bid,
+                ext_kind: ext_k,
+                terminal_matches_count: 1u64,
+                scalar_arg_count: s_args,
+                structural_arg_count: st_args,
+                receipt_start: 0u64,
+                receipt_len: rec_len,
+                abs_result: res,
+                terminal_result: res,
+                flags: |ir|::OP_FLAG_TERMINAL_FIELDS_EQUAL
+            };
+            fill_csr_ops_40(ops, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine rev_inst_loop(
+    src: @[|ir|::InstalledConformance],
+    dst: @mutable [|ir|::InstalledConformance],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[n - 1u64 - i];
+            rev_inst_loop(src, dst, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine rev_csr_bdecl_loop(
+    src: @[|ir|::CsrBoundaryDecl],
+    dst: @mutable [|ir|::CsrBoundaryDecl],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[n - 1u64 - i];
+            rev_csr_bdecl_loop(src, dst, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine rev_csr_mach_loop(
+    src: @[|ir|::CsrTerminalMachine],
+    dst: @mutable [|ir|::CsrTerminalMachine],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[n - 1u64 - i];
+            rev_csr_mach_loop(src, dst, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine rev_domains_loop(
+    src: @[|ir|::DomainDecl],
+    dst: @mutable [|ir|::DomainDecl],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[n - 1u64 - i];
+            rev_domains_loop(src, dst, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_csr_unbounded_call_validation()
+    satisfies ProviderCallValidationTests::run
+    crashes? Trap
+    reaches none
+{
+    // Build flat-CSR pools breaking EVERY old ceiling:
+    // 20 boundaries/installed, 21 machines, 20 domains, 40 ops, 6 structural params,
+    // 6..7 projected quals, 12 entry claims & 12 receipts per op, 12 content projections.
+    mutable proj_qual_pool: [u64; 7];
+    fill_csr_proj_quals(@mutable proj_qual_pool[..], 0u64, 7u64);
+
+    mutable domains_sorted: [|ir|::DomainDecl; 20];
+    fill_csr_domains_sorted(@mutable domains_sorted[..], 0u64, 20u64);
+
+    mutable param_quals: [|ir|::CsrParamQual; 14];
+    fill_csr_param_quals_12(@mutable param_quals[..], 0u64);
+    // Add 2 duplicate entries (14 total) to test heapsort + dedup on > 8 projections.
+    param_quals[12] = param_quals[0];
+    param_quals[13] = param_quals[5];
+
+    mutable content_projs: [|ir|::ContentProjection; 12];
+    fill_csr_content_projs_12(@mutable content_projs[..], 0u64);
+
+    mutable content_claims: [|ir|::CsrContentEntryClaim; 2];
+    content_claims[0] = |ir|::CsrContentEntryClaim { claim_id: 700u64, proj_start: 0u64, proj_len: 12u64 };
+    content_claims[1] = |ir|::CsrContentEntryClaim { claim_id: 9999u64, proj_start: 0u64, proj_len: 0u64 };
+
+    mutable entry_claims: [|ir|::EntryClaimRow; 12];
+    mutable receipts: [|ir|::CompletionReceipt; 12];
+    fill_csr_claims_and_receipts_12(@mutable entry_claims[..], @mutable receipts[..], 0u64);
+
+    mutable inst_sorted: [|ir|::InstalledConformance; 20];
+    mutable bdecl_sorted: [|ir|::CsrBoundaryDecl; 20];
+    mutable mach_sorted: [|ir|::CsrTerminalMachine; 21];
+    mutable caller_m: |ir|::CsrTerminalMachine;
+    caller_m.machine_id = 10u64;
+    mach_sorted[0] = caller_m;
+    fill_csr_tables_sorted(@mutable inst_sorted[..], @mutable bdecl_sorted[..], @mutable mach_sorted[..], 0u64);
+
+    mutable ops: [|ir|::CsrPlanOp; 40];
+    fill_csr_ops_40(@mutable ops[..], 0u64);
+
+    mutable empty_inst: [|ir|::InstalledConformance; 0];
+    mutable empty_idx0: [|ir|::KeyIndexEntry; 0];
+    mutable empty_idx1: [|ir|::KeyIndexEntry; 0];
+    mutable empty_idx2: [|ir|::KeyIndexEntry; 0];
+    mutable empty_idx3: [|ir|::KeyIndexEntry; 0];
+    mutable proj_scratch: [|ir|::ContentProjection; 16];
+    mutable claim_stamps: [u64; 16];
+    mutable out_calls: [|ir|::ValidatedCall; 40];
+
+    // 1. Empty fast path
+    let r_empty: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @empty_inst[..],
+        @bdecl_sorted[..],
+        @mach_sorted[..],
+        @domains_sorted[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_empty.status == |ir|::VALIDATION_OK && r_empty.call_count == 0u64 && r_empty.flags == |ir|::CSR_FLAG_EMPTY_FAST_PATH);
+
+    // 2. Strictly sorted fast path uses ZERO index scratch across all 4 tables!
+    let all_direct_flags: u64 = |ir|::CSR_FLAG_INST_DIRECT + |ir|::CSR_FLAG_BDECL_DIRECT + |ir|::CSR_FLAG_MACH_DIRECT + |ir|::CSR_FLAG_DOMAINS_DIRECT;
+    let r_direct: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_sorted[..],
+        @bdecl_sorted[..],
+        @mach_sorted[..],
+        @domains_sorted[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_direct.status == |ir|::VALIDATION_OK && r_direct.call_count == 40u64 && r_direct.flags == all_direct_flags);
+    require_true(out_calls[0].is_external && out_calls[0].boundary_id == 101u64 && out_calls[0].candidate_machine == 201u64);
+    require_true(!out_calls[39].is_external && out_calls[39].boundary_id == 120u64 && out_calls[39].candidate_machine == 220u64);
+
+    // 3. Reverse-permuted + duplicate installed conformance (22 rows) tests stable 16-byte KeyIndexEntry heapsort + dedup!
+    mutable inst_rev: [|ir|::InstalledConformance; 22];
+    rev_inst_loop(@inst_sorted[..], @mutable inst_rev[..], 0u64, 20u64);
+    // Append bogus duplicates for boundaries 101 and 120 AFTER their valid rows -> stable dedup must keep first!
+    inst_rev[20] = |ir|::InstalledConformance {
+        boundary_id: 101u64,
+        candidate_machine: 999u64,
+        requirement_identity: 999u64,
+        sig_param_count: 9u64
+    };
+    inst_rev[21] = |ir|::InstalledConformance {
+        boundary_id: 120u64,
+        candidate_machine: 999u64,
+        requirement_identity: 999u64,
+        sig_param_count: 9u64
+    };
+
+    mutable bdecl_rev: [|ir|::CsrBoundaryDecl; 20];
+    mutable mach_rev: [|ir|::CsrTerminalMachine; 21];
+    mutable domains_rev: [|ir|::DomainDecl; 20];
+    rev_csr_bdecl_loop(@bdecl_sorted[..], @mutable bdecl_rev[..], 0u64, 20u64);
+    rev_csr_mach_loop(@mach_sorted[..], @mutable mach_rev[..], 0u64, 21u64);
+    rev_domains_loop(@domains_sorted[..], @mutable domains_rev[..], 0u64, 20u64);
+
+    mutable idx_inst: [|ir|::KeyIndexEntry; 22];
+    mutable idx_bdecl: [|ir|::KeyIndexEntry; 20];
+    mutable idx_mach: [|ir|::KeyIndexEntry; 21];
+    mutable idx_domains: [|ir|::KeyIndexEntry; 20];
+    let r_perm: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_rev[..],
+        @bdecl_rev[..],
+        @mach_rev[..],
+        @domains_rev[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @receipts[..],
+        @mutable idx_inst[..],
+        @mutable idx_bdecl[..],
+        @mutable idx_mach[..],
+        @mutable idx_domains[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_perm.status == |ir|::VALIDATION_OK && r_perm.call_count == 40u64 && r_perm.flags == 0u64);
+    require_true(out_calls[0].candidate_machine == 201u64 && out_calls[39].candidate_machine == 220u64);
+
+    // 4. Fail-closed twin A: duplicate receipt hitting same entry claim -> pigeonhole stamp rejects!
+    mutable dup_receipts: [|ir|::CompletionReceipt; 12];
+    fill_csr_claims_and_receipts_12(@mutable entry_claims[..], @mutable dup_receipts[..], 0u64);
+    dup_receipts[0] = dup_receipts[1];
+    let r_dup_rec: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_sorted[..],
+        @bdecl_sorted[..],
+        @mach_sorted[..],
+        @domains_sorted[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @dup_receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_dup_rec.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_dup_rec.call_count == 0u64);
+
+    // 5. Fail-closed twin B: content projection mismatch at projection 11 (> old MAX_PROJECTIONS=8)
+    mutable bad_projs: [|ir|::ContentProjection; 12];
+    fill_csr_content_projs_12(@mutable bad_projs[..], 0u64);
+    bad_projs[11].algebra_id = 9999u64;
+    let r_bad_proj: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_sorted[..],
+        @bdecl_sorted[..],
+        @mach_sorted[..],
+        @domains_sorted[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @bad_projs[..],
+        @receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_bad_proj.status == |ir|::VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH && r_bad_proj.call_count == 0u64);
+
+    // 6. Fail-closed twin C: orphan content claim (content_claim_len = 2 includes unlinked claim 9999)
+    mutable orphan_mach: [|ir|::CsrTerminalMachine; 21];
+    orphan_mach[0] = caller_m;
+    fill_csr_tables_sorted(@mutable inst_sorted[..], @mutable bdecl_sorted[..], @mutable orphan_mach[..], 0u64);
+    orphan_mach[2].content_claim_len = 2u64;
+    let r_orphan: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_sorted[..],
+        @bdecl_sorted[..],
+        @orphan_mach[..],
+        @domains_sorted[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_orphan.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_orphan.call_count == 0u64);
+
+    // 7. Fail-closed twin D: missing domain in sorted domains slice (19 < 20 omits domain 519)
+    let r_miss_dom: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_sorted[..],
+        @bdecl_sorted[..],
+        @mach_sorted[..],
+        @domains_sorted[0..19],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_miss_dom.status == |ir|::VALIDATION_ERR_CONTENT_DOMAIN_ABSENT && r_miss_dom.call_count == 0u64);
+
+    // 8. Fail-closed twin E: insufficient index scratch for unsorted inputs
+    let r_cap_idx: |ir|::CsrCallValidationSummary = |ir|::validate_installed_provider_calls_csr(
+        @inst_rev[..],
+        @bdecl_sorted[..],
+        @mach_sorted[..],
+        @domains_sorted[..],
+        @ops[..],
+        @proj_qual_pool[..],
+        @param_quals[..],
+        @entry_claims[..],
+        @content_claims[..],
+        @content_projs[..],
+        @receipts[..],
+        @mutable empty_idx0[..],
+        @mutable empty_idx1[..],
+        @mutable empty_idx2[..],
+        @mutable empty_idx3[..],
+        @mutable proj_scratch[..],
+        @mutable claim_stamps[..],
+        @mutable out_calls[..]
+    );
+    require_true(r_cap_idx.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_cap_idx.call_count == 0u64);
+}

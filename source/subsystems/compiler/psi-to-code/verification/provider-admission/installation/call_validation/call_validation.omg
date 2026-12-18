@@ -1506,3 +1506,1833 @@ public machine validate_installed_provider_calls(
         }
     }
 }
+
+// =========================================================================
+// Unbounded zero-padding flat-CSR API (zero fixed-array ceilings, O(n log n))
+// =========================================================================
+
+public const CSR_FLAG_EMPTY_FAST_PATH: u64 = 1;
+public const CSR_FLAG_INST_DIRECT: u64 = 2;
+public const CSR_FLAG_BDECL_DIRECT: u64 = 4;
+public const CSR_FLAG_MACH_DIRECT: u64 = 8;
+public const CSR_FLAG_DOMAINS_DIRECT: u64 = 16;
+
+public const BDECL_FLAG_EXTERNAL_ERASED: u64 = 1;
+public const BDECL_FLAG_ACCEPTS_RESULT: u64 = 2;
+
+public const OP_FLAG_TERMINAL_FIELDS_EQUAL: u64 = 1;
+public const OP_FLAG_SUSPENSION_CROSSING: u64 = 2;
+public const OP_FLAG_TERMINAL_SUSPENSION_CROSSING: u64 = 4;
+
+public data KeyIndexEntry [copy] {
+    key: u64;
+    row_idx: u64;
+}
+
+public data CsrResultDescriptor [copy] {
+    kind: u64;
+    value_id: u64;
+    type_id: u64;
+    multiplicity: u64;
+    qual_hash: u64;
+    proj_qual_start: u64;
+    proj_qual_len: u64;
+}
+
+public data CsrParamQual [copy] {
+    param_index: u64;
+    path_hash: u64;
+    domain_id: u64;
+}
+
+public data CsrBoundaryDecl [copy] {
+    boundary_id: u64;
+    identity: u64;
+    completion_kind: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+    param_qual_start: u64;
+    param_qual_len: u64;
+    result: CsrResultDescriptor;
+    flags: u64;
+}
+
+public data CsrContentEntryClaim [copy] {
+    claim_id: u64;
+    proj_start: u64;
+    proj_len: u64;
+}
+
+public data CsrTerminalMachine [copy] {
+    machine_id: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+    entry_claim_start: u64;
+    entry_claim_len: u64;
+    content_claim_start: u64;
+    content_claim_len: u64;
+    result: CsrResultDescriptor;
+    abs_result: CsrResultDescriptor;
+    return_claim_paths_ok: u64;
+}
+
+public data CsrPlanOp [copy] {
+    caller_machine: u64;
+    op_kind: u64;
+    site_id: u64;
+    boundary_id: u64;
+    ext_kind: u64;
+    terminal_matches_count: u64;
+    scalar_arg_count: u64;
+    structural_arg_count: u64;
+    receipt_start: u64;
+    receipt_len: u64;
+    abs_result: CsrResultDescriptor;
+    terminal_result: CsrResultDescriptor;
+    flags: u64;
+}
+
+public data CsrCallValidationSummary [copy] {
+    status: u64;
+    call_count: u64;
+    flags: u64;
+}
+
+// --- Shared 16-byte stable KeyIndexEntry heapsort + dedup + binary search ---
+
+machine key_idx_gt(
+    a: KeyIndexEntry,
+    b: KeyIndexEntry
+) -> bool {
+    transition a.key > b.key {
+        true -> true,
+        _ -> (a.key == b.key && a.row_idx > b.row_idx)
+    }
+}
+
+machine sift_down_key_index(
+    arr: @mutable [KeyIndexEntry],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match key_idx_gt(arr[left], arr[root]) {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && key_idx_gt(arr[right], arr[best_l]) {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: KeyIndexEntry = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_key_index(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_key_index_loop(
+    arr: @mutable [KeyIndexEntry],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            sift_down_key_index(arr, idx, n);
+            heapify_key_index_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_key_index_loop(
+    arr: @mutable [KeyIndexEntry],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: KeyIndexEntry = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            sift_down_key_index(arr, 0, last);
+            drain_key_index_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_key_index(
+    arr: @mutable [KeyIndexEntry],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            heapify_key_index_loop(arr, n / 2, n);
+            drain_key_index_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_key_index_loop(
+    arr: @mutable [KeyIndexEntry],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= arr.length
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && arr[read].key == arr[write - 1].key {
+                true -> dedup_key_index_loop(arr, read + 1, write, n),
+                _ -> {
+                    arr[write] = arr[read];
+                    dedup_key_index_loop(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+machine bsearch_key_index(
+    arr: @[KeyIndexEntry],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].key == target {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].key < target {
+                                true -> bsearch_key_index(arr, mid + 1, hi, target),
+                                _ -> bsearch_key_index(arr, lo, mid, target)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+// --- Strictly-sorted checks & direct binary searches for all 4 CSR tables ---
+
+machine inst_strictly_sorted(
+    arr: @[InstalledConformance],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
+                true -> false,
+                _ -> inst_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine csr_bdecl_strictly_sorted(
+    arr: @[CsrBoundaryDecl],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
+                true -> false,
+                _ -> csr_bdecl_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine csr_mach_strictly_sorted(
+    arr: @[CsrTerminalMachine],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id <= arr[i - 1].machine_id {
+                true -> false,
+                _ -> csr_mach_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine domains_strictly_sorted(
+    arr: @[DomainDecl],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].domain_id <= arr[i - 1].domain_id {
+                true -> false,
+                _ -> domains_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine fill_inst_index_loop(
+    src: @[InstalledConformance],
+    dst: @mutable [KeyIndexEntry],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = KeyIndexEntry { key: src[i].boundary_id, row_idx: i };
+            fill_inst_index_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_bdecl_index_loop(
+    src: @[CsrBoundaryDecl],
+    dst: @mutable [KeyIndexEntry],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = KeyIndexEntry { key: src[i].boundary_id, row_idx: i };
+            fill_csr_bdecl_index_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_csr_mach_index_loop(
+    src: @[CsrTerminalMachine],
+    dst: @mutable [KeyIndexEntry],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = KeyIndexEntry { key: src[i].machine_id, row_idx: i };
+            fill_csr_mach_index_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_domains_index_loop(
+    src: @[DomainDecl],
+    dst: @mutable [KeyIndexEntry],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = KeyIndexEntry { key: src[i].domain_id, row_idx: i };
+            fill_domains_index_loop(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine bsearch_csr_bdecl(
+    arr: @[CsrBoundaryDecl],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].boundary_id < bid {
+                                true -> bsearch_csr_bdecl(arr, mid + 1, hi, bid),
+                                _ -> bsearch_csr_bdecl(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine bsearch_csr_mach(
+    arr: @[CsrTerminalMachine],
+    lo: u64,
+    hi: u64,
+    mid_id: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].machine_id == mid_id {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].machine_id < mid_id {
+                                true -> bsearch_csr_mach(arr, mid + 1, hi, mid_id),
+                                _ -> bsearch_csr_mach(arr, lo, mid, mid_id)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine bsearch_domains(
+    arr: @[DomainDecl],
+    lo: u64,
+    hi: u64,
+    did: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].domain_id == did {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].domain_id < did {
+                                true -> bsearch_domains(arr, mid + 1, hi, did),
+                                _ -> bsearch_domains(arr, lo, mid, did)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine lookup_inst_row(
+    inst: @[InstalledConformance],
+    inst_direct: bool,
+    inst_idx: @[KeyIndexEntry],
+    inst_idx_n: u64,
+    bid: u64
+) -> u64
+    requires inst_idx_n <= inst_idx.length
+    ensures result <= inst.length
+{
+    transition inst_direct {
+        true -> bsearch_inst(inst, 0, inst.length, bid),
+        _ -> {
+            let pos: u64 = bsearch_key_index(inst_idx, 0, inst_idx_n, bid);
+            match pos < inst_idx_n && inst_idx[pos].row_idx < inst.length {
+                true -> inst_idx[pos].row_idx,
+                _ -> inst.length
+            }
+        }
+    }
+}
+
+machine lookup_csr_bdecl_row(
+    bdecl: @[CsrBoundaryDecl],
+    bdecl_direct: bool,
+    bdecl_idx: @[KeyIndexEntry],
+    bdecl_idx_n: u64,
+    bid: u64
+) -> u64
+    requires bdecl_idx_n <= bdecl_idx.length
+    ensures result <= bdecl.length
+{
+    transition bdecl_direct {
+        true -> bsearch_csr_bdecl(bdecl, 0, bdecl.length, bid),
+        _ -> {
+            let pos: u64 = bsearch_key_index(bdecl_idx, 0, bdecl_idx_n, bid);
+            match pos < bdecl_idx_n && bdecl_idx[pos].row_idx < bdecl.length {
+                true -> bdecl_idx[pos].row_idx,
+                _ -> bdecl.length
+            }
+        }
+    }
+}
+
+machine lookup_csr_mach_row(
+    mach: @[CsrTerminalMachine],
+    mach_direct: bool,
+    mach_idx: @[KeyIndexEntry],
+    mach_idx_n: u64,
+    mid_id: u64
+) -> u64
+    requires mach_idx_n <= mach_idx.length
+    ensures result <= mach.length
+{
+    transition mach_direct {
+        true -> bsearch_csr_mach(mach, 0, mach.length, mid_id),
+        _ -> {
+            let pos: u64 = bsearch_key_index(mach_idx, 0, mach_idx_n, mid_id);
+            match pos < mach_idx_n && mach_idx[pos].row_idx < mach.length {
+                true -> mach_idx[pos].row_idx,
+                _ -> mach.length
+            }
+        }
+    }
+}
+
+machine lookup_domain_row(
+    domains: @[DomainDecl],
+    domains_direct: bool,
+    domains_idx: @[KeyIndexEntry],
+    domains_idx_n: u64,
+    did: u64
+) -> u64
+    requires domains_idx_n <= domains_idx.length
+    ensures result <= domains.length
+{
+    transition domains_direct {
+        true -> bsearch_domains(domains, 0, domains.length, did),
+        _ -> {
+            let pos: u64 = bsearch_key_index(domains_idx, 0, domains_idx_n, did);
+            match pos < domains_idx_n && domains_idx[pos].row_idx < domains.length {
+                true -> domains_idx[pos].row_idx,
+                _ -> domains.length
+            }
+        }
+    }
+}
+
+// --- O(P log P) heapsort for ContentProjection ---
+
+machine sift_down_projs(
+    arr: @mutable [ContentProjection],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match proj_lt(arr[root], arr[left]) {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && proj_lt(arr[best_l], arr[right]) {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: ContentProjection = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_projs(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_projs_loop(
+    arr: @mutable [ContentProjection],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            sift_down_projs(arr, idx, n);
+            heapify_projs_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_projs_loop(
+    arr: @mutable [ContentProjection],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: ContentProjection = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            sift_down_projs(arr, 0, last);
+            drain_projs_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_projs(
+    arr: @mutable [ContentProjection],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            heapify_projs_loop(arr, n / 2, n);
+            drain_projs_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+// --- Flat-CSR result & qualification helpers ---
+
+machine u64_range_eq(
+    pool: @[u64],
+    a_start: u64,
+    b_start: u64,
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && a_start <= pool.length && n <= pool.length - a_start && b_start <= pool.length && n <= pool.length - b_start
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match pool[a_start + i] != pool[b_start + i] {
+                true -> false,
+                _ -> u64_range_eq(pool, a_start, b_start, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine u64_range_contains(
+    pool: @[u64],
+    start: u64,
+    i: u64,
+    n: u64,
+    val: u64
+) -> bool
+    requires i <= n && start <= pool.length && n <= pool.length - start
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match pool[start + i] == val {
+                true -> true,
+                _ -> u64_range_contains(pool, start, i + 1, n, val)
+            },
+        _ -> false
+    }
+}
+
+machine u64_range_subset(
+    pool: @[u64],
+    sub_start: u64,
+    sub_i: u64,
+    sub_n: u64,
+    sup_start: u64,
+    sup_n: u64
+) -> bool
+    requires sub_i <= sub_n && sub_start <= pool.length && sub_n <= pool.length - sub_start && sup_start <= pool.length && sup_n <= pool.length - sup_start
+    terminates by sub_n - sub_i
+{
+    transition sub_i < sub_n {
+        true ->
+            match !u64_range_contains(pool, sup_start, 0, sup_n, pool[sub_start + sub_i]) {
+                true -> false,
+                _ -> u64_range_subset(pool, sub_start, sub_i + 1, sub_n, sup_start, sup_n)
+            },
+        _ -> true
+    }
+}
+
+machine csr_res_eq(
+    a: @CsrResultDescriptor,
+    b: @CsrResultDescriptor,
+    proj_qual_pool: @[u64]
+) -> bool {
+    transition a.proj_qual_start > proj_qual_pool.length || b.proj_qual_start > proj_qual_pool.length {
+        true -> false,
+        _ ->
+            match a.proj_qual_len > proj_qual_pool.length - a.proj_qual_start || b.proj_qual_len > proj_qual_pool.length - b.proj_qual_start {
+                true -> false,
+                _ ->
+                    a.kind == b.kind && a.value_id == b.value_id && a.type_id == b.type_id && a.multiplicity == b.multiplicity && a.qual_hash == b.qual_hash
+                        && a.proj_qual_len == b.proj_qual_len && u64_range_eq(proj_qual_pool, a.proj_qual_start, b.proj_qual_start, 0, a.proj_qual_len)
+            }
+    }
+}
+
+machine csr_exact_boundary_result(
+    abs_r: @CsrResultDescriptor,
+    term_r: @CsrResultDescriptor,
+    proj_qual_pool: @[u64]
+) -> bool {
+    transition abs_r.kind == RES_UNIT && term_r.kind == RES_UNIT {
+        true -> true,
+        _ ->
+            match abs_r.kind == RES_SCALAR && term_r.kind == RES_SCALAR {
+                true -> (abs_r.value_id == term_r.value_id && abs_r.type_id == term_r.type_id),
+                _ ->
+                    match abs_r.kind == RES_STRUCTURAL && term_r.kind == RES_STRUCTURAL {
+                        true -> csr_res_eq(abs_r, term_r, proj_qual_pool),
+                        _ -> false
+                    }
+            }
+    }
+}
+
+machine csr_matches_provider_result(
+    occ: @CsrResultDescriptor,
+    decl: @CsrBoundaryDecl,
+    cand_abs: @CsrResultDescriptor,
+    cand_term: @CsrResultDescriptor,
+    proj_qual_pool: @[u64]
+) -> bool {
+    let accepts: bool = (decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
+    transition !accepts {
+        true -> false,
+        _ ->
+            match occ.kind == RES_UNIT && decl.result.kind == RES_UNIT && cand_abs.kind == RES_UNIT && cand_term.kind == RES_UNIT {
+                true -> true,
+                _ ->
+                    match occ.kind == RES_SCALAR && decl.result.kind == RES_SCALAR && cand_abs.kind == RES_SCALAR && cand_term.kind == RES_SCALAR {
+                        true ->
+                            (occ.type_id == decl.result.type_id && cand_abs.type_id == decl.result.type_id && cand_term.type_id == decl.result.type_id
+                                && cand_abs.value_id == cand_term.value_id),
+                        _ ->
+                            match occ.kind == RES_STRUCTURAL && decl.result.kind == RES_STRUCTURAL && cand_abs.kind == RES_STRUCTURAL && cand_term.kind == RES_STRUCTURAL {
+                                true ->
+                                    match occ.proj_qual_start > proj_qual_pool.length || decl.result.proj_qual_start > proj_qual_pool.length || cand_abs.proj_qual_start > proj_qual_pool.length {
+                                        true -> false,
+                                        _ ->
+                                            match occ.proj_qual_len > proj_qual_pool.length - occ.proj_qual_start || decl.result.proj_qual_len > proj_qual_pool.length - decl.result.proj_qual_start
+                                                    || cand_abs.proj_qual_len > proj_qual_pool.length - cand_abs.proj_qual_start {
+                                                true -> false,
+                                                _ ->
+                                                    csr_res_eq(cand_abs, cand_term, proj_qual_pool) && occ.type_id == decl.result.type_id && cand_abs.type_id == decl.result.type_id
+                                                        && occ.multiplicity == decl.result.multiplicity && cand_abs.multiplicity == decl.result.multiplicity
+                                                        && occ.qual_hash == decl.result.qual_hash && occ.proj_qual_len == decl.result.proj_qual_len
+                                                        && u64_range_eq(
+                                                        proj_qual_pool,
+                                                        occ.proj_qual_start,
+                                                        decl.result.proj_qual_start,
+                                                        0,
+                                                        decl.result.proj_qual_len
+                                                    ) && u64_range_subset(
+                                                        proj_qual_pool,
+                                                        decl.result.proj_qual_start,
+                                                        0,
+                                                        decl.result.proj_qual_len,
+                                                        cand_abs.proj_qual_start,
+                                                        cand_abs.proj_qual_len
+                                                    )
+                                            }
+                                    },
+                                _ -> false
+                            }
+                    }
+            }
+    }
+}
+
+// --- Flat-CSR claim & projection validation ---
+
+machine collect_csr_param_projections_loop(
+    param_quals: @[CsrParamQual],
+    start: u64,
+    i: u64,
+    len: u64,
+    param_idx: u64,
+    path_hash: u64,
+    domains: @[DomainDecl],
+    domains_direct: bool,
+    domains_idx: @[KeyIndexEntry],
+    domains_idx_n: u64,
+    out: @mutable [ContentProjection],
+    out_len: @mutable u64
+) -> u64
+    requires i <= len && start <= param_quals.length && len <= param_quals.length - start && domains_idx_n <= domains_idx.length
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let pq: CsrParamQual = param_quals[start + i];
+            match pq.param_index == param_idx && pq.path_hash == path_hash {
+                true -> {
+                    let d_idx: u64 = lookup_domain_row(domains, domains_direct, domains_idx, domains_idx_n, pq.domain_id);
+                    match d_idx >= domains.length {
+                        true -> VALIDATION_ERR_CONTENT_DOMAIN_ABSENT,
+                        _ ->
+                            match domains[d_idx].has_projection {
+                                true ->
+                                    match $out_len >= out.length {
+                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                        _ -> {
+                                            let cur: u64 = $out_len;
+                                            out[cur] = domains[d_idx].projection;
+                                            $out_len = cur + 1;
+                                            collect_csr_param_projections_loop(
+                                                param_quals,
+                                                start,
+                                                i + 1,
+                                                len,
+                                                param_idx,
+                                                path_hash,
+                                                domains,
+                                                domains_direct,
+                                                domains_idx,
+                                                domains_idx_n,
+                                                out,
+                                                out_len
+                                            )
+                                        }
+                                    },
+                                _ ->
+                                    collect_csr_param_projections_loop(
+                                        param_quals,
+                                        start,
+                                        i + 1,
+                                        len,
+                                        param_idx,
+                                        path_hash,
+                                        domains,
+                                        domains_direct,
+                                        domains_idx,
+                                        domains_idx_n,
+                                        out,
+                                        out_len
+                                    )
+                            }
+                    }
+                },
+                _ ->
+                    collect_csr_param_projections_loop(
+                        param_quals,
+                        start,
+                        i + 1,
+                        len,
+                        param_idx,
+                        path_hash,
+                        domains,
+                        domains_direct,
+                        domains_idx,
+                        domains_idx_n,
+                        out,
+                        out_len
+                    )
+            }
+        },
+        _ -> VALIDATION_OK
+    }
+}
+
+machine csr_claim_content_projections(
+    decl: @CsrBoundaryDecl,
+    param_quals: @[CsrParamQual],
+    param_idx: u64,
+    path_hash: u64,
+    domains: @[DomainDecl],
+    domains_direct: bool,
+    domains_idx: @[KeyIndexEntry],
+    domains_idx_n: u64,
+    proj_scratch: @mutable [ContentProjection]
+) -> ProjectionsHeader
+    requires domains_idx_n <= domains_idx.length
+{
+    transition decl.param_qual_start > param_quals.length {
+        true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+        _ ->
+            match decl.param_qual_len > param_quals.length - decl.param_qual_start {
+                true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+                _ ->
+                    match decl.param_qual_len == 0 {
+                        true -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
+                        _ -> {
+                            mutable collected: u64 = 0;
+                            let st: u64 = collect_csr_param_projections_loop(
+                                param_quals,
+                                decl.param_qual_start,
+                                0,
+                                decl.param_qual_len,
+                                param_idx,
+                                path_hash,
+                                domains,
+                                domains_direct,
+                                domains_idx,
+                                domains_idx_n,
+                                proj_scratch,
+                                @mutable collected
+                            );
+                            match st != VALIDATION_OK {
+                                true -> ProjectionsHeader { status: st, count: 0 },
+                                _ ->
+                                    match collected > proj_scratch.length {
+                                        true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+                                        _ -> {
+                                            mutable final_n: u64 = collected;
+                                            match collected > 1 {
+                                                true -> {
+                                                    match !projs_is_sorted(@proj_scratch[..], 1, collected) {
+                                                        true -> heapsort_projs(proj_scratch, collected),
+                                                        _ -> {}
+                                                    };
+                                                    final_n = dedup_projs_loop(proj_scratch, 0, 0, collected);
+                                                },
+                                                _ -> {}
+                                            };
+                                            ProjectionsHeader { status: VALIDATION_OK, count: final_n }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+data CsrClaimMatch [copy] {
+    count: u64;
+    local_idx: u64;
+    claim_id: u64;
+}
+
+machine csr_find_matching_entry_claims(
+    claims: @[EntryClaimRow],
+    start: u64,
+    i: u64,
+    len: u64,
+    arg_idx: u64,
+    path_hash: u64,
+    acc: CsrClaimMatch
+) -> CsrClaimMatch
+    requires i <= len && start <= claims.length && len <= claims.length - start && acc.count <= i
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let row: EntryClaimRow = claims[start + i];
+            match row.param_index == arg_idx && row.path_hash == path_hash {
+                true -> {
+                    let next_local: u64 = match acc.count == 0 {
+                        true -> i,
+                        _ -> acc.local_idx
+                    };
+                    let next_id: u64 = match acc.count == 0 {
+                        true -> row.claim_id,
+                        _ -> acc.claim_id
+                    };
+                    csr_find_matching_entry_claims(
+                        claims,
+                        start,
+                        i + 1,
+                        len,
+                        arg_idx,
+                        path_hash,
+                        CsrClaimMatch {
+                            count: acc.count + 1,
+                            local_idx: next_local,
+                            claim_id: next_id
+                        }
+                    )
+                },
+                _ -> csr_find_matching_entry_claims(claims, start, i + 1, len, arg_idx, path_hash, acc)
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine csr_all_entry_claims_valid(
+    claims: @[EntryClaimRow],
+    start: u64,
+    i: u64,
+    len: u64
+) -> bool
+    requires i <= len && start <= claims.length && len <= claims.length - start
+    terminates by len - i
+{
+    transition i < len {
+        true ->
+            match !claims[start + i].valid_param {
+                true -> false,
+                _ -> csr_all_entry_claims_valid(claims, start, i + 1, len)
+            },
+        _ -> true
+    }
+}
+
+machine csr_find_content_claim_by_id(
+    cclaims: @[CsrContentEntryClaim],
+    start: u64,
+    i: u64,
+    len: u64,
+    cid: u64
+) -> u64
+    requires i <= len && start <= cclaims.length && len <= cclaims.length - start
+    ensures result <= len
+    terminates by len - i
+{
+    transition i < len {
+        true ->
+            match cclaims[start + i].claim_id == cid {
+                true -> i,
+                _ -> csr_find_content_claim_by_id(cclaims, start, i + 1, len, cid)
+            },
+        _ -> len
+    }
+}
+
+machine csr_projs_range_eq(
+    a: @[ContentProjection],
+    b: @[ContentProjection],
+    b_start: u64,
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= a.length && b_start <= b.length && n <= b.length - b_start
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match !proj_eq(a[i], b[b_start + i]) {
+                true -> false,
+                _ -> csr_projs_range_eq(a, b, b_start, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine csr_has_entry_claim_id(
+    claims: @[EntryClaimRow],
+    start: u64,
+    i: u64,
+    len: u64,
+    cid: u64
+) -> bool
+    requires i <= len && start <= claims.length && len <= claims.length - start
+    terminates by len - i
+{
+    transition i < len {
+        true ->
+            match claims[start + i].claim_id == cid {
+                true -> true,
+                _ -> csr_has_entry_claim_id(claims, start, i + 1, len, cid)
+            },
+        _ -> false
+    }
+}
+
+machine csr_all_content_claims_linked(
+    cclaims: @[CsrContentEntryClaim],
+    cc_start: u64,
+    i: u64,
+    cc_len: u64,
+    claims: @[EntryClaimRow],
+    c_start: u64,
+    c_len: u64
+) -> bool
+    requires i <= cc_len && cc_start <= cclaims.length && cc_len <= cclaims.length - cc_start && c_start <= claims.length && c_len <= claims.length - c_start
+    terminates by cc_len - i
+{
+    transition i < cc_len {
+        true ->
+            match !csr_has_entry_claim_id(claims, c_start, 0, c_len, cclaims[cc_start + i].claim_id) {
+                true -> false,
+                _ -> csr_all_content_claims_linked(cclaims, cc_start, i + 1, cc_len, claims, c_start, c_len)
+            },
+        _ -> true
+    }
+}
+
+machine csr_check_receipts_loop(
+    receipts: @[CompletionReceipt],
+    r_start: u64,
+    i: u64,
+    r_len: u64,
+    stamp: u64,
+    decl: @CsrBoundaryDecl,
+    param_quals: @[CsrParamQual],
+    claims: @[EntryClaimRow],
+    c_start: u64,
+    c_len: u64,
+    cclaims: @[CsrContentEntryClaim],
+    cc_start: u64,
+    cc_len: u64,
+    content_projs: @[ContentProjection],
+    domains: @[DomainDecl],
+    domains_direct: bool,
+    domains_idx: @[KeyIndexEntry],
+    domains_idx_n: u64,
+    proj_scratch: @mutable [ContentProjection],
+    claim_stamps: @mutable [u64]
+) -> u64
+    requires i <= r_len
+        && r_start <= receipts.length
+        && r_len <= receipts.length - r_start
+        && c_start <= claims.length
+        && c_len <= claims.length - c_start
+        && cc_start <= cclaims.length
+        && cc_len <= cclaims.length - cc_start
+        && domains_idx_n <= domains_idx.length
+        && c_len <= claim_stamps.length
+    terminates by r_len - i
+{
+    transition i < r_len {
+        true -> {
+            let rec: CompletionReceipt = receipts[r_start + i];
+            let found: CsrClaimMatch = csr_find_matching_entry_claims(
+                claims,
+                c_start,
+                0,
+                c_len,
+                rec.argument_index,
+                rec.path_hash,
+                CsrClaimMatch { count: 0, local_idx: c_len, claim_id: 0 }
+            );
+            match found.count != 1 || found.local_idx >= c_len || rec.argument_index >= decl.structural_param_count {
+                true -> VALIDATION_ERR_CALL_MISMATCH,
+                _ ->
+                    // Pigeonhole bijection check: since r_len == c_len and every receipt maps uniquely
+                    // to one entry claim, rejecting any duplicate hit proves exact 1-to-1 coverage.
+                    match claim_stamps[found.local_idx] == stamp {
+                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                        _ -> {
+                            claim_stamps[found.local_idx] = stamp;
+                            let req_p: ProjectionsHeader = csr_claim_content_projections(
+                                decl,
+                                param_quals,
+                                rec.argument_index,
+                                rec.path_hash,
+                                domains,
+                                domains_direct,
+                                domains_idx,
+                                domains_idx_n,
+                                proj_scratch
+                            );
+                            match req_p.status != VALIDATION_OK {
+                                true -> req_p.status,
+                                _ -> {
+                                    let cc_local: u64 = csr_find_content_claim_by_id(cclaims, cc_start, 0, cc_len, found.claim_id);
+                                    match cc_local < cc_len {
+                                        true -> {
+                                            let cc: CsrContentEntryClaim = cclaims[cc_start + cc_local];
+                                            match req_p.count > proj_scratch.length || cc.proj_start > content_projs.length {
+                                                true -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                                _ ->
+                                                    match cc.proj_len > content_projs.length - cc.proj_start || req_p.count != cc.proj_len || !csr_projs_range_eq(
+                                                            @proj_scratch[..],
+                                                            content_projs,
+                                                            cc.proj_start,
+                                                            0,
+                                                            req_p.count
+                                                        ) {
+                                                        true -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                                        _ ->
+                                                            csr_check_receipts_loop(
+                                                                receipts,
+                                                                r_start,
+                                                                i + 1,
+                                                                r_len,
+                                                                stamp,
+                                                                decl,
+                                                                param_quals,
+                                                                claims,
+                                                                c_start,
+                                                                c_len,
+                                                                cclaims,
+                                                                cc_start,
+                                                                cc_len,
+                                                                content_projs,
+                                                                domains,
+                                                                domains_direct,
+                                                                domains_idx,
+                                                                domains_idx_n,
+                                                                proj_scratch,
+                                                                claim_stamps
+                                                            )
+                                                    }
+                                            }
+                                        },
+                                        _ ->
+                                            match req_p.count > 0 || rec.source_has_content {
+                                                true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                _ ->
+                                                    csr_check_receipts_loop(
+                                                        receipts,
+                                                        r_start,
+                                                        i + 1,
+                                                        r_len,
+                                                        stamp,
+                                                        decl,
+                                                        param_quals,
+                                                        claims,
+                                                        c_start,
+                                                        c_len,
+                                                        cclaims,
+                                                        cc_start,
+                                                        cc_len,
+                                                        content_projs,
+                                                        domains,
+                                                        domains_direct,
+                                                        domains_idx,
+                                                        domains_idx_n,
+                                                        proj_scratch,
+                                                        claim_stamps
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> VALIDATION_OK
+    }
+}
+
+machine csr_zero_stamps_loop(
+    stamps: @mutable [u64],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= stamps.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            stamps[i] = 0;
+            csr_zero_stamps_loop(stamps, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine csr_validate_ops_loop(
+    ops: @[CsrPlanOp],
+    i: u64,
+    ops_n: u64,
+    inst: @[InstalledConformance],
+    inst_direct: bool,
+    inst_idx: @[KeyIndexEntry],
+    inst_idx_n: u64,
+    bdecl: @[CsrBoundaryDecl],
+    bdecl_direct: bool,
+    bdecl_idx: @[KeyIndexEntry],
+    bdecl_idx_n: u64,
+    mach: @[CsrTerminalMachine],
+    mach_direct: bool,
+    mach_idx: @[KeyIndexEntry],
+    mach_idx_n: u64,
+    domains: @[DomainDecl],
+    domains_direct: bool,
+    domains_idx: @[KeyIndexEntry],
+    domains_idx_n: u64,
+    proj_qual_pool: @[u64],
+    param_quals: @[CsrParamQual],
+    entry_claims: @[EntryClaimRow],
+    content_claims: @[CsrContentEntryClaim],
+    content_projs: @[ContentProjection],
+    receipts: @[CompletionReceipt],
+    proj_scratch: @mutable [ContentProjection],
+    claim_stamps: @mutable [u64],
+    out_calls: @mutable [ValidatedCall],
+    emitted_calls: @mutable u64
+) -> u64
+    requires i <= ops_n
+        && ops_n <= ops.length
+        && inst_idx_n <= inst_idx.length
+        && bdecl_idx_n <= bdecl_idx.length
+        && mach_idx_n <= mach_idx.length
+        && domains_idx_n <= domains_idx.length
+    terminates by ops_n - i
+{
+    transition i < ops_n {
+        true -> {
+            let op: CsrPlanOp = ops[i];
+            let fields_eq: bool = (op.flags / OP_FLAG_TERMINAL_FIELDS_EQUAL) % 2 == 1;
+            let susp: bool = (op.flags / OP_FLAG_SUSPENSION_CROSSING) % 2 == 1;
+            let term_susp: bool = (op.flags / OP_FLAG_TERMINAL_SUSPENSION_CROSSING) % 2 == 1;
+            match op.op_kind == OP_EXTERNAL_COMPLETION {
+                true -> {
+                    let p_row: u64 = lookup_inst_row(inst, inst_direct, inst_idx, inst_idx_n, op.boundary_id);
+                    match p_row >= inst.length {
+                        true ->
+                            csr_validate_ops_loop(
+                                ops,
+                                i + 1,
+                                ops_n,
+                                inst,
+                                inst_direct,
+                                inst_idx,
+                                inst_idx_n,
+                                bdecl,
+                                bdecl_direct,
+                                bdecl_idx,
+                                bdecl_idx_n,
+                                mach,
+                                mach_direct,
+                                mach_idx,
+                                mach_idx_n,
+                                domains,
+                                domains_direct,
+                                domains_idx,
+                                domains_idx_n,
+                                proj_qual_pool,
+                                param_quals,
+                                entry_claims,
+                                content_claims,
+                                content_projs,
+                                receipts,
+                                proj_scratch,
+                                claim_stamps,
+                                out_calls,
+                                emitted_calls
+                            ),
+                        _ -> {
+                            let prov: InstalledConformance = inst[p_row];
+                            let b_row: u64 = lookup_csr_bdecl_row(bdecl, bdecl_direct, bdecl_idx, bdecl_idx_n, op.boundary_id);
+                            let c_row: u64 = lookup_csr_mach_row(mach, mach_direct, mach_idx, mach_idx_n, prov.candidate_machine);
+                            let s_row: u64 = lookup_csr_mach_row(mach, mach_direct, mach_idx, mach_idx_n, op.caller_machine);
+                            match b_row >= bdecl.length || c_row >= mach.length || s_row >= mach.length {
+                                true -> VALIDATION_ERR_CALL_MISMATCH,
+                                _ -> {
+                                    let decl: CsrBoundaryDecl = bdecl[b_row];
+                                    let ext_erased: bool = (decl.flags / BDECL_FLAG_EXTERNAL_ERASED) % 2 == 1;
+                                    let accepts: bool = (decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
+                                    match !ext_erased {
+                                        true -> VALIDATION_ERR_EXT_RESULT_NOT_ERASED,
+                                        _ ->
+                                            match !accepts {
+                                                true -> VALIDATION_ERR_EXT_LOGICAL_MISMATCH,
+                                                _ -> {
+                                                    let cand: CsrTerminalMachine = mach[c_row];
+                                                    match op.terminal_matches_count != 1 || !fields_eq || decl.identity != prov.requirement_identity
+                                                            || decl.completion_kind != op.ext_kind || decl.scalar_param_count != op.scalar_arg_count
+                                                            || decl.structural_param_count != op.structural_arg_count || cand.scalar_param_count != op.scalar_arg_count
+                                                            || cand.structural_param_count != op.structural_arg_count || cand.entry_claim_len != 0
+                                                            || cand.content_claim_len != 0 {
+                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                        _ ->
+                                                            match $emitted_calls >= out_calls.length {
+                                                                true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                _ -> {
+                                                                    let cnt: u64 = $emitted_calls;
+                                                                    out_calls[cnt] = ValidatedCall {
+                                                                        caller_machine: op.caller_machine,
+                                                                        site_id: op.site_id,
+                                                                        boundary_id: op.boundary_id,
+                                                                        candidate_machine: prov.candidate_machine,
+                                                                        is_external: true
+                                                                    };
+                                                                    $emitted_calls = cnt + 1;
+                                                                    csr_validate_ops_loop(
+                                                                        ops,
+                                                                        i + 1,
+                                                                        ops_n,
+                                                                        inst,
+                                                                        inst_direct,
+                                                                        inst_idx,
+                                                                        inst_idx_n,
+                                                                        bdecl,
+                                                                        bdecl_direct,
+                                                                        bdecl_idx,
+                                                                        bdecl_idx_n,
+                                                                        mach,
+                                                                        mach_direct,
+                                                                        mach_idx,
+                                                                        mach_idx_n,
+                                                                        domains,
+                                                                        domains_direct,
+                                                                        domains_idx,
+                                                                        domains_idx_n,
+                                                                        proj_qual_pool,
+                                                                        param_quals,
+                                                                        entry_claims,
+                                                                        content_claims,
+                                                                        content_projs,
+                                                                        receipts,
+                                                                        proj_scratch,
+                                                                        claim_stamps,
+                                                                        out_calls,
+                                                                        emitted_calls
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    match op.op_kind == OP_BOUNDARY_CALL {
+                        true -> {
+                            let p_row: u64 = lookup_inst_row(inst, inst_direct, inst_idx, inst_idx_n, op.boundary_id);
+                            match p_row >= inst.length {
+                                true ->
+                                    csr_validate_ops_loop(
+                                        ops,
+                                        i + 1,
+                                        ops_n,
+                                        inst,
+                                        inst_direct,
+                                        inst_idx,
+                                        inst_idx_n,
+                                        bdecl,
+                                        bdecl_direct,
+                                        bdecl_idx,
+                                        bdecl_idx_n,
+                                        mach,
+                                        mach_direct,
+                                        mach_idx,
+                                        mach_idx_n,
+                                        domains,
+                                        domains_direct,
+                                        domains_idx,
+                                        domains_idx_n,
+                                        proj_qual_pool,
+                                        param_quals,
+                                        entry_claims,
+                                        content_claims,
+                                        content_projs,
+                                        receipts,
+                                        proj_scratch,
+                                        claim_stamps,
+                                        out_calls,
+                                        emitted_calls
+                                    ),
+                                _ -> {
+                                    let prov: InstalledConformance = inst[p_row];
+                                    let b_row: u64 = lookup_csr_bdecl_row(bdecl, bdecl_direct, bdecl_idx, bdecl_idx_n, op.boundary_id);
+                                    let c_row: u64 = lookup_csr_mach_row(mach, mach_direct, mach_idx, mach_idx_n, prov.candidate_machine);
+                                    let s_row: u64 = lookup_csr_mach_row(mach, mach_direct, mach_idx, mach_idx_n, op.caller_machine);
+                                    match b_row >= bdecl.length || c_row >= mach.length || s_row >= mach.length || op.terminal_matches_count != 1 {
+                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                        _ -> {
+                                            let decl: CsrBoundaryDecl = bdecl[b_row];
+                                            let cand: CsrTerminalMachine = mach[c_row];
+                                            let r_ok: bool = csr_exact_boundary_result(@op.abs_result, @op.terminal_result, proj_qual_pool) && susp == term_susp
+                                                && decl.identity == prov.requirement_identity && csr_matches_provider_result(
+                                                @op.terminal_result,
+                                                @decl,
+                                                @cand.abs_result,
+                                                @cand.result,
+                                                proj_qual_pool
+                                            ) && op.structural_arg_count == prov.sig_param_count && decl.structural_param_count == op.structural_arg_count
+                                                && cand.structural_param_count == op.structural_arg_count && (op.terminal_result.kind != RES_STRUCTURAL
+                                                || cand.return_claim_paths_ok != 0) && fields_eq;
+                                            match !r_ok {
+                                                true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                _ ->
+                                                    match op.receipt_len != cand.entry_claim_len {
+                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                        _ -> {
+                                                            let claims_st: u64 = match op.receipt_len == 0 {
+                                                                true ->
+                                                                    match cand.content_claim_len != 0 {
+                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                        _ -> VALIDATION_OK
+                                                                    },
+                                                                _ ->
+                                                                    match op.receipt_start > receipts.length || cand.entry_claim_start > entry_claims.length
+                                                                            || cand.content_claim_start > content_claims.length || cand.entry_claim_len > claim_stamps.length {
+                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                        _ ->
+                                                                            match op.receipt_len > receipts.length - op.receipt_start || cand.entry_claim_len > entry_claims.length - cand.entry_claim_start
+                                                                                    || cand.content_claim_len > content_claims.length - cand.content_claim_start {
+                                                                                true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                                _ ->
+                                                                                    match !csr_all_entry_claims_valid(
+                                                                                            entry_claims,
+                                                                                            cand.entry_claim_start,
+                                                                                            0,
+                                                                                            cand.entry_claim_len
+                                                                                        ) {
+                                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                                        _ -> {
+                                                                                            let rec_st: u64 = csr_check_receipts_loop(
+                                                                                                receipts,
+                                                                                                op.receipt_start,
+                                                                                                0,
+                                                                                                op.receipt_len,
+                                                                                                i + 1,
+                                                                                                @decl,
+                                                                                                param_quals,
+                                                                                                entry_claims,
+                                                                                                cand.entry_claim_start,
+                                                                                                cand.entry_claim_len,
+                                                                                                content_claims,
+                                                                                                cand.content_claim_start,
+                                                                                                cand.content_claim_len,
+                                                                                                content_projs,
+                                                                                                domains,
+                                                                                                domains_direct,
+                                                                                                domains_idx,
+                                                                                                domains_idx_n,
+                                                                                                proj_scratch,
+                                                                                                claim_stamps
+                                                                                            );
+                                                                                            match rec_st != VALIDATION_OK {
+                                                                                                true -> rec_st,
+                                                                                                _ ->
+                                                                                                    match !csr_all_content_claims_linked(
+                                                                                                            content_claims,
+                                                                                                            cand.content_claim_start,
+                                                                                                            0,
+                                                                                                            cand.content_claim_len,
+                                                                                                            entry_claims,
+                                                                                                            cand.entry_claim_start,
+                                                                                                            cand.entry_claim_len
+                                                                                                        ) {
+                                                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                                                        _ -> VALIDATION_OK
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            };
+                                                            match claims_st != VALIDATION_OK {
+                                                                true -> claims_st,
+                                                                _ ->
+                                                                    match $emitted_calls >= out_calls.length {
+                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                        _ -> {
+                                                                            let cnt: u64 = $emitted_calls;
+                                                                            out_calls[cnt] = ValidatedCall {
+                                                                                caller_machine: op.caller_machine,
+                                                                                site_id: op.site_id,
+                                                                                boundary_id: op.boundary_id,
+                                                                                candidate_machine: prov.candidate_machine,
+                                                                                is_external: false
+                                                                            };
+                                                                            $emitted_calls = cnt + 1;
+                                                                            csr_validate_ops_loop(
+                                                                                ops,
+                                                                                i + 1,
+                                                                                ops_n,
+                                                                                inst,
+                                                                                inst_direct,
+                                                                                inst_idx,
+                                                                                inst_idx_n,
+                                                                                bdecl,
+                                                                                bdecl_direct,
+                                                                                bdecl_idx,
+                                                                                bdecl_idx_n,
+                                                                                mach,
+                                                                                mach_direct,
+                                                                                mach_idx,
+                                                                                mach_idx_n,
+                                                                                domains,
+                                                                                domains_direct,
+                                                                                domains_idx,
+                                                                                domains_idx_n,
+                                                                                proj_qual_pool,
+                                                                                param_quals,
+                                                                                entry_claims,
+                                                                                content_claims,
+                                                                                content_projs,
+                                                                                receipts,
+                                                                                proj_scratch,
+                                                                                claim_stamps,
+                                                                                out_calls,
+                                                                                emitted_calls
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ ->
+                            match op.op_kind == OP_OTHER {
+                                true ->
+                                    csr_validate_ops_loop(
+                                        ops,
+                                        i + 1,
+                                        ops_n,
+                                        inst,
+                                        inst_direct,
+                                        inst_idx,
+                                        inst_idx_n,
+                                        bdecl,
+                                        bdecl_direct,
+                                        bdecl_idx,
+                                        bdecl_idx_n,
+                                        mach,
+                                        mach_direct,
+                                        mach_idx,
+                                        mach_idx_n,
+                                        domains,
+                                        domains_direct,
+                                        domains_idx,
+                                        domains_idx_n,
+                                        proj_qual_pool,
+                                        param_quals,
+                                        entry_claims,
+                                        content_claims,
+                                        content_projs,
+                                        receipts,
+                                        proj_scratch,
+                                        claim_stamps,
+                                        out_calls,
+                                        emitted_calls
+                                    ),
+                                _ -> VALIDATION_ERR_CALL_MISMATCH
+                            }
+                    }
+            }
+        },
+        _ -> VALIDATION_OK
+    }
+}
+
+public machine validate_installed_provider_calls_csr(
+    inst: @[InstalledConformance],
+    bdecl: @[CsrBoundaryDecl],
+    mach: @[CsrTerminalMachine],
+    domains: @[DomainDecl],
+    ops: @[CsrPlanOp],
+    proj_qual_pool: @[u64],
+    param_quals: @[CsrParamQual],
+    entry_claims: @[EntryClaimRow],
+    content_claims: @[CsrContentEntryClaim],
+    content_projs: @[ContentProjection],
+    receipts: @[CompletionReceipt],
+    inst_idx_scratch: @mutable [KeyIndexEntry],
+    bdecl_idx_scratch: @mutable [KeyIndexEntry],
+    mach_idx_scratch: @mutable [KeyIndexEntry],
+    domains_idx_scratch: @mutable [KeyIndexEntry],
+    proj_scratch: @mutable [ContentProjection],
+    claim_stamps: @mutable [u64],
+    out_calls: @mutable [ValidatedCall]
+) -> CsrCallValidationSummary {
+    let inst_raw: u64 = inst.length;
+    transition inst_raw == 0 {
+        true -> CsrCallValidationSummary {
+                status: VALIDATION_OK,
+                call_count: 0,
+                flags: CSR_FLAG_EMPTY_FAST_PATH
+            },
+        _ -> {
+            let bdecl_raw: u64 = bdecl.length;
+            let mach_raw: u64 = mach.length;
+            let domains_raw: u64 = domains.length;
+            let inst_direct: bool = inst_raw <= 1 || inst_strictly_sorted(inst, 1, inst_raw);
+            let bdecl_direct: bool = bdecl_raw <= 1 || csr_bdecl_strictly_sorted(bdecl, 1, bdecl_raw);
+            let mach_direct: bool = mach_raw <= 1 || csr_mach_strictly_sorted(mach, 1, mach_raw);
+            let domains_direct: bool = domains_raw <= 1 || domains_strictly_sorted(domains, 1, domains_raw);
+            match (!inst_direct && inst_idx_scratch.length < inst_raw) || (!bdecl_direct && bdecl_idx_scratch.length < bdecl_raw) || (!mach_direct
+                    && mach_idx_scratch.length < mach_raw) || (!domains_direct && domains_idx_scratch.length < domains_raw) {
+                true -> CsrCallValidationSummary {
+                        status: VALIDATION_ERR_CALL_MISMATCH,
+                        call_count: 0,
+                        flags: 0
+                    },
+                _ -> {
+                    mutable inst_idx_n: u64 = 0;
+                    match !inst_direct {
+                        true -> {
+                            fill_inst_index_loop(inst, inst_idx_scratch, 0, inst_raw);
+                            heapsort_key_index(inst_idx_scratch, inst_raw);
+                            inst_idx_n = dedup_key_index_loop(inst_idx_scratch, 0, 0, inst_raw);
+                        },
+                        _ -> {}
+                    };
+                    mutable bdecl_idx_n: u64 = 0;
+                    match !bdecl_direct {
+                        true -> {
+                            fill_csr_bdecl_index_loop(bdecl, bdecl_idx_scratch, 0, bdecl_raw);
+                            heapsort_key_index(bdecl_idx_scratch, bdecl_raw);
+                            bdecl_idx_n = dedup_key_index_loop(bdecl_idx_scratch, 0, 0, bdecl_raw);
+                        },
+                        _ -> {}
+                    };
+                    mutable mach_idx_n: u64 = 0;
+                    match !mach_direct {
+                        true -> {
+                            fill_csr_mach_index_loop(mach, mach_idx_scratch, 0, mach_raw);
+                            heapsort_key_index(mach_idx_scratch, mach_raw);
+                            mach_idx_n = dedup_key_index_loop(mach_idx_scratch, 0, 0, mach_raw);
+                        },
+                        _ -> {}
+                    };
+                    mutable domains_idx_n: u64 = 0;
+                    match !domains_direct {
+                        true -> {
+                            fill_domains_index_loop(domains, domains_idx_scratch, 0, domains_raw);
+                            heapsort_key_index(domains_idx_scratch, domains_raw);
+                            domains_idx_n = dedup_key_index_loop(domains_idx_scratch, 0, 0, domains_raw);
+                        },
+                        _ -> {}
+                    };
+                    let stamps_len: u64 = claim_stamps.length;
+                    csr_zero_stamps_loop(claim_stamps, 0, stamps_len);
+                    mutable emitted_calls: u64 = 0;
+                    let st: u64 = match inst_idx_n <= inst_idx_scratch.length && bdecl_idx_n <= bdecl_idx_scratch.length && mach_idx_n <= mach_idx_scratch.length
+                            && domains_idx_n <= domains_idx_scratch.length {
+                        true ->
+                            csr_validate_ops_loop(
+                                ops,
+                                0,
+                                ops.length,
+                                inst,
+                                inst_direct,
+                                @inst_idx_scratch[..],
+                                inst_idx_n,
+                                bdecl,
+                                bdecl_direct,
+                                @bdecl_idx_scratch[..],
+                                bdecl_idx_n,
+                                mach,
+                                mach_direct,
+                                @mach_idx_scratch[..],
+                                mach_idx_n,
+                                domains,
+                                domains_direct,
+                                @domains_idx_scratch[..],
+                                domains_idx_n,
+                                proj_qual_pool,
+                                param_quals,
+                                entry_claims,
+                                content_claims,
+                                content_projs,
+                                receipts,
+                                proj_scratch,
+                                claim_stamps,
+                                out_calls,
+                                @mutable emitted_calls
+                            ),
+                        _ -> VALIDATION_ERR_CALL_MISMATCH
+                    };
+                    let f_i: u64 = match inst_direct {
+                        true -> CSR_FLAG_INST_DIRECT,
+                        _ -> 0
+                    };
+                    let f_b: u64 = match bdecl_direct {
+                        true -> CSR_FLAG_BDECL_DIRECT,
+                        _ -> 0
+                    };
+                    let f_m: u64 = match mach_direct {
+                        true -> CSR_FLAG_MACH_DIRECT,
+                        _ -> 0
+                    };
+                    let f_d: u64 = match domains_direct {
+                        true -> CSR_FLAG_DOMAINS_DIRECT,
+                        _ -> 0
+                    };
+                    let final_count: u64 = match st != VALIDATION_OK {
+                        true -> 0,
+                        _ -> emitted_calls
+                    };
+                    CsrCallValidationSummary {
+                        status: st,
+                        call_count: final_count,
+                        flags: f_i + f_b + f_m + f_d
+                    }
+                }
+            }
+        }
+    }
+}

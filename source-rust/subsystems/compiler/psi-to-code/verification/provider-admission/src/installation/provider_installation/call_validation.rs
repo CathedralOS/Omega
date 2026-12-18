@@ -46,6 +46,90 @@ fn external_completion_provider_result(
     Ok(())
 }
 
+enum SortedKeyIndex<'a, T, K> {
+    Direct(&'a [T], fn(&T) -> K),
+    Indexed(Vec<(K, &'a T)>),
+}
+
+impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
+    fn new(items: &'a [T], key: fn(&T) -> K) -> Self {
+        if items.windows(2).all(|pair| key(&pair[0]) < key(&pair[1])) {
+            return Self::Direct(items, key);
+        }
+        let mut indexed: Vec<(K, &'a T)> = items.iter().map(|row| (key(row), row)).collect();
+        if indexed.len() > 1 {
+            if !indexed.is_sorted_by_key(|(id, _)| *id) {
+                indexed.sort_by_key(|(id, _)| *id);
+            }
+            indexed.dedup_by_key(|(id, _)| *id);
+        }
+        Self::Indexed(indexed)
+    }
+
+    fn get(&self, target: K) -> Option<&'a T> {
+        match self {
+            Self::Direct(items, key) => items
+                .binary_search_by_key(&target, key)
+                .ok()
+                .map(|idx| &items[idx]),
+            Self::Indexed(indexed) => indexed
+                .binary_search_by_key(&target, |(id, _)| *id)
+                .ok()
+                .map(|idx| indexed[idx].1),
+        }
+    }
+}
+
+struct ClaimMatchTracker {
+    inline_mask: u64,
+    overflow: Vec<bool>,
+}
+
+impl ClaimMatchTracker {
+    fn new() -> Self {
+        Self {
+            inline_mask: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn reset(&mut self, len: usize) {
+        self.inline_mask = 0;
+        self.overflow.clear();
+        if len > 64 {
+            self.overflow.resize(len, false);
+        }
+    }
+
+    fn mark_if_unseen(&mut self, idx: usize) -> bool {
+        if idx < 64 && self.overflow.is_empty() {
+            let bit = 1u64 << idx;
+            if self.inline_mask & bit != 0 {
+                return false;
+            }
+            self.inline_mask |= bit;
+            true
+        } else {
+            if self.overflow.is_empty() {
+                self.overflow.resize(idx + 1, false);
+                for i in 0..64 {
+                    if self.inline_mask & (1u64 << i) != 0 && i < self.overflow.len() {
+                        self.overflow[i] = true;
+                    }
+                }
+            }
+            if idx >= self.overflow.len() {
+                self.overflow.resize(idx + 1, false);
+            }
+            if self.overflow[idx] {
+                return false;
+            }
+            self.overflow[idx] = true;
+            true
+        }
+    }
+}
+
 pub(super) fn validate_installed_provider_calls(
     plan: &AbstractOperationPlan,
     module: &terminal_psi::TerminalModule,
@@ -54,36 +138,12 @@ pub(super) fn validate_installed_provider_calls(
     if installed.is_empty() {
         return Ok(Vec::new());
     }
-    let mut installed_by_boundary: Vec<_> =
-        installed.iter().map(|row| (row.boundary, row)).collect();
-    if installed_by_boundary.len() > 1 {
-        if !installed_by_boundary.is_sorted_by_key(|(id, _)| *id) {
-            installed_by_boundary.sort_by_key(|(id, _)| *id);
-        }
-        installed_by_boundary.dedup_by_key(|(id, _)| *id);
-    }
-    let mut boundary_by_id: Vec<_> = plan
-        .boundary_machines
-        .iter()
-        .map(|row| (row.id, row))
-        .collect();
-    if boundary_by_id.len() > 1 {
-        if !boundary_by_id.is_sorted_by_key(|(id, _)| *id) {
-            boundary_by_id.sort_by_key(|(id, _)| *id);
-        }
-        boundary_by_id.dedup_by_key(|(id, _)| *id);
-    }
-    let mut function_by_id: Vec<_> = plan
-        .functions
-        .iter()
-        .map(|row| (row.machine, row))
-        .collect();
-    if function_by_id.len() > 1 {
-        if !function_by_id.is_sorted_by_key(|(id, _)| *id) {
-            function_by_id.sort_by_key(|(id, _)| *id);
-        }
-        function_by_id.dedup_by_key(|(id, _)| *id);
-    }
+    let installed_by_boundary = SortedKeyIndex::new(installed, |row| row.boundary);
+    let boundary_by_id = SortedKeyIndex::new(&plan.boundary_machines, |row| row.id);
+    let function_by_id = SortedKeyIndex::new(&plan.functions, |row| row.machine);
+    let mut expected_claims: Vec<(u32, &[StructuralPathSegment], semantic_vocabulary::ClaimId)> =
+        Vec::new();
+    let mut matched_claims = ClaimMatchTracker::new();
     let mut calls = Vec::new();
     for caller in &plan.functions {
         for operation in caller.operations() {
@@ -97,12 +157,9 @@ pub(super) fn validate_installed_provider_calls(
                 frontier_lower_bound,
             } = operation
             {
-                let Ok(provider_idx) =
-                    installed_by_boundary.binary_search_by_key(boundary, |(id, _)| *id)
-                else {
+                let Some(provider) = installed_by_boundary.get(*boundary) else {
                     continue;
                 };
-                let provider = installed_by_boundary[provider_idx].1;
                 let invocation_site =
                     semantic_vocabulary::InvocationSite::ExternalCompletion(*psi_edge);
                 let malformed = || ProviderInstallationError::InstalledCallMismatch {
@@ -110,11 +167,7 @@ pub(super) fn validate_installed_provider_calls(
                     invocation_site,
                     boundary: *boundary,
                 };
-                let declaration = boundary_by_id
-                    .binary_search_by_key(boundary, |(id, _)| *id)
-                    .ok()
-                    .map(|idx| boundary_by_id[idx].1)
-                    .ok_or_else(malformed)?;
+                let declaration = boundary_by_id.get(*boundary).ok_or_else(malformed)?;
                 let candidate = module.machine(provider.candidate).ok_or_else(malformed)?;
                 let source = module.machine(caller.machine).ok_or_else(malformed)?;
                 let mut edges = source
@@ -210,26 +263,17 @@ pub(super) fn validate_installed_provider_calls(
             else {
                 continue;
             };
-            let Ok(provider_idx) =
-                installed_by_boundary.binary_search_by_key(boundary, |(id, _)| *id)
-            else {
+            let Some(provider) = installed_by_boundary.get(*boundary) else {
                 continue;
             };
-            let provider = installed_by_boundary[provider_idx].1;
             let malformed = || ProviderInstallationError::InstalledCallMismatch {
                 caller: caller.machine,
                 invocation_site: (*psi_operation).into(),
                 boundary: *boundary,
             };
-            let boundary_declaration = boundary_by_id
-                .binary_search_by_key(boundary, |(id, _)| *id)
-                .ok()
-                .map(|idx| boundary_by_id[idx].1)
-                .ok_or_else(malformed)?;
+            let boundary_declaration = boundary_by_id.get(*boundary).ok_or_else(malformed)?;
             let candidate = function_by_id
-                .binary_search_by_key(&provider.candidate, |(id, _)| *id)
-                .ok()
-                .map(|idx| function_by_id[idx].1)
+                .get(provider.candidate)
                 .ok_or_else(malformed)?;
             let terminal_candidate = module.machine(provider.candidate).ok_or_else(malformed)?;
             let terminal_caller = module.machine(caller.machine).ok_or_else(malformed)?;
@@ -309,7 +353,8 @@ pub(super) fn validate_installed_provider_calls(
                     return Err(malformed());
                 }
             } else {
-                let mut expected_claims = Vec::with_capacity(terminal_candidate.entry_claims.len());
+                expected_claims.clear();
+                expected_claims.reserve(terminal_candidate.entry_claims.len());
                 for claim in &terminal_candidate.entry_claims {
                     let argument_index = terminal_psi::structural_parameter_position(
                         &terminal_candidate.structural_parameters,
@@ -318,12 +363,19 @@ pub(super) fn validate_installed_provider_calls(
                     .ok_or_else(malformed)? as u32;
                     expected_claims.push((argument_index, claim.path.as_slice(), claim.claim));
                 }
+                matched_claims.reset(expected_claims.len());
                 for receipt in completion_receipts {
-                    let mut matches = expected_claims.iter().filter(|(position, path, _)| {
-                        *position == receipt.argument_index && *path == receipt.path.as_slice()
-                    });
-                    let (_, _, candidate_claim) = matches.next().ok_or_else(malformed)?;
-                    if matches.next().is_some() {
+                    let mut matches =
+                        expected_claims
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, (position, path, _))| {
+                                *position == receipt.argument_index
+                                    && *path == receipt.path.as_slice()
+                            });
+                    let (match_idx, (_, _, candidate_claim)) =
+                        matches.next().ok_or_else(malformed)?;
+                    if matches.next().is_some() || !matched_claims.mark_if_unseen(match_idx) {
                         return Err(malformed());
                     }
                     let source = completion_claim_sources
@@ -359,17 +411,6 @@ pub(super) fn validate_installed_provider_calls(
                     {
                         return Err(malformed());
                     }
-                }
-                if expected_claims.iter().any(|(position, path, _)| {
-                    completion_receipts
-                        .iter()
-                        .filter(|receipt| {
-                            receipt.argument_index == *position && receipt.path.as_slice() == *path
-                        })
-                        .count()
-                        != 1
-                }) {
-                    return Err(malformed());
                 }
                 if terminal_candidate
                     .content_entry_claims
@@ -413,7 +454,7 @@ fn claim_content_projections(
     if selected.is_empty() {
         return Ok(Vec::new());
     }
-    let mut projections = Vec::new();
+    let mut projections = Vec::with_capacity(selected.len());
     for domain in selected {
         let declaration = module
             .structural_domain(domain)
@@ -427,7 +468,7 @@ fn claim_content_projections(
     }
     if projections.len() > 1 {
         if !projections.is_sorted() {
-            projections.sort();
+            projections.sort_unstable();
         }
         projections.dedup();
     }
@@ -494,6 +535,64 @@ fn matches_provider_result(
                     .all(|row| candidate.projected_qualifications.contains(row))
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Row {
+        id: u32,
+        tag: u32,
+    }
+
+    #[test]
+    fn sorted_key_index_uses_direct_fast_path_and_stable_first_dedup() {
+        let sorted = [
+            Row { id: 10, tag: 1 },
+            Row { id: 20, tag: 2 },
+            Row { id: 30, tag: 3 },
+        ];
+        let direct = SortedKeyIndex::new(&sorted, |row| row.id);
+        assert!(matches!(direct, SortedKeyIndex::Direct(..)));
+        assert_eq!(direct.get(20).map(|row| row.tag), Some(2));
+        assert_eq!(direct.get(25), None);
+
+        // Unsorted with duplicate id=10 must preserve first occurrence (tag=101).
+        let unsorted = [
+            Row { id: 30, tag: 300 },
+            Row { id: 10, tag: 101 },
+            Row { id: 10, tag: 999 },
+            Row { id: 20, tag: 200 },
+        ];
+        let indexed = SortedKeyIndex::new(&unsorted, |row| row.id);
+        assert!(matches!(indexed, SortedKeyIndex::Indexed(..)));
+        assert_eq!(indexed.get(10).map(|row| row.tag), Some(101));
+        assert_eq!(indexed.get(20).map(|row| row.tag), Some(200));
+        assert_eq!(indexed.get(30).map(|row| row.tag), Some(300));
+        assert_eq!(indexed.get(15), None);
+    }
+
+    #[test]
+    fn claim_match_tracker_handles_inline_and_overflow_modes() {
+        let mut tracker = ClaimMatchTracker::new();
+        tracker.reset(4);
+        assert!(tracker.mark_if_unseen(0));
+        assert!(tracker.mark_if_unseen(3));
+        assert!(!tracker.mark_if_unseen(3));
+
+        // Overflow mode (> 64 claims) and reset back to inline mode.
+        tracker.reset(80);
+        assert!(tracker.mark_if_unseen(0));
+        assert!(tracker.mark_if_unseen(79));
+        assert!(!tracker.mark_if_unseen(79));
+
+        tracker.reset(8);
+        assert!(tracker.overflow.is_empty());
+        assert!(tracker.mark_if_unseen(0));
+        assert!(!tracker.mark_if_unseen(0));
     }
 }
 
