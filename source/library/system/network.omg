@@ -254,7 +254,8 @@ public machine endpoint_is_specified(
 ) -> bool {
     transition addr.family {
         AddressFamily::Unspecified -> false,
-        _ -> true
+        AddressFamily::Ipv4 -> true,
+        AddressFamily::Ipv6 -> true
     }
 }
 
