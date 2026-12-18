@@ -338,8 +338,6 @@ pub(super) fn lower_atomic_event(
         emit_addr_const(off, ctx.is_memory64, out);
         emit_addr_add(ctx.is_memory64, out);
     }
-    let addr_loc = ctx.alloc_local(ctx.addr_ty);
-    out.push(Instruction::LocalSet(addr_loc));
 
     let fallback_scalar = match event {
         AbstractAtomicEvent::Load { result, .. } => Some(result.scalar_type),
@@ -365,6 +363,8 @@ pub(super) fn lower_atomic_event(
     let memarg = Some(MemArg::new(u32::from(byte_size), 0));
     let op_vt = if is_64 { ValType::I64 } else { ValType::I32 };
 
+    // Target address is already on top of the operand stack; consume it directly
+    // without allocating a single-use `addr_loc` scratch local.
     match event {
         AbstractAtomicEvent::Load { result, .. } => {
             let res_vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
@@ -376,7 +376,6 @@ pub(super) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_LOAD,
                 _ => SUBOP_I64_ATOMIC_LOAD,
             };
-            out.push(Instruction::LocalGet(addr_loc));
             out.push(atomic_instruction(subop, memarg));
             adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
             out.push(Instruction::LocalSet(dst));
@@ -388,7 +387,6 @@ pub(super) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_STORE,
                 _ => SUBOP_I64_ATOMIC_STORE,
             };
-            out.push(Instruction::LocalGet(addr_loc));
             ctx.push_arg_as_type(*value, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
         }
@@ -423,7 +421,6 @@ pub(super) fn lower_atomic_event(
                 (AbstractAtomicReadModifyWrite::FetchXor, 4) => SUBOP_I32_ATOMIC_RMW_XOR,
                 (AbstractAtomicReadModifyWrite::FetchXor, _) => SUBOP_I64_ATOMIC_RMW_XOR,
             };
-            out.push(Instruction::LocalGet(addr_loc));
             ctx.push_arg_as_type(*operand, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
             adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
@@ -439,7 +436,6 @@ pub(super) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_RMW_XCHG,
                 _ => SUBOP_I64_ATOMIC_RMW_XCHG,
             };
-            out.push(Instruction::LocalGet(addr_loc));
             ctx.push_arg_as_type(*value, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
             adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
@@ -461,7 +457,6 @@ pub(super) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_RMW_CMPXCHG,
                 _ => SUBOP_I64_ATOMIC_RMW_CMPXCHG,
             };
-            out.push(Instruction::LocalGet(addr_loc));
             ctx.push_arg_as_type(*expected, op_vt, out);
             ctx.push_arg_as_type(*replacement, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
@@ -482,32 +477,6 @@ pub(super) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_RMW_CMPXCHG,
                 _ => SUBOP_I64_ATOMIC_RMW_CMPXCHG,
             };
-            let exp_loc = ctx.alloc_local(op_vt);
-            ctx.push_arg_as_type(*expected, op_vt, out);
-            if byte_size == 1 {
-                out.push(Instruction::I32Const(0xFF));
-                out.push(Instruction::I32And);
-            } else if byte_size == 2 {
-                out.push(Instruction::I32Const(0xFFFF));
-                out.push(Instruction::I32And);
-            }
-            out.push(Instruction::LocalSet(exp_loc));
-
-            let rep_loc = ctx.alloc_local(op_vt);
-            ctx.push_arg_as_type(*replacement, op_vt, out);
-            out.push(Instruction::LocalSet(rep_loc));
-
-            let prior_loc = ctx.alloc_local(op_vt);
-            out.push(Instruction::LocalGet(addr_loc));
-            out.push(Instruction::LocalGet(exp_loc));
-            out.push(Instruction::LocalGet(rep_loc));
-            out.push(atomic_instruction(subop, memarg));
-            out.push(Instruction::LocalSet(prior_loc));
-
-            let out_ptr = ctx.alloc_local(ctx.addr_ty);
-            ctx.record_place_ptr(outcome.place, out);
-            out.push(Instruction::LocalSet(out_ptr));
-
             let (mismatched_tag, mismatched_off, exchanged_tag, exchanged_off, is_observing) =
                 if let Some(layout) = ctx.layouts.get(outcome.structural_type)
                     && let crate::wasm::memory::WasmTypeLayoutKind::Sum { cases, .. } = &layout.kind
@@ -526,7 +495,43 @@ pub(super) fn lower_atomic_event(
                     (0, Some(4), 1, None, true)
                 };
 
-            out.push(Instruction::LocalGet(prior_loc));
+            let out_ptr = ctx.alloc_local(ctx.addr_ty);
+            ctx.record_place_ptr(outcome.place, out);
+            out.push(Instruction::LocalSet(out_ptr));
+
+            // Stack holds `[addr]`; push `expected` and tee into `exp_loc`, then push
+            // `replacement` (teeing into `rep_loc` only if the mismatch branch stores it).
+            let exp_loc = ctx.alloc_local(op_vt);
+            ctx.push_arg_as_type(*expected, op_vt, out);
+            if byte_size == 1 {
+                out.push(Instruction::I32Const(0xFF));
+                out.push(Instruction::I32And);
+            } else if byte_size == 2 {
+                out.push(Instruction::I32Const(0xFFFF));
+                out.push(Instruction::I32And);
+            }
+            out.push(Instruction::LocalTee(exp_loc));
+
+            let rep_loc = if !is_observing && mismatched_off.is_some() {
+                let loc = ctx.alloc_local(op_vt);
+                ctx.push_arg_as_type(*replacement, op_vt, out);
+                out.push(Instruction::LocalTee(loc));
+                Some(loc)
+            } else {
+                ctx.push_arg_as_type(*replacement, op_vt, out);
+                None
+            };
+
+            out.push(atomic_instruction(subop, memarg));
+            let prior_loc = if exchanged_off.is_some() || (is_observing && mismatched_off.is_some())
+            {
+                let loc = ctx.alloc_local(op_vt);
+                out.push(Instruction::LocalTee(loc));
+                Some(loc)
+            } else {
+                None
+            };
+
             out.push(Instruction::LocalGet(exp_loc));
             out.push(if is_64 {
                 Instruction::I64Eq
@@ -537,7 +542,7 @@ pub(super) fn lower_atomic_event(
             out.push(Instruction::LocalGet(out_ptr));
             out.push(Instruction::I32Const(exchanged_tag));
             out.push(Instruction::I32Store(MemArg::new(4, 0)));
-            if let Some(off) = exchanged_off {
+            if let (Some(off), Some(prior_loc)) = (exchanged_off, prior_loc) {
                 out.push(Instruction::LocalGet(out_ptr));
                 out.push(Instruction::LocalGet(prior_loc));
                 sign_extend_subword_atomic(byte_size, is_signed, out);
@@ -555,9 +560,11 @@ pub(super) fn lower_atomic_event(
             if let Some(off) = mismatched_off {
                 out.push(Instruction::LocalGet(out_ptr));
                 if is_observing {
-                    out.push(Instruction::LocalGet(prior_loc));
-                    sign_extend_subword_atomic(byte_size, is_signed, out);
-                } else {
+                    if let Some(prior_loc) = prior_loc {
+                        out.push(Instruction::LocalGet(prior_loc));
+                        sign_extend_subword_atomic(byte_size, is_signed, out);
+                    }
+                } else if let Some(rep_loc) = rep_loc {
                     out.push(Instruction::LocalGet(rep_loc));
                 }
                 emit_scalar_store(

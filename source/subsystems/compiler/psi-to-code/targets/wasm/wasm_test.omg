@@ -13,6 +13,7 @@ use lowering/lower_activation.omg as la;
 use lowering/lower_storage_and_scalar.omg as lss;
 use binary/memory_arena_and_validator.omg as mav;
 use lowering/memory_layout.omg as mlay;
+use lowering/ops_atomic_and_bswap.omg as oab;
 use lowering/ops_float_and_workers.omg as ofw;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
@@ -4433,4 +4434,121 @@ public machine test_wasm_float_ops_and_worker_topo_order(
     edges[1u64] = |ofw|::WorkerDepEdge { caller: 20u64, callee: 10u64 };
     let s_cyc: |ofw|::WorkerSortResult = |entry|::wasm_sort_worker_machines_postorder(@raw_w[..], 3u64, @edges[..], 2u64, @mutable ordered[..]);
     require_ok(s_cyc.ok && s_cyc.count == 3u64 && ordered[0u64] == 20u64 && ordered[1u64] == 10u64 && ordered[2u64] == 30u64);
+}
+
+public machine test_wasm_atomic_event_and_bswap_emitters(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable out_ops: [|am|::WasmOp; 64] = zero_value::<[|am|::WasmOp; 64]>();
+    mutable local_types: [u8; 16] = zero_value::<[u8; 16]>();
+
+    // 1. Atomic Fence emits single `0xFE 0x03 0x00` with 0 locals.
+    let req_fence: |oab|::AtomicEventRequest = |oab|::AtomicEventRequest {
+        event_kind: |oab|::ATOMIC_EVENT_FENCE,
+        rmw_op: 0u8,
+        scalar_type: |ir|::SCALAR_TYPE_U32,
+        is_memory64: false,
+        val0_local: 0u32,
+        val1_local: 0u32,
+        result_local: 0u32,
+        result_val_type: |am|::VALTYPE_I32,
+        tmp_i64_local: 0u32,
+        out_ptr_local: 0u32,
+        mismatched_tag: 0u32,
+        has_mismatched_off: false,
+        mismatched_off: 0u64,
+        exchanged_tag: 1u32,
+        has_exchanged_off: false,
+        exchanged_off: 0u64,
+        is_observing: true
+    };
+    let r_fence: |oab|::AtomicEmitResult = |entry|::wasm_emit_atomic_event(req_fence, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_fence.ok && r_fence.op_count == 1u64 && r_fence.allocated_locals == 0u64);
+    let e_fence: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, out_ops[0u64]);
+    require_ok(e_fence.status == |leb|::CODEC_OK && e_fence.next_cursor == 3u64 && bufs.bytes_buf[0u64] == 0xFEu8 && bufs.bytes_buf[1u64] == 0x03u8
+        && bufs.bytes_buf[2u64] == 0x00u8);
+
+    // 2. Signed i8 Atomic Load consumes stack address directly (0 locals) and sign-extends via `i32.extend8_s`.
+    let req_ld_i8: |oab|::AtomicEventRequest = |oab|::AtomicEventRequest {
+        event_kind: |oab|::ATOMIC_EVENT_LOAD,
+        rmw_op: 0u8,
+        scalar_type: |ir|::SCALAR_TYPE_I8,
+        is_memory64: false,
+        val0_local: 0u32,
+        val1_local: 0u32,
+        result_local: 1u32,
+        result_val_type: |am|::VALTYPE_I32,
+        tmp_i64_local: 0u32,
+        out_ptr_local: 0u32,
+        mismatched_tag: 0u32,
+        has_mismatched_off: false,
+        mismatched_off: 0u64,
+        exchanged_tag: 1u32,
+        has_exchanged_off: false,
+        exchanged_off: 0u64,
+        is_observing: true
+    };
+    let r_ld: |oab|::AtomicEmitResult = |entry|::wasm_emit_atomic_event(req_ld_i8, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_ld.ok && r_ld.allocated_locals == 0u64 && r_ld.op_count == 3u64);
+    require_ok(out_ops[0u64].subopcode == |am|::SUBOP_I32_ATOMIC_LOAD8_U && out_ops[1u64].kind == |am|::OP_I32_EXTEND8_S && out_ops[2u64].kind == |am|::OP_LOCAL_SET);
+
+    // 3. Observing `CompareExchangeOnce` on i16 allocates only 2 locals (`exp`, `prior` — elides `addr` and `rep`!) and uses `LocalTee`.
+    let req_cas_obs: |oab|::AtomicEventRequest = |oab|::AtomicEventRequest {
+        event_kind: |oab|::ATOMIC_EVENT_CMPXCHG_ONCE,
+        rmw_op: 0u8,
+        scalar_type: |ir|::SCALAR_TYPE_I16,
+        is_memory64: false,
+        val0_local: 0u32,
+        val1_local: 1u32,
+        result_local: 0u32,
+        result_val_type: |am|::VALTYPE_I32,
+        tmp_i64_local: 0u32,
+        out_ptr_local: 2u32,
+        mismatched_tag: 0u32,
+        has_mismatched_off: true,
+        mismatched_off: 4u64,
+        exchanged_tag: 1u32,
+        has_exchanged_off: false,
+        exchanged_off: 0u64,
+        is_observing: true
+    };
+    let r_cas: |oab|::AtomicEmitResult = |entry|::wasm_emit_atomic_event(req_cas_obs, 3u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_cas.ok && r_cas.allocated_locals == 2u64 && r_cas.op_count == 22u64);
+    require_ok(out_ops[3u64].kind == |am|::OP_LOCAL_TEE && out_ops[5u64].subopcode == |am|::SUBOP_I32_ATOMIC_RMW16_CMPXCHG_U && out_ops[6u64].kind == |am|::OP_LOCAL_TEE);
+
+    // 4. Negative twin: 128-bit atomic compare-exchange must fail closed (`ok == false`).
+    let req_u128: |oab|::AtomicEventRequest = |oab|::AtomicEventRequest {
+        event_kind: |oab|::ATOMIC_EVENT_CMPXCHG,
+        rmw_op: 0u8,
+        scalar_type: |oab|::SCALAR_TYPE_U128,
+        is_memory64: false,
+        val0_local: 0u32,
+        val1_local: 1u32,
+        result_local: 2u32,
+        result_val_type: |am|::VALTYPE_I64,
+        tmp_i64_local: 3u32,
+        out_ptr_local: 0u32,
+        mismatched_tag: 0u32,
+        has_mismatched_off: false,
+        mismatched_off: 0u64,
+        exchanged_tag: 1u32,
+        has_exchanged_off: false,
+        exchanged_off: 0u64,
+        is_observing: true
+    };
+    require_ok(!|entry|::wasm_emit_atomic_event(req_u128, 4u32, @mutable out_ops[..], 0u64, @mutable local_types[..]).ok);
+
+    // 5. Compact `bswap32` (11 ops) and `bswap64` (24 ops) with exact rotate opcodes.
+    let r_b32: |am|::EmitStreamResult = |entry|::wasm_emit_bswap32(1u32, @mutable out_ops[..], 0u64);
+    require_ok(r_b32.ok && r_b32.count == 11u64 && out_ops[4u64].kind == |am|::OP_I32_ROTR && out_ops[9u64].kind == |am|::OP_I32_ROTL);
+    let e_rotr: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, out_ops[4u64]);
+    require_ok(e_rotr.status == |leb|::CODEC_OK && e_rotr.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x78u8);
+
+    let r_b64: |am|::EmitStreamResult = |entry|::wasm_emit_bswap64(1u32, @mutable out_ops[..], 0u64);
+    require_ok(r_b64.ok && r_b64.count == 24u64 && out_ops[22u64].imm_u64 == 32u64 && out_ops[23u64].kind == |am|::OP_I64_ROTR);
+    let e_rotr64: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, out_ops[23u64]);
+    require_ok(e_rotr64.status == |leb|::CODEC_OK && e_rotr64.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x8Au8);
 }

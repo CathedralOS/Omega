@@ -1,0 +1,809 @@
+// WebAssembly atomic event lowering (`0xFE` threads prefix) and compact
+// byte-swap (`bswap32` / `bswap64`) Wasm instruction stream emitters.
+//
+// Mirrors:
+// - `targets/wasm/src/lower/ops_ext.rs` (`atomic_scalar_geometry`,
+//   `sign_extend_subword_atomic`, `adapt_atomic_result_type`, `lower_atomic_event`)
+// - `targets/wasm/src/lower/ops.rs` (`emit_bswap32`, `emit_bswap64`)
+//
+// Zero heap allocation, proved totality, stack-direct address consumption (no
+// single-use `addr_loc` scratch local), and `LocalTee`-optimized CAS outcome
+// emission.
+
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use lowering/atomics_and_memory64.omg as am;
+
+// Atomic event kinds matching `AbstractAtomicEvent`.
+public const ATOMIC_EVENT_FENCE: u8 = 0u8;
+public const ATOMIC_EVENT_LOAD: u8 = 1u8;
+public const ATOMIC_EVENT_STORE: u8 = 2u8;
+public const ATOMIC_EVENT_RMW: u8 = 3u8;
+public const ATOMIC_EVENT_SWAP: u8 = 4u8;
+public const ATOMIC_EVENT_CMPXCHG: u8 = 5u8;
+public const ATOMIC_EVENT_CMPXCHG_ONCE: u8 = 6u8;
+
+// Extended scalar type tags (outside 1..=64-bit integer tags 2..=129).
+public const SCALAR_TYPE_ADDRESS: u8 = 201u8;
+public const SCALAR_TYPE_U128: u8 = 202u8;
+public const SCALAR_TYPE_I128: u8 = 203u8;
+
+// Read-modify-write ops matching `AbstractAtomicReadModifyWrite`.
+public const ATOMIC_RMW_ADD: u8 = 0u8;
+public const ATOMIC_RMW_SUB: u8 = 1u8;
+public const ATOMIC_RMW_AND: u8 = 2u8;
+public const ATOMIC_RMW_OR: u8 = 3u8;
+public const ATOMIC_RMW_XOR: u8 = 4u8;
+
+public data AtomicScalarGeometry [copy] {
+    ok: bool;
+    byte_size: u8;
+    align_log2: u32;
+    is_64: bool;
+    is_signed: bool;
+}
+
+public data AtomicEventRequest [copy] {
+    event_kind: u8;
+    rmw_op: u8;
+    scalar_type: u8;
+    is_memory64: bool;
+    val0_local: u32;
+    val1_local: u32;
+    result_local: u32;
+    result_val_type: u8;
+    tmp_i64_local: u32;
+    out_ptr_local: u32;
+    mismatched_tag: u32;
+    has_mismatched_off: bool;
+    mismatched_off: u64;
+    exchanged_tag: u32;
+    has_exchanged_off: bool;
+    exchanged_off: u64;
+    is_observing: bool;
+}
+
+public data AtomicEmitResult [copy] {
+    ok: bool;
+    op_count: u64;
+    next_local: u32;
+    allocated_locals: u64;
+}
+
+data LocalAlloc [copy] {
+    ok: bool;
+    next_local: u32;
+    allocated: u64;
+}
+
+data AllocOne [copy] {
+    alloc: LocalAlloc;
+    local: u32;
+}
+
+machine fail_stream(
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    ensures !result.ok && result.count == s.count
+{
+    |am|::EmitStreamResult { ok: false, count: s.count }
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !s.ok {
+        true -> s,
+        false -> {
+            transition s.count < out_ops.length {
+                false -> fail_stream(s),
+                true -> {
+                    out_ops[s.count] = op;
+                    |am|::EmitStreamResult { ok: true, count: s.count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine alloc_local(
+    out_local_types: @mutable [u8],
+    al: LocalAlloc,
+    val_type: u8
+) -> AllocOne
+    requires al.allocated <= out_local_types.length
+    ensures result.alloc.allocated <= out_local_types.length
+{
+    transition !al.ok || al.allocated >= out_local_types.length || al.next_local == 0xFFFFFFFFu32 {
+        true -> AllocOne {
+                alloc: LocalAlloc {
+                    ok: false,
+                    next_local: al.next_local,
+                    allocated: al.allocated
+                },
+                local: 0u32
+            },
+        false -> {
+            out_local_types[al.allocated] = val_type;
+            AllocOne {
+                alloc: LocalAlloc {
+                    ok: true,
+                    next_local: al.next_local + 1u32,
+                    allocated: al.allocated + 1u64
+                },
+                local: al.next_local
+            }
+        }
+    }
+}
+
+public machine atomic_scalar_geometry(
+    scalar_type: u8,
+    is_memory64: bool
+) -> AtomicScalarGeometry {
+    transition scalar_type == SCALAR_TYPE_U128 || scalar_type == SCALAR_TYPE_I128 {
+        true -> AtomicScalarGeometry {
+                ok: false,
+                byte_size: 0u8,
+                align_log2: 0u32,
+                is_64: false,
+                is_signed: false
+            },
+        false -> {
+            transition scalar_type == |ir|::SCALAR_TYPE_BOOL {
+                true -> AtomicScalarGeometry {
+                        ok: true,
+                        byte_size: 1u8,
+                        align_log2: 0u32,
+                        is_64: false,
+                        is_signed: false
+                    },
+                false -> {
+                    transition scalar_type == SCALAR_TYPE_ADDRESS {
+                        true ->
+                            match is_memory64 {
+                                true -> AtomicScalarGeometry {
+                                        ok: true,
+                                        byte_size: 8u8,
+                                        align_log2: 3u32,
+                                        is_64: true,
+                                        is_signed: false
+                                    },
+                                false -> AtomicScalarGeometry {
+                                        ok: true,
+                                        byte_size: 4u8,
+                                        align_log2: 2u32,
+                                        is_64: false,
+                                        is_signed: false
+                                    }
+                            },
+                        false -> {
+                            transition |ir|::is_integer(scalar_type) {
+                                false -> AtomicScalarGeometry {
+                                        ok: true,
+                                        byte_size: 8u8,
+                                        align_log2: 3u32,
+                                        is_64: true,
+                                        is_signed: false
+                                    },
+                                true -> {
+                                    let bits: u16 = |ir|::integer_bits(scalar_type);
+                                    let is_signed: bool = |ir|::signed_integer(scalar_type);
+                                    match bits == 8u16 {
+                                        true -> AtomicScalarGeometry {
+                                                ok: true,
+                                                byte_size: 1u8,
+                                                align_log2: 0u32,
+                                                is_64: false,
+                                                is_signed: is_signed
+                                            },
+                                        false ->
+                                            match bits == 16u16 {
+                                                true -> AtomicScalarGeometry {
+                                                        ok: true,
+                                                        byte_size: 2u8,
+                                                        align_log2: 1u32,
+                                                        is_64: false,
+                                                        is_signed: is_signed
+                                                    },
+                                                false ->
+                                                    match bits == 32u16 {
+                                                        true ->
+                                                            AtomicScalarGeometry {
+                                                                ok: true,
+                                                                byte_size: 4u8,
+                                                                align_log2: 2u32,
+                                                                is_64: false,
+                                                                is_signed: is_signed
+                                                            },
+                                                        false ->
+                                                            AtomicScalarGeometry {
+                                                                ok: true,
+                                                                byte_size: 8u8,
+                                                                align_log2: 3u32,
+                                                                is_64: true,
+                                                                is_signed: is_signed
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sign_extend_subword_atomic(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    byte_size: u8,
+    is_signed: bool
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !is_signed {
+        true -> s,
+        false -> {
+            transition byte_size == 1u8 {
+                true -> push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_I32_EXTEND8_S)),
+                false -> {
+                    transition byte_size == 2u8 {
+                        true -> push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_I32_EXTEND16_S)),
+                        false -> s
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine adapt_atomic_result_type(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    geom: AtomicScalarGeometry,
+    target_vt: u8,
+    tmp_i64: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = sign_extend_subword_atomic(out_ops, s, geom.byte_size, geom.is_signed);
+    transition !geom.is_64 && target_vt == |am|::VALTYPE_I64 {
+        true -> {
+            let ext_op: u8 = match geom.is_signed {
+                true -> |am|::OP_I64_EXTEND_I32_S,
+                false -> |am|::OP_I64_EXTEND_I32_U
+            };
+            push_op(out_ops, s1, |am|::wasm_op_simple(ext_op))
+        },
+        false -> {
+            transition geom.is_64 && target_vt == |am|::VALTYPE_I32 {
+                false -> s1,
+                true -> {
+                    transition !s1.ok {
+                        true -> s1,
+                        false -> |am|::emit_checked_u64_to_i32(tmp_i64, out_ops, s1.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_rmw_subop(
+    rmw_op: u8,
+    byte_size: u8
+) -> u32 {
+    match rmw_op == ATOMIC_RMW_ADD {
+        true ->
+            match byte_size == 1u8 {
+                true -> |am|::SUBOP_I32_ATOMIC_RMW8_ADD_U,
+                false ->
+                    match byte_size == 2u8 {
+                        true -> |am|::SUBOP_I32_ATOMIC_RMW16_ADD_U,
+                        false ->
+                            match byte_size == 4u8 {
+                                true -> |am|::SUBOP_I32_ATOMIC_RMW_ADD,
+                                false -> |am|::SUBOP_I64_ATOMIC_RMW_ADD
+                            }
+                    }
+            },
+        false ->
+            match rmw_op == ATOMIC_RMW_SUB {
+                true ->
+                    match byte_size == 1u8 {
+                        true -> |am|::SUBOP_I32_ATOMIC_RMW8_SUB_U,
+                        false ->
+                            match byte_size == 2u8 {
+                                true -> |am|::SUBOP_I32_ATOMIC_RMW16_SUB_U,
+                                false ->
+                                    match byte_size == 4u8 {
+                                        true -> |am|::SUBOP_I32_ATOMIC_RMW_SUB,
+                                        false -> |am|::SUBOP_I64_ATOMIC_RMW_SUB
+                                    }
+                            }
+                    },
+                false ->
+                    match rmw_op == ATOMIC_RMW_AND {
+                        true ->
+                            match byte_size == 1u8 {
+                                true -> |am|::SUBOP_I32_ATOMIC_RMW8_AND_U,
+                                false ->
+                                    match byte_size == 2u8 {
+                                        true -> |am|::SUBOP_I32_ATOMIC_RMW16_AND_U,
+                                        false ->
+                                            match byte_size == 4u8 {
+                                                true -> |am|::SUBOP_I32_ATOMIC_RMW_AND,
+                                                false -> |am|::SUBOP_I64_ATOMIC_RMW_AND
+                                            }
+                                    }
+                            },
+                        false ->
+                            match rmw_op == ATOMIC_RMW_OR {
+                                true ->
+                                    match byte_size == 1u8 {
+                                        true -> |am|::SUBOP_I32_ATOMIC_RMW8_OR_U,
+                                        false ->
+                                            match byte_size == 2u8 {
+                                                true -> |am|::SUBOP_I32_ATOMIC_RMW16_OR_U,
+                                                false ->
+                                                    match byte_size == 4u8 {
+                                                        true -> |am|::SUBOP_I32_ATOMIC_RMW_OR,
+                                                        false -> |am|::SUBOP_I64_ATOMIC_RMW_OR
+                                                    }
+                                            }
+                                    },
+                                false ->
+                                    match rmw_op == ATOMIC_RMW_XOR {
+                                        true ->
+                                            match byte_size == 1u8 {
+                                                true -> |am|::SUBOP_I32_ATOMIC_RMW8_XOR_U,
+                                                false ->
+                                                    match byte_size == 2u8 {
+                                                        true -> |am|::SUBOP_I32_ATOMIC_RMW16_XOR_U,
+                                                        false ->
+                                                            match byte_size == 4u8 {
+                                                                true -> |am|::SUBOP_I32_ATOMIC_RMW_XOR,
+                                                                false -> |am|::SUBOP_I64_ATOMIC_RMW_XOR
+                                                            }
+                                                    }
+                                            },
+                                        false -> 0u32
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_scalar_store_by_size(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    byte_size: u8,
+    offset: u64
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let op_k: u8 = match byte_size == 1u8 {
+        true -> |am|::OP_I32_STORE8,
+        false ->
+            match byte_size == 2u8 {
+                true -> |am|::OP_I32_STORE16,
+                false ->
+                    match byte_size == 4u8 {
+                        true -> |am|::OP_I32_STORE,
+                        false -> |am|::OP_I64_STORE
+                    }
+            }
+    };
+    push_op(out_ops, s, |am|::wasm_op_mem(op_k, 0u32, offset))
+}
+
+machine emit_cmpxchg_once(
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    s0: |am|::EmitStreamResult,
+    al0: LocalAlloc,
+    req: AtomicEventRequest,
+    geom: AtomicScalarGeometry
+) -> AtomicEmitResult
+    requires s0.count <= out_ops.length && al0.allocated <= out_local_types.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    let op_vt: u8 = match geom.is_64 {
+        true -> |am|::VALTYPE_I64,
+        false -> |am|::VALTYPE_I32
+    };
+    let subop: u32 = match geom.byte_size == 1u8 {
+        true -> |am|::SUBOP_I32_ATOMIC_RMW8_CMPXCHG_U,
+        false ->
+            match geom.byte_size == 2u8 {
+                true -> |am|::SUBOP_I32_ATOMIC_RMW16_CMPXCHG_U,
+                false ->
+                    match geom.byte_size == 4u8 {
+                        true -> |am|::SUBOP_I32_ATOMIC_RMW_CMPXCHG,
+                        false -> |am|::SUBOP_I64_ATOMIC_RMW_CMPXCHG
+                    }
+            }
+    };
+    let a_exp: AllocOne = alloc_local(out_local_types, al0, op_vt);
+    let needs_rep: bool = !req.is_observing && req.has_mismatched_off;
+    let a_rep: AllocOne = match needs_rep {
+        true -> alloc_local(out_local_types, a_exp.alloc, op_vt),
+        false -> AllocOne { alloc: a_exp.alloc, local: 0u32 }
+    };
+    let needs_prior: bool = req.has_exchanged_off || (req.is_observing && req.has_mismatched_off);
+    let a_prior: AllocOne = match needs_prior {
+        true -> alloc_local(out_local_types, a_rep.alloc, op_vt),
+        false -> AllocOne { alloc: a_rep.alloc, local: 0u32 }
+    };
+
+    // Stack holds `[addr]`; push expected (+ subword mask) and `LocalTee(exp_loc)`.
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val0_local));
+    let s2: |am|::EmitStreamResult = match geom.byte_size == 1u8 {
+        true -> {
+            let m1: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0xFFu32));
+            push_op(out_ops, m1, |am|::wasm_op_simple(|am|::OP_I32_AND))
+        },
+        false ->
+            match geom.byte_size == 2u8 {
+                true -> {
+                    let m1: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0xFFFFu32));
+                    push_op(out_ops, m1, |am|::wasm_op_simple(|am|::OP_I32_AND))
+                },
+                false -> s1
+            }
+    };
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, a_exp.local));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val1_local));
+    let s5: |am|::EmitStreamResult = match needs_rep {
+        true -> push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, a_rep.local)),
+        false -> s4
+    };
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::atomic_instruction(subop, true, geom.align_log2, 0u64));
+    let s7: |am|::EmitStreamResult = match needs_prior {
+        true -> push_op(out_ops, s6, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, a_prior.local)),
+        false -> s6
+    };
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, a_exp.local));
+    let eq_op: u8 = match geom.is_64 {
+        true -> |am|::OP_I64_EQ,
+        false -> |am|::OP_I32_EQ
+    };
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_simple(eq_op));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.out_ptr_local));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_u32(|am|::OP_I32_CONST, req.exchanged_tag));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_mem(|am|::OP_I32_STORE, 2u32, 0u64));
+    let s14: |am|::EmitStreamResult = match req.has_exchanged_off {
+        true -> {
+            let e1: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.out_ptr_local));
+            let e2: |am|::EmitStreamResult = push_op(out_ops, e1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, a_prior.local));
+            let e3: |am|::EmitStreamResult = sign_extend_subword_atomic(out_ops, e2, geom.byte_size, geom.is_signed);
+            emit_scalar_store_by_size(out_ops, e3, geom.byte_size, req.exchanged_off)
+        },
+        false -> s13
+    };
+    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_simple(|am|::OP_ELSE));
+    let s16: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.out_ptr_local));
+    let s17: |am|::EmitStreamResult = push_op(out_ops, s16, |am|::wasm_op_u32(|am|::OP_I32_CONST, req.mismatched_tag));
+    let s18: |am|::EmitStreamResult = push_op(out_ops, s17, |am|::wasm_op_mem(|am|::OP_I32_STORE, 2u32, 0u64));
+    let s19: |am|::EmitStreamResult = match req.has_mismatched_off {
+        true -> {
+            let m1: |am|::EmitStreamResult = push_op(out_ops, s18, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.out_ptr_local));
+            let m2: |am|::EmitStreamResult = match req.is_observing {
+                true -> {
+                    let g1: |am|::EmitStreamResult = push_op(out_ops, m1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, a_prior.local));
+                    sign_extend_subword_atomic(out_ops, g1, geom.byte_size, geom.is_signed)
+                },
+                false -> push_op(out_ops, m1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, a_rep.local))
+            };
+            emit_scalar_store_by_size(out_ops, m2, geom.byte_size, req.mismatched_off)
+        },
+        false -> s18
+    };
+    let sf: |am|::EmitStreamResult = push_op(out_ops, s19, |am|::wasm_op_simple(|am|::OP_END));
+    AtomicEmitResult {
+        ok: sf.ok && a_prior.alloc.ok,
+        op_count: sf.count,
+        next_local: a_prior.alloc.next_local,
+        allocated_locals: a_prior.alloc.allocated
+    }
+}
+
+public machine emit_atomic_event(
+    req: AtomicEventRequest,
+    start_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_op_cursor: u64,
+    out_local_types: @mutable [u8]
+) -> AtomicEmitResult
+    requires start_op_cursor <= out_ops.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
+    let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
+    let fail_res: AtomicEmitResult = AtomicEmitResult {
+        ok: false,
+        op_count: start_op_cursor,
+        next_local: start_local,
+        allocated_locals: 0u64
+    };
+    transition req.event_kind == ATOMIC_EVENT_FENCE {
+        true -> {
+            let sf: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::atomic_fence());
+            AtomicEmitResult {
+                ok: sf.ok,
+                op_count: sf.count,
+                next_local: start_local,
+                allocated_locals: 0u64
+            }
+        },
+        false -> {
+            let geom: AtomicScalarGeometry = atomic_scalar_geometry(req.scalar_type, req.is_memory64);
+            transition !geom.ok {
+                true -> fail_res,
+                false -> {
+                    transition req.event_kind == ATOMIC_EVENT_LOAD {
+                        true -> {
+                            let subop: u32 = match geom.byte_size == 1u8 {
+                                true -> |am|::SUBOP_I32_ATOMIC_LOAD8_U,
+                                false ->
+                                    match geom.byte_size == 2u8 {
+                                        true -> |am|::SUBOP_I32_ATOMIC_LOAD16_U,
+                                        false ->
+                                            match geom.byte_size == 4u8 {
+                                                true -> |am|::SUBOP_I32_ATOMIC_LOAD,
+                                                false -> |am|::SUBOP_I64_ATOMIC_LOAD
+                                            }
+                                    }
+                            };
+                            let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::atomic_instruction(subop, true, geom.align_log2, 0u64));
+                            let s2: |am|::EmitStreamResult = adapt_atomic_result_type(out_ops, s1, geom, req.result_val_type, req.tmp_i64_local);
+                            let sf: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.result_local));
+                            AtomicEmitResult {
+                                ok: sf.ok,
+                                op_count: sf.count,
+                                next_local: start_local,
+                                allocated_locals: 0u64
+                            }
+                        },
+                        false -> {
+                            transition req.event_kind == ATOMIC_EVENT_STORE {
+                                true -> {
+                                    let subop: u32 = match geom.byte_size == 1u8 {
+                                        true -> |am|::SUBOP_I32_ATOMIC_STORE8,
+                                        false ->
+                                            match geom.byte_size == 2u8 {
+                                                true -> |am|::SUBOP_I32_ATOMIC_STORE16,
+                                                false ->
+                                                    match geom.byte_size == 4u8 {
+                                                        true -> |am|::SUBOP_I32_ATOMIC_STORE,
+                                                        false -> |am|::SUBOP_I64_ATOMIC_STORE
+                                                    }
+                                            }
+                                    };
+                                    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val0_local));
+                                    let sf: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::atomic_instruction(subop, true, geom.align_log2, 0u64));
+                                    AtomicEmitResult {
+                                        ok: sf.ok,
+                                        op_count: sf.count,
+                                        next_local: start_local,
+                                        allocated_locals: 0u64
+                                    }
+                                },
+                                false -> {
+                                    transition req.event_kind == ATOMIC_EVENT_RMW {
+                                        true -> {
+                                            let subop: u32 = select_rmw_subop(req.rmw_op, geom.byte_size);
+                                            transition subop == 0u32 {
+                                                true -> fail_res,
+                                                false -> {
+                                                    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val0_local));
+                                                    let s2: |am|::EmitStreamResult = push_op(
+                                                        out_ops,
+                                                        s1,
+                                                        |am|::atomic_instruction(subop, true, geom.align_log2, 0u64)
+                                                    );
+                                                    let s3: |am|::EmitStreamResult = adapt_atomic_result_type(
+                                                        out_ops,
+                                                        s2,
+                                                        geom,
+                                                        req.result_val_type,
+                                                        req.tmp_i64_local
+                                                    );
+                                                    let sf: |am|::EmitStreamResult = push_op(
+                                                        out_ops,
+                                                        s3,
+                                                        |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.result_local)
+                                                    );
+                                                    AtomicEmitResult {
+                                                        ok: sf.ok,
+                                                        op_count: sf.count,
+                                                        next_local: start_local,
+                                                        allocated_locals: 0u64
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition req.event_kind == ATOMIC_EVENT_SWAP {
+                                                true -> {
+                                                    let subop: u32 = match geom.byte_size == 1u8 {
+                                                        true -> |am|::SUBOP_I32_ATOMIC_RMW8_XCHG_U,
+                                                        false ->
+                                                            match geom.byte_size == 2u8 {
+                                                                true -> |am|::SUBOP_I32_ATOMIC_RMW16_XCHG_U,
+                                                                false ->
+                                                                    match geom.byte_size == 4u8 {
+                                                                        true -> |am|::SUBOP_I32_ATOMIC_RMW_XCHG,
+                                                                        false -> |am|::SUBOP_I64_ATOMIC_RMW_XCHG
+                                                                    }
+                                                            }
+                                                    };
+                                                    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val0_local));
+                                                    let s2: |am|::EmitStreamResult = push_op(
+                                                        out_ops,
+                                                        s1,
+                                                        |am|::atomic_instruction(subop, true, geom.align_log2, 0u64)
+                                                    );
+                                                    let s3: |am|::EmitStreamResult = adapt_atomic_result_type(
+                                                        out_ops,
+                                                        s2,
+                                                        geom,
+                                                        req.result_val_type,
+                                                        req.tmp_i64_local
+                                                    );
+                                                    let sf: |am|::EmitStreamResult = push_op(
+                                                        out_ops,
+                                                        s3,
+                                                        |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.result_local)
+                                                    );
+                                                    AtomicEmitResult {
+                                                        ok: sf.ok,
+                                                        op_count: sf.count,
+                                                        next_local: start_local,
+                                                        allocated_locals: 0u64
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition req.event_kind == ATOMIC_EVENT_CMPXCHG {
+                                                        true -> {
+                                                            let subop: u32 = match geom.byte_size == 1u8 {
+                                                                true -> |am|::SUBOP_I32_ATOMIC_RMW8_CMPXCHG_U,
+                                                                false ->
+                                                                    match geom.byte_size == 2u8 {
+                                                                        true -> |am|::SUBOP_I32_ATOMIC_RMW16_CMPXCHG_U,
+                                                                        false ->
+                                                                            match geom.byte_size == 4u8 {
+                                                                                true -> |am|::SUBOP_I32_ATOMIC_RMW_CMPXCHG,
+                                                                                false -> |am|::SUBOP_I64_ATOMIC_RMW_CMPXCHG
+                                                                            }
+                                                                    }
+                                                            };
+                                                            let s1: |am|::EmitStreamResult = push_op(
+                                                                out_ops,
+                                                                s0,
+                                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val0_local)
+                                                            );
+                                                            let s2: |am|::EmitStreamResult = push_op(
+                                                                out_ops,
+                                                                s1,
+                                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.val1_local)
+                                                            );
+                                                            let s3: |am|::EmitStreamResult = push_op(
+                                                                out_ops,
+                                                                s2,
+                                                                |am|::atomic_instruction(subop, true, geom.align_log2, 0u64)
+                                                            );
+                                                            let s4: |am|::EmitStreamResult = adapt_atomic_result_type(
+                                                                out_ops,
+                                                                s3,
+                                                                geom,
+                                                                req.result_val_type,
+                                                                req.tmp_i64_local
+                                                            );
+                                                            let sf: |am|::EmitStreamResult = push_op(
+                                                                out_ops,
+                                                                s4,
+                                                                |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.result_local)
+                                                            );
+                                                            AtomicEmitResult {
+                                                                ok: sf.ok,
+                                                                op_count: sf.count,
+                                                                next_local: start_local,
+                                                                allocated_locals: 0u64
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition req.event_kind == ATOMIC_EVENT_CMPXCHG_ONCE {
+                                                                true -> emit_cmpxchg_once(out_ops, out_local_types, s0, al0, req, geom),
+                                                                false -> fail_res
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compact `bswap32` (11 ops) and `bswap64` (24 ops) Wasm emitters
+// Mirrors `emit_bswap32` / `emit_bswap64` in `targets/wasm/src/lower/ops.rs`.
+// ---------------------------------------------------------------------------
+
+public machine emit_bswap32(
+    tmp_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_local));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x00FF00FFu32));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_AND));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_I32_CONST, 8u32));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I32_ROTR));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, tmp_local));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0xFF00FF00u32));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_simple(|am|::OP_I32_AND));
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_u32(|am|::OP_I32_CONST, 8u32));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_simple(|am|::OP_I32_ROTL));
+    push_op(out_ops, s10, |am|::wasm_op_simple(|am|::OP_I32_OR))
+}
+
+public machine emit_bswap64(
+    tmp_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_local));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x00FF00FF00FF00FFu64));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_AND));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_i64(|am|::OP_I64_CONST, 8u64));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I64_SHL));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, tmp_local));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_i64(|am|::OP_I64_CONST, 8u64));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_simple(|am|::OP_I64_SHR_U));
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x00FF00FF00FF00FFu64));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_simple(|am|::OP_I64_AND));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_simple(|am|::OP_I64_OR));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_local));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x0000FFFF0000FFFFu64));
+    let s14: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_simple(|am|::OP_I64_AND));
+    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_i64(|am|::OP_I64_CONST, 16u64));
+    let s16: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_simple(|am|::OP_I64_SHL));
+    let s17: |am|::EmitStreamResult = push_op(out_ops, s16, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, tmp_local));
+    let s18: |am|::EmitStreamResult = push_op(out_ops, s17, |am|::wasm_op_i64(|am|::OP_I64_CONST, 16u64));
+    let s19: |am|::EmitStreamResult = push_op(out_ops, s18, |am|::wasm_op_simple(|am|::OP_I64_SHR_U));
+    let s20: |am|::EmitStreamResult = push_op(out_ops, s19, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x0000FFFF0000FFFFu64));
+    let s21: |am|::EmitStreamResult = push_op(out_ops, s20, |am|::wasm_op_simple(|am|::OP_I64_AND));
+    let s22: |am|::EmitStreamResult = push_op(out_ops, s21, |am|::wasm_op_simple(|am|::OP_I64_OR));
+    let s23: |am|::EmitStreamResult = push_op(out_ops, s22, |am|::wasm_op_i64(|am|::OP_I64_CONST, 32u64));
+    push_op(out_ops, s23, |am|::wasm_op_simple(|am|::OP_I64_ROTR))
+}
