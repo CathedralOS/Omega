@@ -115,7 +115,6 @@ pub(in crate::planning::package_review) fn reviewed_services(
 /// `PackagePolicyProviderPlan` records. Returns the canonical plans and the
 /// set of `ServiceId`s covered by those plans. Any native/foreign binding
 /// (`Import`, `Syscall`, `FunctionField`, `CompilerIntrinsic`) stays fail-closed.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::planning::package_review) fn selected_provider_plans(
     declarations: &PackageDeclarations,
     files: &SourceMap,
