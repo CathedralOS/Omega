@@ -2269,6 +2269,40 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable bad_win);
     require_ok(!|lowerer|::is_ok(@bad_win) && bad_win.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
+    // The same collection indexed by a scalar uses a count. Widen a narrow
+    // operand once and keep an already-wide value unchanged.
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(5) };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::ZeroValue { type_reference: |rel|::PageHandle { .. } };
+    typed.expr_types[5] = |tside|::TYPE_U8;
+    typed.expr_types[4] = |tside|::TYPE_U32;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && indexed_count(@program, 0, true));
+    typed.expr_types[4] = |tside|::TYPE_U64;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && indexed_count(@program, 0, false));
+
+    machine indexed_count(
+        program: @|lpir|::LoweredProgram,
+        slot: u64,
+        widened: bool
+    ) -> bool
+        requires slot <= program.insts.length
+        terminates by program.insts.length - slot
+    {
+        transition {
+            slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
+            program.insts[slot].op != |lpir|::OP_INDEX_READ -> indexed_count(program, slot + 1, widened),
+            slot == 0 || (program.insts[slot].arg_b as u64) != slot -> false,
+            program.insts[slot - 1].type_id != |tside|::TYPE_U64 -> false,
+            !widened -> program.insts[slot - 1].op == |lpir|::OP_CONST_UINT,
+            slot < 2 -> false,
+            _ ->
+                program.insts[slot - 1].op == |lpir|::OP_CAST && (program.insts[slot - 1].arg_a as u64) == slot - 1 && program.insts[slot - 2].type_id == |tside|::TYPE_U32
+        }
+    }
+
     machine check_insts(
         program: @|lpir|::LoweredProgram,
         mut_slice_ty: u32,
