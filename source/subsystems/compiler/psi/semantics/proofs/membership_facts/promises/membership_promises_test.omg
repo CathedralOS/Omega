@@ -369,3 +369,201 @@ public machine test_return_fact_binding_and_normal_refinement()
     let req_case_fail: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: true, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 2u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 12u64, has_case_projection: false }];
     require_true(!|mp|::check_normal_membership_refinement(@req_case_fail[..], @selected_explicit[..], @selected_declared[..], @edges[..]));
 }
+
+public machine test_membership_promises_unbounded_slices()
+    satisfies MembershipPromisesTests::run
+    crashes? Trap
+{
+    // 1. Transitive domain_supplies_into & check_normal_membership_refinement_into over a 40-hop chain (> 16 legacy cap):
+    mutable edges: [|mp|::DomainEdge; 40] = zero_value::<[|mp|::DomainEdge; 40]>();
+    init_40_edges(@mutable edges[..], 0u64);
+
+    // Legacy 16-entry BFS cannot traverse 40 hops.
+    require_true(!|mp|::domain_supplies(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64));
+
+    mutable visited: [u64; 48] = zero_value::<[u64; 48]>();
+    let sup_ok: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64, @mutable visited[..]);
+    require_true(sup_ok.ok && sup_ok.supplies);
+
+    let sup_miss: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 999u64, @mutable visited[..]);
+    require_true(sup_miss.ok && !sup_miss.supplies);
+
+    // Undersized visited slice (16 < 40) fails closed (!ok) instead of silently dropping prerequisites.
+    mutable tiny_vis: [u64; 16] = zero_value::<[u64; 16]>();
+    let sup_oom: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64, @mutable tiny_vis[..]);
+    require_true(!sup_oom.ok && !sup_oom.supplies);
+
+    let sel_exp: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 100u64, has_case_projection: false }];
+    let sel_decl: [|mp|::RefinementFact; 0] = [];
+    let req_deep: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 140u64, has_case_projection: false }];
+
+    require_true(!|mp|::check_normal_membership_refinement(@req_deep[..], @sel_exp[..], @sel_decl[..], @edges[..]));
+    let ref_ok: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
+        @req_deep[..],
+        @sel_exp[..],
+        @sel_decl[..],
+        @edges[..],
+        @mutable visited[..]
+    );
+    require_true(ref_ok.ok && ref_ok.holds);
+    let ref_oom: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
+        @req_deep[..],
+        @sel_exp[..],
+        @sel_decl[..],
+        @edges[..],
+        @mutable tiny_vis[..]
+    );
+    require_true(!ref_oom.ok && !ref_oom.holds);
+
+    // 2. collect_and_dedup_promises_into over 96 unsorted candidates with duplicates (> 64 MAX_PROMISES):
+    let domains: [|mp|::DomainDecl; 1] = [|mp|::DomainDecl { kind: |mp|::DOM_STRUCTURAL, id: 5u64, has_establishment_routes: true, has_required_memberships: false, complete_predicate_theory: false, predicate_is_truth: false, has_byte_predicate: false, has_content_projection: false, content_projection_id: 0u64, exact_issuer_machine_id: 999u64, authorizes_boundary_id: 0u64 }];
+    let result_spec: |mp|::MachineResultSpec = |mp|::MachineResultSpec { kind: |mp|::RESULT_STRUCTURAL, id: 1u64 };
+    let empty_params: [|mp|::StructuralParamSpec; 0] = [];
+    let empty_laws: [|mp|::ConservationLaw; 0] = [];
+    let empty_terms: [|mp|::ConservationSideTerm; 0] = [];
+
+    mutable cands: [|mp|::CandidatePromiseRow; 96] = zero_value::<[|mp|::CandidatePromiseRow; 96]>();
+    init_96_candidates(@mutable cands[..], 0u64);
+
+    mutable out: [|mp|::ReturnPromise; 96] = zero_value::<[|mp|::ReturnPromise; 96]>();
+    let col_ok: |mp|::PromiseCollectResult = |mp|::collect_and_dedup_promises_into(
+        @domains[..],
+        result_spec,
+        @empty_params[..],
+        @empty_laws[..],
+        @empty_terms[..],
+        @cands[..],
+        @mutable out[..]
+    );
+    require_true(col_ok.ok && col_ok.count == 80u64);
+    require_true(out[0u64].subject_id == 0u64 && out[79u64].subject_id == 79u64);
+    verify_80_sorted(@out[..], 0u64);
+
+    // Undersized output buffer (32 < 96) fails closed (!ok) instead of silently dropping promises.
+    mutable tiny_out: [|mp|::ReturnPromise; 32] = zero_value::<[|mp|::ReturnPromise; 32]>();
+    let col_oom: |mp|::PromiseCollectResult = |mp|::collect_and_dedup_promises_into(
+        @domains[..],
+        result_spec,
+        @empty_params[..],
+        @empty_laws[..],
+        @empty_terms[..],
+        @cands[..],
+        @mutable tiny_out[..]
+    );
+    require_true(!col_oom.ok && col_oom.count == 0u64);
+
+    // 3. bind_return_fact over 20-segment path (> 8 MAX_PATH):
+    let prefix10: [u64; 10] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64];
+    let formal10: [u64; 10] = [
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64,
+        19u64,
+        20u64
+    ];
+    mutable path20: [u64; 20] = zero_value::<[u64; 20]>();
+    let bind_spec: |mp|::ReturnBinding = |mp|::ReturnBinding {
+        kind: |mp|::RESULT_STRUCTURAL,
+        formal_id: 1u64,
+        actual_id: 99u64
+    };
+    let b_ok: |mp|::TransportResult = |mp|::bind_return_fact(
+        bind_spec,
+        |mp|::SUBJ_STORAGE,
+        |mp|::VER_CURRENT,
+        1u64,
+        @formal10[..],
+        @prefix10[..],
+        |mp|::DOM_STRUCTURAL,
+        5u64,
+        @mutable path20[..]
+    );
+    require_true(b_ok.ok && b_ok.path_len == 20u64 && path20[0u64] == 1u64 && path20[19u64] == 20u64);
+    mutable path16: [u64; 16] = zero_value::<[u64; 16]>();
+    let b_oom: |mp|::TransportResult = |mp|::bind_return_fact(
+        bind_spec,
+        |mp|::SUBJ_STORAGE,
+        |mp|::VER_CURRENT,
+        1u64,
+        @formal10[..],
+        @prefix10[..],
+        |mp|::DOM_STRUCTURAL,
+        5u64,
+        @mutable path16[..]
+    );
+    require_true(!b_oom.ok);
+
+    machine init_40_edges(
+        edges: @mutable [|mp|::DomainEdge],
+        i: u64
+    )
+        requires edges.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                edges[i] = |mp|::DomainEdge {
+                    domain_kind: |mp|::DOM_STRUCTURAL,
+                    from_id: 100u64 + i,
+                    req_id: 101u64 + i
+                };
+                init_40_edges(edges, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_96_candidates(
+        cands: @mutable [|mp|::CandidatePromiseRow],
+        i: u64
+    )
+        requires cands.length == 96u64 && i <= 96u64
+        terminates by 96u64 - i
+    {
+        transition i < 96u64 {
+            true -> {
+                // Descending subject_ids 79..0 for i in 0..80, plus 16 duplicates for i in 80..96
+                let sid: u64 = match i < 80u64 {
+                    true -> 79u64 - i,
+                    _ -> i - 80u64
+                };
+                cands[i] = |mp|::CandidatePromiseRow {
+                    machine_id: 7u64,
+                    is_result: false,
+                    subject_kind: |mp|::SUBJ_STORAGE,
+                    subject_id: sid,
+                    version: |mp|::VER_CURRENT,
+                    is_whole_location: true,
+                    needs_projection_evidence: false,
+                    domain_kind: |mp|::DOM_STRUCTURAL,
+                    domain_id: 5u64,
+                    from_boundary_id: 0u64
+                };
+                init_96_candidates(cands, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_80_sorted(
+        out: @[|mp|::ReturnPromise],
+        i: u64
+    )
+        requires out.length >= 80u64 && i <= 80u64
+        terminates by 80u64 - i
+        crashes? Trap
+    {
+        transition i < 80u64 {
+            true -> {
+                require_true(out[i].subject_id == i);
+                verify_80_sorted(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
