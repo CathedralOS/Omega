@@ -6907,7 +6907,15 @@ pub(super) fn resolved_inline_machine<'a>(
     }
     let symbol = context.effective_expression_symbol(None, call_expr)?;
     if let Some((owner, signature_index)) = context.resolved.trait_method(symbol) {
-        let item = conformance?;
+        let item = conformance.filter(|&item| context.conformance_owner(item) == Some(owner))
+            .or_else(|| {
+                // Only the target-consistent Build binding can supply an external body.
+                let binding = context.prepared.provider_binding(owner.raw(), None)?;
+                if binding.kind != prepared_source::side_table::ProviderBindingKind::BoundaryRequirement {
+                    return None;
+                }
+                context.item_for_symbol(binding.provider_symbol_id)
+            })?;
         if context.conformance_owner(item) != Some(owner) {
             return None;
         }
@@ -6945,7 +6953,12 @@ fn try_eval_const_int_expr(
                     return try_eval_const_int_expr(context, &caller_scope, substituted);
                 }
             }
-            None
+            let symbol = context.effective_expression_symbol(None, expr_handle)?;
+            match context.prepared.symbol_const_value(symbol.raw())? {
+                prepared_source::side_table::PreparedConstValue::Uint(value) => i128::try_from(value).ok(),
+                prepared_source::side_table::PreparedConstValue::Int(value) => Some(value.into()),
+                _ => None,
+            }
         }
         ExpressionNode::Binary(bin) => {
             let l = try_eval_const_int_expr(context, scope, bin.left)?;
@@ -7458,6 +7471,38 @@ fn try_inline_proposition_call(
     Ok(None)
 }
 
+/// A closed Boolean dispatch may yield a scalar only through the actual
+/// selected value arm. Never treat a transition to a machine as a value.
+fn scalar_dispatch_value(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    state: &State,
+) -> Option<ExpressionHandle> {
+    let [statement] = context.syntax.items.statements(state.statements) else { return None };
+    let StatementNode::Dispatch(handle) = context.syntax.statements.statement(*statement) else { return None };
+    let dispatch = context.syntax.statements.dispatch(*handle);
+    let [subject] = context.syntax.statements.expression_handles(dispatch.subjects) else { return None };
+    let selected = try_eval_const_bool_expr(context, scope, *subject)?;
+    for arm in &dispatch.arms {
+        if !matches!(arm.guard, TransitionGuardNode::Always) || arm.patterns.len() != 1 {
+            return None;
+        }
+        match arm.patterns[0].pattern {
+            syntax_trees::expression::MatchPattern::Value(pattern) => {
+                let ExpressionNode::Boolean(value) = context.syntax.expressions.expression(pattern) else { return None };
+                if *value != selected { continue; }
+            }
+            syntax_trees::expression::MatchPattern::Wildcard => {}
+            _ => return None,
+        }
+        return match context.syntax.statements.transition_target(arm.target) {
+            TransitionTargetNode::Value(value) => Some(*value),
+            _ => None,
+        };
+    }
+    None
+}
+
 fn try_inline_scalar_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -7465,32 +7510,52 @@ fn try_inline_scalar_call(
     call: &syntax_trees::expression::TableCallExpression,
     expected_scalar: Option<ScalarType>,
 ) -> Checked<Option<(ScalarTerm, ScalarType)>> {
-    let Some((params, body_expr)) = resolve_inline_callable_body(context, scope, call_expr, call)
-    else {
+    let machine = resolved_inline_machine(context, scope.conformance, scope.spec_type_args, call_expr, call);
+    let state = machine.and_then(|machine| {
+        let [entry] = context.syntax.items.state_handles(machine.states) else { return None };
+        Some(context.syntax.items.state(*entry))
+    });
+    let (params, body) = if let Some((params, expression)) = resolve_inline_callable_body(context, scope, call_expr, call) {
+        (params, Some(expression))
+    } else if let Some(state) = state {
+        let params = context.syntax.items.state_parameters(state.parameters).iter()
+            .map(|&handle| context.syntax.items.state_parameter(handle).name.as_str(context.syntax).to_owned())
+            .collect();
+        (params, None)
+    } else {
         return Ok(None);
     };
-    let args = context
-        .syntax
-        .expressions
-        .expression_handles(call.arguments);
+    let args = context.syntax.expressions.expression_handles(call.arguments);
     if params.len() != args.len() {
         return Ok(None);
     }
-    if let Some(machine) = resolved_inline_machine(
-        context,
-        scope.conformance,
-        scope.spec_type_args,
-        call_expr,
-        call,
-    ) {
-        check_inlined_machine_argument_domains(context, scope, machine, args)?;
-    }
-    let bindings: Vec<(String, ExpressionHandle)> =
-        params.into_iter().zip(args.iter().copied()).collect();
+    let bindings = params.into_iter().zip(args.iter().copied()).collect();
     let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
-    lower_scalar_term(context, &inlined_scope, body_expr, expected_scalar).map(Some)
+    if let (Some(machine), Some(state)) = (machine, state) {
+        check_inlined_machine_argument_domains(context, scope, machine, args)?;
+        for contract in context.syntax.items.capability_contracts(machine.contracts).iter()
+            .chain(context.syntax.items.capability_contracts(state.contracts)) {
+            if let CapabilityContractKind::Crashes { modality, .. } = contract.kind {
+                let facts = context.syntax.items.proof_facts(contract.facts);
+                if modality == language_core::OperationalModality::Must || !facts.iter().any(|fact| {
+                    matches!(fact, ProofFact::Expression(guard)
+                        if try_eval_const_bool_expr(context, &inlined_scope, *guard) == Some(false))
+                }) {
+                    return Err(crate::reject(
+                        scope.machine_id,
+                        crate::SourceOrigin::of(context.syntax.expressions.source_span(call_expr)),
+                        format!("call `{}` has no observation-free, reach-free, crash-free value denotation", machine.name.as_str(context.syntax)),
+                    ));
+                }
+            }
+        }
+    }
+    let Some(expression) = body.or_else(|| scalar_dispatch_value(context, &inlined_scope, state?)) else {
+        return Ok(None);
+    };
+    lower_scalar_term(context, &inlined_scope, expression, expected_scalar).map(Some)
 }
 
 fn scalar_term_from_prepared_const(

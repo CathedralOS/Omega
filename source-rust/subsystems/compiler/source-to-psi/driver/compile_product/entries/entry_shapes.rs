@@ -318,7 +318,7 @@ mod tests {
         }];
 
         let core_source =
-            "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
+            "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\nmachine launch(proof [erased]: u64) {}\n";
         let linux_contract_source = "public boundary trait LinuxCliEntry {\n    machine start(argc: i32) reaches none;\n}\n";
         let installed_root = PathBuf::from("toolchain/targets");
         let relative_source = "linux_cli.omg";
@@ -427,6 +427,15 @@ mod tests {
         assert_eq!(shapes[1].visible_parameters.len(), 1);
         assert_eq!(shapes[1].visible_parameters[0].ordinal, 0);
         assert_eq!(shapes[1].visible_parameters[0].name, "argc");
+
+        let mut erased = bindings[0].clone();
+        erased.implementation_symbol = resolved.side_table.item_symbol(
+            &resolved.dense_index, resolved.ast.root_item_handles()[1]
+        ).unwrap();
+        let errors = bound_program_entry_shapes_from_side_tables(
+            &resolved.ast, &resolved.dense_index, &resolved.side_table, &sources, &[erased], &targets
+        ).unwrap_err();
+        assert!(errors[0].message.contains("`launch` declares 1 visible parameters"), "{errors:?}");
 
         let bad_binding = vec![SideTableRootBinding {
             slot: "unknown::ProgramEntry".to_owned(),

@@ -63,6 +63,42 @@ fn check_additive_pipeline(
 }
 
 #[test]
+fn source_obligations_keep_the_declaring_names() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for (case, expected) in [
+        ("language/open_array_const_implementation", "cannot bind `Implementation` to conformance `Selected`"),
+        ("language/open_record_const_implementation", "expected a complete `Reading` implementation"),
+        ("language/projection_receiver_call", "bool::Held"),
+        ("verification/domain_predicate_call", "bool::Held"),
+    ] {
+        let path = format!("samples/spec/{case}/invalid_local/main.omg");
+        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else { panic!("accepted {case}") };
+        assert!(errors.iter().any(|error| error.message.contains(expected)), "{case}: {errors:?}");
+    }
+}
+
+#[test]
+fn guarded_bound_requires_a_disproved_crash_route() {
+    let source = "
+        const DENOMINATOR: u64 = 1u64;
+        machine bound() -> u64 crashes? Trap DENOMINATOR == 0u64 {
+            transition DENOMINATOR == 0u64 {
+                true -> fail(),
+                false -> (7u64 / DENOMINATOR)
+            }
+            machine fail() -> u64 crashes? Trap { crash Trap; }
+        }
+        machine main() -> u64 ensures result <= bound() { 7u64 }
+    ";
+    check_additive_pipeline(source).expect("closed safe guard");
+    let Err(errors) = check_additive_pipeline(&source.replace("= 1u64;", "= 0u64;")) else {
+        panic!("admitted a crashing bound")
+    };
+    assert!(errors.iter().any(|error| error.message.contains("call `bound` has no observation-free")), "{errors:?}");
+}
+
+#[test]
 fn cleanup_targets_the_resolved_machine_and_rejects_unknown_owners() {
     use syntax_trees::item::Item;
     let source = include_str!("../../tests/fixtures/cleanup/tier1/distinct_owner/main.omg");

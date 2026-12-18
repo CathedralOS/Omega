@@ -778,6 +778,15 @@ fn types_generics_substitution_aliases_and_arbitrary_width_ints_end_to_end() {
 }
 
 #[test]
+fn case_calls_name_the_non_callable_case_before_destination_typing() {
+    let typed = parse_resolve_and_type("
+        data Choice { case Ready; }
+        machine make() -> Choice { Choice::Ready() }
+    ");
+    assert!(typed.refusal_messages.iter().any(|message| message.contains("a case is not a machine")), "{:?}", typed.refusal_messages);
+}
+
+#[test]
 fn types_sum_variants_match_destructuring_and_pattern_bindings_end_to_end() {
     let source = "
         data Option<T> {
