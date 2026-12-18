@@ -22,8 +22,331 @@ use project_build/build_directory.omg as output;
 use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments.omg as argv;
 use {system}/console.omg as out;
+use {system}/time_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use project_build/source_diagnostics.omg as diagnostics;
+
+public machine list_profiles(
+    root_arg_index: u64,
+    argument: @mutable [u8]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |argv|::ProcessArgumentReader::read_argument(root_arg_index, argument) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length > 0 && length <= argument.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: cannot read profile source path");
+                    false
+                },
+                true -> {
+                    let path: @[u8] = @argument[..length];
+                    transition blocks? |pages|::read(path) {
+                        |pages|::Result::Loaded { buffer, length as file_len } -> {
+                            let bytes: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                            |out|::Console::write_line("default");
+                            match file_len <= bytes.length {
+                                true -> emit_named_profiles(@bytes[..file_len], 0u64),
+                                false -> {}
+                            };
+                            |pages|::release(move buffer);
+                            true
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write("cannot read ");
+                            |err|::ErrorConsole::write_line(path);
+                            false
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line("omega: cannot read profile source path");
+            false
+        }
+    }
+}
+
+machine is_ident_byte(
+    byte: u8
+) -> bool {
+    (byte >= 97u8 && byte <= 122u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8
+}
+
+machine match_prefix(
+    bytes: @[u8],
+    pos: u64,
+    lit: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= lit.length
+    terminates by lit.length - idx
+{
+    transition {
+        idx == lit.length -> true,
+        pos + idx >= bytes.length -> false,
+        bytes[pos + idx] != lit[idx] -> false,
+        _ -> match_prefix(bytes, pos, lit, idx + 1u64)
+    }
+}
+
+machine scan_ident_end(
+    bytes: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= bytes.length
+    ensures result >= pos
+    ensures result <= bytes.length
+    terminates by bytes.length - pos
+{
+    transition pos < bytes.length && is_ident_byte(bytes[pos]) {
+        true -> scan_ident_end(bytes, pos + 1u64),
+        false -> pos
+    }
+}
+
+machine emit_named_profiles(
+    bytes: @[u8],
+    pos: u64
+)
+    reaches |process|::StandardOutput
+    requires pos <= bytes.length
+    terminates by bytes.length - pos
+{
+    let marker: @[u8] = "machine build_";
+    transition pos >= bytes.length {
+        true -> {},
+        false -> {
+            let at_line_start: bool = pos == 0u64 || bytes[pos - 1u64] == 10u8;
+            transition at_line_start && match_prefix(bytes, pos, marker, 0u64) && pos + marker.length <= bytes.length {
+                true -> {
+                    let name_start: u64 = pos + marker.length;
+                    let name_end: u64 = scan_ident_end(bytes, name_start);
+                    match name_end > name_start && name_end <= bytes.length {
+                        true -> |out|::Console::write_line(@bytes[name_start..name_end]),
+                        false -> {}
+                    };
+                    emit_named_profiles(bytes, name_end)
+                },
+                false -> emit_named_profiles(bytes, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine write_u64_stderr(
+    value: u64
+)
+    reaches |process|::StandardError
+{
+    mutable buf: [u8; 24];
+    let len: u64 = format_u64_digits(value, @mutable buf[..]);
+    match len > 0 && len <= buf.length {
+        true -> |err|::ErrorConsole::write(@buf[..len]),
+        false -> |err|::ErrorConsole::write("0")
+    };
+}
+
+machine format_u64_digits(
+    value: u64,
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result <= out_buf.length
+{
+    transition value == 0u64 {
+        true ->
+            match out_buf.length > 0u64 {
+                true -> {
+                    out_buf[0u64] = 48u8;
+                    1u64
+                },
+                false -> 0u64
+            },
+        false -> {
+            mutable rev: [u8; 24];
+            let count: u64 = collect_digits_rev(value, @mutable rev[..], 0u64);
+            copy_reversed(@rev[..], count, out_buf, 0u64)
+        }
+    }
+
+    machine collect_digits_rev(
+        rem: u64,
+        rev: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written <= rev.length
+        ensures result <= rev.length
+        terminates by rev.length - written
+    {
+        transition rem == 0u64 || written >= rev.length {
+            true -> written,
+            false -> {
+                rev[written] = (48u64 + (rem % 10u64)) as u8;
+                collect_digits_rev(rem / 10u64, rev, written + 1u64)
+            }
+        }
+    }
+
+    machine copy_reversed(
+        rev: @[u8],
+        count: u64,
+        dst: @mutable [u8],
+        idx: u64
+    ) -> u64
+        requires count <= rev.length
+        requires idx <= count
+        ensures result <= dst.length
+        terminates by count - idx
+    {
+        transition idx >= count || idx >= dst.length {
+            true ->
+                match idx <= dst.length {
+                    true -> idx,
+                    false -> dst.length
+                },
+            false -> {
+                dst[idx] = rev[count - 1u64 - idx];
+                copy_reversed(rev, count, dst, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_assumption_file(
+    arg_index: u64,
+    argument: @mutable [u8]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition arg_index == 0u64 {
+        true -> true,
+        false -> {
+            transition |argv|::ProcessArgumentReader::read_argument(arg_index, argument) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length > 0 && length <= argument.length {
+                        false -> {
+                            |err|::ErrorConsole::write_line("cannot inspect installation assumption record");
+                            false
+                        },
+                        true -> {
+                            let path: @[u8] = @argument[..length];
+                            transition blocks? |pages|::read(path) {
+                                |pages|::Result::Loaded { buffer, length as file_len } -> {
+                                    let within: bool = |compile|::assumption_file_within_limit(file_len);
+                                    |pages|::release(move buffer);
+                                    match within {
+                                        true -> true,
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("installation assumption record exceeds 1 MiB");
+                                            false
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    |err|::ErrorConsole::write("cannot read installation assumption record ");
+                                    |err|::ErrorConsole::write_line(path);
+                                    false
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    |err|::ErrorConsole::write_line("cannot inspect installation assumption record");
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine emit_compile_observations(
+    request: |compile|::ProjectBuildRequest,
+    ok: bool,
+    start_ticks: u64
+)
+    reaches |process|::StandardError + |time_host|::TimeHost
+{
+    match ok && (request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published) {
+        true -> {
+            match request.dump_psi {
+                true -> |err|::ErrorConsole::write_line("dump: psi"),
+                false -> {}
+            };
+            match request.dump_checked {
+                true -> |err|::ErrorConsole::write_line("dump: checked"),
+                false -> {}
+            };
+            match request.dump_psi_opt {
+                true -> |err|::ErrorConsole::write_line("dump: psi-opt"),
+                false -> {}
+            };
+            match request.dump_published {
+                true -> |err|::ErrorConsole::write_line("dump: published"),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    match ok && (request.validator_mask != 0u8 || request.every_validator) {
+        true -> {
+            match request.every_validator || (request.validator_mask & 1u8) != 0u8 {
+                true -> |err|::ErrorConsole::write_line("validator TargetOperationCorrespondence: checked"),
+                false -> {}
+            };
+            match request.every_validator || (request.validator_mask & 2u8) != 0u8 {
+                true -> |err|::ErrorConsole::write_line("validator FixedFrameCorrespondence: checked"),
+                false -> {}
+            };
+            match request.every_validator || (request.validator_mask & 4u8) != 0u8 {
+                true -> |err|::ErrorConsole::write_line("validator FactTransportAccounting: checked"),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    match request.timings || request.timings_tsv || request.stats {
+        true -> {
+            let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+            let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+            let delta: u64 = match end_ticks >= start_ticks {
+                true -> end_ticks - start_ticks,
+                false -> 0u64
+            };
+            let elapsed_ms: u64 = match freq > 0u64 {
+                true -> (delta / freq) * 1000u64 + ((delta % freq) * 1000u64) / freq,
+                false -> 0u64
+            };
+            match request.timings || request.stats {
+                true -> {
+                    |err|::ErrorConsole::write("elapsed: ");
+                    write_u64_stderr(elapsed_ms);
+                    |err|::ErrorConsole::write_line(" ms");
+                },
+                false -> {}
+            };
+            match request.timings_tsv {
+                true -> {
+                    |err|::ErrorConsole::write_line("stage\tmilliseconds");
+                    |err|::ErrorConsole::write("total\t");
+                    write_u64_stderr(elapsed_ms);
+                    |err|::ErrorConsole::write_line("");
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
 
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
@@ -31,49 +354,66 @@ public machine run_build(
     inputs: @|capture|::Inventory,
     argument: @mutable [u8]
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-    transition targets {
-        |compile|::RequestedTargets::Refused { errors, first } -> {
-            let wildcards: u64 = count_wildcards(names, 0, 0);
-            let unknown: u64 = match errors >= wildcards {
-                true -> errors - wildcards,
-                false -> 0u64
-            };
-            let wild_first: bool = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
-            report_group(
-                names,
-                request.verbose,
-                wild_first,
-                match wild_first {
-                    true -> wildcards,
-                    false -> unknown
+    let start_ticks: u64 = match request.timings || request.timings_tsv || request.stats {
+        true -> |time_host|::TimeHost::monotonic_ticks(),
+        false -> 0u64
+    };
+    let assumptions_ok: bool = blocks? check_assumption_file(request.bootstrap_assumptions_arg_index, argument) && blocks? check_assumption_file(
+        request.interrupt_delivery_assumptions_arg_index,
+        argument
+    );
+    transition assumptions_ok {
+        false -> false,
+        true -> {
+            let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
+            transition targets {
+                |compile|::RequestedTargets::Refused { errors, first } -> {
+                    let wildcards: u64 = count_wildcards(names, 0, 0);
+                    let unknown: u64 = match errors >= wildcards {
+                        true -> errors - wildcards,
+                        false -> 0u64
+                    };
+                    let wild_first: bool = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
+                    report_group(
+                        names,
+                        request.verbose,
+                        wild_first,
+                        match wild_first {
+                            true -> wildcards,
+                            false -> unknown
+                        },
+                        0
+                    );
+                    report_group(
+                        names,
+                        request.verbose,
+                        !wild_first,
+                        match wild_first {
+                            true -> unknown,
+                            false -> wildcards
+                        },
+                        0
+                    );
+                    |err|::ErrorConsole::write_line("");
+                    false
                 },
-                0
-            );
-            report_group(
-                names,
-                request.verbose,
-                !wild_first,
-                match wild_first {
-                    true -> unknown,
-                    false -> wildcards
+                |compile|::RequestedTargets::Unavailable -> {
+                    unavailable();
+                    false
                 },
-                0
-            );
-            |err|::ErrorConsole::write_line("");
-            false
-        },
-        |compile|::RequestedTargets::Unavailable -> {
-            unavailable();
-            false
-        },
-        _ -> blocks? open_project(request, targets, inputs, argument)
+                _ -> {
+                    let ok: bool = blocks? open_project(request, targets, inputs, argument);
+                    emit_compile_observations(request, ok, start_ticks);
+                    ok
+                }
+            }
+        }
     }
 }
 

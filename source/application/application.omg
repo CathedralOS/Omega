@@ -20,6 +20,7 @@ use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {system}/console.omg as out;
 use {system}/stderr.omg as err;
+use {system}/time_host.omg;
 use {system}/virtual_memory.omg as vm;
 
 machine complexity_usage_message(
@@ -150,7 +151,7 @@ data CommandWorkspace {
 domain<T> T::CommandMemory;
 
 public machine run()
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -183,7 +184,7 @@ public machine run()
 machine dispatch(
     slots: @mutable [CommandWorkspace]
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -201,7 +202,7 @@ machine dispatch(
 machine execute(
     work: @mutable CommandWorkspace
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -218,6 +219,17 @@ machine execute(
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
             };
+        },
+        |args|::Invocation::ListProfiles { root_arg_index } -> {
+            let success: bool = blocks? |compile_cmd|::list_profiles(root_arg_index, @mutable work.argument[..]);
+            match success {
+                true -> {},
+                false -> |process_exit|::ProcessExit::exit_process(1)
+            };
+        },
+        |args|::Invocation::ListProfilesUsage -> {
+            |err|::ErrorConsole::write_line("usage: omega build --list-profiles <root.omg>");
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::DiscoveryFailed -> {
             |usage|::help(true);
@@ -598,6 +610,14 @@ machine build_usage_error(
             };
             |err|::ErrorConsole::write_line("`");
         },
+        |compile|::BuildRefusal::UnknownOption { length } -> {
+            |err|::ErrorConsole::write("unrecognized option `");
+            match length <= argument.length {
+                true -> |err|::ErrorConsole::write(@argument[..length]),
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("`");
+        },
         |compile|::BuildRefusal::MissingPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a value"),
         |compile|::BuildRefusal::InvalidPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a nonempty value, not an option"),
         |compile|::BuildRefusal::PsiExtension -> |err|::ErrorConsole::write_line("--emit-psi requires a .psi output file"),
@@ -632,6 +652,38 @@ machine build_usage_error(
         |compile|::BuildRefusal::SavedSource ->
             |err|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
         |compile|::BuildRefusal::RequiresBuild -> |err|::ErrorConsole::write_line("native source compilation requires `omega build <root.omg>`"),
-        |compile|::BuildRefusal::CheckOnly -> |err|::ErrorConsole::write_line("use omega --check to check source without building an artifact")
+        |compile|::BuildRefusal::CheckOnly -> |err|::ErrorConsole::write_line("use omega --check to check source without building an artifact"),
+        |compile|::BuildRefusal::NoOptWithDisableOptimization -> |err|::ErrorConsole::write_line("--no-opt cannot be combined with --disable-optimization"),
+        |compile|::BuildRefusal::MissingDisableOptimization -> |err|::ErrorConsole::write_line("--disable-optimization requires a value"),
+        |compile|::BuildRefusal::InvalidDisableOptimization ->
+            |err|::ErrorConsole::write_line("--disable-optimization requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::MissingValidator -> |err|::ErrorConsole::write_line("--validator requires a value"),
+        |compile|::BuildRefusal::InvalidValidator -> |err|::ErrorConsole::write_line("--validator requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::UnknownValidator { length } -> {
+            |err|::ErrorConsole::write("unknown stage validator `");
+            match length <= argument.length {
+                true -> |err|::ErrorConsole::write(@argument[..length]),
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("`");
+        },
+        |compile|::BuildRefusal::MissingProfile -> |err|::ErrorConsole::write_line("--profile requires a name"),
+        |compile|::BuildRefusal::InvalidProfile -> |err|::ErrorConsole::write_line("--profile requires a nonempty name, not an option"),
+        |compile|::BuildRefusal::MissingTestSelector -> |err|::ErrorConsole::write_line("test selector requires a nonempty UTF-8 name"),
+        |compile|::BuildRefusal::TestSelectorsRequireTests ->
+            |err|::ErrorConsole::write_line("--group, --tag, and --exclude-tag require --tests or --compare-tests"),
+        |compile|::BuildRefusal::MissingWorkBudget -> |err|::ErrorConsole::write_line("--psi-work-budget requires a positive u64"),
+        |compile|::BuildRefusal::InvalidWorkBudget -> |err|::ErrorConsole::write_line("--psi-work-budget requires a positive u64"),
+        |compile|::BuildRefusal::WorkBudgetRequiresTests -> |err|::ErrorConsole::write_line("--psi-work-budget requires --tests or --compare-tests on a build"),
+        |compile|::BuildRefusal::MissingBuildDirectoryMapping -> |err|::ErrorConsole::write_line("build directory mapping requires a <host::/guest> value"),
+        |compile|::BuildRefusal::InvalidBuildDirectoryMapping -> |err|::ErrorConsole::write_line("build directory mapping must be formatted as <host::/guest>"),
+        |compile|::BuildRefusal::MissingGrantValue -> |err|::ErrorConsole::write_line("Build grant option requires a value"),
+        |compile|::BuildRefusal::InvalidGrantService -> |err|::ErrorConsole::write_line("--allow requires Network or ProgramLaunch"),
+        |compile|::BuildRefusal::InvalidGrantCombination -> |err|::ErrorConsole::write_line("invalid Build grant option combination"),
+        |compile|::BuildRefusal::InvalidNetworkMaxDatagram ->
+            |err|::ErrorConsole::write_line("--network-max-datagram requires a byte count from 0 through 65507"),
+        |compile|::BuildRefusal::InvalidProgramTimeout -> |err|::ErrorConsole::write_line("--program-timeout requires a positive millisecond count"),
+        |compile|::BuildRefusal::MissingAssumptionPath -> |err|::ErrorConsole::write_line("installation assumption option requires a review record path"),
+        |compile|::BuildRefusal::AssumptionsWithCheckOnly -> |err|::ErrorConsole::write_line("installation assumptions apply only to native compilation")
     };
 }

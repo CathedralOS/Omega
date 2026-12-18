@@ -192,6 +192,8 @@ public data Invocation [copy] {
     case Version;
     case VersionUsage;
     case Build(request: |compile|::ProjectBuildRequest);
+    case ListProfiles(root_arg_index: u64);
+    case ListProfilesUsage;
     case InputUsage(issue: |capture|::Issue, run: bool);
     case DiscoveryFailed;
     case BuildUsage(reason: |compile|::BuildRefusal);

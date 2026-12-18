@@ -4,6 +4,8 @@ use {omega_diagnostics}/text.omg;
 use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
+use subcommands.omg as tokens;
+use validation.omg as policies;
 
 public const MAX_INSTALLATION_ASSUMPTION_BYTES: u64 = 1048576u64;
 
@@ -228,6 +230,17 @@ public data PsiInput [copy] {
     limit: u64;
 }
 
+public data BuildGrantState [copy] {
+    allow_network: bool;
+    allow_program_launch: bool;
+    has_peer: bool;
+    peer_arg_index: u64;
+    has_max_datagram: bool;
+    max_datagram: u64;
+    program_count: u64;
+    has_program_timeout: bool;
+}
+
 public data BuildOptions {
     // The explicit build subcommand rejects --check. Bare compilation
     // requires a check, a portable output or a trusted saved artifact.
@@ -241,6 +254,27 @@ public data BuildOptions {
     verify: bool;
     tests: bool;
     compare_tests: bool;
+    timings: bool;
+    timings_tsv: bool;
+    stats: bool;
+    no_opt: bool;
+    disabled_opt_count: u64;
+    dump_psi: bool;
+    dump_checked: bool;
+    dump_psi_opt: bool;
+    dump_published: bool;
+    validator_mask: u8;
+    every_validator: bool;
+    profile_arg_index: u64;
+    group_count: u64;
+    tag_count: u64;
+    exclude_tag_count: u64;
+    has_psi_work_budget: bool;
+    psi_work_budget: u64;
+    build_dir_mapping_count: u64;
+    grants: BuildGrantState;
+    bootstrap_assumptions_arg_index: u64;
+    interrupt_delivery_assumptions_arg_index: u64;
     root_arg_index: u64;
     discovered_length: u64;
     directory_arg_index: u64;
@@ -251,6 +285,7 @@ public data BuildOptions {
 public data BuildRefusal [copy] {
     case Duplicate(length: u64);
     case Extra(length: u64);
+    case UnknownOption(length: u64);
     case MissingDirectory;
     case MissingReport;
     case MissingPsi;
@@ -281,6 +316,28 @@ public data BuildRefusal [copy] {
     case SavedSource;
     case CheckOnly;
     case RequiresBuild;
+    case NoOptWithDisableOptimization;
+    case MissingDisableOptimization;
+    case InvalidDisableOptimization;
+    case MissingValidator;
+    case InvalidValidator;
+    case UnknownValidator(length: u64);
+    case MissingProfile;
+    case InvalidProfile;
+    case MissingTestSelector;
+    case TestSelectorsRequireTests;
+    case MissingWorkBudget;
+    case InvalidWorkBudget;
+    case WorkBudgetRequiresTests;
+    case MissingBuildDirectoryMapping;
+    case InvalidBuildDirectoryMapping;
+    case MissingGrantValue;
+    case InvalidGrantService;
+    case InvalidGrantCombination;
+    case InvalidNetworkMaxDatagram;
+    case InvalidProgramTimeout;
+    case MissingAssumptionPath;
+    case AssumptionsWithCheckOnly;
 }
 
 public data BuildDecision [copy] {
@@ -291,14 +348,42 @@ public data BuildDecision [copy] {
     case Refused(reason: BuildRefusal);
 }
 
+public machine validator_flag_bit(
+    name: @[u8]
+) -> u8 {
+    transition {
+        |tokens|::bytes_equal(name, "TargetOperationCorrespondence") -> 1u8,
+        |tokens|::bytes_equal(name, "FixedFrameCorrespondence") -> 2u8,
+        |tokens|::bytes_equal(name, "FactTransportAccounting") -> 4u8,
+        _ -> 0u8
+    }
+}
+
 public machine finish_build_arguments(
     options: @BuildOptions
 ) -> BuildDecision {
+    let has_disabled_opts: bool = options.disabled_opt_count > 0;
+    let has_assumptions: bool = options.bootstrap_assumptions_arg_index != 0 || options.interrupt_delivery_assumptions_arg_index != 0;
+    let has_validators: bool = options.validator_mask != 0u8 || options.every_validator;
+    let has_test_selectors: bool = options.group_count > 0 || options.tag_count > 0 || options.exclude_tag_count > 0;
+    let has_grants: bool = options.grants.allow_network || options.grants.allow_program_launch || options.grants.has_peer || options.grants.has_max_datagram
+        || options.grants.program_count > 0;
+    let has_saved_disallowed: bool = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
+        || options.report_arg_index != 0 || options.timings || options.timings_tsv || options.stats || options.no_opt || has_disabled_opts || options.dump_psi
+        || options.dump_checked || options.dump_psi_opt || options.dump_published || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
+        || has_assumptions || has_grants;
+    let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
+        options.grants.program_count > 0,
+        options.grants.allow_program_launch,
+        options.grants.has_peer,
+        options.grants.allow_network,
+        options.grants.has_max_datagram
+    );
     let mode: CompileFlagValidation = validate_compile_flag_combinations(
-        false,
-        false,
+        options.no_opt,
+        has_disabled_opts,
         options.check_only,
-        false,
+        has_assumptions,
         options.floor_only,
         options.verify,
         options.tests || options.compare_tests,
@@ -307,11 +392,13 @@ public machine finish_build_arguments(
         options.psi.limited,
         options.input.limited,
         options.input.trusted,
-        options.offline || options.check_only || options.psi.path_index != 0 || options.report_arg_index != 0,
+        has_saved_disallowed,
         options.directory_arg_index != 0
     );
     transition {
         options.help -> BuildDecision::Help,
+        mode in CompileFlagValidation::NoOptWithDisableOptimization -> BuildDecision::Refused { reason: BuildRefusal::NoOptWithDisableOptimization },
+        mode in CompileFlagValidation::AssumptionsWithCheckOnly -> BuildDecision::Refused { reason: BuildRefusal::AssumptionsWithCheckOnly },
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
         mode in CompileFlagValidation::VerifyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::Verify },
         // Discovery precedes mode checks and can leave a path in the argument buffer.
@@ -324,11 +411,14 @@ public machine finish_build_arguments(
                     false -> BuildRefusal::Tests
                 }
             },
+        !(options.tests || options.compare_tests) && has_test_selectors -> BuildDecision::Refused { reason: BuildRefusal::TestSelectorsRequireTests },
+        !(options.tests || options.compare_tests) && options.has_psi_work_budget -> BuildDecision::Refused { reason: BuildRefusal::WorkBudgetRequiresTests },
         mode in CompileFlagValidation::MaxPsiOutputRequiresEmitPsi -> BuildDecision::Refused { reason: BuildRefusal::QuotaNeedsPsi },
         mode in CompileFlagValidation::EmitPsiWithBuildDir -> BuildDecision::Refused { reason: BuildRefusal::PsiWithDirectory },
         mode in CompileFlagValidation::EmitPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::PsiWithCheck },
         mode in CompileFlagValidation::MaxPsiInputRequiresSavedPsi -> BuildDecision::Refused { reason: BuildRefusal::InputLimitNeedsPsi },
         mode in CompileFlagValidation::TrustedRequiresSavedPsi -> BuildDecision::Refused { reason: BuildRefusal::TrustNeedsPsi },
+        !(grant_verdict in |policies|::GrantValidation::Valid) -> BuildDecision::Refused { reason: BuildRefusal::InvalidGrantCombination },
         mode in CompileFlagValidation::SavedPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::SavedFlags },
         options.check_only && !options.bare -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
         options.bare && !options.check_only && !options.input.saved && options.psi.path_index == 0 ->
@@ -353,6 +443,27 @@ public machine finish_build_arguments(
                     verify: options.verify,
                     tests: options.tests || options.compare_tests,
                     compare_tests: options.compare_tests,
+                    timings: options.timings,
+                    timings_tsv: options.timings_tsv,
+                    stats: options.stats,
+                    no_opt: options.no_opt,
+                    disabled_opt_count: options.disabled_opt_count,
+                    dump_psi: options.dump_psi,
+                    dump_checked: options.dump_checked,
+                    dump_psi_opt: options.dump_psi_opt,
+                    dump_published: options.dump_published,
+                    validator_mask: options.validator_mask,
+                    every_validator: options.every_validator,
+                    profile_arg_index: options.profile_arg_index,
+                    group_count: options.group_count,
+                    tag_count: options.tag_count,
+                    exclude_tag_count: options.exclude_tag_count,
+                    has_psi_work_budget: options.has_psi_work_budget,
+                    psi_work_budget: options.psi_work_budget,
+                    build_dir_mapping_count: options.build_dir_mapping_count,
+                    grants: options.grants,
+                    bootstrap_assumptions_arg_index: options.bootstrap_assumptions_arg_index,
+                    interrupt_delivery_assumptions_arg_index: options.interrupt_delivery_assumptions_arg_index,
                     verbose: options.verbose
                 }
             }
@@ -374,6 +485,27 @@ public data ProjectBuildRequest [copy] {
     verify: bool;
     tests: bool;
     compare_tests: bool;
+    timings: bool;
+    timings_tsv: bool;
+    stats: bool;
+    no_opt: bool;
+    disabled_opt_count: u64;
+    dump_psi: bool;
+    dump_checked: bool;
+    dump_psi_opt: bool;
+    dump_published: bool;
+    validator_mask: u8;
+    every_validator: bool;
+    profile_arg_index: u64;
+    group_count: u64;
+    tag_count: u64;
+    exclude_tag_count: u64;
+    has_psi_work_budget: bool;
+    psi_work_budget: u64;
+    build_dir_mapping_count: u64;
+    grants: BuildGrantState;
+    bootstrap_assumptions_arg_index: u64;
+    interrupt_delivery_assumptions_arg_index: u64;
     verbose: bool;
 }
 
