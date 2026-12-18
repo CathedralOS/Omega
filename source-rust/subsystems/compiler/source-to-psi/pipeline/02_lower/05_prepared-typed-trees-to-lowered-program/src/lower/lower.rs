@@ -622,30 +622,44 @@ impl Lowering<'_> {
                 // Policy-qualified fixed-array elements mirror their policy
                 // as a structural domain instead of `catalog.primitives`, so
                 // borrowed scalar parameters targeting them carry that domain.
-                let (qualifications, projected_qualifications) =
-                    if scalar
-                        && let Some(ValueType::Scalar(scalar_type, known_qual)) =
-                            self.records.primitive_value_type(referent)
-                        && !known_qual.is_none()
+                let (qualifications, projected_qualifications) = if scalar
+                    && let Some(ValueType::Scalar(scalar_type, known_qual)) =
+                        self.records.primitive_value_type(referent)
+                    && !known_qual.is_none()
+                {
+                    let mut domains = Vec::new();
+                    if !self
+                        .qualifications
+                        .catalog
+                        .primitives
+                        .iter()
+                        .any(|row| row.structural_type == referent)
                     {
-                        let mut domains = Vec::new();
-                        if !self
-                            .qualifications
-                            .catalog
-                            .primitives
-                            .iter()
-                            .any(|row| row.structural_type == referent)
-                            && let Some(policy) = known_qual.policy
+                        if let Some(policy) = known_qual.policy
                             && let Some(policy_domain) = self
                                 .qualifications
                                 .policy_structural_domain(referent, scalar_type, policy)
                         {
                             domains.push(policy_domain);
                         }
-                        (domains, Vec::new())
-                    } else {
-                        self.memberships(referent, value_type.qualification())?
-                    };
+                        if !known_qual.domains.is_empty() {
+                            for domain in self
+                                .qualifications
+                                .structural(self.id, referent, known_qual)?
+                            {
+                                if !domains.contains(&domain) {
+                                    domains.push(domain);
+                                }
+                            }
+                        }
+                        if domains.len() > 1 {
+                            domains.sort_unstable();
+                        }
+                    }
+                    (domains, Vec::new())
+                } else {
+                    self.memberships(referent, value_type.qualification())?
+                };
                 formals.records.push(StructuralParameterDeclaration {
                     place,
                     position: lane,

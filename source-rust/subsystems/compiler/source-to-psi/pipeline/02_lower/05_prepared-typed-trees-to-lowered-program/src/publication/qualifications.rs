@@ -1419,71 +1419,164 @@ impl Qualifications {
             .map(|existing| existing.id)
     }
 
-    /// Mirrors arithmetic-policy scalar domains (`Wrapping`, `Saturating`, `Trapping`) onto
-    /// policy-qualified `PrimitiveScalar` storage records so scalar array element checks
-    /// (`primitive_scalar_memberships`) find the exact structural domain corresponding to the
-    /// element's scalar policy qualification.
+    /// Mirrors arithmetic-policy and user scalar domains onto `PrimitiveScalar` storage
+    /// records (including element carriers of qualified `FixedArray`/`ElementView` records)
+    /// so scalar array element checks (`primitive_scalar_memberships`) find the exact
+    /// structural domain corresponding to each element's scalar qualification.
     pub(crate) fn mirror_policy_primitive_domains(
         &mut self,
         machine: MachineId,
         records: &arena::IdTable<StructuralTypeId, crate::RecordType>,
     ) -> Checked<()> {
-        for (carrier_id, record) in records.iter() {
-            let crate::StorageShape::PrimitiveScalar {
-                scalar_type,
-                qualification,
-            } = record.shape
-            else {
-                continue;
-            };
-            let Some(policy) = qualification.policy else {
-                continue;
-            };
-            let Some(&(_, _, scalar_id)) = self
-                .policies
-                .iter()
-                .find(|&&(ty, declared, _)| ty == scalar_type && declared == policy)
-            else {
-                continue;
-            };
-            let Some(scalar_row) = self.scalar_domain_row(scalar_id) else {
-                continue;
-            };
-            let semantic_domain = scalar_row.semantic_domain;
-            let identity = scalar_row.identity;
-            if self.structural.iter().any(|existing| {
-                existing.carrier == carrier_id && existing.semantic_domain == semantic_domain
-            }) {
-                continue;
+        let mut pending: Vec<(
+            StructuralTypeId,
+            ScalarType,
+            Option<DomainInstance>,
+            ScalarDomainId,
+        )> = Vec::new();
+        let mut collect = |carrier_id: StructuralTypeId,
+                           scalar_type: ScalarType,
+                           qualification: Qualification| {
+            if let Some(policy) = qualification.policy
+                && let Some(&(_, _, scalar_id)) = self
+                    .policies
+                    .iter()
+                    .find(|&&(ty, declared, _)| ty == scalar_type && declared == policy)
+            {
+                pending.push((carrier_id, scalar_type, None, scalar_id));
             }
-            let struct_id =
-                StructuralDomainId::new(self.structural.len() as u64 + 1).ok_or_else(|| {
-                    crate::publication::identity(
-                        machine,
-                        "primitive policy domain identity overflow",
-                    )
-                })?;
-            let subject = crate::body::self_place().ok_or_else(|| {
-                crate::publication::identity(machine, "primitive policy domain subject identity")
-            })?;
-            let subject_identity = self.identities.intern(&record.identity);
-            self.structural.push(StructuralDomainDeclaration {
-                subject_identity,
-                access_policy: None,
-                required_memberships: Some(Vec::new()),
-                complete_predicate_theory: true,
-                predicate: Some(StructuralDomainPredicate {
-                    subject,
-                    proposition: semantic_vocabulary::Proposition::Truth,
-                }),
-                id: struct_id,
-                semantic_domain,
-                identity,
-                carrier: carrier_id,
-                content_projection: None,
-                byte_predicate: None,
-                establishment_routes: None,
-            });
+            for instance in qualification.domains.members() {
+                if let Some(&(_, scalar_id)) = self
+                    .domains
+                    .iter()
+                    .find(|&&(declared, _)| declared == instance)
+                {
+                    pending.push((carrier_id, scalar_type, Some(instance), scalar_id));
+                }
+            }
+        };
+        for (carrier_id, record) in records.iter() {
+            match record.shape {
+                crate::StorageShape::PrimitiveScalar {
+                    scalar_type,
+                    qualification,
+                } => collect(carrier_id, scalar_type, qualification),
+                crate::StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    ..
+                }
+                | crate::StorageShape::ElementView {
+                    element,
+                    qualification,
+                    ..
+                } => {
+                    if let Some(elem_record) = records.get(element)
+                        && let crate::StorageShape::PrimitiveScalar { scalar_type, .. } =
+                            elem_record.shape
+                    {
+                        collect(element, scalar_type, qualification);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (carrier_id, scalar_type, instance_opt, scalar_id) in pending {
+            let Some(record) = records.get(carrier_id) else {
+                continue;
+            };
+            let Some(scalar_row) = self.scalar_domain_row(scalar_id).cloned() else {
+                continue;
+            };
+            let closure = scalar_row
+                .required_domain_closure(&self.catalog.domains)
+                .map(|rows| rows.into_iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_else(|| vec![scalar_row.clone()]);
+            for row in closure {
+                let semantic_domain = row.semantic_domain;
+                let existing_id = self
+                    .structural
+                    .iter()
+                    .find(|existing| {
+                        existing.carrier == carrier_id
+                            && existing.semantic_domain == semantic_domain
+                    })
+                    .map(|existing| existing.id);
+                let struct_id = if let Some(existing_id) = existing_id {
+                    existing_id
+                } else {
+                    let struct_id = StructuralDomainId::new(self.structural.len() as u64 + 1)
+                        .ok_or_else(|| {
+                            crate::publication::identity(
+                                machine,
+                                "primitive policy domain identity overflow",
+                            )
+                        })?;
+                    let subject = crate::body::self_place().ok_or_else(|| {
+                        crate::publication::identity(
+                            machine,
+                            "primitive policy domain subject identity",
+                        )
+                    })?;
+                    let predicate = match &row.predicate {
+                        Some(pred) => {
+                            let Ok(proposition) =
+                                terminal_semantics::lift_scalar_predicate_to_primitive_place(
+                                    scalar_type,
+                                    pred.subject,
+                                    subject,
+                                    &pred.proposition,
+                                )
+                            else {
+                                continue;
+                            };
+                            Some(StructuralDomainPredicate {
+                                subject,
+                                proposition,
+                            })
+                        }
+                        None if row.establishment_routes.is_none()
+                            && row.has_no_required_memberships() =>
+                        {
+                            Some(StructuralDomainPredicate {
+                                subject,
+                                proposition: semantic_vocabulary::Proposition::Truth,
+                            })
+                        }
+                        None => None,
+                    };
+                    let subject_identity = self.identities.intern(&record.identity);
+                    self.structural.push(StructuralDomainDeclaration {
+                        subject_identity,
+                        access_policy: row.access_policy.clone(),
+                        required_memberships: row.required_memberships.clone(),
+                        complete_predicate_theory: predicate.is_some(),
+                        predicate,
+                        id: struct_id,
+                        semantic_domain,
+                        identity: row.identity,
+                        carrier: carrier_id,
+                        content_projection: None,
+                        byte_predicate: None,
+                        establishment_routes: row.establishment_routes.clone(),
+                    });
+                    struct_id
+                };
+                if row.id == scalar_id
+                    && let Some(instance) = instance_opt
+                    && !self
+                        .structural_domains
+                        .iter()
+                        .any(|&(inst, car, _)| inst == instance && car == carrier_id)
+                {
+                    self.structural_domains
+                        .push((instance, carrier_id, struct_id));
+                    let entries = &self.structural_domains;
+                    ensure_open_slots(&mut self.structural_domain_slots, entries.len(), |i| {
+                        qualification_hash(&(entries[i].0, entries[i].1))
+                    });
+                }
+            }
         }
         Ok(())
     }

@@ -1280,13 +1280,27 @@ impl Records<'_> {
             scalar_type,
             qualification: elem_qual,
         } = declaration.shape
-            && let Some(policy) = elem_qual.policy
-            && let Some(policy_domain) =
-                qualifications.policy_structural_domain(record, scalar_type, policy)
-            && !domains.contains(&policy_domain)
         {
-            domains.push(policy_domain);
-            domains.sort_unstable();
+            let mut changed = false;
+            if let Some(policy) = elem_qual.policy
+                && let Some(policy_domain) =
+                    qualifications.policy_structural_domain(record, scalar_type, policy)
+                && !domains.contains(&policy_domain)
+            {
+                domains.push(policy_domain);
+                changed = true;
+            }
+            if !elem_qual.domains.is_empty() {
+                for domain in qualifications.structural(machine, record, elem_qual)? {
+                    if !domains.contains(&domain) {
+                        domains.push(domain);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                domains.sort_unstable();
+            }
         }
         if prefix.is_empty() {
             memberships.0.extend(domains);

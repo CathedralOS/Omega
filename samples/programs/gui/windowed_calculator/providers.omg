@@ -3,6 +3,7 @@
 // existing Cocoa facades. Window is the shared application-owned state.
 use main.omg as app;
 use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/families/darwin/gui.omg as macos_gui;
 use {system}/families/darwin/image.omg as macos_image;
 use {system}/families/windows/gui.omg as windows_gui_impl;
@@ -17,7 +18,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], style, x, y, width, height);
         |macos_gui|::Window { window: handle, view: 0, app: 0, space: 0, date: 0, mode: 0,
             psel: 0, mask: 0, evt: 0, relsel: 0, dsel: 0, vsel: 0, ksel: 0, pool: 0 }
@@ -29,7 +30,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         _ = |windows_gui_host|::WindowsGuiHost::window_destroy(window.window);
     }
 
@@ -48,7 +49,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         transition dest_width <= 2147483647 && dest_height <= 2147483647
             && source_width <= 2147483647 && source_height <= 2147483647 {
             true -> copy(device, dest_width, dest_height, source_width, source_height, pixels, info),
@@ -76,7 +77,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         mutable updated_message: [u64; 6] = message;
         mutable native: |windows_gui_host|::WindowsMessage;
         let pumped: bool = |windows_gui_host|::WindowsGuiHost::pump_message(@mutable native);
@@ -103,7 +104,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         0
     }
 
@@ -114,7 +115,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         let answer: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition answer { true -> (1), _ -> (0) }
     }
@@ -126,7 +127,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         |windows_gui_host|::WindowsGuiHost::foreground_window()
     }
 }
@@ -140,7 +141,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit {
         |macos_gui|::macos_window_create::<11>(class_name, @title, style, x, y, width, height)
     }
 
@@ -150,7 +151,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics {
         |macos_gui|::macos_window_destroy(window);
     }
 
@@ -169,7 +170,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects {
         |macos_gui|::macos_window_blit(window_state, device, dest_width, dest_height, source_width, source_height, pixels, info)
     }
 
@@ -180,7 +181,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC {
         |macos_gui|::macos_window_msg_peek(window_state, message)
     }
 
@@ -196,7 +197,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC {
         |macos_gui|::macos_window_msg_dispatch(window_state, message)
     }
 
@@ -207,7 +208,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC {
         |macos_gui|::macos_window_is_window(window_state, window)
     }
 
@@ -218,7 +219,7 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::ObjectiveC {
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC {
         |macos_gui|::macos_window_foreground_window(window_state)
     }
 }
