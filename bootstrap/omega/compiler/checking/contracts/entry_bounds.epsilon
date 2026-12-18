@@ -1331,7 +1331,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::SliceExtent{term, relation, width} -> proved_order(index, self.prove_slice_term(source, state_index, before,
                 term, argument, bound.offset, relation, width, first_argument, count, target, guard, truth, stable_only))
             OmegaEntryBoundKind::Equation{term} -> proved_order(index,
-                self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
+                self.prove_equation(state_index, before, term, argument, first_argument, count, target, guard, truth, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::AddressExtent -> sum(index, bound, argument)
             OmegaEntryBoundKind::TermCeiling{term} -> unsupported()

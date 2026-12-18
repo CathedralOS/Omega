@@ -1484,6 +1484,34 @@ machine OmegaScalarCompiler::slice_term_split_conservation(
         transition self.value_kinds[b2] {
             OmegaCheckedValueKind::ExactSubtraction -> peel_two_sub_stable(orig_l, orig_r, a_row, b_row, b2,
                 self.parser.binary_expressions[self.value_payloads[b2]], retry)
+            _ -> peel_sum_sub(orig_l, orig_r, a_row, b_row, self.immutable_value_source(b_row.right), retry)
+        }
+    }
+    machine peel_sum_sub(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, bstep: i32, retry: i32) {
+        transition self.value_kinds[bstep] {
+            OmegaCheckedValueKind::ExactAddition -> peel_sum_sub_stable(orig_l, orig_r, a_row, b_row, bstep,
+                self.parser.binary_expressions[self.value_payloads[bstep]], retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> peel_sum_sub_word(orig_l, orig_r, a_row, b_row, bstep,
+                self.parser.binary_expressions[self.parser.expressions[bstep].payload0], retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> peel_sum_sub_word(orig_l, orig_r, a_row, b_row, bstep,
+                self.parser.binary_expressions[self.parser.expressions[bstep].payload0], retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine peel_sum_sub_word(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, bstep: i32, s_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition s_row.operator {
+            OmegaBinaryOperatorKind::Add -> peel_sum_sub_stable(orig_l, orig_r, a_row, b_row, bstep, s_row, retry)
+            _ -> fallback(orig_l, orig_r, retry)
+        }
+    }
+    machine peel_sum_sub_stable(orig_l: i32, orig_r: i32, a_row: OmegaBinaryExpressionSyntax,
+        b_row: OmegaBinaryExpressionSyntax, bstep: i32, s_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (bstep == b_row.right) ||
+            ((self.stable_predicate(state, s_row.left) == 1) && (self.stable_predicate(state, s_row.right) == 1)) {
+            true -> peel_two_add(orig_l, orig_r, a_row.left, a_row.right, b_row.left, s_row.left, s_row.right,
+                self.immutable_value_source(a_row.left), retry)
             _ -> fallback(orig_l, orig_r, retry)
         }
     }

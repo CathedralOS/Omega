@@ -29595,6 +29595,172 @@ machine main() -> u8 { 42u8 }
 
 
 
+def facade_wire_const_extent_shifted_subrange_and_pfield_eq_cases():
+    """PR #145: named-const SliceExtent diff-equality + commutative literal sum, shifted subrange fixed length, != & >= unsigned floor, and tag-19 result.field == param.pfield equality."""
+    pos_const_extent_and_comm_add = b"""public const HEADER_LEN: u64 = 16u64;
+machine decode_tags(encoded: @[u8], tag_count: u64, tag_index: u64) -> u8
+    requires encoded.length >= HEADER_LEN && tag_count == encoded.length - HEADER_LEN && tag_index <= tag_count
+    terminates by tag_count - tag_index
+{
+    transition tag_index < tag_count {
+        true -> {
+            let tag: u8 = encoded[HEADER_LEN + tag_index];
+            match tag == 42u8 {
+                true -> 42u8,
+                _ -> decode_tags(encoded, tag_count, tag_index + 1u64)
+            }
+        },
+        _ -> 0u8
+    }
+}
+machine dispatch(encoded: @[u8], count: u64) -> u8
+    requires encoded.length >= HEADER_LEN && count <= 8u64
+{
+    let expected: u64 = HEADER_LEN + count;
+    match encoded.length < expected {
+        true -> 1u8,
+        _ -> match encoded.length > expected {
+            true -> 2u8,
+            _ -> decode_tags(encoded, count, 0u64)
+        }
+    }
+}
+machine main() -> u8 {
+    let buf: [u8; 18] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        7u8, 42u8
+    ];
+    dispatch(@buf[..], 2u64)
+}
+"""
+    pos_shifted_subrange_and_ne_floor = b"""machine read_pair(buf: @[u8], off: u64) -> u8
+    requires off <= buf.length && buf.length - off >= 6u64
+{
+    let sub: @[u8] = @buf[(off + 2u64)..(off + 6u64)];
+    sub[3u64]
+}
+machine check_ne_floor(a: u64, b: u64) -> u8
+    requires a >= b
+{
+    match a != b {
+        true -> {
+            let d: u64 = a - 1u64;
+            match d >= b { true -> 42u8, _ -> 1u8 }
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 {
+    let arr: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 42u8, 6u8, 7u8];
+    let x: u8 = read_pair(@arr[..], 0u64);
+    let y: u8 = check_ne_floor(5u64, 3u64);
+    match x == 42u8 && y == 42u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_pfield_eq_chain = b"""data Cursor { ok: bool; cursor: u64; section_end: u64; value: u8; }
+machine step_byte(buf: @[u8], st: Cursor) -> Cursor
+    requires st.section_end <= buf.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    match st.ok {
+        false -> st,
+        _ -> match st.cursor < st.section_end {
+            true -> Cursor {
+                ok: true,
+                cursor: st.cursor + 1u64,
+                section_end: st.section_end,
+                value: buf[st.cursor]
+            },
+            _ -> Cursor {
+                ok: false,
+                cursor: st.cursor,
+                section_end: st.section_end,
+                value: 0u8
+            }
+        }
+    }
+}
+machine copy_local(buf: @[u8], st: Cursor) -> Cursor
+    requires st.section_end <= buf.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    let after: Cursor = step_byte(buf, st);
+    match after.ok {
+        false -> after,
+        _ -> {
+            let se: u64 = after.section_end;
+            let cur: u64 = after.cursor;
+            match cur <= se {
+                true -> Cursor { ok: true, cursor: cur, section_end: se, value: after.value },
+                _ -> Cursor { ok: false, cursor: se, section_end: se, value: 0u8 }
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    let arr: [u8; 2] = [42u8, 9u8];
+    let st: Cursor = Cursor { ok: true, cursor: 0u64, section_end: 2u64, value: 0u8 };
+    let r: Cursor = copy_local(@arr[..], st);
+    r.value
+}
+"""
+    neg_const_extent_oob = b"""public const HEADER_LEN: u64 = 16u64;
+machine bad_decode(encoded: @[u8], tag_count: u64, tag_index: u64) -> u8
+    requires encoded.length >= HEADER_LEN && tag_count == encoded.length - HEADER_LEN && tag_index <= tag_count
+{
+    encoded[HEADER_LEN + tag_index]
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_shifted_subrange_oob = b"""machine bad_sub(buf: @[u8], off: u64) -> u8
+    requires off <= buf.length && buf.length - off >= 6u64
+{
+    let sub: @[u8] = @buf[(off + 2u64)..(off + 6u64)];
+    sub[4u64]
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_pfield_eq_broken = b"""data Cursor { cursor: u64; section_end: u64; }
+machine bad_step(st: Cursor) -> Cursor
+    requires st.section_end < 100u64
+    ensures result.section_end == st.section_end
+{
+    Cursor { cursor: st.cursor, section_end: st.section_end + 1u64 }
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_ne_floor_missing_ge = b"""machine bad_floor(a: u64, b: u64) -> u64 {
+    match a != b {
+        true -> a - 1u64,
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { 42u8 }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_const_extent_and_comm_add)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_shifted_subrange_and_ne_floor)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_pfield_eq_chain)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_const_extent_oob)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_shifted_subrange_oob)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_pfield_eq_broken)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_ne_floor_missing_ge)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("const-slice-diff-extent-and-comm-add-pr145", p1, 42),
+            ("shifted-subrange-len-and-ne-ge-floor-pr145", p2, 42),
+            ("pfield-eq-tag19-local-copy-pr145", p3, 42),
+        ],
+        [
+            ("const-slice-diff-extent-oob-refused-pr145", n1, (2, n1r[0][1] + neg_const_extent_oob.index(b"encoded[HEADER_LEN"))),
+            ("shifted-subrange-oob-refused-pr145", n2, (2, n2r[0][1] + neg_shifted_subrange_oob.index(b"sub[4u64]"))),
+            ("pfield-eq-tag19-broken-refused-pr145", n3, (2, n3r[0][1] + neg_pfield_eq_broken.index(b"ensures result.section_end"))),
+            ("ne-floor-missing-ge-refused-pr145", n4, (2, n4r[0][1] + neg_ne_floor_missing_ge.index(b"- 1u64"))),
+        ],
+    )
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30039,6 +30205,9 @@ if __name__ == "__main__":
     ss_pr143_pos, ss_pr143_neg = source_subsystem_subrange_const_borrow_and_wide_field_cases()
     programs.extend(ss_pr143_pos)
     refusals.extend(ss_pr143_neg)
+    fw_pr145_pos, fw_pr145_neg = facade_wire_const_extent_shifted_subrange_and_pfield_eq_cases()
+    programs.extend(fw_pr145_pos)
+    refusals.extend(fw_pr145_neg)
     run_cases(__doc__, programs, refusals)
 
 

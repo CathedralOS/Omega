@@ -2852,7 +2852,8 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
     machine diff_stable(diff: i32, row: OmegaBinaryExpressionSyntax) {
         transition ((diff == other) ||
             ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
-            (self.extent_endpoint_operand(row.left, slice, slice_offset) == 1) {
+            ((self.extent_endpoint_operand(row.left, slice, slice_offset) == 1) ||
+             (self.transitive_guard_ordered(row.left, slice, slice_offset, 0, 0, scope, scope_truth, use_active, stable_only) == 1)) {
             true -> term_add(row.right)
             _ -> 0
         }
