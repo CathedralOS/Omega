@@ -222,6 +222,35 @@ fn visit_inputs(node: &mut VecDagNode, mut visit: impl FnMut(&mut usize)) {
     }
 }
 
+enum LiveMask {
+    Inline(u64),
+    Spill(Vec<u64>),
+}
+
+impl LiveMask {
+    fn new(len: usize) -> Self {
+        if len <= 64 {
+            Self::Inline(0)
+        } else {
+            Self::Spill(vec![0; len.div_ceil(64)])
+        }
+    }
+
+    fn set(&mut self, index: usize) {
+        match self {
+            Self::Inline(bits) => *bits |= 1u64 << index,
+            Self::Spill(words) => words[index >> 6] |= 1u64 << (index & 63),
+        }
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        match self {
+            Self::Inline(bits) => ((bits >> index) & 1) != 0,
+            Self::Spill(words) => ((words[index >> 6] >> (index & 63)) & 1) != 0,
+        }
+    }
+}
+
 /// Replace only matching extension pairs. Walk backwards from the store to
 /// retain conversions and products that still have an independent user.
 pub(super) fn select(
@@ -258,26 +287,101 @@ pub(super) fn select(
             }
         }
     }
-    let mut live = vec![false; dag.len()];
-    live[root] = true;
+    let mut live = LiveMask::new(dag.len());
+    live.set(root);
+    let mut live_count = 0usize;
     for index in (0..dag.len()).rev() {
-        if live[index] {
-            visit_inputs(&mut dag[index], |input| live[*input] = true);
-        }
-    }
-    let mut positions = vec![0; dag.len()];
-    let mut retained = 0;
-    for (index, keep) in live.into_iter().enumerate() {
-        if keep {
-            visit_inputs(&mut dag[index], |input| *input = positions[*input]);
-            positions[index] = retained;
-            dag.swap(retained, index);
-            retained += 1;
+        if live.contains(index) {
+            live_count += 1;
+            visit_inputs(&mut dag[index], |input| live.set(*input));
         } else if matches!(dag[index], VecDagNode::Load { .. }) {
             // Don't bypass the alias and access checks for unused inputs.
             return None;
         }
     }
+    if live_count == dag.len() {
+        return Some(root);
+    }
+    let mut positions = vec![0; dag.len()];
+    let mut retained = 0;
+    for index in 0..dag.len() {
+        if live.contains(index) {
+            visit_inputs(&mut dag[index], |input| *input = positions[*input]);
+            positions[index] = retained;
+            dag.swap(retained, index);
+            retained += 1;
+        }
+    }
     dag.truncate(retained);
     Some(positions[root])
+}
+
+#[cfg(test)]
+mod select_tests {
+    use super::super::tests::{TestLoopKind, build_loop_fixture};
+    use super::*;
+    use target::NativeTarget;
+
+    fn load_node(base: BasePointerSource, lane_bytes: u8, place: u64, inst: u32) -> VecDagNode {
+        VecDagNode::Load {
+            lane_bytes,
+            base,
+            place: PlaceId::new(place).unwrap(),
+            instruction: SelectedInstructionId(inst),
+        }
+    }
+
+    #[test]
+    fn select_skips_compaction_when_all_nodes_are_live_and_rejects_dead_loads() {
+        let (_, _, constraints, _) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Copy);
+        let base_a = BasePointerSource::Direct {
+            ptr_vreg: VirtualRegisterId(1),
+        };
+        let base_b = BasePointerSource::Direct {
+            ptr_vreg: VirtualRegisterId(2),
+        };
+
+        // 1. All-live DAG returns `Some(root)` without reordering or dropping nodes.
+        let mut live_dag = vec![
+            load_node(base_a, 4, 1, 1),
+            load_node(base_b, 4, 2, 2),
+            VecDagNode::Binary {
+                op: VectorBinaryOp::AddU32x4,
+                lhs: 0,
+                rhs: 1,
+            },
+        ];
+        assert_eq!(select(&mut live_dag, 2, 4, &constraints, false), Some(2));
+        assert_eq!(live_dag.len(), 3);
+
+        // 2. Unused Load node fails closed even when `allow_fused == false`.
+        let mut dead_load_dag = vec![
+            load_node(base_a, 4, 1, 1),
+            load_node(base_b, 4, 2, 2),
+            VecDagNode::Broadcast(UniformScalar::Gpr(VirtualRegisterId(3))),
+            VecDagNode::Binary {
+                op: VectorBinaryOp::AddU32x4,
+                lhs: 0,
+                rhs: 2,
+            },
+        ];
+        assert_eq!(select(&mut dead_load_dag, 3, 4, &constraints, false), None);
+
+        // 3. Large DAG (> 64 nodes) exercises `LiveMask::Spill` and compacts dead broadcasts.
+        let mut wide_dag = vec![load_node(base_a, 4, 1, 1)];
+        for idx in 0..70u32 {
+            wide_dag.push(VecDagNode::Broadcast(UniformScalar::Gpr(
+                VirtualRegisterId(10 + idx),
+            )));
+        }
+        wide_dag.push(VecDagNode::Binary {
+            op: VectorBinaryOp::AddU32x4,
+            lhs: 0,
+            rhs: 70,
+        });
+        let new_root = select(&mut wide_dag, 71, 4, &constraints, false).unwrap();
+        assert_eq!(new_root, 2);
+        assert_eq!(wide_dag.len(), 3);
+    }
 }

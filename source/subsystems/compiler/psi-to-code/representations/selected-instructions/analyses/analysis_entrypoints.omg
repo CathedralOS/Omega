@@ -16,6 +16,7 @@ use tied_registers.omg as tr;
 use work_accounting.omg as wa;
 use simd_cost.omg as sc;
 use auto_vectorize_disjointness.omg as avd;
+use auto_vectorize_widening.omg as avw;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -279,4 +280,28 @@ public machine an_disjoint_array_fields(
     write_base: @|avd|::BasePointerSpec
 ) -> bool {
     |avd|::disjoint_array_fields(entry_insts, has_const_limit, const_end, width, read_acc, read_base, write_acc, write_base)
+}
+
+public machine an_widening_output_span(
+    widen_op: u8,
+    extension: u8,
+    destination_bytes: u8
+) -> u64 {
+    |avw|::widening_output_span(widen_op, extension, destination_bytes)
+}
+
+public machine an_widening_select_into(
+    dag: @mutable [|avw|::WideningDagNode],
+    dag_len: u64,
+    root: u64,
+    width: u8,
+    caps: u32,
+    allow_fused: bool,
+    live_scratch: @mutable [bool],
+    pos_scratch: @mutable [u64]
+) -> |avw|::WideningSelectResult
+    requires dag_len >= 1u64 && dag_len <= dag.length && root < dag_len
+    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length
+{
+    |avw|::widening_select_into(dag, dag_len, root, width, caps, allow_fused, live_scratch, pos_scratch)
 }
