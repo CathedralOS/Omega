@@ -586,36 +586,36 @@ machine relocation_spans_is_sorted_loop(
 machine relocation_spans_sift_down(
     spans: @mutable [IndexedTextRelocationSpan],
     root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
     requires heap_len <= spans.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    transition root < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match relocation_span_less(spans[root], spans[left]) {
-                    true -> left,
-                    false -> root
-                },
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match relocation_span_less(spans[root], spans[left]) {
+                true -> left,
                 false -> root
             };
-            let best: u64 = match right < heap_len {
-                true -> match relocation_span_less(spans[best_left], spans[right]) {
-                    true -> right,
-                    false -> best_left
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match relocation_span_less(spans[best_left], spans[right]) {
+                        true -> right,
+                        false -> best_left
+                    }
                 },
                 false -> best_left
             };
-            match best != root {
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
                     let tmp: IndexedTextRelocationSpan = spans[root];
                     spans[root] = spans[best];
                     spans[best] = tmp;
-                    relocation_spans_sift_down(spans, best, heap_len, steps_remaining - 1u64)
+                    relocation_spans_sift_down(spans, best, heap_len)
                 },
                 false -> {}
             }
@@ -635,7 +635,7 @@ machine relocation_spans_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            relocation_spans_sift_down(spans, parent, count, 64u64);
+            relocation_spans_sift_down(spans, parent, count);
             relocation_spans_heapify_loop(spans, parent, count)
         },
         false -> {}
@@ -655,7 +655,7 @@ machine relocation_spans_extract_loop(
             let tmp: IndexedTextRelocationSpan = spans[0u64];
             spans[0u64] = spans[last];
             spans[last] = tmp;
-            relocation_spans_sift_down(spans, 0u64, last, 64u64);
+            relocation_spans_sift_down(spans, 0u64, last);
             relocation_spans_extract_loop(spans, last)
         },
         false -> {}

@@ -336,45 +336,48 @@ public machine rv_bind_stack_float_into(
     }
 }
 
-machine safe_midpoint(
-    lo: u64,
-    hi: u64
-) -> u64
-    requires lo < hi
-    ensures result >= lo && result < hi
-{
-    let diff: u64 = hi - lo;
-    let step: u64 = diff / 2u64;
-    transition step < diff {
-        true -> lo + step,
-        _ -> lo
-    }
-}
-
 machine home_bsearch_loop(
     homes: @[RvHomeEntry],
-    lo: u64,
-    hi: u64,
-    value_id: u64,
-    steps_remaining: u64
+    low_index: u64,
+    remaining_span: u64,
+    value_id: u64
 ) -> RvHomeLookup
-    requires lo <= hi && hi <= homes.length
-    terminates by steps_remaining
+    requires low_index <= homes.length && remaining_span <= homes.length - low_index
+    terminates by remaining_span
 {
-    transition steps_remaining == 0u64 || lo >= hi {
+    transition remaining_span == 0u64 {
         true -> RvHomeLookup {
                 location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
                 found: false
             },
         _ -> {
-            let mid: u64 = safe_midpoint(lo, hi);
-            let entry: RvHomeEntry = homes[mid];
-            transition entry.value_id == value_id {
-                true -> RvHomeLookup { location: entry.location, found: true },
-                _ -> {
-                    transition entry.value_id < value_id {
-                        true -> home_bsearch_loop(homes, mid + 1u64, hi, value_id, steps_remaining - 1u64),
-                        _ -> home_bsearch_loop(homes, lo, mid, value_id, steps_remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < homes.length - low_index {
+                false -> RvHomeLookup {
+                        location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
+                        found: false
+                    },
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let entry: RvHomeEntry = homes[mid];
+                    transition entry.value_id == value_id {
+                        true -> RvHomeLookup { location: entry.location, found: true },
+                        _ -> {
+                            transition entry.value_id < value_id {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= homes.length && next_span <= homes.length - next_low && next_span < remaining_span {
+                                        true -> home_bsearch_loop(homes, next_low, next_span, value_id),
+                                        false -> RvHomeLookup {
+                                                location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
+                                                found: false
+                                            }
+                                    }
+                                },
+                                _ -> home_bsearch_loop(homes, low_index, half_span, value_id)
+                            }
+                        }
                     }
                 }
             }
@@ -400,7 +403,7 @@ public machine rv_lookup_home(
                         location: RvLocation { slot_index: 0u64, kind: LOC_FLOAT_REG, reg_num: reg.reg_num },
                         found: true
                     },
-                _ -> home_bsearch_loop(homes, 0u64, home_count, reg.value_id, 64u64)
+                _ -> home_bsearch_loop(homes, 0u64, home_count, reg.value_id)
             }
         }
     }

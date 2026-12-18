@@ -133,41 +133,35 @@ public machine sort_block_offsets(
     machine sift_down_block_offset(
         heap_entries: @mutable [BlockOffsetEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_entries.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match block_offset_less(heap_entries[left_child], heap_entries[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match block_offset_less(heap_entries[left_child], heap_entries[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match block_offset_less(heap_entries[root_index], heap_entries[largest_child]) {
-                            true -> {
-                                let saved: BlockOffsetEntry = heap_entries[root_index];
-                                heap_entries[root_index] = heap_entries[largest_child];
-                                heap_entries[largest_child] = saved;
-                                sift_down_block_offset(heap_entries, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match block_offset_less(heap_entries[root_index], heap_entries[largest_child]) && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
+                    true -> {
+                        let saved: BlockOffsetEntry = heap_entries[root_index];
+                        heap_entries[root_index] = heap_entries[largest_child];
+                        heap_entries[largest_child] = saved;
+                        sift_down_block_offset(heap_entries, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -185,7 +179,7 @@ public machine sort_block_offsets(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_block_offset(heap_entries, heap_size, start_index, 64u64);
+                sift_down_block_offset(heap_entries, heap_size, start_index);
                 build_max_heap(heap_entries, heap_size, start_index)
             }
         }
@@ -205,7 +199,7 @@ public machine sort_block_offsets(
                 let saved: BlockOffsetEntry = heap_entries[0u64];
                 heap_entries[0u64] = heap_entries[last_index];
                 heap_entries[last_index] = saved;
-                sift_down_block_offset(heap_entries, last_index, 0u64, 64u64);
+                sift_down_block_offset(heap_entries, last_index, 0u64);
                 extract_max_heap(heap_entries, last_index)
             }
         }
@@ -980,41 +974,35 @@ machine heapsort_import_keys(
     machine sift_down_import_key(
         heap_keys: @mutable [ImportKey],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_keys.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match import_key_less(heap_keys[left_child], heap_keys[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match import_key_less(heap_keys[left_child], heap_keys[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match import_key_less(heap_keys[root_index], heap_keys[largest_child]) {
-                            true -> {
-                                let saved: ImportKey = heap_keys[root_index];
-                                heap_keys[root_index] = heap_keys[largest_child];
-                                heap_keys[largest_child] = saved;
-                                sift_down_import_key(heap_keys, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match import_key_less(heap_keys[root_index], heap_keys[largest_child]) && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
+                    true -> {
+                        let saved: ImportKey = heap_keys[root_index];
+                        heap_keys[root_index] = heap_keys[largest_child];
+                        heap_keys[largest_child] = saved;
+                        sift_down_import_key(heap_keys, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -1032,7 +1020,7 @@ machine heapsort_import_keys(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_import_key(heap_keys, heap_size, start_index, 64u64);
+                sift_down_import_key(heap_keys, heap_size, start_index);
                 build_max_heap(heap_keys, heap_size, start_index)
             }
         }
@@ -1052,7 +1040,7 @@ machine heapsort_import_keys(
                 let saved: ImportKey = heap_keys[0u64];
                 heap_keys[0u64] = heap_keys[last_index];
                 heap_keys[last_index] = saved;
-                sift_down_import_key(heap_keys, last_index, 0u64, 64u64);
+                sift_down_import_key(heap_keys, last_index, 0u64);
                 extract_max_heap(heap_keys, last_index)
             }
         }

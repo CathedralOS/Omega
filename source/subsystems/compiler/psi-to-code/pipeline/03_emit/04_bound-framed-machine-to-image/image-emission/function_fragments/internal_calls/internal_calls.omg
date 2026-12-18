@@ -232,37 +232,34 @@ machine byte_span_lt(
 machine sift_down_spans(
     rows: @mutable [ByteSpan],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match byte_span_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match byte_span_lt(rows[root_index], rows[best_child]) && best_child < heap_count && heap_count - best_child < heap_count - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match byte_span_lt(rows[left_child], rows[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match byte_span_lt(rows[root_index], rows[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: ByteSpan = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved_root;
-                            sift_down_spans(rows, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: ByteSpan = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved_root;
+                    sift_down_spans(rows, best_child, heap_count)
                 }
             }
         }
@@ -281,7 +278,7 @@ machine build_spans_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_spans(rows, root_index, row_count, 64u64);
+            sift_down_spans(rows, root_index, row_count);
             build_spans_heap(rows, root_index, row_count)
         }
     }
@@ -301,7 +298,7 @@ machine drain_spans_heap(
             let top_row: ByteSpan = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_spans(rows, 0u64, last_index, 64u64);
+            sift_down_spans(rows, 0u64, last_index);
             drain_spans_heap(rows, last_index)
         }
     }
@@ -383,37 +380,34 @@ machine gather_transfers_loop(
 machine sift_down_transfers(
     rows: @mutable [TransferRow],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match rows[left_child].row_index < rows[right_child].row_index {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match rows[root_index].row_index < rows[best_child].row_index && best_child < heap_count && heap_count - best_child < heap_count - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match rows[left_child].row_index < rows[right_child].row_index {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match rows[root_index].row_index < rows[best_child].row_index {
-                        false -> {},
-                        true -> {
-                            let saved_root: TransferRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved_root;
-                            sift_down_transfers(rows, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: TransferRow = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved_root;
+                    sift_down_transfers(rows, best_child, heap_count)
                 }
             }
         }
@@ -432,7 +426,7 @@ machine build_transfers_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_transfers(rows, root_index, row_count, 64u64);
+            sift_down_transfers(rows, root_index, row_count);
             build_transfers_heap(rows, root_index, row_count)
         }
     }
@@ -452,7 +446,7 @@ machine drain_transfers_heap(
             let top_row: TransferRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_transfers(rows, 0u64, last_index, 64u64);
+            sift_down_transfers(rows, 0u64, last_index);
             drain_transfers_heap(rows, last_index)
         }
     }
@@ -703,26 +697,33 @@ machine site_lower_bound(
     entries: @[SiteRowEntry],
     target_site: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= entries.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= entries.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
+                    let mid: u64 = low_index + half_span;
                     match entries[mid].site_id < target_site {
-                        true -> site_lower_bound(entries, target_site, mid + 1u64, high_index, remaining_steps - 1u64),
-                        false -> site_lower_bound(entries, target_site, low_index, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> site_lower_bound(entries, target_site, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> site_lower_bound(entries, target_site, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -734,26 +735,33 @@ machine site_upper_bound(
     entries: @[SiteRowEntry],
     target_site: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= entries.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= entries.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
+                    let mid: u64 = low_index + half_span;
                     match entries[mid].site_id <= target_site {
-                        true -> site_upper_bound(entries, target_site, mid + 1u64, high_index, remaining_steps - 1u64),
-                        false -> site_upper_bound(entries, target_site, low_index, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> site_upper_bound(entries, target_site, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> site_upper_bound(entries, target_site, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -765,26 +773,33 @@ machine row_index_lower_bound(
     entries: @[SiteRowEntry],
     min_row_index: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= entries.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= entries.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
+                    let mid: u64 = low_index + half_span;
                     match entries[mid].row_index < min_row_index {
-                        true -> row_index_lower_bound(entries, min_row_index, mid + 1u64, high_index, remaining_steps - 1u64),
-                        false -> row_index_lower_bound(entries, min_row_index, low_index, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> row_index_lower_bound(entries, min_row_index, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> row_index_lower_bound(entries, min_row_index, low_index, upper_bound, half_span)
                     }
                 }
             }

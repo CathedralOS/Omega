@@ -697,29 +697,41 @@ machine find_registered_place_binary_loop(
     output: @UnitGraphOutput,
     target_place_id: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> PlaceIndexLookupResult
     requires output.place_count <= MAX_UNIT_PLACES
-    requires low_index <= high_index
-    requires high_index <= output.place_count
+    requires low_index <= output.place_count
+    requires remaining_span <= output.place_count - low_index
     ensures result.found == false || result.place_index < output.place_count
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition remaining_steps > 0u64 && low_index < high_index {
-        true -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let candidate_place_id: u64 = output.places[middle_index].place_id;
-            match candidate_place_id == target_place_id {
-                true -> PlaceIndexLookupResult { found: true, place_index: middle_index },
-                _ ->
-                    match candidate_place_id < target_place_id {
-                        true -> find_registered_place_binary_loop(output, target_place_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                        _ -> find_registered_place_binary_loop(output, target_place_id, low_index, middle_index, remaining_steps - 1u64)
+    transition remaining_span == 0u64 {
+        true -> PlaceIndexLookupResult { found: false, place_index: 0u64 },
+        _ -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < output.place_count - low_index {
+                false -> PlaceIndexLookupResult { found: false, place_index: 0u64 },
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let candidate_place_id: u64 = output.places[middle_index].place_id;
+                    match candidate_place_id == target_place_id {
+                        true -> PlaceIndexLookupResult { found: true, place_index: middle_index },
+                        _ ->
+                            match candidate_place_id < target_place_id {
+                                true -> {
+                                    let next_low: u64 = middle_index + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= output.place_count && next_span <= output.place_count - next_low && next_span < remaining_span {
+                                        true -> find_registered_place_binary_loop(output, target_place_id, next_low, next_span),
+                                        false -> PlaceIndexLookupResult { found: false, place_index: 0u64 }
+                                    }
+                                },
+                                _ -> find_registered_place_binary_loop(output, target_place_id, low_index, half_span)
+                            }
                     }
+                }
             }
-        },
-        _ -> PlaceIndexLookupResult { found: false, place_index: 0u64 }
+        }
     }
 }
 
@@ -730,7 +742,7 @@ public machine find_registered_place_binary(
     requires output.place_count <= MAX_UNIT_PLACES
     ensures result.found == false || result.place_index < output.place_count
 {
-    find_registered_place_binary_loop(output, target_place_id, 0u64, output.place_count, BINARY_SEARCH_STEP_BUDGET)
+    find_registered_place_binary_loop(output, target_place_id, 0u64, output.place_count)
 }
 
 machine find_unique_function_loop(
