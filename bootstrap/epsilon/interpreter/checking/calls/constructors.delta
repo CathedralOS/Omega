@@ -78,34 +78,32 @@
   (match scan
     ((EpsilonLocalResolutionScanSyntax catalog references fields callables stateApplications types
       candidate)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (match (epsilon_catalog_find_owner source ownerName rows)
-            (NoEpsilonCatalogOwner
+      (match (epsilon_catalog_find_owner source ownerName catalog)
+        (NoEpsilonCatalogOwner
+          (epsilon_local_scan_add_candidate UnknownName
+            (epsilon_name_start ownerName) scan))
+        ((OneEpsilonCatalogBoundaryOwner ownerDeclaration)
+          (match (epsilon_catalog_find_boundary_member source ownerName
+            memberName catalog)
+            (NoEpsilonCatalogBoundaryMember
               (epsilon_local_scan_add_candidate UnknownName
-                (epsilon_name_start ownerName) scan))
-            ((OneEpsilonCatalogBoundaryOwner ownerDeclaration)
-              (match (epsilon_catalog_find_boundary_member source ownerName
-                memberName rows)
-                (NoEpsilonCatalogBoundaryMember
-                  (epsilon_local_scan_add_candidate UnknownName
-                    (epsilon_name_start memberName) scan))
-                ((OneEpsilonCatalogBoundaryMember memberValue)
-                  (epsilon_local_scan_wrong_qualified_callable_kind
-                    expressionValue useValue scan))))
-            ((OneEpsilonCatalogDataOwner ownerDeclaration shape)
-              (match (epsilon_catalog_find_data_member source ownerName
-                memberName rows)
-                ((OneEpsilonCatalogCase caseOwner caseValue)
-                  (epsilon_local_scan_constructor_application source
-                    expressionValue ownerName arguments caseOwner caseValue
-                    useValue scan))
-                ((OneEpsilonCatalogField fieldOwner fieldValue)
-                  (epsilon_local_scan_wrong_qualified_callable_kind
-                    expressionValue useValue scan))
-                (NoEpsilonCatalogDataMember
-                  (epsilon_local_scan_add_candidate UnknownName
-                    (epsilon_name_start memberName) scan))))))))))
+                (epsilon_name_start memberName) scan))
+            ((OneEpsilonCatalogBoundaryMember memberValue)
+              (epsilon_local_scan_wrong_qualified_callable_kind
+                expressionValue useValue scan))))
+        ((OneEpsilonCatalogDataOwner ownerDeclaration shape)
+          (match (epsilon_catalog_find_data_member source ownerName
+            memberName catalog)
+            ((OneEpsilonCatalogCase caseOwner caseValue)
+              (epsilon_local_scan_constructor_application source
+                expressionValue ownerName arguments caseOwner caseValue
+                useValue scan))
+            ((OneEpsilonCatalogField fieldOwner fieldValue)
+              (epsilon_local_scan_wrong_qualified_callable_kind
+                expressionValue useValue scan))
+            (NoEpsilonCatalogDataMember
+              (epsilon_local_scan_add_candidate UnknownName
+                (epsilon_name_start memberName) scan))))))))
 
 ; Parentheses do not create a distinct callable identity. The outer
 ; application remains the custody/result key while this allocation-free view

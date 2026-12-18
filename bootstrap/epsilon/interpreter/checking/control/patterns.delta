@@ -5,21 +5,19 @@
   (match scan
     ((EpsilonLocalResolutionScanSyntax catalog references fields callables
       control types candidate)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (match (epsilon_catalog_find_owner source name rows)
-            (NoEpsilonCatalogOwner scan)
-            ((OneEpsilonCatalogBoundaryOwner ownerValue)
+      (match (epsilon_catalog_find_owner source name catalog)
+        (NoEpsilonCatalogOwner scan)
+        ((OneEpsilonCatalogBoundaryOwner ownerValue)
+          (epsilon_local_scan_add_candidate TypeMismatch
+            (epsilon_expression_start subject) scan))
+        ((OneEpsilonCatalogDataOwner ownerValue shape)
+          (match shape
+            (EpsilonRecordShape
               (epsilon_local_scan_add_candidate TypeMismatch
                 (epsilon_expression_start subject) scan))
-            ((OneEpsilonCatalogDataOwner ownerValue shape)
-              (match shape
-                (EpsilonRecordShape
-                  (epsilon_local_scan_add_candidate TypeMismatch
-                    (epsilon_expression_start subject) scan))
-                (EpsilonSumShape
-                  (epsilon_local_scan_add_transition_subject terminalValue
-                    (EpsilonSumTransitionSubject ownerValue) scan))))))))))
+            (EpsilonSumShape
+              (epsilon_local_scan_add_transition_subject terminalValue
+                (EpsilonSumTransitionSubject ownerValue) scan))))))))
 
 (def epsilon_local_scan_transition_subject ((source EpsilonSourceView)
   (terminalValue EpsilonTerminal) (subject EpsilonExpression)
@@ -169,29 +167,27 @@
   (match scan
     ((EpsilonLocalResolutionScanSyntax catalog references fields callables
       control types candidate)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (match (epsilon_catalog_find_owner source owner rows)
-            (NoEpsilonCatalogOwner
-              (epsilon_local_scan_add_candidate UnknownName
-                (epsilon_name_start owner) scan))
-            ((OneEpsilonCatalogBoundaryOwner ownerValue)
+      (match (epsilon_catalog_find_owner source owner catalog)
+        (NoEpsilonCatalogOwner
+          (epsilon_local_scan_add_candidate UnknownName
+            (epsilon_name_start owner) scan))
+        ((OneEpsilonCatalogBoundaryOwner ownerValue)
+          (epsilon_local_scan_add_candidate TypeMismatch
+            (epsilon_pattern_start patternValue) scan))
+        ((OneEpsilonCatalogDataOwner ownerValue shape)
+          (match shape
+            (EpsilonRecordShape
               (epsilon_local_scan_add_candidate TypeMismatch
                 (epsilon_pattern_start patternValue) scan))
-            ((OneEpsilonCatalogDataOwner ownerValue shape)
-              (match shape
-                (EpsilonRecordShape
-                  (epsilon_local_scan_add_candidate TypeMismatch
-                    (epsilon_pattern_start patternValue) scan))
-                (EpsilonSumShape
-                  (match (epsilon_catalog_find_sum_case source owner name rows)
-                    (NoEpsilonCatalogSumCase
-                      (epsilon_local_scan_add_candidate UnknownName
-                        (epsilon_name_start name) scan))
-                    ((OneEpsilonCatalogSumCase caseOwner caseValue)
-                      (epsilon_local_scan_resolved_case_transition_pattern
-                        terminalValue patternValue binder caseOwner caseValue
-                        scan))))))))))))
+            (EpsilonSumShape
+              (match (epsilon_catalog_find_sum_case source owner name catalog)
+                (NoEpsilonCatalogSumCase
+                  (epsilon_local_scan_add_candidate UnknownName
+                    (epsilon_name_start name) scan))
+                ((OneEpsilonCatalogSumCase caseOwner caseValue)
+                  (epsilon_local_scan_resolved_case_transition_pattern
+                    terminalValue patternValue binder caseOwner caseValue
+                    scan))))))))))
 
 (def epsilon_local_scan_transition_pattern ((source EpsilonSourceView)
   (terminalValue EpsilonTerminal) (patternValue EpsilonPattern)

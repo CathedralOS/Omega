@@ -39,11 +39,11 @@
   (expressionValue EpsilonExpression) (callBase EpsilonExpression)
   (receiver EpsilonExpression) (ownerName EpsilonName) (memberName EpsilonName)
   (arguments EpsilonExpressionList)
-  (receiverPlace EpsilonOptionalPlaceType) (rows EpsilonCatalogDeclarationList)
+  (receiverPlace EpsilonOptionalPlaceType) (catalog EpsilonResolutionCatalog)
   (useValue EpsilonExpressionUse) (scan EpsilonLocalResolutionScan))
   EpsilonLocalResolutionScan
   (match (epsilon_catalog_find_qualified_data_machine source ownerName
-    memberName rows)
+    memberName catalog)
     ((OneEpsilonCatalogDataMachine machineOwner machineDeclaration)
       (let identityScan EpsilonLocalResolutionScan
         (epsilon_local_scan_add_callable_reference expressionValue
@@ -84,25 +84,23 @@
                 ((EpsilonValueExpressionResult receiverType receiverPlace)
                   (match receiverType
                     ((EpsilonNamedType typeStart typeEnd ownerName)
-                      (match catalog
-                        ((EpsilonResolutionCatalogSyntax rows)
-                          (match (epsilon_catalog_find_owner source ownerName rows)
-                            (NoEpsilonCatalogOwner
-                              (epsilon_local_scan_propagate_grouped_call_head_result
-                                callBase
-                                (epsilon_local_scan_field_fact source
-                                  (epsilon_call_head_core callBase) receiver member
-                                  useValue scan)))
-                            ((OneEpsilonCatalogBoundaryOwner ownerDeclaration)
-                              (epsilon_local_scan_boundary_receiver_application
-                                source expressionValue callBase receiver member
-                                arguments receiverPlace ownerDeclaration
-                                useValue scan))
-                            ((OneEpsilonCatalogDataOwner ownerDeclaration shape)
-                              (epsilon_local_scan_data_receiver_application source
-                                expressionValue callBase receiver ownerName
-                                member arguments receiverPlace rows useValue
-                                scan))))))
+                      (match (epsilon_catalog_find_owner source ownerName catalog)
+                        (NoEpsilonCatalogOwner
+                          (epsilon_local_scan_propagate_grouped_call_head_result
+                            callBase
+                            (epsilon_local_scan_field_fact source
+                              (epsilon_call_head_core callBase) receiver member
+                              useValue scan)))
+                        ((OneEpsilonCatalogBoundaryOwner ownerDeclaration)
+                          (epsilon_local_scan_boundary_receiver_application
+                            source expressionValue callBase receiver member
+                            arguments receiverPlace ownerDeclaration
+                            useValue scan))
+                        ((OneEpsilonCatalogDataOwner ownerDeclaration shape)
+                          (epsilon_local_scan_data_receiver_application source
+                            expressionValue callBase receiver ownerName
+                            member arguments receiverPlace catalog useValue
+                            scan))))
                     ((EpsilonI32Type typeStart typeEnd) scan)
                     ((EpsilonU8Type typeStart typeEnd) scan)
                     ((EpsilonNeverType typeStart typeEnd) scan)
@@ -157,9 +155,7 @@
         (match scan
           ((EpsilonLocalResolutionScanSyntax catalog references fields callables stateApplications
             types candidate)
-            (match catalog
-              ((EpsilonResolutionCatalogSyntax rows)
-                (match (epsilon_catalog_find_unqualified_machine source name rows)
+            (match (epsilon_catalog_find_unqualified_machine source name catalog)
                   ((OneEpsilonCatalogMachine machineDeclaration)
                     (epsilon_local_scan_admitted_machine_application source
                       expressionValue arguments machineDeclaration
@@ -188,7 +184,7 @@
                                     localScan))
                                 (EpsilonResultlessExpressionResult localScan)
                                 (EpsilonNeverExpressionResult
-                                  localScan))))))))))))))
+                                  localScan))))))))))))
       ((EpsilonGroupedExpression start end inner) scan)
       ((EpsilonIntegerExpression start end literal) scan)
       ((EpsilonCharacterExpression start end literal) scan)

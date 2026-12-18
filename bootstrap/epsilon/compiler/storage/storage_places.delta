@@ -37,12 +37,10 @@
 
 (def epsilon_delta_canonical_type_name ((source EpsilonSourceView)
   (catalog EpsilonResolutionCatalog) (name EpsilonName)) EpsilonName
-  (match catalog
-    ((EpsilonResolutionCatalogSyntax rows)
-      (match (epsilon_catalog_find_owner source name rows)
-        (NoEpsilonCatalogOwner name)
-        ((OneEpsilonCatalogBoundaryOwner owner) (epsilon_delta_type_owner_name owner name))
-        ((OneEpsilonCatalogDataOwner owner shape) (epsilon_delta_type_owner_name owner name))))))
+  (match (epsilon_catalog_find_owner source name catalog)
+    (NoEpsilonCatalogOwner name)
+    ((OneEpsilonCatalogBoundaryOwner owner) (epsilon_delta_type_owner_name owner name))
+    ((OneEpsilonCatalogDataOwner owner shape) (epsilon_delta_type_owner_name owner name))))
 
 (def epsilon_delta_type_descriptor ((pool EpsilonDeltaPool) (source EpsilonSourceView) (catalog EpsilonResolutionCatalog) (typeValue EpsilonType)) Bytes
   (match pool

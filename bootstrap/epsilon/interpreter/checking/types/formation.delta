@@ -124,8 +124,14 @@
       (EpsilonTypeFormationCandidateAt TypeMismatch start))
     (EpsilonNestedTypePlacement NoEpsilonTypeFormationCandidate)))
 
+(def epsilon_owner_name_exists_in_tree ((source EpsilonSourceView)
+  (nameValue EpsilonName) (ownerTree EpsilonOwnerRowTree)) Int
+  (epsilon_owner_name_exists source nameValue
+    (epsilon_owner_row_tree_lookup (epsilon_name_hash source nameValue) 10
+      ownerTree)))
+
 (def epsilon_named_type_formation_candidate ((source EpsilonSourceView) (start Int)
-  (nameValue EpsilonName) (owners EpsilonOwnerRowList)
+  (nameValue EpsilonName) (owners EpsilonOwnerRowTree)
   (placement EpsilonTypePlacement)) EpsilonTypeFormationCandidate
   (if (epsilon_name_is_console_type source nameValue)
     (match placement
@@ -139,7 +145,7 @@
         (EpsilonTypeFormationCandidateAt InvalidEntry start))
       (EpsilonNestedTypePlacement
         (EpsilonTypeFormationCandidateAt InvalidEntry start)))
-    (if (epsilon_owner_name_exists source nameValue owners)
+    (if (epsilon_owner_name_exists_in_tree source nameValue owners)
       NoEpsilonTypeFormationCandidate
       (EpsilonTypeFormationCandidateAt UnknownType start))))
 
@@ -152,7 +158,7 @@
         NoEpsilonTypeFormationCandidate))))
 
 (def epsilon_validate_formed_type ((source EpsilonSourceView) (typeValue EpsilonType)
-  (owners EpsilonOwnerRowList) (placement EpsilonTypePlacement))
+  (owners EpsilonOwnerRowTree) (placement EpsilonTypePlacement))
   EpsilonTypeFormationCandidate
   (match typeValue
     ((EpsilonI32Type start end) NoEpsilonTypeFormationCandidate)
@@ -184,7 +190,7 @@
           (EpsilonTypeFormationCandidateAt EscapingView start))))))
 
 (def epsilon_validate_optional_formed_type ((source EpsilonSourceView)
-  (typeValue EpsilonOptionalType) (owners EpsilonOwnerRowList)
+  (typeValue EpsilonOptionalType) (owners EpsilonOwnerRowTree)
   (placement EpsilonTypePlacement)) EpsilonTypeFormationCandidate
   (match typeValue
     (NoEpsilonType NoEpsilonTypeFormationCandidate)
@@ -192,7 +198,7 @@
       (epsilon_validate_formed_type source item owners placement))))
 
 (def epsilon_validate_parameter_formed_types ((source EpsilonSourceView)
-  (parameters EpsilonParameterList) (owners EpsilonOwnerRowList)
+  (parameters EpsilonParameterList) (owners EpsilonOwnerRowTree)
   (placement EpsilonTypePlacement)) EpsilonTypeFormationCandidate
   (match parameters
     (NoEpsilonParameters NoEpsilonTypeFormationCandidate)
@@ -205,7 +211,7 @@
               placement)))))))
 
 (def epsilon_validate_payload_formed_types ((source EpsilonSourceView)
-  (payload EpsilonOptionalPayload) (owners EpsilonOwnerRowList))
+  (payload EpsilonOptionalPayload) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (match payload
     (NoEpsilonPayload NoEpsilonTypeFormationCandidate)
@@ -215,7 +221,7 @@
 
 (def epsilon_validate_data_member_formed_types ((source EpsilonSourceView)
   (owner EpsilonName) (members EpsilonDataMemberList)
-  (owners EpsilonOwnerRowList)) EpsilonTypeFormationCandidate
+  (owners EpsilonOwnerRowTree)) EpsilonTypeFormationCandidate
   (epsilon_validate_data_member_formed_types_fold source owner
     (epsilon_reverse_data_members members NoEpsilonDataMembers) owners
     NoEpsilonTypeFormationCandidate))
@@ -224,7 +230,7 @@
 ; including conflict precedence, without retaining one call frame per member.
 (def epsilon_validate_data_member_formed_types_fold ((source EpsilonSourceView)
   (owner EpsilonName) (members EpsilonDataMemberList)
-  (owners EpsilonOwnerRowList) (candidate EpsilonTypeFormationCandidate))
+  (owners EpsilonOwnerRowTree) (candidate EpsilonTypeFormationCandidate))
   EpsilonTypeFormationCandidate
   (match members
     (NoEpsilonDataMembers candidate)
@@ -242,7 +248,7 @@
           (epsilon_type_formation_candidate_min current candidate))))))
 
 (def epsilon_validate_boundary_machine_formed_types ((source EpsilonSourceView)
-  (machines EpsilonBoundaryMachineList) (owners EpsilonOwnerRowList))
+  (machines EpsilonBoundaryMachineList) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (match machines
     (NoEpsilonBoundaryMachines NoEpsilonTypeFormationCandidate)
@@ -259,7 +265,7 @@
                 owners))))))))
 
 (def epsilon_validate_statement_formed_types ((source EpsilonSourceView)
-  (statements EpsilonStatementList) (owners EpsilonOwnerRowList))
+  (statements EpsilonStatementList) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (epsilon_validate_statement_formed_types_fold source
     (epsilon_reverse_statements statements NoEpsilonStatements) owners
@@ -268,7 +274,7 @@
 ; Preserve the right-associated conflict merge without retaining pending calls
 ; proportional to a machine or state body's statement count.
 (def epsilon_validate_statement_formed_types_fold ((source EpsilonSourceView)
-  (statements EpsilonStatementList) (owners EpsilonOwnerRowList)
+  (statements EpsilonStatementList) (owners EpsilonOwnerRowTree)
   (candidate EpsilonTypeFormationCandidate)) EpsilonTypeFormationCandidate
   (match statements
     (NoEpsilonStatements candidate)
@@ -288,23 +294,29 @@
           (epsilon_type_formation_candidate_min current candidate))))))
 
 (def epsilon_validate_state_body_formed_types ((source EpsilonSourceView)
-  (bodyValue EpsilonStateBody) (owners EpsilonOwnerRowList))
+  (bodyValue EpsilonStateBody) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (match bodyValue
     ((EpsilonStateBodySyntax start end statements terminalValue)
       (epsilon_validate_statement_formed_types source statements owners))))
 
-(def epsilon_validate_state_formed_types ((source EpsilonSourceView)
-  (states EpsilonStateList) (owners EpsilonOwnerRowList))
+(def epsilon_validate_state_formed_types_indexed ((source EpsilonSourceView)
+  (states EpsilonStateList) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (epsilon_validate_state_formed_types_fold source
     (epsilon_reverse_states states NoEpsilonStates) owners
     NoEpsilonTypeFormationCandidate))
 
+(def epsilon_validate_state_formed_types ((source EpsilonSourceView)
+  (states EpsilonStateList) (owners EpsilonOwnerRowList))
+  EpsilonTypeFormationCandidate
+  (epsilon_validate_state_formed_types_indexed source states
+    (epsilon_build_owner_row_tree source owners EmptyEpsilonOwnerRowTree)))
+
 ; Retain min(parameters, min(body, suffix)) exactly: conflict precedence makes
 ; reassociating these candidates invalid. Reverse only the state-list spine.
 (def epsilon_validate_state_formed_types_fold ((source EpsilonSourceView)
-  (states EpsilonStateList) (owners EpsilonOwnerRowList)
+  (states EpsilonStateList) (owners EpsilonOwnerRowTree)
   (candidate EpsilonTypeFormationCandidate)) EpsilonTypeFormationCandidate
   (match states
     (NoEpsilonStates candidate)
@@ -320,16 +332,16 @@
                 candidate))))))))
 
 (def epsilon_validate_machine_body_formed_types ((source EpsilonSourceView)
-  (bodyValue EpsilonMachineBody) (owners EpsilonOwnerRowList))
+  (bodyValue EpsilonMachineBody) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (match bodyValue
     ((EpsilonMachineBodySyntax start end statements terminalValue states)
       (epsilon_type_formation_candidate_min
         (epsilon_validate_statement_formed_types source statements owners)
-        (epsilon_validate_state_formed_types source states owners)))))
+        (epsilon_validate_state_formed_types_indexed source states owners)))))
 
 (def epsilon_validate_machine_input_formed_types ((source EpsilonSourceView)
-  (inputs EpsilonMachineInputs) (owners EpsilonOwnerRowList))
+  (inputs EpsilonMachineInputs) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (match inputs
     ((NoEpsilonMachineInputs start end) NoEpsilonTypeFormationCandidate)
@@ -341,7 +353,7 @@
         EpsilonParameterTypePlacement))))
 
 (def epsilon_validate_declaration_formed_types ((source EpsilonSourceView)
-  (declarations EpsilonDeclarationList) (owners EpsilonOwnerRowList))
+  (declarations EpsilonDeclarationList) (owners EpsilonOwnerRowTree))
   EpsilonTypeFormationCandidate
   (epsilon_validate_declaration_formed_types_fold source
     (epsilon_reverse_declarations declarations NoEpsilonDeclarations) owners
@@ -350,7 +362,7 @@
 ; Candidate conflict precedence is not a left fold. Visit the reversed spine
 ; and prepend each complete declaration verdict to the accumulated suffix.
 (def epsilon_validate_declaration_formed_types_fold ((source EpsilonSourceView)
-  (declarations EpsilonDeclarationList) (owners EpsilonOwnerRowList)
+  (declarations EpsilonDeclarationList) (owners EpsilonOwnerRowTree)
   (candidate EpsilonTypeFormationCandidate)) EpsilonTypeFormationCandidate
   (match declarations
     (NoEpsilonDeclarations candidate)

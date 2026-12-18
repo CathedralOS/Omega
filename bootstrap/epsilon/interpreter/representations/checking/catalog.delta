@@ -70,8 +70,41 @@
   (NoEpsilonFinalCandidate)
   (EpsilonFinalCandidateAt Int EpsilonFinalReasonList))
 
+(data EpsilonNameTree
+  (EmptyEpsilonNameTree)
+  (LeafEpsilonNameTree EpsilonNameList)
+  (BranchEpsilonNameTree EpsilonNameTree EpsilonNameTree))
+
+(data EpsilonQualifiedNameList
+  (NoEpsilonQualifiedNames)
+  (MoreEpsilonQualifiedNames EpsilonQualifiedName EpsilonQualifiedNameList))
+
+(data EpsilonQualifiedNameTree
+  (EmptyEpsilonQualifiedNameTree)
+  (LeafEpsilonQualifiedNameTree EpsilonQualifiedNameList)
+  (BranchEpsilonQualifiedNameTree EpsilonQualifiedNameTree
+    EpsilonQualifiedNameTree))
+
+(data EpsilonOwnerRowTree
+  (EmptyEpsilonOwnerRowTree)
+  (LeafEpsilonOwnerRowTree EpsilonOwnerRowList)
+  (BranchEpsilonOwnerRowTree EpsilonOwnerRowTree EpsilonOwnerRowTree))
+
+(data EpsilonValueEdgeTree
+  (EmptyEpsilonValueEdgeTree)
+  (LeafEpsilonValueEdgeTree EpsilonValueEdgeList)
+  (BranchEpsilonValueEdgeTree EpsilonValueEdgeTree EpsilonValueEdgeTree))
+
+(data EpsilonCatalogDeclarationTree
+  (EmptyEpsilonCatalogDeclarationTree)
+  (LeafEpsilonCatalogDeclarationTree EpsilonCatalogDeclarationList)
+  (BranchEpsilonCatalogDeclarationTree EpsilonCatalogDeclarationTree
+    EpsilonCatalogDeclarationTree))
+
 (data EpsilonResolutionCatalog
-  (EpsilonResolutionCatalogSyntax EpsilonCatalogDeclarationList))
+  (EpsilonResolutionCatalogSyntax EpsilonCatalogDeclarationList
+    EpsilonCatalogDeclarationTree EpsilonCatalogDeclarationTree
+    EpsilonCatalogDeclarationTree))
 
 (data EpsilonCatalogState
   (EpsilonCatalogStateSyntax EpsilonResolutionCatalog EpsilonFinalCandidate))
