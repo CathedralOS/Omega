@@ -266,6 +266,7 @@ pub(crate) fn form(
         ));
     }
     let mut expected = Vec::new();
+    let mut rank_slots = Vec::new();
     let mut contains_preserving_cycle = InlineBitset::new();
     let mut descriptors = Vec::new();
     let mut pure_callees = Vec::new();
@@ -428,7 +429,7 @@ pub(crate) fn form(
                 "ranking has surplus unbound observations",
             ));
         }
-        if !acyclic(machine, cycle, |_, edge| {
+        if !acyclic(machine, cycle, &mut rank_slots, |_, edge| {
             edge.comparison == TerminalNaturalRankComparison::Preserving
         })? {
             contains_preserving_cycle.insert(cycle_index);
@@ -565,27 +566,46 @@ fn edge_actuals<'a>(
 fn acyclic(
     machine: &TerminalMachine,
     cycle: &TerminalNaturalCycle,
+    rank_slots: &mut Vec<usize>,
     retain: impl Fn(usize, &terminal_psi::TerminalNaturalRankEdge) -> bool,
 ) -> Checked<bool> {
-    let rank_index = |block| {
-        cycle
-            .ranks
-            .binary_search_by_key(&block, |rank| rank.block)
-            .map_err(|_| foreign(machine.id, "rank comparison has no component member"))
-    };
-    let mut retained_edges: Vec<(usize, usize)> = Vec::new();
-    for (edge_index, edge) in cycle.edges.iter().enumerate() {
-        if retain(edge_index, edge) {
-            let source = rank_index(edge.source)?;
-            let target = rank_index(edge.target)?;
-            retained_edges.push((source, target));
-        }
-    }
-    if retained_edges.is_empty() {
+    let mut retained = cycle
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(index, edge)| retain(*index, edge))
+        .peekable();
+    if retained.peek().is_none() {
         return Ok(true);
     }
-    let rank_count = cycle.ranks.len();
-    Ok(CsrGraph::from_edges(rank_count, &retained_edges).is_acyclic())
+    // Reuse machine-sized scratch across components. Check the block at the
+    // resulting slot so an entry left by another component can never match.
+    rank_slots.resize(machine.blocks.len(), usize::MAX);
+    let missing = || foreign(machine.id, "rank comparison has no component member");
+    for (slot, rank) in cycle.ranks.iter().enumerate() {
+        *rank_slots
+            .get_mut((rank.block.get() - 1) as usize)
+            .ok_or_else(missing)? = slot;
+    }
+    let rank_index = |block: BlockId| {
+        rank_slots
+            .get((block.get() - 1) as usize)
+            .copied()
+            .filter(|&slot| {
+                cycle
+                    .ranks
+                    .get(slot)
+                    .is_some_and(|rank| rank.block == block)
+            })
+            .ok_or_else(missing)
+    };
+    let mut retained_edges = Vec::new();
+    for (_, edge) in retained {
+        retained_edges.push((rank_index(edge.source)?, rank_index(edge.target)?));
+    }
+    let graph = CsrGraph::from_edges(cycle.ranks.len(), &retained_edges)
+        .ok_or_else(|| foreign(machine.id, "invalid ranking graph dimensions"))?;
+    Ok(graph.is_acyclic())
 }
 
 /// A changed rank expression can preserve its value. Try a weaker proof on
@@ -621,6 +641,7 @@ pub(crate) fn settle_comparisons(
             *relation = Some((id, binding.component));
         }
     }
+    let mut rank_slots = Vec::new();
     for (cycle, (relation, edges)) in cycles(machine).iter().zip(members) {
         let Some((well_founded, component)) = relation else {
             return Err(foreign(
@@ -661,7 +682,7 @@ pub(crate) fn settle_comparisons(
             edge.comparison == TerminalNaturalRankComparison::Preserving
                 || weak_mask.contains(edge_index)
         };
-        if acyclic(machine, cycle, preserves)? {
+        if acyclic(machine, cycle, &mut rank_slots, preserves)? {
             let Some(Ok(Discharged::FiniteIntegerRanking(checked))) =
                 &mut decided[slot(well_founded)]
             else {
@@ -691,7 +712,7 @@ pub(crate) fn settle_comparisons(
                 fixed_mask.insert(edge_index);
             }
         }
-        if !acyclic(machine, cycle, |edge_index, _| {
+        if !acyclic(machine, cycle, &mut rank_slots, |edge_index, _| {
             fixed_mask.contains(edge_index)
         })? {
             for (obligation, edge_index, _) in weak_updates {

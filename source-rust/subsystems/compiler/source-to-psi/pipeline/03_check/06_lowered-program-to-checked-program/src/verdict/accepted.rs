@@ -472,63 +472,12 @@ pub(super) fn accept_proof_callables(
         }
     }
     if !non_tail_ranked_decls.is_empty() {
-        non_tail_ranked_decls.sort_unstable();
-        non_tail_ranked_decls.dedup();
-        let mut already_recorded = Vec::new();
-        for (_, component) in scope.recursive_components.iter() {
-            for &member in scope.recursive_members.span_or_empty(component.members) {
-                already_recorded.push(member.0);
-            }
-        }
-        already_recorded.sort_unstable();
-        already_recorded.dedup();
-        let fresh: Vec<_> = non_tail_ranked_decls
-            .into_iter()
-            .filter(|decl| already_recorded.binary_search(&decl.0).is_err())
-            .collect();
-        if !fresh.is_empty() {
-            let mut recorded_calls = Vec::new();
-            for &caller in &fresh {
-                let Some(machine_row) = scope
-                    .calls
-                    .machines()
-                    .iter()
-                    .find_map(|(_, row)| (row.machine == caller).then_some(row))
-                else {
-                    continue;
-                };
-                let edges = scope.calls.calls.span_or_empty(machine_row.calls);
-                for (ordinal, edge) in edges.iter().enumerate() {
-                    let Some(callee) = scope.plan.machines.iter().find_map(|(_, row)| {
-                        (row.machine == edge.callee
-                            || scope
-                                .plan
-                                .symbols
-                                .span_or_empty(row.states)
-                                .contains(&edge.callee))
-                        .then_some(row.machine)
-                    }) else {
-                        continue;
-                    };
-                    if fresh.binary_search(&callee).is_ok()
-                        && let Ok(call_ordinal) = u32::try_from(ordinal)
-                    {
-                        recorded_calls.push(terminal_psi::ProofCheckedRecursiveCall {
-                            caller,
-                            call_ordinal,
-                            callee,
-                        });
-                    }
-                }
-            }
-            if !recorded_calls.is_empty() {
-                let members = scope.recursive_members.insert_many(fresh);
-                let calls = scope.recursive_calls.insert_many(recorded_calls);
-                scope
-                    .recursive_components
-                    .insert(terminal_psi::ProofCheckedRecursiveComponent { members, calls });
-            }
-        }
+        record_ranked_calls(scope, non_tail_ranked_decls)
+            .map_err(|detail| invalid(first, detail))?;
     }
     Ok(())
 }
+
+#[path = "ranked_calls.rs"]
+mod ranked_calls;
+use ranked_calls::record_ranked_calls;

@@ -15,44 +15,36 @@ pub(crate) struct CsrGraph {
 
 impl CsrGraph {
     /// Builds a flat CSR graph from `(source, target)` edges in two linear passes
-    /// (degree count -> prefix sum -> scatter). Out-of-bounds edges are ignored.
-    pub(crate) fn from_edges(node_count: usize, edges: &[(usize, usize)]) -> Self {
-        if node_count == 0 {
-            return Self::default();
-        }
+    /// (degree count -> prefix sum -> scatter). Reject unrepresentable graphs and out-of-range endpoints.
+    pub(crate) fn from_edges(node_count: usize, edges: &[(usize, usize)]) -> Option<Self> {
+        u32::try_from(node_count).ok()?;
+        u32::try_from(edges.len()).ok()?;
         let mut offsets = vec![0u32; node_count + 1];
-        if edges.is_empty() {
-            return Self {
-                offsets,
-                targets: Vec::new(),
-            };
-        }
         for &(source, target) in edges {
-            if source < node_count && target < node_count {
-                offsets[source + 1] += 1;
+            if source >= node_count || target >= node_count {
+                return None;
             }
+            offsets[source + 1] += 1;
         }
         for node in 0..node_count {
             offsets[node + 1] += offsets[node];
         }
-        let total_edges = offsets[node_count] as usize;
-        let mut targets = vec![0u32; total_edges];
-        let mut cursors = offsets[..node_count].to_vec();
-        for &(source, target) in edges {
-            if source < node_count && target < node_count {
-                let cursor = &mut cursors[source];
-                targets[*cursor as usize] = target as u32;
-                *cursor += 1;
-            }
+        let mut targets = vec![0u32; edges.len()];
+        // Scatter backwards so the row ends become starts without a second cursor table.
+        for &(source, target) in edges.iter().rev() {
+            offsets[source + 1] -= 1;
+            targets[offsets[source + 1] as usize] = target as u32;
         }
-        Self { offsets, targets }
+        offsets.rotate_left(1);
+        offsets[node_count] = edges.len() as u32;
+        Some(Self { offsets, targets })
     }
 
     /// Builds a deduplicated flat CSR graph where each node's neighbor slice is
     /// sorted ascending with duplicates removed in place.
     #[cfg(test)]
     pub(crate) fn from_edges_dedup(node_count: usize, edges: &[(usize, usize)]) -> Self {
-        let mut graph = Self::from_edges(node_count, edges);
+        let mut graph = Self::from_edges(node_count, edges).unwrap();
         if graph.targets.len() <= 1 {
             return graph;
         }
@@ -90,10 +82,12 @@ impl CsrGraph {
     }
 
     #[inline]
+    pub(crate) fn row(&self, node: usize) -> std::ops::Range<usize> {
+        self.offsets[node] as usize..self.offsets[node + 1] as usize
+    }
+
     pub(crate) fn neighbors(&self, node: usize) -> &[u32] {
-        let start = self.offsets[node] as usize;
-        let end = self.offsets[node + 1] as usize;
-        &self.targets[start..end]
+        &self.targets[self.row(node)]
     }
 
     #[inline]
@@ -105,7 +99,7 @@ impl CsrGraph {
     /// Computes all strongly connected components in $O(V + E)$ time using an
     /// iterative 2-state Tarjan DFS (zero call-stack recursion, zero hard caps).
     /// Components are emitted in reverse topological order (callees before callers).
-    pub(crate) fn tarjan_scc(&self) -> TarjanScc {
+    pub(crate) fn tarjan_scc(&self, mut visit_cycle: impl FnMut(&[u32])) -> TarjanScc {
         let count = self.node_count();
         if count == 0 {
             return TarjanScc::default();
@@ -199,6 +193,7 @@ impl CsrGraph {
                         }
                         let member_count = component_nodes.len() - start_len;
                         if member_count > 1 || self.has_self_loop(current) {
+                            visit_cycle(&component_nodes[start_len..]);
                             for &member_u32 in &component_nodes[start_len..] {
                                 cyclic_nodes.insert(member_u32 as usize);
                             }
@@ -227,13 +222,34 @@ impl CsrGraph {
         }
     }
 
-    /// Returns `true` iff this directed graph contains no directed cycles
-    /// (including self-loops), using $O(V + E)$ iterative Tarjan SCC.
+    /// Kahn's algorithm on just the retained transfers. Parallel edges
+    /// contribute separately to both the initial and the removed indegrees.
     pub(crate) fn is_acyclic(&self) -> bool {
         if self.targets.is_empty() {
             return true;
         }
-        self.tarjan_scc().is_acyclic()
+        let mut incoming = vec![0u32; self.node_count()];
+        for &target in &self.targets {
+            incoming[target as usize] += 1;
+        }
+        let mut ready = Vec::new();
+        for (node, &degree) in incoming.iter().enumerate() {
+            if degree == 0 {
+                ready.push(node);
+            }
+        }
+        let mut remaining = self.node_count();
+        while let Some(node) = ready.pop() {
+            remaining -= 1;
+            for &target in self.neighbors(node) {
+                let degree = &mut incoming[target as usize];
+                *degree -= 1;
+                if *degree == 0 {
+                    ready.push(target as usize);
+                }
+            }
+        }
+        remaining == 0
     }
 }
 
@@ -277,6 +293,7 @@ impl TarjanScc {
     }
 
     #[inline]
+    #[cfg(test)]
     pub(crate) fn is_acyclic(&self) -> bool {
         self.cyclic_nodes.is_empty()
     }
@@ -321,7 +338,7 @@ pub(crate) fn cyclic_blocks_csr(
         .map(|block| (block.get() - 1) as u32)
         .collect();
     let csr = CsrGraph { offsets, targets };
-    csr.tarjan_scc().into_cyclic_nodes()
+    csr.tarjan_scc(|_| {}).into_cyclic_nodes()
 }
 
 #[cfg(test)]
@@ -329,12 +346,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kahn_and_tarjan_agree_with_reachability_on_every_four_node_graph() {
+        for mask in 0..=u16::MAX {
+            let mut paths = [0u16; 4];
+            let mut edges = Vec::new();
+            for (source, row) in paths.iter_mut().enumerate() {
+                *row = (mask >> (4 * source)) & 15;
+                for target in 0..4 {
+                    if *row & (1 << target) != 0 {
+                        edges.push((source, target));
+                    }
+                }
+            }
+            for via in 0..4 {
+                for source in 0..4 {
+                    if paths[source] & (1 << via) != 0 {
+                        paths[source] |= paths[via];
+                    }
+                }
+            }
+            let graph = CsrGraph::from_edges(4, &edges).unwrap();
+            let mut visited = [false; 4];
+            graph.tarjan_scc(|members| {
+                for &member in members {
+                    let node = member as usize;
+                    assert!(!std::mem::replace(&mut visited[node], true));
+                    for other in 0..4 {
+                        let mutual =
+                            paths[node] & (1 << other) != 0 && paths[other] & (1 << node) != 0;
+                        assert_eq!(members.contains(&(other as u32)), mutual);
+                    }
+                }
+            });
+            for (node, row) in paths.iter().enumerate() {
+                assert_eq!(visited[node], row & (1 << node) != 0);
+            }
+            assert_eq!(graph.is_acyclic(), !visited.contains(&true));
+        }
+    }
+
+    #[test]
+    fn kahn_counts_parallel_edges_and_rejects_invalid_endpoints() {
+        assert!(CsrGraph::from_edges(0, &[]).unwrap().is_acyclic());
+        assert!(CsrGraph::from_edges(2, &[(0, 2)]).is_none());
+        assert!(CsrGraph::from_edges(2, &[(2, 0)]).is_none());
+        let graph = CsrGraph::from_edges(3, &[(1, 2), (0, 1), (1, 2), (0, 1)]).unwrap();
+        assert!(graph.is_acyclic());
+        assert_eq!(graph.neighbors(1), &[2, 2]);
+    }
+
+    #[test]
     fn tarjan_scc_identifies_acyclic_self_loop_and_mutual_components_in_reverse_topo_order() {
         // 0 -> 1 -> 2 -> 1 (mutual cycle {1, 2}), 2 -> 3 (acyclic), 3 -> 4 -> 4 (self-loop {4})
         let edges = [(0, 1), (1, 2), (2, 1), (2, 3), (3, 4), (4, 4), (0, 1)];
         let graph = CsrGraph::from_edges_dedup(5, &edges);
         assert_eq!(graph.neighbors(0), &[1]);
-        let scc = graph.tarjan_scc();
+        let scc = graph.tarjan_scc(|_| {});
         assert!(!scc.is_acyclic());
         assert_eq!(scc.component_count(), 4);
 
@@ -363,8 +430,8 @@ mod tests {
             edges.push((node, node + 1));
         }
         edges.push((2002, 2000));
-        let graph = CsrGraph::from_edges(N, &edges);
-        let scc = graph.tarjan_scc();
+        let graph = CsrGraph::from_edges(N, &edges).unwrap();
+        let scc = graph.tarjan_scc(|_| {});
         assert!(!scc.is_acyclic());
         assert!(scc.is_node_cyclic(2000));
         assert!(scc.is_node_cyclic(2001));
@@ -434,7 +501,7 @@ mod tests {
         let start_tarjan = Instant::now();
         let mut tarjan_cyclic = 0usize;
         for _ in 0..TARJAN_ITERS {
-            let scc = graph.tarjan_scc();
+            let scc = graph.tarjan_scc(|_| {});
             for u in 0..V {
                 if scc.is_node_cyclic(u) {
                     tarjan_cyclic += 1;
