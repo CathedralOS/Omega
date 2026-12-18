@@ -131,36 +131,36 @@ public data SyncCallGraphResult [copy] {
 }
 
 machine validate_ops_loop(
-    ops: @[ModuleOperation],
-    n: u64,
-    i: u64
+    operations: @[ModuleOperation],
+    operation_count: u64,
+    operation_index: u64
 ) -> bool
-    requires n <= ops.length && i <= n
-    terminates by n - i
+    requires operation_count <= operations.length && operation_index <= operation_count
+    terminates by operation_count - operation_index
 {
-    transition i < n {
+    transition operation_index < operation_count {
         true ->
-            match ops[i].kind > OP_BOUNDARY_CALL {
+            match operations[operation_index].kind > OP_BOUNDARY_CALL {
                 true -> false,
-                _ -> validate_ops_loop(ops, n, i + 1)
+                _ -> validate_ops_loop(operations, operation_count, operation_index + 1)
             },
         _ -> true
     }
 }
 
 machine validate_callbacks_loop(
-    cbs: @[InterruptCallback],
-    n: u64,
-    i: u64
+    callbacks: @[InterruptCallback],
+    callback_count: u64,
+    callback_index: u64
 ) -> bool
-    requires n <= cbs.length && i <= n
-    terminates by n - i
+    requires callback_count <= callbacks.length && callback_index <= callback_count
+    terminates by callback_count - callback_index
 {
-    transition i < n {
+    transition callback_index < callback_count {
         true ->
-            match cbs[i].entry_admitted > 1 {
+            match callbacks[callback_index].entry_admitted > 1 {
                 true -> false,
-                _ -> validate_callbacks_loop(cbs, n, i + 1)
+                _ -> validate_callbacks_loop(callbacks, callback_count, callback_index + 1)
             },
         _ -> true
     }
@@ -168,46 +168,46 @@ machine validate_callbacks_loop(
 
 machine validate_helpers_loop(
     helpers: @[CohortHelper],
-    n: u64,
-    i: u64
+    helper_count: u64,
+    helper_index: u64
 ) -> bool
-    requires n <= helpers.length && i <= n
-    terminates by n - i
+    requires helper_count <= helpers.length && helper_index <= helper_count
+    terminates by helper_count - helper_index
 {
-    transition i < n {
+    transition helper_index < helper_count {
         true ->
-            match helpers[i].has_thunk_placement > 1 {
+            match helpers[helper_index].has_thunk_placement > 1 {
                 true -> false,
-                _ -> validate_helpers_loop(helpers, n, i + 1)
+                _ -> validate_helpers_loop(helpers, helper_count, helper_index + 1)
             },
         _ -> true
     }
 }
 
-machine site_lt(
-    a: OperationSite,
-    b: OperationSite
+machine site_less_than(
+    left: OperationSite,
+    right: OperationSite
 ) -> bool {
-    match a.machine_id < b.machine_id {
+    match left.machine_id < right.machine_id {
         true -> true,
         _ ->
-            match a.machine_id > b.machine_id {
+            match left.machine_id > right.machine_id {
                 true -> false,
-                _ -> a.op_id < b.op_id
+                _ -> left.op_id < right.op_id
             }
     }
 }
 
-machine site_le(
-    a: OperationSite,
-    b: OperationSite
+machine site_less_or_equal(
+    left: OperationSite,
+    right: OperationSite
 ) -> bool {
-    match a.machine_id < b.machine_id {
+    match left.machine_id < right.machine_id {
         true -> true,
         _ ->
-            match a.machine_id > b.machine_id {
+            match left.machine_id > right.machine_id {
                 true -> false,
-                _ -> a.op_id <= b.op_id
+                _ -> left.op_id <= right.op_id
             }
     }
 }
@@ -216,152 +216,168 @@ machine site_le(
 // installed_interrupt_helpers.rs
 // =========================================================================
 
-// Returns unique index `< op_count`, or `ops.length` if 0 or >= 2 matches.
+// Returns unique index `< operation_count`, or `operations.length` if 0 or >= 2 matches.
 machine find_unique_operation(
-    ops: @[ModuleOperation],
-    op_count: u64,
-    m_id: u64,
-    o_id: u64,
-    idx: u64,
-    found_idx: u64,
+    operations: @[ModuleOperation],
+    operation_count: u64,
+    machine_id: u64,
+    op_id: u64,
+    scan_index: u64,
+    found_index: u64,
     match_count: u64
 ) -> u64
-    requires op_count <= ops.length && idx <= op_count && found_idx <= ops.length && match_count <= idx
-    ensures result <= ops.length
-    terminates by op_count - idx
+    requires operation_count <= operations.length && scan_index <= operation_count && found_index <= operations.length && match_count <= scan_index
+    ensures result <= operations.length
+    terminates by operation_count - scan_index
 {
-    transition idx < op_count {
+    transition scan_index < operation_count {
         true ->
-            match ops[idx].machine_id == m_id && ops[idx].op_id == o_id {
+            match operations[scan_index].machine_id == machine_id && operations[scan_index].op_id == op_id {
                 true ->
                     match match_count == 0 {
-                        true -> find_unique_operation(ops, op_count, m_id, o_id, idx + 1, idx, 1),
-                        _ -> ops.length
+                        true -> find_unique_operation(operations, operation_count, machine_id, op_id, scan_index + 1, scan_index, 1),
+                        _ -> operations.length
                     },
-                _ -> find_unique_operation(ops, op_count, m_id, o_id, idx + 1, found_idx, match_count)
+                _ -> find_unique_operation(operations, operation_count, machine_id, op_id, scan_index + 1, found_index, match_count)
             },
         _ ->
             match match_count == 1 {
-                true -> found_idx,
-                _ -> ops.length
+                true -> found_index,
+                _ -> operations.length
             }
     }
 }
 
 machine find_unique_registration(
-    regs: @[InterruptRegistration],
-    reg_count: u64,
-    m_id: u64,
-    o_id: u64,
-    idx: u64,
-    found_idx: u64,
+    registrations: @[InterruptRegistration],
+    registration_count: u64,
+    machine_id: u64,
+    op_id: u64,
+    scan_index: u64,
+    found_index: u64,
     match_count: u64
 ) -> u64
-    requires reg_count <= regs.length && idx <= reg_count && found_idx <= regs.length && match_count <= idx
-    ensures result <= regs.length
-    terminates by reg_count - idx
+    requires registration_count <= registrations.length && scan_index <= registration_count && found_index <= registrations.length && match_count <= scan_index
+    ensures result <= registrations.length
+    terminates by registration_count - scan_index
 {
-    transition idx < reg_count {
+    transition scan_index < registration_count {
         true ->
-            match regs[idx].machine_id == m_id && regs[idx].op_id == o_id {
+            match registrations[scan_index].machine_id == machine_id && registrations[scan_index].op_id == op_id {
                 true ->
                     match match_count == 0 {
-                        true -> find_unique_registration(regs, reg_count, m_id, o_id, idx + 1, idx, 1),
-                        _ -> regs.length
+                        true -> find_unique_registration(registrations, registration_count, machine_id, op_id, scan_index + 1, scan_index, 1),
+                        _ -> registrations.length
                     },
-                _ -> find_unique_registration(regs, reg_count, m_id, o_id, idx + 1, found_idx, match_count)
+                _ -> find_unique_registration(registrations, registration_count, machine_id, op_id, scan_index + 1, found_index, match_count)
             },
         _ ->
             match match_count == 1 {
-                true -> found_idx,
-                _ -> regs.length
+                true -> found_index,
+                _ -> registrations.length
             }
     }
 }
 
 machine find_unique_callback(
-    cbs: @[InterruptCallback],
-    cb_count: u64,
-    m_id: u64,
-    o_id: u64,
-    app_idx: u64,
-    idx: u64,
-    found_idx: u64,
+    callbacks: @[InterruptCallback],
+    callback_count: u64,
+    machine_id: u64,
+    op_id: u64,
+    application_index: u64,
+    scan_index: u64,
+    found_index: u64,
     match_count: u64
 ) -> u64
-    requires cb_count <= cbs.length && idx <= cb_count && found_idx <= cbs.length && match_count <= idx
-    ensures result <= cbs.length
-    terminates by cb_count - idx
+    requires callback_count <= callbacks.length && scan_index <= callback_count && found_index <= callbacks.length && match_count <= scan_index
+    ensures result <= callbacks.length
+    terminates by callback_count - scan_index
 {
-    transition idx < cb_count {
+    transition scan_index < callback_count {
         true ->
-            match cbs[idx].machine_id == m_id && cbs[idx].op_id == o_id && cbs[idx].application_index == app_idx {
+            match callbacks[scan_index].machine_id == machine_id && callbacks[scan_index].op_id == op_id && callbacks[scan_index].application_index == application_index {
                 true ->
                     match match_count == 0 {
-                        true -> find_unique_callback(cbs, cb_count, m_id, o_id, app_idx, idx + 1, idx, 1),
-                        _ -> cbs.length
+                        true -> find_unique_callback(callbacks, callback_count, machine_id, op_id, application_index, scan_index + 1, scan_index, 1),
+                        _ -> callbacks.length
                     },
-                _ -> find_unique_callback(cbs, cb_count, m_id, o_id, app_idx, idx + 1, found_idx, match_count)
+                _ -> find_unique_callback(callbacks, callback_count, machine_id, op_id, application_index, scan_index + 1, found_index, match_count)
             },
         _ ->
             match match_count == 1 {
-                true -> found_idx,
-                _ -> cbs.length
+                true -> found_index,
+                _ -> callbacks.length
             }
     }
 }
 
 machine verify_single_helper(
     psi: u64,
-    h: CohortHelper,
-    ops: @[ModuleOperation],
-    op_count: u64,
-    regs: @[InterruptRegistration],
-    reg_count: u64,
-    cbs: @[InterruptCallback],
-    cb_count: u64
+    helper: CohortHelper,
+    operations: @[ModuleOperation],
+    operation_count: u64,
+    registrations: @[InterruptRegistration],
+    registration_count: u64,
+    callbacks: @[InterruptCallback],
+    callback_count: u64
 ) -> u64
-    requires op_count <= ops.length && reg_count <= regs.length && cb_count <= cbs.length
+    requires operation_count <= operations.length && registration_count <= registrations.length && callback_count <= callbacks.length
 {
-    let op_idx: u64 = find_unique_operation(ops, op_count, h.site_machine, h.site_op, 0, ops.length, 0);
-    match op_idx < op_count {
+    let operation_index: u64 = find_unique_operation(operations, operation_count, helper.site_machine, helper.site_op, 0, operations.length, 0);
+    match operation_index < operation_count {
         true -> {
-            let src: ModuleOperation = ops[op_idx];
-            match src.kind != OP_BOUNDARY_CALL {
+            let source_op: ModuleOperation = operations[operation_index];
+            match source_op.kind != OP_BOUNDARY_CALL {
                 true -> ERR_NOT_BOUNDARY_CALL,
                 _ ->
-                    match src.boundary_interrupt_op != h.interrupt_kind {
+                    match source_op.boundary_interrupt_op != helper.interrupt_kind {
                         true -> ERR_OPERATION_KIND_MISMATCH,
                         _ -> {
-                            let reg_idx: u64 = find_unique_registration(regs, reg_count, h.scope_machine, h.scope_op, 0, regs.length, 0);
-                            match reg_idx < reg_count {
+                            let registration_index: u64 = find_unique_registration(
+                                registrations,
+                                registration_count,
+                                helper.scope_machine,
+                                helper.scope_op,
+                                0,
+                                registrations.length,
+                                0
+                            );
+                            match registration_index < registration_count {
                                 true -> {
-                                    let reg: InterruptRegistration = regs[reg_idx];
-                                    let scope_op_idx: u64 = find_unique_operation(ops, op_count, h.scope_machine, h.scope_op, 0, ops.length, 0);
-                                    match scope_op_idx < op_count {
+                                    let registration: InterruptRegistration = registrations[registration_index];
+                                    let scope_op_index: u64 = find_unique_operation(
+                                        operations,
+                                        operation_count,
+                                        helper.scope_machine,
+                                        helper.scope_op,
+                                        0,
+                                        operations.length,
+                                        0
+                                    );
+                                    match scope_op_index < operation_count {
                                         true -> {
-                                            let scope_op: ModuleOperation = ops[scope_op_idx];
-                                            match scope_op.kind != OP_BOUNDARY_CALL || scope_op.boundary_id != h.scope_boundary || scope_op.scalar_arg_count != 0
-                                                    || scope_op.structural_args_hash != h.scope_args_hash || reg.installer_boundary != h.scope_boundary {
+                                            let scope_op: ModuleOperation = operations[scope_op_index];
+                                            match scope_op.kind != OP_BOUNDARY_CALL || scope_op.boundary_id != helper.scope_boundary || scope_op.scalar_arg_count != 0
+                                                    || scope_op.structural_args_hash != helper.scope_args_hash || registration.installer_boundary != helper.scope_boundary {
                                                 true -> ERR_INSTALLATION_MISMATCH,
                                                 _ -> {
-                                                    let cb_idx: u64 = find_unique_callback(
-                                                        cbs,
-                                                        cb_count,
-                                                        h.scope_machine,
-                                                        h.scope_op,
-                                                        h.callback_application,
+                                                    let callback_index: u64 = find_unique_callback(
+                                                        callbacks,
+                                                        callback_count,
+                                                        helper.scope_machine,
+                                                        helper.scope_op,
+                                                        helper.callback_application,
                                                         0,
-                                                        cbs.length,
+                                                        callbacks.length,
                                                         0
                                                     );
-                                                    match cb_idx < cb_count {
+                                                    match callback_index < callback_count {
                                                         true -> {
-                                                            let cb: InterruptCallback = cbs[cb_idx];
-                                                            match cb.entry_admitted != 1 || cb.registrar_machine != h.scope_machine || cb.registrar_op != h.scope_op
-                                                                    || h.entry_static_ordinal != cb.static_machine_ordinal || h.entry_requirement != cb.requirement_id
-                                                                    || h.entry_contract != cb.contract_commitment || h.entry_caller_psi != psi
-                                                                    || h.has_thunk_placement != 1 || h.entry_thunk_placement_index != h.entry_placement_index {
+                                                            let callback: InterruptCallback = callbacks[callback_index];
+                                                            match callback.entry_admitted != 1 || callback.registrar_machine != helper.scope_machine
+                                                                    || callback.registrar_op != helper.scope_op || helper.entry_static_ordinal != callback.static_machine_ordinal
+                                                                    || helper.entry_requirement != callback.requirement_id || helper.entry_contract != callback.contract_commitment
+                                                                    || helper.entry_caller_psi != psi || helper.has_thunk_placement != 1 || helper.entry_thunk_placement_index != helper.entry_placement_index {
                                                                 true -> ERR_CALLBACK_IDENTITY_MISMATCH,
                                                                 _ -> IIH_OK
                                                             }
@@ -388,35 +404,47 @@ machine prepare_helpers_loop(
     psi: u64,
     helpers: @[CohortHelper],
     helper_count: u64,
-    ops: @[ModuleOperation],
-    op_count: u64,
-    regs: @[InterruptRegistration],
-    reg_count: u64,
-    cbs: @[InterruptCallback],
-    cb_count: u64,
-    idx: u64,
-    out: @mutable PreparedHelpers
+    operations: @[ModuleOperation],
+    operation_count: u64,
+    registrations: @[InterruptRegistration],
+    registration_count: u64,
+    callbacks: @[InterruptCallback],
+    callback_count: u64,
+    helper_index: u64,
+    out_prepared: @mutable PreparedHelpers
 )
     requires helper_count <= helpers.length
         && helper_count <= MAX_HELPERS
-        && op_count <= ops.length
-        && reg_count <= regs.length
-        && cb_count <= cbs.length
-        && idx <= helper_count
-    terminates by helper_count - idx
+        && operation_count <= operations.length
+        && registration_count <= registrations.length
+        && callback_count <= callbacks.length
+        && helper_index <= helper_count
+    terminates by helper_count - helper_index
 {
-    transition idx < helper_count {
+    transition helper_index < helper_count {
         true -> {
-            let h: CohortHelper = helpers[idx];
-            let status: u64 = verify_single_helper(psi, h, ops, op_count, regs, reg_count, cbs, cb_count);
-            out.answers[idx] = HelperAnswer {
-                machine_id: h.site_machine,
-                op_id: h.site_op,
-                interrupt_kind: h.interrupt_kind,
+            let helper: CohortHelper = helpers[helper_index];
+            let status: u64 = verify_single_helper(psi, helper, operations, operation_count, registrations, registration_count, callbacks, callback_count);
+            out_prepared.answers[helper_index] = HelperAnswer {
+                machine_id: helper.site_machine,
+                op_id: helper.site_op,
+                interrupt_kind: helper.interrupt_kind,
                 status: status
             };
-            out.answer_count = idx + 1;
-            prepare_helpers_loop(psi, helpers, helper_count, ops, op_count, regs, reg_count, cbs, cb_count, idx + 1, out)
+            out_prepared.answer_count = helper_index + 1;
+            prepare_helpers_loop(
+                psi,
+                helpers,
+                helper_count,
+                operations,
+                operation_count,
+                registrations,
+                registration_count,
+                callbacks,
+                callback_count,
+                helper_index + 1,
+                out_prepared
+            )
         },
         _ -> {}
     }
@@ -427,41 +455,57 @@ public machine prepare_installed_interrupt_helpers(
     cohort_psi: u64,
     helpers: @[CohortHelper],
     helper_count: u64,
-    ops: @[ModuleOperation],
-    op_count: u64,
-    regs: @[InterruptRegistration],
-    reg_count: u64,
-    cbs: @[InterruptCallback],
-    cb_count: u64
+    operations: @[ModuleOperation],
+    operation_count: u64,
+    registrations: @[InterruptRegistration],
+    registration_count: u64,
+    callbacks: @[InterruptCallback],
+    callback_count: u64
 ) -> PreparedHelpers {
-    mutable out: PreparedHelpers;
-    out.psi = psi;
-    out.cohort_psi = cohort_psi;
-    match helper_count > MAX_HELPERS || helper_count > helpers.length || op_count > MAX_OPS || op_count > ops.length || reg_count > MAX_REGS || reg_count > regs.length
-            || cb_count > MAX_CALLBACKS || cb_count > cbs.length {
+    mutable prepared: PreparedHelpers;
+    prepared.psi = psi;
+    prepared.cohort_psi = cohort_psi;
+    match helper_count > MAX_HELPERS || helper_count > helpers.length || operation_count > MAX_OPS || operation_count > operations.length || registration_count > MAX_REGS
+            || registration_count > registrations.length || callback_count > MAX_CALLBACKS || callback_count > callbacks.length {
         true -> {
-            out.status = ERR_CAPACITY;
-            out
+            prepared.status = ERR_CAPACITY;
+            prepared
         },
         _ ->
             match psi != cohort_psi {
                 true -> {
-                    out.status = ERR_COHORT_PSI_MISMATCH;
-                    out
+                    prepared.status = ERR_COHORT_PSI_MISMATCH;
+                    prepared
                 },
                 _ ->
-                    match !validate_ops_loop(ops, op_count, 0) || !validate_callbacks_loop(cbs, cb_count, 0) || !validate_helpers_loop(helpers, helper_count, 0) {
+                    match !validate_ops_loop(operations, operation_count, 0) || !validate_callbacks_loop(callbacks, callback_count, 0) || !validate_helpers_loop(
+                            helpers,
+                            helper_count,
+                            0
+                        ) {
                         true -> {
-                            out.status = ERR_INVALID_INPUT;
-                            out
+                            prepared.status = ERR_INVALID_INPUT;
+                            prepared
                         },
                         _ -> {
-                            out.status = IIH_OK;
+                            prepared.status = IIH_OK;
                             match helper_count == 0 {
-                                true -> out,
+                                true -> prepared,
                                 _ -> {
-                                    prepare_helpers_loop(psi, helpers, helper_count, ops, op_count, regs, reg_count, cbs, cb_count, 0, @mutable out);
-                                    out
+                                    prepare_helpers_loop(
+                                        psi,
+                                        helpers,
+                                        helper_count,
+                                        operations,
+                                        operation_count,
+                                        registrations,
+                                        registration_count,
+                                        callbacks,
+                                        callback_count,
+                                        0,
+                                        @mutable prepared
+                                    );
+                                    prepared
                                 }
                             }
                         }
@@ -472,24 +516,24 @@ public machine prepare_installed_interrupt_helpers(
 
 machine lookup_answer_loop(
     answers: @[HelperAnswer],
-    n: u64,
-    m_id: u64,
-    o_id: u64,
+    answer_count: u64,
+    machine_id: u64,
+    op_id: u64,
     kind: u64,
-    idx: u64
+    answer_index: u64
 ) -> u64
-    requires n <= answers.length && idx <= n
-    terminates by n - idx
+    requires answer_count <= answers.length && answer_index <= answer_count
+    terminates by answer_count - answer_index
 {
-    transition idx < n {
+    transition answer_index < answer_count {
         true ->
-            match answers[idx].machine_id == m_id && answers[idx].op_id == o_id {
+            match answers[answer_index].machine_id == machine_id && answers[answer_index].op_id == op_id {
                 true ->
-                    match answers[idx].interrupt_kind != kind {
+                    match answers[answer_index].interrupt_kind != kind {
                         true -> ERR_ANSWER_KIND_MISMATCH,
-                        _ -> answers[idx].status
+                        _ -> answers[answer_index].status
                     },
-                _ -> lookup_answer_loop(answers, n, m_id, o_id, kind, idx + 1)
+                _ -> lookup_answer_loop(answers, answer_count, machine_id, op_id, kind, answer_index + 1)
             },
         _ -> ERR_ANSWER_NOT_FOUND
     }
@@ -520,35 +564,35 @@ public machine verify_installed_interrupt_helper(
 // =========================================================================
 
 machine copy_sites_loop(
-    src: @[OperationSite],
-    dst: @mutable [OperationSite],
-    n: u64,
-    i: u64
+    source_sites: @[OperationSite],
+    dest_sites: @mutable [OperationSite],
+    site_count: u64,
+    site_index: u64
 )
-    requires n <= src.length && n <= dst.length && i <= n
-    terminates by n - i
+    requires site_count <= source_sites.length && site_count <= dest_sites.length && site_index <= site_count
+    terminates by site_count - site_index
 {
-    transition i < n {
+    transition site_index < site_count {
         true -> {
-            dst[i] = src[i];
-            copy_sites_loop(src, dst, n, i + 1)
+            dest_sites[site_index] = source_sites[site_index];
+            copy_sites_loop(source_sites, dest_sites, site_count, site_index + 1)
         },
         _ -> {}
     }
 }
 
-machine is_sites_sorted(
+machine sites_are_sorted(
     sites: @[OperationSite],
-    n: u64,
-    i: u64
+    site_count: u64,
+    site_index: u64
 ) -> bool
-    requires n <= sites.length && i <= n
-    terminates by n - i
+    requires site_count <= sites.length && site_index <= site_count
+    terminates by site_count - site_index
 {
-    transition i < n && i + 1 < n {
+    transition site_index < site_count && site_index + 1 < site_count {
         true ->
-            match site_le(sites[i], sites[i + 1]) {
-                true -> is_sites_sorted(sites, n, i + 1),
+            match site_less_or_equal(sites[site_index], sites[site_index + 1]) {
+                true -> sites_are_sorted(sites, site_count, site_index + 1),
                 _ -> false
             },
         _ -> true
@@ -557,44 +601,44 @@ machine is_sites_sorted(
 
 machine dedup_sites_loop(
     sites: @mutable [OperationSite],
-    n: u64,
-    read_i: u64,
-    write_i: u64
+    site_count: u64,
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires n <= sites.length && read_i <= n && write_i <= read_i
-    ensures result <= n
-    terminates by n - read_i
+    requires site_count <= sites.length && read_index <= site_count && write_index <= read_index
+    ensures result <= site_count
+    terminates by site_count - read_index
 {
-    transition read_i < n {
+    transition read_index < site_count {
         true -> {
-            let cur: OperationSite = sites[read_i];
-            match write_i > 0 && sites[write_i - 1].machine_id == cur.machine_id && sites[write_i - 1].op_id == cur.op_id {
-                true -> dedup_sites_loop(sites, n, read_i + 1, write_i),
+            let current_site: OperationSite = sites[read_index];
+            match write_index > 0 && sites[write_index - 1].machine_id == current_site.machine_id && sites[write_index - 1].op_id == current_site.op_id {
+                true -> dedup_sites_loop(sites, site_count, read_index + 1, write_index),
                 _ -> {
-                    sites[write_i] = cur;
-                    dedup_sites_loop(sites, n, read_i + 1, write_i + 1)
+                    sites[write_index] = current_site;
+                    dedup_sites_loop(sites, site_count, read_index + 1, write_index + 1)
                 }
             }
         },
-        _ -> write_i
+        _ -> write_index
     }
 }
 
 public machine collect_reached_operations(
-    raw: @[OperationSite],
-    count: u64
+    raw_sites: @[OperationSite],
+    site_count: u64
 ) -> ReachedOperations {
-    mutable out: ReachedOperations;
-    match count > MAX_OPS || count > raw.length {
+    mutable reached: ReachedOperations;
+    match site_count > MAX_OPS || site_count > raw_sites.length {
         true -> {
-            out.status = ERR_CAPACITY;
-            out
+            reached.status = ERR_CAPACITY;
+            reached
         },
         _ -> {
-            let res: UnboundedReachedResult = collect_reached_operations_unbounded(@raw[0u64..count], @mutable out.sites[..]);
-            out.count = res.count;
-            out.status = res.status;
-            out
+            let collected: UnboundedReachedResult = collect_reached_operations_unbounded(@raw_sites[0u64..site_count], @mutable reached.sites[..]);
+            reached.count = collected.count;
+            reached.status = collected.status;
+            reached
         }
     }
 }
@@ -604,18 +648,18 @@ public machine collect_reached_operations(
 // =========================================================================
 
 public machine require_program_provider_context(
-    ctx: ProgramProviderContext,
+    context: ProgramProviderContext,
     psi: u64,
     profile: u64,
     selected_plans_digest: u64
 ) -> u64 {
-    match ctx.psi != psi {
+    match context.psi != psi {
         true -> ERR_CTX_PSI_MISMATCH,
         _ ->
-            match ctx.profile != profile {
+            match context.profile != profile {
                 true -> ERR_CTX_PROFILE_MISMATCH,
                 _ ->
-                    match ctx.selected_plans_digest != selected_plans_digest {
+                    match context.selected_plans_digest != selected_plans_digest {
                         true -> ERR_CTX_PLANS_MISMATCH,
                         _ -> IIH_OK
                     }
@@ -624,19 +668,19 @@ public machine require_program_provider_context(
 }
 
 machine contains_u64(
-    arr: @[u64],
-    n: u64,
+    values: @[u64],
+    value_count: u64,
     target: u64,
-    idx: u64
+    value_index: u64
 ) -> bool
-    requires n <= arr.length && idx <= n
-    terminates by n - idx
+    requires value_count <= values.length && value_index <= value_count
+    terminates by value_count - value_index
 {
-    transition idx < n {
+    transition value_index < value_count {
         true ->
-            match arr[idx] == target {
+            match values[value_index] == target {
                 true -> true,
-                _ -> contains_u64(arr, n, target, idx + 1)
+                _ -> contains_u64(values, value_count, target, value_index + 1)
             },
         _ -> false
     }
@@ -644,59 +688,64 @@ machine contains_u64(
 
 machine check_members_and_filter_loop(
     installed: @[BoundaryCallPair],
-    inst_n: u64,
+    installed_count: u64,
     has_target_members: u64,
     target_machines: @[u64],
-    tm_n: u64,
+    target_machine_count: u64,
     has_bridge: u64,
     bridge_boundary: u64,
-    idx: u64,
+    call_index: u64,
     out_calls: @mutable [BoundaryCallPair],
-    out_n: u64
+    out_count: u64
 ) -> u64
-    requires inst_n <= installed.length && inst_n <= out_calls.length && inst_n <= MAX_CALLS && tm_n <= target_machines.length && idx <= inst_n && out_n <= idx
+    requires installed_count <= installed.length
+        && installed_count <= out_calls.length
+        && installed_count <= MAX_CALLS
+        && target_machine_count <= target_machines.length
+        && call_index <= installed_count
+        && out_count <= call_index
     ensures result <= MAX_CALLS + 1
-    terminates by inst_n - idx
+    terminates by installed_count - call_index
 {
-    transition idx < inst_n {
+    transition call_index < installed_count {
         true -> {
-            let pair: BoundaryCallPair = installed[idx];
-            match has_target_members == 1 && !contains_u64(target_machines, tm_n, pair.machine_id, 0) {
+            let pair: BoundaryCallPair = installed[call_index];
+            match has_target_members == 1 && !contains_u64(target_machines, target_machine_count, pair.machine_id, 0) {
                 true -> MAX_CALLS + 1,
                 _ ->
                     match has_bridge == 1 && pair.boundary_id == bridge_boundary {
                         true ->
                             check_members_and_filter_loop(
                                 installed,
-                                inst_n,
+                                installed_count,
                                 has_target_members,
                                 target_machines,
-                                tm_n,
+                                target_machine_count,
                                 has_bridge,
                                 bridge_boundary,
-                                idx + 1,
+                                call_index + 1,
                                 out_calls,
-                                out_n
+                                out_count
                             ),
                         _ -> {
-                            out_calls[out_n] = pair;
+                            out_calls[out_count] = pair;
                             check_members_and_filter_loop(
                                 installed,
-                                inst_n,
+                                installed_count,
                                 has_target_members,
                                 target_machines,
-                                tm_n,
+                                target_machine_count,
                                 has_bridge,
                                 bridge_boundary,
-                                idx + 1,
+                                call_index + 1,
                                 out_calls,
-                                out_n + 1
+                                out_count + 1
                             )
                         }
                     }
             }
         },
-        _ -> out_n
+        _ -> out_count
     }
 }
 
@@ -715,84 +764,84 @@ public machine build_synchronous_provider_calls(
     has_bridge: u64,
     bridge: BoundaryCallPair
 ) -> SyncCallGraphResult {
-    mutable out: SyncCallGraphResult;
+    mutable graph: SyncCallGraphResult;
     match has_target_members > 1 || has_installation > 1 || has_bridge > 1 {
         true -> {
-            out.status = ERR_GRAPH_INVALID_INPUT;
-            out
+            graph.status = ERR_GRAPH_INVALID_INPUT;
+            graph
         },
         _ ->
             match target_machine_count > MAX_CALLS || target_machine_count > target_machines.length || installed_count > MAX_CALLS || installed_count > installed.length {
                 true -> {
-                    out.status = ERR_GRAPH_CAPACITY;
-                    out
+                    graph.status = ERR_GRAPH_CAPACITY;
+                    graph
                 },
                 _ ->
                     match has_target_members == 1 && (target_members_psi != artifact_psi || target_members_profile != profile) {
                         true -> {
-                            out.status = ERR_GRAPH_TARGET_MISMATCH;
-                            out
+                            graph.status = ERR_GRAPH_TARGET_MISMATCH;
+                            graph
                         },
                         _ ->
                             match has_installation == 1 && installation_psi != artifact_psi {
                                 true -> {
-                                    out.status = ERR_GRAPH_INSTALL_MISMATCH;
-                                    out
+                                    graph.status = ERR_GRAPH_INSTALL_MISMATCH;
+                                    graph
                                 },
                                 _ -> {
-                                    let inst_n: u64 = match has_installation == 1 {
+                                    let active_installed_count: u64 = match has_installation == 1 {
                                         true -> installed_count,
                                         _ -> 0
                                     };
-                                    match inst_n == 0 {
+                                    match active_installed_count == 0 {
                                         true -> {
                                             match has_bridge == 1 {
                                                 true -> {
-                                                    out.calls[0] = bridge;
-                                                    out.call_count = 1;
+                                                    graph.calls[0] = bridge;
+                                                    graph.call_count = 1;
                                                 },
                                                 _ -> {}
                                             };
-                                            out.status = IIH_OK;
-                                            out
+                                            graph.status = IIH_OK;
+                                            graph
                                         },
                                         _ -> {
-                                            let kept: u64 = check_members_and_filter_loop(
+                                            let kept_count: u64 = check_members_and_filter_loop(
                                                 installed,
-                                                inst_n,
+                                                active_installed_count,
                                                 has_target_members,
                                                 target_machines,
                                                 target_machine_count,
                                                 has_bridge,
                                                 bridge.boundary_id,
                                                 0,
-                                                @mutable out.calls[..],
+                                                @mutable graph.calls[..],
                                                 0
                                             );
-                                            match kept > MAX_CALLS {
+                                            match kept_count > MAX_CALLS {
                                                 true -> {
-                                                    out.status = ERR_GRAPH_TARGET_MEMBER_ABSENT;
-                                                    out
+                                                    graph.status = ERR_GRAPH_TARGET_MEMBER_ABSENT;
+                                                    graph
                                                 },
                                                 _ ->
                                                     match has_bridge == 1 {
                                                         true ->
-                                                            match kept < MAX_CALLS {
+                                                            match kept_count < MAX_CALLS {
                                                                 true -> {
-                                                                    out.calls[kept] = bridge;
-                                                                    out.call_count = kept + 1;
-                                                                    out.status = IIH_OK;
-                                                                    out
+                                                                    graph.calls[kept_count] = bridge;
+                                                                    graph.call_count = kept_count + 1;
+                                                                    graph.status = IIH_OK;
+                                                                    graph
                                                                 },
                                                                 _ -> {
-                                                                    out.status = ERR_GRAPH_CAPACITY;
-                                                                    out
+                                                                    graph.status = ERR_GRAPH_CAPACITY;
+                                                                    graph
                                                                 }
                                                             },
                                                         _ -> {
-                                                            out.call_count = kept;
-                                                            out.status = IIH_OK;
-                                                            out
+                                                            graph.call_count = kept_count;
+                                                            graph.status = IIH_OK;
+                                                            graph
                                                         }
                                                     }
                                             }
@@ -827,56 +876,61 @@ public data UnboundedSyncCallGraphResult [copy] {
     call_count: u64;
 }
 
-machine iih_init_seq(
-    arr: @mutable [u64],
-    n: u64,
-    idx: u64
+machine init_index_sequence(
+    order: @mutable [u64],
+    item_count: u64,
+    item_index: u64
 )
-    requires n <= arr.length && idx <= n
-    terminates by n - idx
+    requires item_count <= order.length && item_index <= item_count
+    terminates by item_count - item_index
 {
-    transition idx < n {
+    transition item_index < item_count {
         true -> {
-            arr[idx] = idx;
-            iih_init_seq(arr, n, idx + 1u64)
+            order[item_index] = item_index;
+            init_index_sequence(order, item_count, item_index + 1u64)
         },
         false -> {}
     }
 }
 
-machine iih_pair_lt(
-    a_m: u64,
-    a_o: u64,
-    b_m: u64,
-    b_o: u64
+machine operation_pair_less(
+    left_machine: u64,
+    left_op: u64,
+    right_machine: u64,
+    right_op: u64
 ) -> bool {
-    a_m < b_m || (a_m == b_m && a_o < b_o)
+    left_machine < right_machine || (left_machine == right_machine && left_op < right_op)
 }
 
-machine iih_cb_key_lt(
-    a: InterruptCallback,
-    b: InterruptCallback
+machine callback_key_less(
+    left: InterruptCallback,
+    right: InterruptCallback
 ) -> bool {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.op_id < b.op_id || (a.op_id == b.op_id && a.application_index < b.application_index)))
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.op_id < right.op_id || (left.op_id == right.op_id && left.application_index < right.application_index)))
 }
 
 // --- Op order heapsort & unique binary search ---
 
-machine iih_ops_sorted(
-    ops: @[ModuleOperation],
+machine op_order_is_sorted(
+    operations: @[ModuleOperation],
     order: @[u64],
-    n: u64,
-    idx: u64
+    operation_count: u64,
+    order_index: u64
 ) -> bool
-    requires n <= order.length && idx <= n
-    terminates by n - idx
+    requires operation_count <= order.length && order_index <= operation_count
+    terminates by operation_count - order_index
 {
-    transition n > 1u64 && idx < n - 1u64 {
+    transition operation_count > 1u64 && order_index < operation_count - 1u64 {
         true -> {
-            let a: u64 = order[idx];
-            let b: u64 = order[idx + 1u64];
-            match a < ops.length && b < ops.length && !iih_pair_lt(ops[b].machine_id, ops[b].op_id, ops[a].machine_id, ops[a].op_id) {
-                true -> iih_ops_sorted(ops, order, n, idx + 1u64),
+            let left_slot: u64 = order[order_index];
+            let right_slot: u64 = order[order_index + 1u64];
+            match left_slot < operations.length && right_slot < operations.length && !operation_pair_less(
+                    operations[right_slot].machine_id,
+                    operations[right_slot].op_id,
+                    operations[left_slot].machine_id,
+                    operations[left_slot].op_id
+                ) {
+                true -> op_order_is_sorted(operations, order, operation_count, order_index + 1u64),
                 false -> false
             }
         },
@@ -884,77 +938,79 @@ machine iih_ops_sorted(
     }
 }
 
-machine iih_sift_down_ops(
-    ops: @[ModuleOperation],
+machine sift_down_op_order(
+    operations: @[ModuleOperation],
     order: @mutable [u64],
-    root: u64,
-    heap_count: u64,
-    steps: u64
+    root_index: u64,
+    heap_count: u64
 )
-    requires heap_count <= order.length && root < heap_count
-    terminates by steps
+    requires heap_count <= order.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < order.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let left_slot: u64 = order[left_child];
+                    let right_slot: u64 = order[right_child];
+                    match left_slot < operations.length && right_slot < operations.length && operation_pair_less(
+                            operations[left_slot].machine_id,
+                            operations[left_slot].op_id,
+                            operations[right_slot].machine_id,
+                            operations[right_slot].op_id
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            let root_slot: u64 = order[root_index];
+            let best_slot: u64 = order[best_child];
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && root_slot < operations.length && best_slot < operations.length
+                    && operation_pair_less(
+                    operations[root_slot].machine_id,
+                    operations[root_slot].op_id,
+                    operations[best_slot].machine_id,
+                    operations[best_slot].op_id
+                ) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < order.length {
-                        true -> {
-                            let li: u64 = order[left];
-                            let ri: u64 = order[right];
-                            match li < ops.length && ri < ops.length && iih_pair_lt(ops[li].machine_id, ops[li].op_id, ops[ri].machine_id, ops[ri].op_id) {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    let root_i: u64 = order[root];
-                    let best_i: u64 = order[best];
-                    match root_i < ops.length && best_i < ops.length && iih_pair_lt(
-                            ops[root_i].machine_id,
-                            ops[root_i].op_id,
-                            ops[best_i].machine_id,
-                            ops[best_i].op_id
-                        ) {
-                        false -> {},
-                        true -> {
-                            order[root] = best_i;
-                            order[best] = root_i;
-                            iih_sift_down_ops(ops, order, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    order[root_index] = best_slot;
+                    order[best_child] = root_slot;
+                    sift_down_op_order(operations, order, best_child, heap_count)
                 }
             }
         }
     }
 }
 
-machine iih_build_ops_heap(
-    ops: @[ModuleOperation],
+machine build_op_order_heap(
+    operations: @[ModuleOperation],
     order: @mutable [u64],
-    rem: u64,
-    n: u64
+    remaining_roots: u64,
+    operation_count: u64
 )
-    requires n <= order.length && rem <= n
-    terminates by rem
+    requires operation_count <= order.length && remaining_roots <= operation_count
+    terminates by remaining_roots
 {
-    match rem == 0u64 {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = rem - 1u64;
-            iih_sift_down_ops(ops, order, root, n, 64u64);
-            iih_build_ops_heap(ops, order, root, n)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_op_order(operations, order, root_index, operation_count);
+            build_op_order_heap(operations, order, root_index, operation_count)
         }
     }
 }
 
-machine iih_drain_ops_heap(
-    ops: @[ModuleOperation],
+machine drain_op_order_heap(
+    operations: @[ModuleOperation],
     order: @mutable [u64],
     heap_count: u64
 )
@@ -964,69 +1020,69 @@ machine iih_drain_ops_heap(
     match heap_count <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_count - 1u64;
-            let top: u64 = order[0u64];
-            order[0u64] = order[last];
-            order[last] = top;
-            iih_sift_down_ops(ops, order, 0u64, last, 64u64);
-            iih_drain_ops_heap(ops, order, last)
+            let last_index: u64 = heap_count - 1u64;
+            let top_slot: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_slot;
+            sift_down_op_order(operations, order, 0u64, last_index);
+            drain_op_order_heap(operations, order, last_index)
         }
     }
 }
 
-machine iih_bsearch_op(
-    ops: @[ModuleOperation],
+machine lower_bound_op_order(
+    operations: @[ModuleOperation],
     order: @[u64],
-    lo: u64,
-    hi: u64,
-    m_id: u64,
-    o_id: u64
+    low_index: u64,
+    high_index: u64,
+    machine_id: u64,
+    op_id: u64
 ) -> u64
-    requires hi <= order.length && lo <= hi
-    ensures result <= hi
-    terminates by hi - lo
+    requires high_index <= order.length && low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true -> {
-                    let slot: u64 = order[mid];
-                    match slot < ops.length && iih_pair_lt(ops[slot].machine_id, ops[slot].op_id, m_id, o_id) {
-                        true -> iih_bsearch_op(ops, order, mid + 1u64, hi, m_id, o_id),
-                        false -> iih_bsearch_op(ops, order, lo, mid, m_id, o_id)
+                    let slot: u64 = order[mid_index];
+                    match slot < operations.length && operation_pair_less(operations[slot].machine_id, operations[slot].op_id, machine_id, op_id) {
+                        true -> lower_bound_op_order(operations, order, mid_index + 1u64, high_index, machine_id, op_id),
+                        false -> lower_bound_op_order(operations, order, low_index, mid_index, machine_id, op_id)
                     }
                 },
-                false -> lo
+                false -> low_index
             }
         },
-        false -> lo
+        false -> low_index
     }
 }
 
-machine iih_find_unique_op(
-    ops: @[ModuleOperation],
+machine find_unique_operation_indexed(
+    operations: @[ModuleOperation],
     order: @[u64],
-    m_id: u64,
-    o_id: u64
+    machine_id: u64,
+    op_id: u64
 ) -> u64
-    requires ops.length <= order.length
-    ensures result <= ops.length
+    requires operations.length <= order.length
+    ensures result <= operations.length
 {
-    let n: u64 = ops.length;
-    let pos: u64 = iih_bsearch_op(ops, order, 0u64, n, m_id, o_id);
-    match pos < n {
-        false -> n,
+    let operation_count: u64 = operations.length;
+    let found_pos: u64 = lower_bound_op_order(operations, order, 0u64, operation_count, machine_id, op_id);
+    match found_pos < operation_count {
+        false -> operation_count,
         true -> {
-            let slot: u64 = order[pos];
-            match slot < n && ops[slot].machine_id == m_id && ops[slot].op_id == o_id {
-                false -> n,
+            let slot: u64 = order[found_pos];
+            match slot < operation_count && operations[slot].machine_id == machine_id && operations[slot].op_id == op_id {
+                false -> operation_count,
                 true ->
-                    match pos + 1u64 < n {
+                    match found_pos + 1u64 < operation_count {
                         true -> {
-                            let next_slot: u64 = order[pos + 1u64];
-                            match next_slot < n && ops[next_slot].machine_id == m_id && ops[next_slot].op_id == o_id {
-                                true -> n,
+                            let next_slot: u64 = order[found_pos + 1u64];
+                            match next_slot < operation_count && operations[next_slot].machine_id == machine_id && operations[next_slot].op_id == op_id {
+                                true -> operation_count,
                                 false -> slot
                             }
                         },
@@ -1039,21 +1095,26 @@ machine iih_find_unique_op(
 
 // --- Registration order heapsort & unique binary search ---
 
-machine iih_regs_sorted(
-    regs: @[InterruptRegistration],
+machine reg_order_is_sorted(
+    registrations: @[InterruptRegistration],
     order: @[u64],
-    n: u64,
-    idx: u64
+    registration_count: u64,
+    order_index: u64
 ) -> bool
-    requires n <= order.length && idx <= n
-    terminates by n - idx
+    requires registration_count <= order.length && order_index <= registration_count
+    terminates by registration_count - order_index
 {
-    transition n > 1u64 && idx < n - 1u64 {
+    transition registration_count > 1u64 && order_index < registration_count - 1u64 {
         true -> {
-            let a: u64 = order[idx];
-            let b: u64 = order[idx + 1u64];
-            match a < regs.length && b < regs.length && !iih_pair_lt(regs[b].machine_id, regs[b].op_id, regs[a].machine_id, regs[a].op_id) {
-                true -> iih_regs_sorted(regs, order, n, idx + 1u64),
+            let left_slot: u64 = order[order_index];
+            let right_slot: u64 = order[order_index + 1u64];
+            match left_slot < registrations.length && right_slot < registrations.length && !operation_pair_less(
+                    registrations[right_slot].machine_id,
+                    registrations[right_slot].op_id,
+                    registrations[left_slot].machine_id,
+                    registrations[left_slot].op_id
+                ) {
+                true -> reg_order_is_sorted(registrations, order, registration_count, order_index + 1u64),
                 false -> false
             }
         },
@@ -1061,77 +1122,79 @@ machine iih_regs_sorted(
     }
 }
 
-machine iih_sift_down_regs(
-    regs: @[InterruptRegistration],
+machine sift_down_reg_order(
+    registrations: @[InterruptRegistration],
     order: @mutable [u64],
-    root: u64,
-    heap_count: u64,
-    steps: u64
+    root_index: u64,
+    heap_count: u64
 )
-    requires heap_count <= order.length && root < heap_count
-    terminates by steps
+    requires heap_count <= order.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < order.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let left_slot: u64 = order[left_child];
+                    let right_slot: u64 = order[right_child];
+                    match left_slot < registrations.length && right_slot < registrations.length && operation_pair_less(
+                            registrations[left_slot].machine_id,
+                            registrations[left_slot].op_id,
+                            registrations[right_slot].machine_id,
+                            registrations[right_slot].op_id
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            let root_slot: u64 = order[root_index];
+            let best_slot: u64 = order[best_child];
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && root_slot < registrations.length && best_slot < registrations.length
+                    && operation_pair_less(
+                    registrations[root_slot].machine_id,
+                    registrations[root_slot].op_id,
+                    registrations[best_slot].machine_id,
+                    registrations[best_slot].op_id
+                ) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < order.length {
-                        true -> {
-                            let li: u64 = order[left];
-                            let ri: u64 = order[right];
-                            match li < regs.length && ri < regs.length && iih_pair_lt(regs[li].machine_id, regs[li].op_id, regs[ri].machine_id, regs[ri].op_id) {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    let root_i: u64 = order[root];
-                    let best_i: u64 = order[best];
-                    match root_i < regs.length && best_i < regs.length && iih_pair_lt(
-                            regs[root_i].machine_id,
-                            regs[root_i].op_id,
-                            regs[best_i].machine_id,
-                            regs[best_i].op_id
-                        ) {
-                        false -> {},
-                        true -> {
-                            order[root] = best_i;
-                            order[best] = root_i;
-                            iih_sift_down_regs(regs, order, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    order[root_index] = best_slot;
+                    order[best_child] = root_slot;
+                    sift_down_reg_order(registrations, order, best_child, heap_count)
                 }
             }
         }
     }
 }
 
-machine iih_build_regs_heap(
-    regs: @[InterruptRegistration],
+machine build_reg_order_heap(
+    registrations: @[InterruptRegistration],
     order: @mutable [u64],
-    rem: u64,
-    n: u64
+    remaining_roots: u64,
+    registration_count: u64
 )
-    requires n <= order.length && rem <= n
-    terminates by rem
+    requires registration_count <= order.length && remaining_roots <= registration_count
+    terminates by remaining_roots
 {
-    match rem == 0u64 {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = rem - 1u64;
-            iih_sift_down_regs(regs, order, root, n, 64u64);
-            iih_build_regs_heap(regs, order, root, n)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_reg_order(registrations, order, root_index, registration_count);
+            build_reg_order_heap(registrations, order, root_index, registration_count)
         }
     }
 }
 
-machine iih_drain_regs_heap(
-    regs: @[InterruptRegistration],
+machine drain_reg_order_heap(
+    registrations: @[InterruptRegistration],
     order: @mutable [u64],
     heap_count: u64
 )
@@ -1141,69 +1204,69 @@ machine iih_drain_regs_heap(
     match heap_count <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_count - 1u64;
-            let top: u64 = order[0u64];
-            order[0u64] = order[last];
-            order[last] = top;
-            iih_sift_down_regs(regs, order, 0u64, last, 64u64);
-            iih_drain_regs_heap(regs, order, last)
+            let last_index: u64 = heap_count - 1u64;
+            let top_slot: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_slot;
+            sift_down_reg_order(registrations, order, 0u64, last_index);
+            drain_reg_order_heap(registrations, order, last_index)
         }
     }
 }
 
-machine iih_bsearch_reg(
-    regs: @[InterruptRegistration],
+machine lower_bound_reg_order(
+    registrations: @[InterruptRegistration],
     order: @[u64],
-    lo: u64,
-    hi: u64,
-    m_id: u64,
-    o_id: u64
+    low_index: u64,
+    high_index: u64,
+    machine_id: u64,
+    op_id: u64
 ) -> u64
-    requires hi <= order.length && lo <= hi
-    ensures result <= hi
-    terminates by hi - lo
+    requires high_index <= order.length && low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true -> {
-                    let slot: u64 = order[mid];
-                    match slot < regs.length && iih_pair_lt(regs[slot].machine_id, regs[slot].op_id, m_id, o_id) {
-                        true -> iih_bsearch_reg(regs, order, mid + 1u64, hi, m_id, o_id),
-                        false -> iih_bsearch_reg(regs, order, lo, mid, m_id, o_id)
+                    let slot: u64 = order[mid_index];
+                    match slot < registrations.length && operation_pair_less(registrations[slot].machine_id, registrations[slot].op_id, machine_id, op_id) {
+                        true -> lower_bound_reg_order(registrations, order, mid_index + 1u64, high_index, machine_id, op_id),
+                        false -> lower_bound_reg_order(registrations, order, low_index, mid_index, machine_id, op_id)
                     }
                 },
-                false -> lo
+                false -> low_index
             }
         },
-        false -> lo
+        false -> low_index
     }
 }
 
-machine iih_find_unique_reg(
-    regs: @[InterruptRegistration],
+machine find_unique_registration_indexed(
+    registrations: @[InterruptRegistration],
     order: @[u64],
-    m_id: u64,
-    o_id: u64
+    machine_id: u64,
+    op_id: u64
 ) -> u64
-    requires regs.length <= order.length
-    ensures result <= regs.length
+    requires registrations.length <= order.length
+    ensures result <= registrations.length
 {
-    let n: u64 = regs.length;
-    let pos: u64 = iih_bsearch_reg(regs, order, 0u64, n, m_id, o_id);
-    match pos < n {
-        false -> n,
+    let registration_count: u64 = registrations.length;
+    let found_pos: u64 = lower_bound_reg_order(registrations, order, 0u64, registration_count, machine_id, op_id);
+    match found_pos < registration_count {
+        false -> registration_count,
         true -> {
-            let slot: u64 = order[pos];
-            match slot < n && regs[slot].machine_id == m_id && regs[slot].op_id == o_id {
-                false -> n,
+            let slot: u64 = order[found_pos];
+            match slot < registration_count && registrations[slot].machine_id == machine_id && registrations[slot].op_id == op_id {
+                false -> registration_count,
                 true ->
-                    match pos + 1u64 < n {
+                    match found_pos + 1u64 < registration_count {
                         true -> {
-                            let next_slot: u64 = order[pos + 1u64];
-                            match next_slot < n && regs[next_slot].machine_id == m_id && regs[next_slot].op_id == o_id {
-                                true -> n,
+                            let next_slot: u64 = order[found_pos + 1u64];
+                            match next_slot < registration_count && registrations[next_slot].machine_id == machine_id && registrations[next_slot].op_id == op_id {
+                                true -> registration_count,
                                 false -> slot
                             }
                         },
@@ -1216,21 +1279,21 @@ machine iih_find_unique_reg(
 
 // --- Callback order heapsort & unique binary search ---
 
-machine iih_cbs_sorted(
-    cbs: @[InterruptCallback],
+machine callback_order_is_sorted(
+    callbacks: @[InterruptCallback],
     order: @[u64],
-    n: u64,
-    idx: u64
+    callback_count: u64,
+    order_index: u64
 ) -> bool
-    requires n <= order.length && idx <= n
-    terminates by n - idx
+    requires callback_count <= order.length && order_index <= callback_count
+    terminates by callback_count - order_index
 {
-    transition n > 1u64 && idx < n - 1u64 {
+    transition callback_count > 1u64 && order_index < callback_count - 1u64 {
         true -> {
-            let a: u64 = order[idx];
-            let b: u64 = order[idx + 1u64];
-            match a < cbs.length && b < cbs.length && !iih_cb_key_lt(cbs[b], cbs[a]) {
-                true -> iih_cbs_sorted(cbs, order, n, idx + 1u64),
+            let left_slot: u64 = order[order_index];
+            let right_slot: u64 = order[order_index + 1u64];
+            match left_slot < callbacks.length && right_slot < callbacks.length && !callback_key_less(callbacks[right_slot], callbacks[left_slot]) {
+                true -> callback_order_is_sorted(callbacks, order, callback_count, order_index + 1u64),
                 false -> false
             }
         },
@@ -1238,72 +1301,69 @@ machine iih_cbs_sorted(
     }
 }
 
-machine iih_sift_down_cbs(
-    cbs: @[InterruptCallback],
+machine sift_down_callback_order(
+    callbacks: @[InterruptCallback],
     order: @mutable [u64],
-    root: u64,
-    heap_count: u64,
-    steps: u64
+    root_index: u64,
+    heap_count: u64
 )
-    requires heap_count <= order.length && root < heap_count
-    terminates by steps
+    requires heap_count <= order.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < order.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let left_slot: u64 = order[left_child];
+                    let right_slot: u64 = order[right_child];
+                    match left_slot < callbacks.length && right_slot < callbacks.length && callback_key_less(callbacks[left_slot], callbacks[right_slot]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            let root_slot: u64 = order[root_index];
+            let best_slot: u64 = order[best_child];
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && root_slot < callbacks.length && best_slot < callbacks.length
+                    && callback_key_less(callbacks[root_slot], callbacks[best_slot]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < order.length {
-                        true -> {
-                            let li: u64 = order[left];
-                            let ri: u64 = order[right];
-                            match li < cbs.length && ri < cbs.length && iih_cb_key_lt(cbs[li], cbs[ri]) {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    let root_i: u64 = order[root];
-                    let best_i: u64 = order[best];
-                    match root_i < cbs.length && best_i < cbs.length && iih_cb_key_lt(cbs[root_i], cbs[best_i]) {
-                        false -> {},
-                        true -> {
-                            order[root] = best_i;
-                            order[best] = root_i;
-                            iih_sift_down_cbs(cbs, order, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    order[root_index] = best_slot;
+                    order[best_child] = root_slot;
+                    sift_down_callback_order(callbacks, order, best_child, heap_count)
                 }
             }
         }
     }
 }
 
-machine iih_build_cbs_heap(
-    cbs: @[InterruptCallback],
+machine build_callback_order_heap(
+    callbacks: @[InterruptCallback],
     order: @mutable [u64],
-    rem: u64,
-    n: u64
+    remaining_roots: u64,
+    callback_count: u64
 )
-    requires n <= order.length && rem <= n
-    terminates by rem
+    requires callback_count <= order.length && remaining_roots <= callback_count
+    terminates by remaining_roots
 {
-    match rem == 0u64 {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = rem - 1u64;
-            iih_sift_down_cbs(cbs, order, root, n, 64u64);
-            iih_build_cbs_heap(cbs, order, root, n)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_callback_order(callbacks, order, root_index, callback_count);
+            build_callback_order_heap(callbacks, order, root_index, callback_count)
         }
     }
 }
 
-machine iih_drain_cbs_heap(
-    cbs: @[InterruptCallback],
+machine drain_callback_order_heap(
+    callbacks: @[InterruptCallback],
     order: @mutable [u64],
     heap_count: u64
 )
@@ -1313,78 +1373,80 @@ machine iih_drain_cbs_heap(
     match heap_count <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_count - 1u64;
-            let top: u64 = order[0u64];
-            order[0u64] = order[last];
-            order[last] = top;
-            iih_sift_down_cbs(cbs, order, 0u64, last, 64u64);
-            iih_drain_cbs_heap(cbs, order, last)
+            let last_index: u64 = heap_count - 1u64;
+            let top_slot: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_slot;
+            sift_down_callback_order(callbacks, order, 0u64, last_index);
+            drain_callback_order_heap(callbacks, order, last_index)
         }
     }
 }
 
-machine iih_bsearch_cb(
-    cbs: @[InterruptCallback],
+machine lower_bound_callback_order(
+    callbacks: @[InterruptCallback],
     order: @[u64],
-    lo: u64,
-    hi: u64,
-    m_id: u64,
-    o_id: u64,
-    app_idx: u64
+    low_index: u64,
+    high_index: u64,
+    machine_id: u64,
+    op_id: u64,
+    application_index: u64
 ) -> u64
-    requires hi <= order.length && lo <= hi
-    ensures result <= hi
-    terminates by hi - lo
+    requires high_index <= order.length && low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true -> {
-                    let slot: u64 = order[mid];
-                    let less: bool = match slot < cbs.length {
+                    let slot: u64 = order[mid_index];
+                    let is_less: bool = match slot < callbacks.length {
                         true -> {
-                            let c: InterruptCallback = cbs[slot];
-                            c.machine_id < m_id || (c.machine_id == m_id && (c.op_id < o_id || (c.op_id == o_id && c.application_index < app_idx)))
+                            let callback: InterruptCallback = callbacks[slot];
+                            callback.machine_id < machine_id || (callback.machine_id == machine_id && (callback.op_id < op_id || (callback.op_id == op_id
+                                && callback.application_index < application_index)))
                         },
                         false -> false
                     };
-                    match less {
-                        true -> iih_bsearch_cb(cbs, order, mid + 1u64, hi, m_id, o_id, app_idx),
-                        false -> iih_bsearch_cb(cbs, order, lo, mid, m_id, o_id, app_idx)
+                    match is_less {
+                        true -> lower_bound_callback_order(callbacks, order, mid_index + 1u64, high_index, machine_id, op_id, application_index),
+                        false -> lower_bound_callback_order(callbacks, order, low_index, mid_index, machine_id, op_id, application_index)
                     }
                 },
-                false -> lo
+                false -> low_index
             }
         },
-        false -> lo
+        false -> low_index
     }
 }
 
-machine iih_find_unique_cb(
-    cbs: @[InterruptCallback],
+machine find_unique_callback_indexed(
+    callbacks: @[InterruptCallback],
     order: @[u64],
-    m_id: u64,
-    o_id: u64,
-    app_idx: u64
+    machine_id: u64,
+    op_id: u64,
+    application_index: u64
 ) -> u64
-    requires cbs.length <= order.length
-    ensures result <= cbs.length
+    requires callbacks.length <= order.length
+    ensures result <= callbacks.length
 {
-    let n: u64 = cbs.length;
-    let pos: u64 = iih_bsearch_cb(cbs, order, 0u64, n, m_id, o_id, app_idx);
-    match pos < n {
-        false -> n,
+    let callback_count: u64 = callbacks.length;
+    let found_pos: u64 = lower_bound_callback_order(callbacks, order, 0u64, callback_count, machine_id, op_id, application_index);
+    match found_pos < callback_count {
+        false -> callback_count,
         true -> {
-            let slot: u64 = order[pos];
-            match slot < n && cbs[slot].machine_id == m_id && cbs[slot].op_id == o_id && cbs[slot].application_index == app_idx {
-                false -> n,
+            let slot: u64 = order[found_pos];
+            match slot < callback_count && callbacks[slot].machine_id == machine_id && callbacks[slot].op_id == op_id && callbacks[slot].application_index == application_index {
+                false -> callback_count,
                 true ->
-                    match pos + 1u64 < n {
+                    match found_pos + 1u64 < callback_count {
                         true -> {
-                            let next_slot: u64 = order[pos + 1u64];
-                            match next_slot < n && cbs[next_slot].machine_id == m_id && cbs[next_slot].op_id == o_id && cbs[next_slot].application_index == app_idx {
-                                true -> n,
+                            let next_slot: u64 = order[found_pos + 1u64];
+                            match next_slot < callback_count && callbacks[next_slot].machine_id == machine_id && callbacks[next_slot].op_id == op_id
+                                    && callbacks[next_slot].application_index == application_index {
+                                true -> callback_count,
                                 false -> slot
                             }
                         },
@@ -1397,83 +1459,95 @@ machine iih_find_unique_cb(
 
 // --- Answer sorting & O(log H) binary search ---
 
-machine iih_answers_sorted(
+machine answers_are_sorted(
     answers: @[HelperAnswer],
-    n: u64,
-    idx: u64
+    answer_count: u64,
+    answer_index: u64
 ) -> bool
-    requires n <= answers.length && idx <= n
-    terminates by n - idx
+    requires answer_count <= answers.length && answer_index <= answer_count
+    terminates by answer_count - answer_index
 {
-    transition n > 1u64 && idx < n - 1u64 {
+    transition answer_count > 1u64 && answer_index < answer_count - 1u64 {
         true ->
-            match !iih_pair_lt(answers[idx + 1u64].machine_id, answers[idx + 1u64].op_id, answers[idx].machine_id, answers[idx].op_id) {
-                true -> iih_answers_sorted(answers, n, idx + 1u64),
+            match !operation_pair_less(
+                    answers[answer_index + 1u64].machine_id,
+                    answers[answer_index + 1u64].op_id,
+                    answers[answer_index].machine_id,
+                    answers[answer_index].op_id
+                ) {
+                true -> answers_are_sorted(answers, answer_count, answer_index + 1u64),
                 false -> false
             },
         false -> true
     }
 }
 
-machine iih_sift_down_answers(
+machine sift_down_answers(
     answers: @mutable [HelperAnswer],
-    root: u64,
-    heap_count: u64,
-    steps: u64
+    root_index: u64,
+    heap_count: u64
 )
-    requires heap_count <= answers.length && root < heap_count
-    terminates by steps
+    requires heap_count <= answers.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < answers.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match operation_pair_less(
+                            answers[left_child].machine_id,
+                            answers[left_child].op_id,
+                            answers[right_child].machine_id,
+                            answers[right_child].op_id
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && operation_pair_less(
+                    answers[root_index].machine_id,
+                    answers[root_index].op_id,
+                    answers[best_child].machine_id,
+                    answers[best_child].op_id
+                ) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < answers.length {
-                        true ->
-                            match iih_pair_lt(answers[left].machine_id, answers[left].op_id, answers[right].machine_id, answers[right].op_id) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match iih_pair_lt(answers[root].machine_id, answers[root].op_id, answers[best].machine_id, answers[best].op_id) {
-                        false -> {},
-                        true -> {
-                            let saved: HelperAnswer = answers[root];
-                            answers[root] = answers[best];
-                            answers[best] = saved;
-                            iih_sift_down_answers(answers, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    let saved_root: HelperAnswer = answers[root_index];
+                    answers[root_index] = answers[best_child];
+                    answers[best_child] = saved_root;
+                    sift_down_answers(answers, best_child, heap_count)
                 }
             }
         }
     }
 }
 
-machine iih_build_answers_heap(
+machine build_answers_heap(
     answers: @mutable [HelperAnswer],
-    rem: u64,
-    n: u64
+    remaining_roots: u64,
+    answer_count: u64
 )
-    requires n <= answers.length && rem <= n
-    terminates by rem
+    requires answer_count <= answers.length && remaining_roots <= answer_count
+    terminates by remaining_roots
 {
-    match rem == 0u64 {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = rem - 1u64;
-            iih_sift_down_answers(answers, root, n, 64u64);
-            iih_build_answers_heap(answers, root, n)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_answers(answers, root_index, answer_count);
+            build_answers_heap(answers, root_index, answer_count)
         }
     }
 }
 
-machine iih_drain_answers_heap(
+machine drain_answers_heap(
     answers: @mutable [HelperAnswer],
     heap_count: u64
 )
@@ -1483,62 +1557,68 @@ machine iih_drain_answers_heap(
     match heap_count <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_count - 1u64;
-            let top: HelperAnswer = answers[0u64];
-            answers[0u64] = answers[last];
-            answers[last] = top;
-            iih_sift_down_answers(answers, 0u64, last, 64u64);
-            iih_drain_answers_heap(answers, last)
+            let last_index: u64 = heap_count - 1u64;
+            let top_answer: HelperAnswer = answers[0u64];
+            answers[0u64] = answers[last_index];
+            answers[last_index] = top_answer;
+            sift_down_answers(answers, 0u64, last_index);
+            drain_answers_heap(answers, last_index)
         }
     }
 }
 
-machine iih_verify_single_indexed(
+machine verify_single_helper_indexed(
     psi: u64,
-    h: CohortHelper,
-    ops: @[ModuleOperation],
+    helper: CohortHelper,
+    operations: @[ModuleOperation],
     op_order: @[u64],
-    regs: @[InterruptRegistration],
+    registrations: @[InterruptRegistration],
     reg_order: @[u64],
-    cbs: @[InterruptCallback],
+    callbacks: @[InterruptCallback],
     cb_order: @[u64]
 ) -> u64
-    requires ops.length <= op_order.length && regs.length <= reg_order.length && cbs.length <= cb_order.length
+    requires operations.length <= op_order.length && registrations.length <= reg_order.length && callbacks.length <= cb_order.length
 {
-    let op_idx: u64 = iih_find_unique_op(ops, op_order, h.site_machine, h.site_op);
-    match op_idx < ops.length {
+    let operation_index: u64 = find_unique_operation_indexed(operations, op_order, helper.site_machine, helper.site_op);
+    match operation_index < operations.length {
         false -> ERR_NO_UNIQUE_OPERATION,
         true -> {
-            let src: ModuleOperation = ops[op_idx];
-            match src.kind != OP_BOUNDARY_CALL {
+            let source_op: ModuleOperation = operations[operation_index];
+            match source_op.kind != OP_BOUNDARY_CALL {
                 true -> ERR_NOT_BOUNDARY_CALL,
                 false ->
-                    match src.boundary_interrupt_op != h.interrupt_kind {
+                    match source_op.boundary_interrupt_op != helper.interrupt_kind {
                         true -> ERR_OPERATION_KIND_MISMATCH,
                         false -> {
-                            let reg_idx: u64 = iih_find_unique_reg(regs, reg_order, h.scope_machine, h.scope_op);
-                            match reg_idx < regs.length {
+                            let registration_index: u64 = find_unique_registration_indexed(registrations, reg_order, helper.scope_machine, helper.scope_op);
+                            match registration_index < registrations.length {
                                 false -> ERR_NO_UNIQUE_REGISTRATION,
                                 true -> {
-                                    let reg: InterruptRegistration = regs[reg_idx];
-                                    let scope_op_idx: u64 = iih_find_unique_op(ops, op_order, h.scope_machine, h.scope_op);
-                                    match scope_op_idx < ops.length {
+                                    let registration: InterruptRegistration = registrations[registration_index];
+                                    let scope_op_index: u64 = find_unique_operation_indexed(operations, op_order, helper.scope_machine, helper.scope_op);
+                                    match scope_op_index < operations.length {
                                         false -> ERR_NO_UNIQUE_SCOPE_OP,
                                         true -> {
-                                            let scope_op: ModuleOperation = ops[scope_op_idx];
-                                            match scope_op.kind != OP_BOUNDARY_CALL || scope_op.boundary_id != h.scope_boundary || scope_op.scalar_arg_count != 0u64
-                                                    || scope_op.structural_args_hash != h.scope_args_hash || reg.installer_boundary != h.scope_boundary {
+                                            let scope_op: ModuleOperation = operations[scope_op_index];
+                                            match scope_op.kind != OP_BOUNDARY_CALL || scope_op.boundary_id != helper.scope_boundary || scope_op.scalar_arg_count != 0u64
+                                                    || scope_op.structural_args_hash != helper.scope_args_hash || registration.installer_boundary != helper.scope_boundary {
                                                 true -> ERR_INSTALLATION_MISMATCH,
                                                 false -> {
-                                                    let cb_idx: u64 = iih_find_unique_cb(cbs, cb_order, h.scope_machine, h.scope_op, h.callback_application);
-                                                    match cb_idx < cbs.length {
+                                                    let callback_index: u64 = find_unique_callback_indexed(
+                                                        callbacks,
+                                                        cb_order,
+                                                        helper.scope_machine,
+                                                        helper.scope_op,
+                                                        helper.callback_application
+                                                    );
+                                                    match callback_index < callbacks.length {
                                                         false -> ERR_MISSING_CALLBACK,
                                                         true -> {
-                                                            let cb: InterruptCallback = cbs[cb_idx];
-                                                            match cb.entry_admitted != 1u64 || cb.registrar_machine != h.scope_machine || cb.registrar_op != h.scope_op
-                                                                    || h.entry_static_ordinal != cb.static_machine_ordinal || h.entry_requirement != cb.requirement_id
-                                                                    || h.entry_contract != cb.contract_commitment || h.entry_caller_psi != psi
-                                                                    || h.has_thunk_placement != 1u64 || h.entry_thunk_placement_index != h.entry_placement_index {
+                                                            let callback: InterruptCallback = callbacks[callback_index];
+                                                            match callback.entry_admitted != 1u64 || callback.registrar_machine != helper.scope_machine
+                                                                    || callback.registrar_op != helper.scope_op || helper.entry_static_ordinal != callback.static_machine_ordinal
+                                                                    || helper.entry_requirement != callback.requirement_id || helper.entry_contract != callback.contract_commitment
+                                                                    || helper.entry_caller_psi != psi || helper.has_thunk_placement != 1u64 || helper.entry_thunk_placement_index != helper.entry_placement_index {
                                                                 true -> ERR_CALLBACK_IDENTITY_MISMATCH,
                                                                 false -> IIH_OK
                                                             }
@@ -1557,36 +1637,36 @@ machine iih_verify_single_indexed(
     }
 }
 
-machine iih_prepare_helpers_unbounded_loop(
+machine prepare_helpers_unbounded_loop(
     psi: u64,
     helpers: @[CohortHelper],
-    ops: @[ModuleOperation],
+    operations: @[ModuleOperation],
     op_order: @[u64],
-    regs: @[InterruptRegistration],
+    registrations: @[InterruptRegistration],
     reg_order: @[u64],
-    cbs: @[InterruptCallback],
+    callbacks: @[InterruptCallback],
     cb_order: @[u64],
     out_answers: @mutable [HelperAnswer],
-    idx: u64
+    helper_index: u64
 )
-    requires ops.length <= op_order.length
-        && regs.length <= reg_order.length
-        && cbs.length <= cb_order.length
+    requires operations.length <= op_order.length
+        && registrations.length <= reg_order.length
+        && callbacks.length <= cb_order.length
         && helpers.length <= out_answers.length
-        && idx <= helpers.length
-    terminates by helpers.length - idx
+        && helper_index <= helpers.length
+    terminates by helpers.length - helper_index
 {
-    transition idx < helpers.length {
+    transition helper_index < helpers.length {
         true -> {
-            let h: CohortHelper = helpers[idx];
-            let st: u64 = iih_verify_single_indexed(psi, h, ops, op_order, regs, reg_order, cbs, cb_order);
-            out_answers[idx] = HelperAnswer {
-                machine_id: h.site_machine,
-                op_id: h.site_op,
-                interrupt_kind: h.interrupt_kind,
-                status: st
+            let helper: CohortHelper = helpers[helper_index];
+            let helper_status: u64 = verify_single_helper_indexed(psi, helper, operations, op_order, registrations, reg_order, callbacks, cb_order);
+            out_answers[helper_index] = HelperAnswer {
+                machine_id: helper.site_machine,
+                op_id: helper.site_op,
+                interrupt_kind: helper.interrupt_kind,
+                status: helper_status
             };
-            iih_prepare_helpers_unbounded_loop(psi, helpers, ops, op_order, regs, reg_order, cbs, cb_order, out_answers, idx + 1u64)
+            prepare_helpers_unbounded_loop(psi, helpers, operations, op_order, registrations, reg_order, callbacks, cb_order, out_answers, helper_index + 1u64)
         },
         false -> {}
     }
@@ -1596,15 +1676,15 @@ public machine prepare_installed_interrupt_helpers_unbounded(
     psi: u64,
     cohort_psi: u64,
     helpers: @[CohortHelper],
-    ops: @[ModuleOperation],
-    regs: @[InterruptRegistration],
-    cbs: @[InterruptCallback],
+    operations: @[ModuleOperation],
+    registrations: @[InterruptRegistration],
+    callbacks: @[InterruptCallback],
     op_order: @mutable [u64],
     reg_order: @mutable [u64],
     cb_order: @mutable [u64],
     out_answers: @mutable [HelperAnswer]
 ) -> UnboundedPreparedHelpersResult {
-    match op_order.length < ops.length || reg_order.length < regs.length || cb_order.length < cbs.length || out_answers.length < helpers.length {
+    match op_order.length < operations.length || reg_order.length < registrations.length || cb_order.length < callbacks.length || out_answers.length < helpers.length {
         true -> UnboundedPreparedHelpersResult {
                 status: ERR_CAPACITY,
                 psi: psi,
@@ -1620,11 +1700,8 @@ public machine prepare_installed_interrupt_helpers_unbounded(
                         answer_count: 0u64
                     },
                 false ->
-                    match !validate_ops_loop(ops, ops.length, 0u64) || !validate_callbacks_loop(cbs, cbs.length, 0u64) || !validate_helpers_loop(
-                            helpers,
-                            helpers.length,
-                            0u64
-                        ) {
+                    match !validate_ops_loop(operations, operations.length, 0u64) || !validate_callbacks_loop(callbacks, callbacks.length, 0u64)
+                            || !validate_helpers_loop(helpers, helpers.length, 0u64) {
                         true -> UnboundedPreparedHelpersResult {
                                 status: ERR_INVALID_INPUT,
                                 psi: psi,
@@ -1640,50 +1717,50 @@ public machine prepare_installed_interrupt_helpers_unbounded(
                                         answer_count: 0u64
                                     },
                                 false -> {
-                                    let on: u64 = ops.length;
-                                    iih_init_seq(op_order, on, 0u64);
-                                    match on > 1u64 && !iih_ops_sorted(ops, @op_order[..], on, 0u64) {
+                                    let operation_count: u64 = operations.length;
+                                    init_index_sequence(op_order, operation_count, 0u64);
+                                    match operation_count > 1u64 && !op_order_is_sorted(operations, @op_order[..], operation_count, 0u64) {
                                         true -> {
-                                            iih_build_ops_heap(ops, op_order, on / 2u64, on);
-                                            iih_drain_ops_heap(ops, op_order, on);
+                                            build_op_order_heap(operations, op_order, operation_count / 2u64, operation_count);
+                                            drain_op_order_heap(operations, op_order, operation_count);
                                         },
                                         false -> {}
                                     };
-                                    let rn: u64 = regs.length;
-                                    iih_init_seq(reg_order, rn, 0u64);
-                                    match rn > 1u64 && !iih_regs_sorted(regs, @reg_order[..], rn, 0u64) {
+                                    let registration_count: u64 = registrations.length;
+                                    init_index_sequence(reg_order, registration_count, 0u64);
+                                    match registration_count > 1u64 && !reg_order_is_sorted(registrations, @reg_order[..], registration_count, 0u64) {
                                         true -> {
-                                            iih_build_regs_heap(regs, reg_order, rn / 2u64, rn);
-                                            iih_drain_regs_heap(regs, reg_order, rn);
+                                            build_reg_order_heap(registrations, reg_order, registration_count / 2u64, registration_count);
+                                            drain_reg_order_heap(registrations, reg_order, registration_count);
                                         },
                                         false -> {}
                                     };
-                                    let cn: u64 = cbs.length;
-                                    iih_init_seq(cb_order, cn, 0u64);
-                                    match cn > 1u64 && !iih_cbs_sorted(cbs, @cb_order[..], cn, 0u64) {
+                                    let callback_count: u64 = callbacks.length;
+                                    init_index_sequence(cb_order, callback_count, 0u64);
+                                    match callback_count > 1u64 && !callback_order_is_sorted(callbacks, @cb_order[..], callback_count, 0u64) {
                                         true -> {
-                                            iih_build_cbs_heap(cbs, cb_order, cn / 2u64, cn);
-                                            iih_drain_cbs_heap(cbs, cb_order, cn);
+                                            build_callback_order_heap(callbacks, cb_order, callback_count / 2u64, callback_count);
+                                            drain_callback_order_heap(callbacks, cb_order, callback_count);
                                         },
                                         false -> {}
                                     };
-                                    iih_prepare_helpers_unbounded_loop(
+                                    prepare_helpers_unbounded_loop(
                                         psi,
                                         helpers,
-                                        ops,
+                                        operations,
                                         @op_order[..],
-                                        regs,
+                                        registrations,
                                         @reg_order[..],
-                                        cbs,
+                                        callbacks,
                                         @cb_order[..],
                                         out_answers,
                                         0u64
                                     );
-                                    let hn: u64 = helpers.length;
-                                    match hn > 1u64 && !iih_answers_sorted(@out_answers[..], hn, 0u64) {
+                                    let helper_count: u64 = helpers.length;
+                                    match helper_count > 1u64 && !answers_are_sorted(@out_answers[..], helper_count, 0u64) {
                                         true -> {
-                                            iih_build_answers_heap(out_answers, hn / 2u64, hn);
-                                            iih_drain_answers_heap(out_answers, hn);
+                                            build_answers_heap(out_answers, helper_count / 2u64, helper_count);
+                                            drain_answers_heap(out_answers, helper_count);
                                         },
                                         false -> {}
                                     };
@@ -1691,7 +1768,7 @@ public machine prepare_installed_interrupt_helpers_unbounded(
                                         status: IIH_OK,
                                         psi: psi,
                                         cohort_psi: cohort_psi,
-                                        answer_count: hn
+                                        answer_count: helper_count
                                     }
                                 }
                             }
@@ -1700,30 +1777,30 @@ public machine prepare_installed_interrupt_helpers_unbounded(
     }
 }
 
-machine iih_bsearch_answer(
+machine lower_bound_answer(
     answers: @[HelperAnswer],
-    lo: u64,
-    hi: u64,
-    m_id: u64,
-    o_id: u64
+    low_index: u64,
+    high_index: u64,
+    machine_id: u64,
+    op_id: u64
 ) -> u64
-    requires hi <= answers.length && lo <= hi
-    ensures result <= hi
-    terminates by hi - lo
+    requires high_index <= answers.length && low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match iih_pair_lt(answers[mid].machine_id, answers[mid].op_id, m_id, o_id) {
-                        true -> iih_bsearch_answer(answers, mid + 1u64, hi, m_id, o_id),
-                        false -> iih_bsearch_answer(answers, lo, mid, m_id, o_id)
+                    match operation_pair_less(answers[mid_index].machine_id, answers[mid_index].op_id, machine_id, op_id) {
+                        true -> lower_bound_answer(answers, mid_index + 1u64, high_index, machine_id, op_id),
+                        false -> lower_bound_answer(answers, low_index, mid_index, machine_id, op_id)
                     },
-                false -> lo
+                false -> low_index
             }
         },
-        false -> lo
+        false -> low_index
     }
 }
 
@@ -1743,14 +1820,14 @@ public machine verify_installed_interrupt_helper_unbounded(
                     match prepared.answer_count > answers.length {
                         true -> ERR_CAPACITY,
                         false -> {
-                            let n: u64 = prepared.answer_count;
-                            let pos: u64 = iih_bsearch_answer(answers, 0u64, n, machine_id, op_id);
-                            match pos < n && answers[pos].machine_id == machine_id && answers[pos].op_id == op_id {
+                            let answer_count: u64 = prepared.answer_count;
+                            let found_index: u64 = lower_bound_answer(answers, 0u64, answer_count, machine_id, op_id);
+                            match found_index < answer_count && answers[found_index].machine_id == machine_id && answers[found_index].op_id == op_id {
                                 false -> ERR_ANSWER_NOT_FOUND,
                                 true ->
-                                    match answers[pos].interrupt_kind != kind {
+                                    match answers[found_index].interrupt_kind != kind {
                                         true -> ERR_ANSWER_KIND_MISMATCH,
-                                        false -> answers[pos].status
+                                        false -> answers[found_index].status
                                     }
                             }
                         }
@@ -1761,65 +1838,62 @@ public machine verify_installed_interrupt_helper_unbounded(
 
 // --- Unbounded collect_reached_operations (O(n log n) heapsort + dedup) ---
 
-machine iih_sift_down_sites(
+machine sift_down_sites(
     sites: @mutable [OperationSite],
-    root: u64,
-    heap_count: u64,
-    steps: u64
+    root_index: u64,
+    heap_count: u64
 )
-    requires heap_count <= sites.length && root < heap_count
-    terminates by steps
+    requires heap_count <= sites.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < sites.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match site_less_than(sites[left_child], sites[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && site_less_than(sites[root_index], sites[best_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < sites.length {
-                        true ->
-                            match site_lt(sites[left], sites[right]) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match site_lt(sites[root], sites[best]) {
-                        false -> {},
-                        true -> {
-                            let saved: OperationSite = sites[root];
-                            sites[root] = sites[best];
-                            sites[best] = saved;
-                            iih_sift_down_sites(sites, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    let saved_root: OperationSite = sites[root_index];
+                    sites[root_index] = sites[best_child];
+                    sites[best_child] = saved_root;
+                    sift_down_sites(sites, best_child, heap_count)
                 }
             }
         }
     }
 }
 
-machine iih_build_sites_heap(
+machine build_sites_heap(
     sites: @mutable [OperationSite],
-    rem: u64,
-    n: u64
+    remaining_roots: u64,
+    site_count: u64
 )
-    requires n <= sites.length && rem <= n
-    terminates by rem
+    requires site_count <= sites.length && remaining_roots <= site_count
+    terminates by remaining_roots
 {
-    match rem == 0u64 {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = rem - 1u64;
-            iih_sift_down_sites(sites, root, n, 64u64);
-            iih_build_sites_heap(sites, root, n)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_sites(sites, root_index, site_count);
+            build_sites_heap(sites, root_index, site_count)
         }
     }
 }
 
-machine iih_drain_sites_heap(
+machine drain_sites_heap(
     sites: @mutable [OperationSite],
     heap_count: u64
 )
@@ -1829,252 +1903,249 @@ machine iih_drain_sites_heap(
     match heap_count <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_count - 1u64;
-            let top: OperationSite = sites[0u64];
-            sites[0u64] = sites[last];
-            sites[last] = top;
-            iih_sift_down_sites(sites, 0u64, last, 64u64);
-            iih_drain_sites_heap(sites, last)
+            let last_index: u64 = heap_count - 1u64;
+            let top_site: OperationSite = sites[0u64];
+            sites[0u64] = sites[last_index];
+            sites[last_index] = top_site;
+            sift_down_sites(sites, 0u64, last_index);
+            drain_sites_heap(sites, last_index)
         }
     }
 }
 
 public machine collect_reached_operations_unbounded(
-    raw: @[OperationSite],
+    raw_sites: @[OperationSite],
     out_sites: @mutable [OperationSite]
 ) -> UnboundedReachedResult {
-    let n: u64 = raw.length;
-    match n > out_sites.length {
+    let site_count: u64 = raw_sites.length;
+    match site_count > out_sites.length {
         true -> UnboundedReachedResult { status: ERR_CAPACITY, count: 0u64 },
         false -> {
-            copy_sites_loop(raw, out_sites, n, 0u64);
-            let unique_n: u64 = match n > 1u64 {
+            copy_sites_loop(raw_sites, out_sites, site_count, 0u64);
+            let unique_count: u64 = match site_count > 1u64 {
                 true -> {
-                    match !is_sites_sorted(@out_sites[..], n, 0u64) {
+                    match !sites_are_sorted(@out_sites[..], site_count, 0u64) {
                         true -> {
-                            iih_build_sites_heap(out_sites, n / 2u64, n);
-                            iih_drain_sites_heap(out_sites, n);
+                            build_sites_heap(out_sites, site_count / 2u64, site_count);
+                            drain_sites_heap(out_sites, site_count);
                         },
                         false -> {}
                     };
-                    dedup_sites_loop(out_sites, n, 0u64, 0u64)
+                    dedup_sites_loop(out_sites, site_count, 0u64, 0u64)
                 },
-                false -> n
+                false -> site_count
             };
-            UnboundedReachedResult { status: IIH_OK, count: unique_n }
+            UnboundedReachedResult { status: IIH_OK, count: unique_count }
         }
     }
 }
 
 // --- Unbounded build_synchronous_provider_calls (O(T log T + I log T)) ---
 
-machine iih_copy_u64(
-    src: @[u64],
-    dst: @mutable [u64],
-    n: u64,
-    idx: u64
+machine copy_u64_slice(
+    source_values: @[u64],
+    dest_values: @mutable [u64],
+    value_count: u64,
+    value_index: u64
 )
-    requires n <= src.length && n <= dst.length && idx <= n
-    terminates by n - idx
+    requires value_count <= source_values.length && value_count <= dest_values.length && value_index <= value_count
+    terminates by value_count - value_index
 {
-    transition idx < n {
+    transition value_index < value_count {
         true -> {
-            dst[idx] = src[idx];
-            iih_copy_u64(src, dst, n, idx + 1u64)
+            dest_values[value_index] = source_values[value_index];
+            copy_u64_slice(source_values, dest_values, value_count, value_index + 1u64)
         },
         false -> {}
     }
 }
 
-machine iih_u64_sorted(
-    arr: @[u64],
-    n: u64,
-    idx: u64
+machine u64_slice_is_sorted(
+    values: @[u64],
+    value_count: u64,
+    value_index: u64
 ) -> bool
-    requires n <= arr.length && idx <= n
-    terminates by n - idx
+    requires value_count <= values.length && value_index <= value_count
+    terminates by value_count - value_index
 {
-    transition n > 1u64 && idx < n - 1u64 {
+    transition value_count > 1u64 && value_index < value_count - 1u64 {
         true ->
-            match arr[idx] <= arr[idx + 1u64] {
-                true -> iih_u64_sorted(arr, n, idx + 1u64),
+            match values[value_index] <= values[value_index + 1u64] {
+                true -> u64_slice_is_sorted(values, value_count, value_index + 1u64),
                 false -> false
             },
         false -> true
     }
 }
 
-machine iih_sift_down_u64(
-    arr: @mutable [u64],
-    root: u64,
-    heap_count: u64,
-    steps: u64
+machine sift_down_u64(
+    values: @mutable [u64],
+    root_index: u64,
+    heap_count: u64
 )
-    requires heap_count <= arr.length && root < heap_count
-    terminates by steps
+    requires heap_count <= values.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < arr.length {
-                        true ->
-                            match arr[left] < arr[right] {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match arr[root] < arr[best] {
-                        false -> {},
-                        true -> {
-                            let saved: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = saved;
-                            iih_sift_down_u64(arr, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[best_child];
+                    values[best_child] = saved_root;
+                    sift_down_u64(values, best_child, heap_count)
                 }
             }
         }
     }
 }
 
-machine iih_build_u64_heap(
-    arr: @mutable [u64],
-    rem: u64,
-    n: u64
+machine build_u64_heap(
+    values: @mutable [u64],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires n <= arr.length && rem <= n
-    terminates by rem
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    match rem == 0u64 {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = rem - 1u64;
-            iih_sift_down_u64(arr, root, n, 64u64);
-            iih_build_u64_heap(arr, root, n)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(values, root_index, value_count);
+            build_u64_heap(values, root_index, value_count)
         }
     }
 }
 
-machine iih_drain_u64_heap(
-    arr: @mutable [u64],
+machine drain_u64_heap(
+    values: @mutable [u64],
     heap_count: u64
 )
-    requires heap_count <= arr.length
+    requires heap_count <= values.length
     terminates by heap_count
 {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_count - 1u64;
-            let top: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            iih_sift_down_u64(arr, 0u64, last, 64u64);
-            iih_drain_u64_heap(arr, last)
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, 0u64, last_index);
+            drain_u64_heap(values, last_index)
         }
     }
 }
 
-machine iih_bsearch_u64(
-    arr: @[u64],
-    lo: u64,
-    hi: u64,
+machine lower_bound_u64(
+    values: @[u64],
+    low_index: u64,
+    high_index: u64,
     target: u64
 ) -> u64
-    requires hi <= arr.length && lo <= hi
-    ensures result <= hi
-    terminates by hi - lo
+    requires high_index <= values.length && low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match arr[mid] < target {
-                        true -> iih_bsearch_u64(arr, mid + 1u64, hi, target),
-                        false -> iih_bsearch_u64(arr, lo, mid, target)
+                    match values[mid_index] < target {
+                        true -> lower_bound_u64(values, mid_index + 1u64, high_index, target),
+                        false -> lower_bound_u64(values, low_index, mid_index, target)
                     },
-                false -> lo
+                false -> low_index
             }
         },
-        false -> lo
+        false -> low_index
     }
 }
 
-machine iih_contains_sorted_u64(
-    arr: @[u64],
-    n: u64,
+machine sorted_u64_contains(
+    values: @[u64],
+    value_count: u64,
     target: u64
 ) -> bool
-    requires n <= arr.length
+    requires value_count <= values.length
 {
-    let pos: u64 = iih_bsearch_u64(arr, 0u64, n, target);
-    pos < n && arr[pos] == target
+    let found_index: u64 = lower_bound_u64(values, 0u64, value_count, target);
+    found_index < value_count && values[found_index] == target
 }
 
-machine iih_filter_installed_unbounded(
+machine filter_installed_calls_unbounded(
     installed: @[BoundaryCallPair],
     has_target_members: u64,
     sorted_targets: @[u64],
-    tm_n: u64,
+    target_count: u64,
     has_bridge: u64,
     bridge_boundary: u64,
-    idx: u64,
+    call_index: u64,
     out_calls: @mutable [BoundaryCallPair],
-    out_n: u64
+    out_count: u64
 ) -> UnboundedSyncCallGraphResult
-    requires tm_n <= sorted_targets.length && idx <= installed.length && out_n <= out_calls.length
+    requires target_count <= sorted_targets.length && call_index <= installed.length && out_count <= out_calls.length
     ensures result.call_count <= out_calls.length
-    terminates by installed.length - idx
+    terminates by installed.length - call_index
 {
-    transition idx < installed.length {
+    transition call_index < installed.length {
         true -> {
-            let pair: BoundaryCallPair = installed[idx];
-            match has_target_members == 1u64 && !iih_contains_sorted_u64(sorted_targets, tm_n, pair.machine_id) {
+            let pair: BoundaryCallPair = installed[call_index];
+            match has_target_members == 1u64 && !sorted_u64_contains(sorted_targets, target_count, pair.machine_id) {
                 true -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_TARGET_MEMBER_ABSENT, call_count: 0u64 },
                 false ->
                     match has_bridge == 1u64 && pair.boundary_id == bridge_boundary {
                         true ->
-                            iih_filter_installed_unbounded(
+                            filter_installed_calls_unbounded(
                                 installed,
                                 has_target_members,
                                 sorted_targets,
-                                tm_n,
+                                target_count,
                                 has_bridge,
                                 bridge_boundary,
-                                idx + 1u64,
+                                call_index + 1u64,
                                 out_calls,
-                                out_n
+                                out_count
                             ),
                         false ->
-                            match out_n < out_calls.length {
+                            match out_count < out_calls.length {
                                 false -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_CAPACITY, call_count: 0u64 },
                                 true -> {
-                                    out_calls[out_n] = pair;
-                                    iih_filter_installed_unbounded(
+                                    out_calls[out_count] = pair;
+                                    filter_installed_calls_unbounded(
                                         installed,
                                         has_target_members,
                                         sorted_targets,
-                                        tm_n,
+                                        target_count,
                                         has_bridge,
                                         bridge_boundary,
-                                        idx + 1u64,
+                                        call_index + 1u64,
                                         out_calls,
-                                        out_n + 1u64
+                                        out_count + 1u64
                                     )
                                 }
                             }
                     }
             }
         },
-        false -> UnboundedSyncCallGraphResult { status: IIH_OK, call_count: out_n }
+        false -> UnboundedSyncCallGraphResult { status: IIH_OK, call_count: out_count }
     }
 }
 
@@ -2119,26 +2190,26 @@ public machine build_synchronous_provider_calls_unbounded(
                                                 false -> UnboundedSyncCallGraphResult { status: IIH_OK, call_count: 0u64 }
                                             },
                                         false -> {
-                                            let tm_n: u64 = match has_target_members == 1u64 {
+                                            let target_count: u64 = match has_target_members == 1u64 {
                                                 true -> {
-                                                    let n: u64 = target_machines.length;
-                                                    iih_copy_u64(target_machines, sorted_target_scratch, n, 0u64);
-                                                    match n > 1u64 && !iih_u64_sorted(@sorted_target_scratch[..], n, 0u64) {
+                                                    let machine_count: u64 = target_machines.length;
+                                                    copy_u64_slice(target_machines, sorted_target_scratch, machine_count, 0u64);
+                                                    match machine_count > 1u64 && !u64_slice_is_sorted(@sorted_target_scratch[..], machine_count, 0u64) {
                                                         true -> {
-                                                            iih_build_u64_heap(sorted_target_scratch, n / 2u64, n);
-                                                            iih_drain_u64_heap(sorted_target_scratch, n);
+                                                            build_u64_heap(sorted_target_scratch, machine_count / 2u64, machine_count);
+                                                            drain_u64_heap(sorted_target_scratch, machine_count);
                                                         },
                                                         false -> {}
                                                     };
-                                                    n
+                                                    machine_count
                                                 },
                                                 false -> 0u64
                                             };
-                                            let filtered: UnboundedSyncCallGraphResult = iih_filter_installed_unbounded(
+                                            let filtered: UnboundedSyncCallGraphResult = filter_installed_calls_unbounded(
                                                 installed,
                                                 has_target_members,
                                                 @sorted_target_scratch[..],
-                                                tm_n,
+                                                target_count,
                                                 has_bridge,
                                                 bridge.boundary_id,
                                                 0u64,

@@ -198,52 +198,53 @@ public data StatusCountResult [copy] {
 // Pure helpers & guarded sorts
 // =========================================================================
 
-machine u64_16_is_sorted(
-    arr: @[u64],
-    i: u64,
-    n: u64
+machine u64_slice_is_sorted(
+    values: @[u64],
+    item_index: u64,
+    item_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires item_index <= item_count && item_count <= values.length
+    terminates by item_count - item_index
 {
-    transition i < n {
+    transition item_index < item_count {
         true ->
-            match i > 0 && arr[i] < arr[i - 1] {
+            match item_index > 0 && values[item_index] < values[item_index - 1] {
                 true -> false,
-                _ -> u64_16_is_sorted(arr, i + 1, n)
+                _ -> u64_slice_is_sorted(values, item_index + 1, item_count)
             },
         _ -> true
     }
 }
 
-machine sift_down_u64_16(
-    arr: @mutable [u64],
+machine sift_down_u64(
+    values: @mutable [u64],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= values.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child] > arr[left_child] {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match values[right_child] > values[left_child] {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child] > arr[root_index] {
-                        true -> {
-                            let tmp: u64 = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_u64_16(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && values[best_child] > values[root_index] {
+                true -> {
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[best_child];
+                    values[best_child] = saved_root;
+                    sift_down_u64(values, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -252,123 +253,124 @@ machine sift_down_u64_16(
     }
 }
 
-machine build_u64_16_heap(
-    arr: @mutable [u64],
-    n: u64,
-    remaining: u64
+machine build_u64_heap(
+    values: @mutable [u64],
+    item_count: u64,
+    remaining_roots: u64
 )
-    requires n <= arr.length && remaining <= n
-    terminates by remaining
+    requires item_count <= values.length && remaining_roots <= item_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_u64_16(arr, n, node_index, n);
-            build_u64_16_heap(arr, n, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(values, item_count, node_index);
+            build_u64_heap(values, item_count, node_index)
         },
         false -> {}
     }
 }
 
-machine extract_u64_16_heap(
-    arr: @mutable [u64],
+machine extract_u64_heap(
+    values: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= values.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_val: u64 = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_val;
-            sift_down_u64_16(arr, last_index, 0u64, last_index);
-            extract_u64_16_heap(arr, last_index)
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, last_index, 0u64);
+            extract_u64_heap(values, last_index)
         },
         false -> {}
     }
 }
 
-machine sort_u64_16_heapsort(
-    arr: @mutable [u64],
-    n: u64
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    item_count: u64
 )
-    requires n <= arr.length
+    requires item_count <= values.length
 {
-    match n <= 1u64 {
+    match item_count <= 1u64 {
         true -> {},
         false -> {
-            build_u64_16_heap(arr, n, n / 2u64);
-            extract_u64_16_heap(arr, n)
+            build_u64_heap(values, item_count, item_count / 2u64);
+            extract_u64_heap(values, item_count)
         }
     }
 }
 
-machine u64_16_has_dup(
-    arr: @[u64],
-    i: u64,
-    n: u64
+machine u64_slice_has_duplicate(
+    values: @[u64],
+    item_index: u64,
+    item_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires item_index <= item_count && item_count <= values.length
+    terminates by item_count - item_index
 {
-    transition i < n {
+    transition item_index < item_count {
         true ->
-            match i > 0 && arr[i] == arr[i - 1] {
+            match item_index > 0 && values[item_index] == values[item_index - 1] {
                 true -> true,
-                _ -> u64_16_has_dup(arr, i + 1, n)
+                _ -> u64_slice_has_duplicate(values, item_index + 1, item_count)
             },
         _ -> false
     }
 }
 
-machine bounds_is_sorted(
-    arr: @[BoundaryRow],
-    i: u64,
-    n: u64
+machine boundaries_are_sorted(
+    boundaries: @[BoundaryRow],
+    row_index: u64,
+    boundary_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= boundary_count && boundary_count <= boundaries.length
+    terminates by boundary_count - row_index
 {
-    transition i < n {
+    transition row_index < boundary_count {
         true ->
-            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+            match row_index > 0 && boundaries[row_index].boundary_id < boundaries[row_index - 1].boundary_id {
                 true -> false,
-                _ -> bounds_is_sorted(arr, i + 1, n)
+                _ -> boundaries_are_sorted(boundaries, row_index + 1, boundary_count)
             },
         _ -> true
     }
 }
 
-machine sift_down_bounds(
-    arr: @mutable [BoundaryRow],
+machine sift_down_boundaries(
+    boundaries: @mutable [BoundaryRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= boundaries.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child].boundary_id > arr[left_child].boundary_id {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match boundaries[right_child].boundary_id > boundaries[left_child].boundary_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child].boundary_id > arr[root_index].boundary_id {
-                        true -> {
-                            let tmp: BoundaryRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_bounds(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && boundaries[best_child].boundary_id > boundaries[root_index].boundary_id {
+                true -> {
+                    let saved_root: BoundaryRow = boundaries[root_index];
+                    boundaries[root_index] = boundaries[best_child];
+                    boundaries[best_child] = saved_root;
+                    sift_down_boundaries(boundaries, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -377,153 +379,154 @@ machine sift_down_bounds(
     }
 }
 
-machine build_bounds_heap(
-    arr: @mutable [BoundaryRow],
-    n: u64,
-    remaining: u64
+machine build_boundaries_heap(
+    boundaries: @mutable [BoundaryRow],
+    boundary_count: u64,
+    remaining_roots: u64
 )
-    requires n <= arr.length && remaining <= n
-    terminates by remaining
+    requires boundary_count <= boundaries.length && remaining_roots <= boundary_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_bounds(arr, n, node_index, n);
-            build_bounds_heap(arr, n, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_boundaries(boundaries, boundary_count, node_index);
+            build_boundaries_heap(boundaries, boundary_count, node_index)
         },
         false -> {}
     }
 }
 
-machine extract_bounds_heap(
-    arr: @mutable [BoundaryRow],
+machine extract_boundaries_heap(
+    boundaries: @mutable [BoundaryRow],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= boundaries.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: BoundaryRow = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_bounds(arr, last_index, 0u64, last_index);
-            extract_bounds_heap(arr, last_index)
+            let top_row: BoundaryRow = boundaries[0u64];
+            boundaries[0u64] = boundaries[last_index];
+            boundaries[last_index] = top_row;
+            sift_down_boundaries(boundaries, last_index, 0u64);
+            extract_boundaries_heap(boundaries, last_index)
         },
         false -> {}
     }
 }
 
-machine sort_bounds_heapsort(
-    arr: @mutable [BoundaryRow],
-    n: u64
+machine sort_boundaries_heapsort(
+    boundaries: @mutable [BoundaryRow],
+    boundary_count: u64
 )
-    requires n <= arr.length
+    requires boundary_count <= boundaries.length
 {
-    match n <= 1u64 {
+    match boundary_count <= 1u64 {
         true -> {},
         false -> {
-            build_bounds_heap(arr, n, n / 2u64);
-            extract_bounds_heap(arr, n)
+            build_boundaries_heap(boundaries, boundary_count, boundary_count / 2u64);
+            extract_boundaries_heap(boundaries, boundary_count)
         }
     }
 }
 
-machine bounds_has_dup(
-    arr: @[BoundaryRow],
-    i: u64,
-    n: u64
+machine boundaries_have_duplicate(
+    boundaries: @[BoundaryRow],
+    row_index: u64,
+    boundary_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= boundary_count && boundary_count <= boundaries.length
+    terminates by boundary_count - row_index
 {
-    transition i < n {
+    transition row_index < boundary_count {
         true ->
-            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+            match row_index > 0 && boundaries[row_index].boundary_id == boundaries[row_index - 1].boundary_id {
                 true -> true,
-                _ -> bounds_has_dup(arr, i + 1, n)
+                _ -> boundaries_have_duplicate(boundaries, row_index + 1, boundary_count)
             },
         _ -> false
     }
 }
 
-machine bsearch_bound(
-    arr: @[BoundaryRow],
-    lo: u64,
-    hi: u64,
-    bid: u64
+machine binary_search_boundary(
+    boundaries: @[BoundaryRow],
+    low_index: u64,
+    high_index: u64,
+    boundary_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
-    terminates by hi - lo
+    requires low_index <= high_index && high_index <= boundaries.length
+    ensures result <= boundaries.length
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match arr[mid].boundary_id == bid {
-                        true -> mid,
+                    match boundaries[mid_index].boundary_id == boundary_id {
+                        true -> mid_index,
                         _ ->
-                            match arr[mid].boundary_id < bid {
-                                true -> bsearch_bound(arr, mid + 1, hi, bid),
-                                _ -> bsearch_bound(arr, lo, mid, bid)
+                            match boundaries[mid_index].boundary_id < boundary_id {
+                                true -> binary_search_boundary(boundaries, mid_index + 1, high_index, boundary_id),
+                                _ -> binary_search_boundary(boundaries, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> arr.length
+                _ -> boundaries.length
             }
         },
-        _ -> arr.length
+        _ -> boundaries.length
     }
 }
 
-machine mechs_is_sorted(
-    arr: @[MechanismIndexRow],
-    i: u64,
-    n: u64
+machine mechanisms_are_sorted(
+    mechanisms: @[MechanismIndexRow],
+    row_index: u64,
+    mechanism_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= mechanism_count && mechanism_count <= mechanisms.length
+    terminates by mechanism_count - row_index
 {
-    transition i < n {
+    transition row_index < mechanism_count {
         true ->
-            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+            match row_index > 0 && mechanisms[row_index].boundary_id < mechanisms[row_index - 1].boundary_id {
                 true -> false,
-                _ -> mechs_is_sorted(arr, i + 1, n)
+                _ -> mechanisms_are_sorted(mechanisms, row_index + 1, mechanism_count)
             },
         _ -> true
     }
 }
 
-machine sift_down_mechs(
-    arr: @mutable [MechanismIndexRow],
+machine sift_down_mechanisms(
+    mechanisms: @mutable [MechanismIndexRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= mechanisms.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child].boundary_id > arr[left_child].boundary_id {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match mechanisms[right_child].boundary_id > mechanisms[left_child].boundary_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child].boundary_id > arr[root_index].boundary_id {
-                        true -> {
-                            let tmp: MechanismIndexRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_mechs(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && mechanisms[best_child].boundary_id > mechanisms[root_index].boundary_id {
+                true -> {
+                    let saved_root: MechanismIndexRow = mechanisms[root_index];
+                    mechanisms[root_index] = mechanisms[best_child];
+                    mechanisms[best_child] = saved_root;
+                    sift_down_mechanisms(mechanisms, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -532,104 +535,104 @@ machine sift_down_mechs(
     }
 }
 
-machine build_mechs_heap(
-    arr: @mutable [MechanismIndexRow],
-    n: u64,
-    remaining: u64
+machine build_mechanisms_heap(
+    mechanisms: @mutable [MechanismIndexRow],
+    mechanism_count: u64,
+    remaining_roots: u64
 )
-    requires n <= arr.length && remaining <= n
-    terminates by remaining
+    requires mechanism_count <= mechanisms.length && remaining_roots <= mechanism_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_mechs(arr, n, node_index, n);
-            build_mechs_heap(arr, n, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_mechanisms(mechanisms, mechanism_count, node_index);
+            build_mechanisms_heap(mechanisms, mechanism_count, node_index)
         },
         false -> {}
     }
 }
 
-machine extract_mechs_heap(
-    arr: @mutable [MechanismIndexRow],
+machine extract_mechanisms_heap(
+    mechanisms: @mutable [MechanismIndexRow],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= mechanisms.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: MechanismIndexRow = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_mechs(arr, last_index, 0u64, last_index);
-            extract_mechs_heap(arr, last_index)
+            let top_row: MechanismIndexRow = mechanisms[0u64];
+            mechanisms[0u64] = mechanisms[last_index];
+            mechanisms[last_index] = top_row;
+            sift_down_mechanisms(mechanisms, last_index, 0u64);
+            extract_mechanisms_heap(mechanisms, last_index)
         },
         false -> {}
     }
 }
 
-machine sort_mechs_heapsort(
-    arr: @mutable [MechanismIndexRow],
-    n: u64
+machine sort_mechanisms_heapsort(
+    mechanisms: @mutable [MechanismIndexRow],
+    mechanism_count: u64
 )
-    requires n <= arr.length
+    requires mechanism_count <= mechanisms.length
 {
-    match n <= 1u64 {
+    match mechanism_count <= 1u64 {
         true -> {},
         false -> {
-            build_mechs_heap(arr, n, n / 2u64);
-            extract_mechs_heap(arr, n)
+            build_mechanisms_heap(mechanisms, mechanism_count, mechanism_count / 2u64);
+            extract_mechanisms_heap(mechanisms, mechanism_count)
         }
     }
 }
 
-machine mechs_has_dup(
-    arr: @[MechanismIndexRow],
-    i: u64,
-    n: u64
+machine mechanisms_have_duplicate(
+    mechanisms: @[MechanismIndexRow],
+    row_index: u64,
+    mechanism_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= mechanism_count && mechanism_count <= mechanisms.length
+    terminates by mechanism_count - row_index
 {
-    transition i < n {
+    transition row_index < mechanism_count {
         true ->
-            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+            match row_index > 0 && mechanisms[row_index].boundary_id == mechanisms[row_index - 1].boundary_id {
                 true -> true,
-                _ -> mechs_has_dup(arr, i + 1, n)
+                _ -> mechanisms_have_duplicate(mechanisms, row_index + 1, mechanism_count)
             },
         _ -> false
     }
 }
 
-machine bsearch_mech(
-    arr: @[MechanismIndexRow],
-    lo: u64,
-    hi: u64,
-    bid: u64
+machine binary_search_mechanism(
+    mechanisms: @[MechanismIndexRow],
+    low_index: u64,
+    high_index: u64,
+    boundary_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
-    terminates by hi - lo
+    requires low_index <= high_index && high_index <= mechanisms.length
+    ensures result <= mechanisms.length
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match arr[mid].boundary_id == bid {
-                        true -> mid,
+                    match mechanisms[mid_index].boundary_id == boundary_id {
+                        true -> mid_index,
                         _ ->
-                            match arr[mid].boundary_id < bid {
-                                true -> bsearch_mech(arr, mid + 1, hi, bid),
-                                _ -> bsearch_mech(arr, lo, mid, bid)
+                            match mechanisms[mid_index].boundary_id < boundary_id {
+                                true -> binary_search_mechanism(mechanisms, mid_index + 1, high_index, boundary_id),
+                                _ -> binary_search_mechanism(mechanisms, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> arr.length
+                _ -> mechanisms.length
             }
         },
-        _ -> arr.length
+        _ -> mechanisms.length
     }
 }
 
@@ -642,28 +645,28 @@ const ID_SCAN_STRICT: u64 = 1;
 const ID_SCAN_UNSORTED: u64 = 2;
 
 machine scan_boundary_identities_strict(
-    bounds: @[BoundaryRow],
-    i: u64,
-    n: u64,
-    prev: u64,
-    strictly_asc: bool
+    boundaries: @[BoundaryRow],
+    row_index: u64,
+    boundary_count: u64,
+    previous_identity: u64,
+    strictly_ascending: bool
 ) -> u64
-    requires i <= n && n <= bounds.length
-    terminates by n - i
+    requires row_index <= boundary_count && boundary_count <= boundaries.length
+    terminates by boundary_count - row_index
 {
-    transition i < n {
+    transition row_index < boundary_count {
         true -> {
-            let ident: u64 = bounds[i].identity;
-            match ident == 0 {
+            let identity: u64 = boundaries[row_index].identity;
+            match identity == 0 {
                 true -> ID_SCAN_ABSENT,
                 _ -> {
-                    let next_strict: bool = strictly_asc && (i == 0 || ident > prev);
-                    scan_boundary_identities_strict(bounds, i + 1, n, ident, next_strict)
+                    let next_strict: bool = strictly_ascending && (row_index == 0 || identity > previous_identity);
+                    scan_boundary_identities_strict(boundaries, row_index + 1, boundary_count, identity, next_strict)
                 }
             }
         },
         _ ->
-            match strictly_asc {
+            match strictly_ascending {
                 true -> ID_SCAN_STRICT,
                 _ -> ID_SCAN_UNSORTED
             }
@@ -671,21 +674,21 @@ machine scan_boundary_identities_strict(
 }
 
 machine collect_boundary_identities(
-    bounds: @[BoundaryRow],
-    i: u64,
-    n: u64,
-    ids: @mutable [u64]
+    boundaries: @[BoundaryRow],
+    row_index: u64,
+    boundary_count: u64,
+    out_identities: @mutable [u64]
 ) -> bool
-    requires i <= n && n <= bounds.length && n <= ids.length
-    terminates by n - i
+    requires row_index <= boundary_count && boundary_count <= boundaries.length && boundary_count <= out_identities.length
+    terminates by boundary_count - row_index
 {
-    transition i < n {
+    transition row_index < boundary_count {
         true ->
-            match bounds[i].identity == 0 {
+            match boundaries[row_index].identity == 0 {
                 true -> false,
                 _ -> {
-                    ids[i] = bounds[i].identity;
-                    collect_boundary_identities(bounds, i + 1, n, ids)
+                    out_identities[row_index] = boundaries[row_index].identity;
+                    collect_boundary_identities(boundaries, row_index + 1, boundary_count, out_identities)
                 }
             },
         _ -> true
@@ -693,18 +696,18 @@ machine collect_boundary_identities(
 }
 
 machine fill_mechanism_map(
-    src: @[MechanismInputRow],
-    i: u64,
-    n: u64,
-    dst: @mutable [MechanismIndexRow]
+    source_mechanisms: @[MechanismInputRow],
+    row_index: u64,
+    mechanism_count: u64,
+    out_mechanisms: @mutable [MechanismIndexRow]
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
+    requires row_index <= mechanism_count && mechanism_count <= source_mechanisms.length && mechanism_count <= out_mechanisms.length
+    terminates by mechanism_count - row_index
 {
-    transition i < n {
+    transition row_index < mechanism_count {
         true -> {
-            let row: MechanismInputRow = src[i];
-            dst[i] = MechanismIndexRow {
+            let row: MechanismInputRow = source_mechanisms[row_index];
+            out_mechanisms[row_index] = MechanismIndexRow {
                 boundary_id: row.boundary_id,
                 mech_kind: row.mech_kind,
                 syscall_number: row.syscall_number,
@@ -716,82 +719,83 @@ machine fill_mechanism_map(
                 native_exec_id: 0,
                 native_schema_digest: 0
             };
-            fill_mechanism_map(src, i + 1, n, dst)
+            fill_mechanism_map(source_mechanisms, row_index + 1, mechanism_count, out_mechanisms)
         },
         _ -> {}
     }
 }
 
 machine collect_active_components(
-    src: @[ComponentSettlementRow],
-    i: u64,
-    n: u64,
-    dst: @mutable [ComponentSettlementRow],
-    out_i: u64
+    source_components: @[ComponentSettlementRow],
+    row_index: u64,
+    component_count: u64,
+    out_components: @mutable [ComponentSettlementRow],
+    write_index: u64
 ) -> u64
-    requires i <= n && n <= src.length && out_i <= i && n <= dst.length
-    ensures result <= n && result <= dst.length
-    terminates by n - i
+    requires row_index <= component_count && component_count <= source_components.length && write_index <= row_index && component_count <= out_components.length
+    ensures result <= component_count && result <= out_components.length
+    terminates by component_count - row_index
 {
-    transition i < n {
+    transition row_index < component_count {
         true ->
-            match src[i].is_component {
+            match source_components[row_index].is_component {
                 true -> {
-                    dst[out_i] = src[i];
-                    collect_active_components(src, i + 1, n, dst, out_i + 1)
+                    out_components[write_index] = source_components[row_index];
+                    collect_active_components(source_components, row_index + 1, component_count, out_components, write_index + 1)
                 },
-                _ -> collect_active_components(src, i + 1, n, dst, out_i)
+                _ -> collect_active_components(source_components, row_index + 1, component_count, out_components, write_index)
             },
-        _ -> out_i
+        _ -> write_index
     }
 }
 
-machine comps_is_sorted(
-    arr: @[ComponentSettlementRow],
-    i: u64,
-    n: u64
+machine components_are_sorted(
+    components: @[ComponentSettlementRow],
+    row_index: u64,
+    component_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= component_count && component_count <= components.length
+    terminates by component_count - row_index
 {
-    transition i < n {
+    transition row_index < component_count {
         true ->
-            match i > 0 && arr[i].receiving_boundary < arr[i - 1].receiving_boundary {
+            match row_index > 0 && components[row_index].receiving_boundary < components[row_index - 1].receiving_boundary {
                 true -> false,
-                _ -> comps_is_sorted(arr, i + 1, n)
+                _ -> components_are_sorted(components, row_index + 1, component_count)
             },
         _ -> true
     }
 }
 
-machine sift_down_comps(
-    arr: @mutable [ComponentSettlementRow],
+machine sift_down_components(
+    components: @mutable [ComponentSettlementRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= components.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child].receiving_boundary > arr[left_child].receiving_boundary {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match components[right_child].receiving_boundary > components[left_child].receiving_boundary {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child].receiving_boundary > arr[root_index].receiving_boundary {
-                        true -> {
-                            let tmp: ComponentSettlementRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_comps(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && components[best_child].receiving_boundary > components[root_index].receiving_boundary {
+                true -> {
+                    let saved_root: ComponentSettlementRow = components[root_index];
+                    components[root_index] = components[best_child];
+                    components[best_child] = saved_root;
+                    sift_down_components(components, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -800,142 +804,143 @@ machine sift_down_comps(
     }
 }
 
-machine build_comps_heap(
-    arr: @mutable [ComponentSettlementRow],
-    n: u64,
-    remaining: u64
+machine build_components_heap(
+    components: @mutable [ComponentSettlementRow],
+    component_count: u64,
+    remaining_roots: u64
 )
-    requires n <= arr.length && remaining <= n
-    terminates by remaining
+    requires component_count <= components.length && remaining_roots <= component_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_comps(arr, n, node_index, n);
-            build_comps_heap(arr, n, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_components(components, component_count, node_index);
+            build_components_heap(components, component_count, node_index)
         },
         false -> {}
     }
 }
 
-machine extract_comps_heap(
-    arr: @mutable [ComponentSettlementRow],
+machine extract_components_heap(
+    components: @mutable [ComponentSettlementRow],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= components.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: ComponentSettlementRow = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_comps(arr, last_index, 0u64, last_index);
-            extract_comps_heap(arr, last_index)
+            let top_row: ComponentSettlementRow = components[0u64];
+            components[0u64] = components[last_index];
+            components[last_index] = top_row;
+            sift_down_components(components, last_index, 0u64);
+            extract_components_heap(components, last_index)
         },
         false -> {}
     }
 }
 
-machine sort_comps_heapsort(
-    arr: @mutable [ComponentSettlementRow],
-    n: u64
+machine sort_components_heapsort(
+    components: @mutable [ComponentSettlementRow],
+    component_count: u64
 )
-    requires n <= arr.length
+    requires component_count <= components.length
 {
-    match n <= 1u64 {
+    match component_count <= 1u64 {
         true -> {},
         false -> {
-            build_comps_heap(arr, n, n / 2u64);
-            extract_comps_heap(arr, n)
+            build_components_heap(components, component_count, component_count / 2u64);
+            extract_components_heap(components, component_count)
         }
     }
 }
 
-machine lower_bound_comp(
-    arr: @[ComponentSettlementRow],
-    lo: u64,
-    hi: u64,
-    bid: u64
+machine lower_bound_component(
+    components: @[ComponentSettlementRow],
+    low_index: u64,
+    high_index: u64,
+    boundary_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= hi && result <= arr.length
-    terminates by hi - lo
+    requires low_index <= high_index && high_index <= components.length
+    ensures result <= high_index && result <= components.length
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match arr[mid].receiving_boundary < bid {
-                        true -> lower_bound_comp(arr, mid + 1, hi, bid),
-                        _ -> lower_bound_comp(arr, lo, mid, bid)
+                    match components[mid_index].receiving_boundary < boundary_id {
+                        true -> lower_bound_component(components, mid_index + 1, high_index, boundary_id),
+                        _ -> lower_bound_component(components, low_index, mid_index, boundary_id)
                     },
-                _ -> lo
+                _ -> low_index
             }
         },
-        _ -> lo
+        _ -> low_index
     }
 }
 
 machine has_component_indexed(
-    comps: @[ComponentSettlementRow],
-    n: u64,
-    bid: u64
+    components: @[ComponentSettlementRow],
+    component_count: u64,
+    boundary_id: u64
 ) -> bool
-    requires n <= comps.length
+    requires component_count <= components.length
 {
-    let idx: u64 = lower_bound_comp(comps, 0, n, bid);
-    idx < n && comps[idx].is_component && comps[idx].receiving_boundary == bid
+    let found_index: u64 = lower_bound_component(components, 0, component_count, boundary_id);
+    found_index < component_count && components[found_index].is_component && components[found_index].receiving_boundary == boundary_id
 }
 
-machine cands_is_sorted(
-    arr: @[InstalledCandidateRow],
-    i: u64,
-    n: u64
+machine candidates_are_sorted(
+    candidates: @[InstalledCandidateRow],
+    row_index: u64,
+    candidate_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= candidate_count && candidate_count <= candidates.length
+    terminates by candidate_count - row_index
 {
-    transition i < n {
+    transition row_index < candidate_count {
         true ->
-            match i > 0 && arr[i].requirement_id < arr[i - 1].requirement_id {
+            match row_index > 0 && candidates[row_index].requirement_id < candidates[row_index - 1].requirement_id {
                 true -> false,
-                _ -> cands_is_sorted(arr, i + 1, n)
+                _ -> candidates_are_sorted(candidates, row_index + 1, candidate_count)
             },
         _ -> true
     }
 }
 
-machine sift_down_cands(
-    arr: @mutable [InstalledCandidateRow],
+machine sift_down_candidates(
+    candidates: @mutable [InstalledCandidateRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= candidates.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child].requirement_id > arr[left_child].requirement_id {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match candidates[right_child].requirement_id > candidates[left_child].requirement_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child].requirement_id > arr[root_index].requirement_id {
-                        true -> {
-                            let tmp: InstalledCandidateRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_cands(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && candidates[best_child].requirement_id > candidates[root_index].requirement_id {
+                true -> {
+                    let saved_root: InstalledCandidateRow = candidates[root_index];
+                    candidates[root_index] = candidates[best_child];
+                    candidates[best_child] = saved_root;
+                    sift_down_candidates(candidates, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -944,98 +949,98 @@ machine sift_down_cands(
     }
 }
 
-machine build_cands_heap(
-    arr: @mutable [InstalledCandidateRow],
-    n: u64,
-    remaining: u64
+machine build_candidates_heap(
+    candidates: @mutable [InstalledCandidateRow],
+    candidate_count: u64,
+    remaining_roots: u64
 )
-    requires n <= arr.length && remaining <= n
-    terminates by remaining
+    requires candidate_count <= candidates.length && remaining_roots <= candidate_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_cands(arr, n, node_index, n);
-            build_cands_heap(arr, n, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_candidates(candidates, candidate_count, node_index);
+            build_candidates_heap(candidates, candidate_count, node_index)
         },
         false -> {}
     }
 }
 
-machine extract_cands_heap(
-    arr: @mutable [InstalledCandidateRow],
+machine extract_candidates_heap(
+    candidates: @mutable [InstalledCandidateRow],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= candidates.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: InstalledCandidateRow = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_cands(arr, last_index, 0u64, last_index);
-            extract_cands_heap(arr, last_index)
+            let top_row: InstalledCandidateRow = candidates[0u64];
+            candidates[0u64] = candidates[last_index];
+            candidates[last_index] = top_row;
+            sift_down_candidates(candidates, last_index, 0u64);
+            extract_candidates_heap(candidates, last_index)
         },
         false -> {}
     }
 }
 
-machine sort_cands_heapsort(
-    arr: @mutable [InstalledCandidateRow],
-    n: u64
+machine sort_candidates_heapsort(
+    candidates: @mutable [InstalledCandidateRow],
+    candidate_count: u64
 )
-    requires n <= arr.length
+    requires candidate_count <= candidates.length
 {
-    match n <= 1u64 {
+    match candidate_count <= 1u64 {
         true -> {},
         false -> {
-            build_cands_heap(arr, n, n / 2u64);
-            extract_cands_heap(arr, n)
+            build_candidates_heap(candidates, candidate_count, candidate_count / 2u64);
+            extract_candidates_heap(candidates, candidate_count)
         }
     }
 }
 
-machine lower_bound_cand(
-    arr: @[InstalledCandidateRow],
-    lo: u64,
-    hi: u64,
-    req_id: u64
+machine lower_bound_candidate(
+    candidates: @[InstalledCandidateRow],
+    low_index: u64,
+    high_index: u64,
+    requirement_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= hi && result <= arr.length
-    terminates by hi - lo
+    requires low_index <= high_index && high_index <= candidates.length
+    ensures result <= high_index && result <= candidates.length
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match arr[mid].requirement_id < req_id {
-                        true -> lower_bound_cand(arr, mid + 1, hi, req_id),
-                        _ -> lower_bound_cand(arr, lo, mid, req_id)
+                    match candidates[mid_index].requirement_id < requirement_id {
+                        true -> lower_bound_candidate(candidates, mid_index + 1, high_index, requirement_id),
+                        _ -> lower_bound_candidate(candidates, low_index, mid_index, requirement_id)
                     },
-                _ -> lo
+                _ -> low_index
             }
         },
-        _ -> lo
+        _ -> low_index
     }
 }
 
-machine all_mechs_valid_kind(
-    mechs: @[MechanismInputRow],
-    i: u64,
-    n: u64
+machine all_mechanisms_have_valid_kind(
+    mechanisms: @[MechanismInputRow],
+    row_index: u64,
+    mechanism_count: u64
 ) -> bool
-    requires i <= n && n <= mechs.length
-    terminates by n - i
+    requires row_index <= mechanism_count && mechanism_count <= mechanisms.length
+    terminates by mechanism_count - row_index
 {
-    transition i < n {
+    transition row_index < mechanism_count {
         true ->
-            match mechs[i].mech_kind > MECH_SYSCALL {
+            match mechanisms[row_index].mech_kind > MECH_SYSCALL {
                 true -> false,
-                _ -> all_mechs_valid_kind(mechs, i + 1, n)
+                _ -> all_mechanisms_have_valid_kind(mechanisms, row_index + 1, mechanism_count)
             },
         _ -> true
     }
@@ -1043,34 +1048,37 @@ machine all_mechs_valid_kind(
 
 machine attach_settlements_loop(
     settlements: @[SettlementInputRow],
-    i: u64,
-    set_n: u64,
-    comps: @[ComponentSettlementRow],
-    comp_n: u64,
-    mechs: @mutable [MechanismIndexRow],
-    mechs_n: u64
+    settlement_index: u64,
+    settlement_count: u64,
+    components: @[ComponentSettlementRow],
+    component_count: u64,
+    mechanisms: @mutable [MechanismIndexRow],
+    mechanism_count: u64
 ) -> u64
-    requires i <= set_n && set_n <= settlements.length && comp_n <= comps.length && mechs_n <= mechs.length
-    terminates by set_n - i
+    requires settlement_index <= settlement_count
+        && settlement_count <= settlements.length
+        && component_count <= components.length
+        && mechanism_count <= mechanisms.length
+    terminates by settlement_count - settlement_index
 {
-    transition i < set_n {
+    transition settlement_index < settlement_count {
         true -> {
-            let s: SettlementInputRow = settlements[i];
-            match s.exec_kind > EXEC_NATIVE_BINDING || s.realization_kind > REAL_COMPONENT {
+            let settlement: SettlementInputRow = settlements[settlement_index];
+            match settlement.exec_kind > EXEC_NATIVE_BINDING || settlement.realization_kind > REAL_COMPONENT {
                 true -> RC_ERR_INVALID_TAG,
                 _ -> {
-                    let nb_status: u64 = match s.exec_kind == EXEC_NATIVE_BINDING {
+                    let native_binding_status: u64 = match settlement.exec_kind == EXEC_NATIVE_BINDING {
                         true -> {
-                            let m_idx: u64 = bsearch_mech(mechs, 0, mechs_n, s.boundary_id);
-                            match m_idx >= mechs_n || m_idx >= mechs.length {
+                            let mech_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, settlement.boundary_id);
+                            match mech_index >= mechanism_count || mech_index >= mechanisms.length {
                                 true -> RC_ERR_NATIVE_BINDING_NO_MECH,
                                 _ ->
-                                    match mechs[m_idx].has_native_binding {
+                                    match mechanisms[mech_index].has_native_binding {
                                         true -> RC_ERR_NATIVE_BINDING_COMPETING,
                                         _ -> {
-                                            mechs[m_idx].has_native_binding = true;
-                                            mechs[m_idx].native_exec_id = s.native_exec_id;
-                                            mechs[m_idx].native_schema_digest = s.native_schema_digest;
+                                            mechanisms[mech_index].has_native_binding = true;
+                                            mechanisms[mech_index].native_exec_id = settlement.native_exec_id;
+                                            mechanisms[mech_index].native_schema_digest = settlement.native_schema_digest;
                                             RC_OK
                                         }
                                     }
@@ -1078,33 +1086,59 @@ machine attach_settlements_loop(
                         },
                         _ -> RC_OK
                     };
-                    match nb_status != RC_OK {
-                        true -> nb_status,
+                    match native_binding_status != RC_OK {
+                        true -> native_binding_status,
                         _ ->
-                            match s.realization_kind == REAL_COMPONENT {
+                            match settlement.realization_kind == REAL_COMPONENT {
                                 true ->
-                                    match !has_component_indexed(comps, comp_n, s.boundary_id) {
+                                    match !has_component_indexed(components, component_count, settlement.boundary_id) {
                                         true -> RC_ERR_COMPONENT_NO_EXECUTION,
-                                        _ -> attach_settlements_loop(settlements, i + 1, set_n, comps, comp_n, mechs, mechs_n)
+                                        _ ->
+                                            attach_settlements_loop(
+                                                settlements,
+                                                settlement_index + 1,
+                                                settlement_count,
+                                                components,
+                                                component_count,
+                                                mechanisms,
+                                                mechanism_count
+                                            )
                                     },
                                 _ ->
-                                    match s.realization_kind == REAL_FOREIGN {
+                                    match settlement.realization_kind == REAL_FOREIGN {
                                         true -> {
-                                            let m_idx: u64 = bsearch_mech(mechs, 0, mechs_n, s.boundary_id);
-                                            match m_idx >= mechs_n || m_idx >= mechs.length {
+                                            let mech_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, settlement.boundary_id);
+                                            match mech_index >= mechanism_count || mech_index >= mechanisms.length {
                                                 true -> RC_ERR_FOREIGN_NO_MECH,
                                                 _ ->
-                                                    match mechs[m_idx].has_foreign {
+                                                    match mechanisms[mech_index].has_foreign {
                                                         true -> RC_ERR_FOREIGN_COMPETING,
                                                         _ -> {
-                                                            mechs[m_idx].has_foreign = true;
-                                                            mechs[m_idx].foreign_binding_id = s.foreign_binding_id;
-                                                            attach_settlements_loop(settlements, i + 1, set_n, comps, comp_n, mechs, mechs_n)
+                                                            mechanisms[mech_index].has_foreign = true;
+                                                            mechanisms[mech_index].foreign_binding_id = settlement.foreign_binding_id;
+                                                            attach_settlements_loop(
+                                                                settlements,
+                                                                settlement_index + 1,
+                                                                settlement_count,
+                                                                components,
+                                                                component_count,
+                                                                mechanisms,
+                                                                mechanism_count
+                                                            )
                                                         }
                                                     }
                                             }
                                         },
-                                        _ -> attach_settlements_loop(settlements, i + 1, set_n, comps, comp_n, mechs, mechs_n)
+                                        _ ->
+                                            attach_settlements_loop(
+                                                settlements,
+                                                settlement_index + 1,
+                                                settlement_count,
+                                                components,
+                                                component_count,
+                                                mechanisms,
+                                                mechanism_count
+                                            )
                                     }
                             }
                     }
@@ -1116,42 +1150,42 @@ machine attach_settlements_loop(
 }
 
 machine copy_boundary_rows_loop(
-    src: @[BoundaryRow],
-    dst: @mutable [BoundaryRow],
-    i: u64,
-    n: u64
+    source_rows: @[BoundaryRow],
+    dest_rows: @mutable [BoundaryRow],
+    row_index: u64,
+    row_count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
+    requires row_index <= row_count && row_count <= source_rows.length && row_count <= dest_rows.length
+    terminates by row_count - row_index
 {
-    transition i < n {
+    transition row_index < row_count {
         true -> {
-            dst[i] = src[i];
-            copy_boundary_rows_loop(src, dst, i + 1, n)
+            dest_rows[row_index] = source_rows[row_index];
+            copy_boundary_rows_loop(source_rows, dest_rows, row_index + 1, row_count)
         },
         _ -> {}
     }
 }
 
 machine copy_candidate_rows_loop(
-    src: @[InstalledCandidateRow],
-    dst: @mutable [InstalledCandidateRow],
-    i: u64,
-    n: u64
+    source_rows: @[InstalledCandidateRow],
+    dest_rows: @mutable [InstalledCandidateRow],
+    row_index: u64,
+    row_count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
+    requires row_index <= row_count && row_count <= source_rows.length && row_count <= dest_rows.length
+    terminates by row_count - row_index
 {
-    transition i < n {
+    transition row_index < row_count {
         true -> {
-            dst[i] = src[i];
-            copy_candidate_rows_loop(src, dst, i + 1, n)
+            dest_rows[row_index] = source_rows[row_index];
+            copy_candidate_rows_loop(source_rows, dest_rows, row_index + 1, row_count)
         },
         _ -> {}
     }
 }
 
-machine header_err(
+machine header_error(
     status: u64,
     target_profile: u64
 ) -> ReviewContextHeader {
@@ -1186,33 +1220,28 @@ public machine build_review_context_into(
     transition boundary_count > boundaries_in.length || boundary_count > out_boundaries.length || mechanism_count > mechanisms_in.length || mechanism_count > out_mechanisms.length
             || settlement_count > settlements.length || component_count > components_in.length || component_count > out_components.length || candidate_count > candidates_in.length
             || candidate_count > out_candidates.length {
-        true -> header_err(RC_ERR_CAPACITY, target_profile),
+        true -> header_error(RC_ERR_CAPACITY, target_profile),
         _ -> {
-            let b_n: u64 = boundary_count;
-            let m_n: u64 = mechanism_count;
-            let s_n: u64 = settlement_count;
-            let c_n: u64 = component_count;
-            let cand_n: u64 = candidate_count;
-            let id_scan: u64 = scan_boundary_identities_strict(boundaries_in, 0, b_n, 0, true);
-            match id_scan == ID_SCAN_ABSENT {
-                true -> header_err(RC_ERR_BOUNDARY_ID_OR_IDENTITY, target_profile),
+            let identity_scan: u64 = scan_boundary_identities_strict(boundaries_in, 0, boundary_count, 0, true);
+            match identity_scan == ID_SCAN_ABSENT {
+                true -> header_error(RC_ERR_BOUNDARY_ID_OR_IDENTITY, target_profile),
                 _ -> {
-                    let id_status: u64 = match id_scan == ID_SCAN_STRICT {
+                    let identity_status: u64 = match identity_scan == ID_SCAN_STRICT {
                         true -> RC_OK,
                         _ ->
-                            match b_n > identity_scratch.length {
+                            match boundary_count > identity_scratch.length {
                                 true -> RC_ERR_CAPACITY,
                                 _ ->
-                                    match !collect_boundary_identities(boundaries_in, 0, b_n, identity_scratch) {
+                                    match !collect_boundary_identities(boundaries_in, 0, boundary_count, identity_scratch) {
                                         true -> RC_ERR_BOUNDARY_ID_OR_IDENTITY,
                                         _ -> {
-                                            match b_n > 1 {
+                                            match boundary_count > 1 {
                                                 true -> {
-                                                    match u64_16_is_sorted(@identity_scratch[..], 0, b_n) {
+                                                    match u64_slice_is_sorted(@identity_scratch[..], 0, boundary_count) {
                                                         true -> {},
-                                                        _ -> sort_u64_16_heapsort(identity_scratch, b_n)
+                                                        _ -> sort_u64_heapsort(identity_scratch, boundary_count)
                                                     };
-                                                    match u64_16_has_dup(@identity_scratch[..], 0, b_n) {
+                                                    match u64_slice_has_duplicate(@identity_scratch[..], 0, boundary_count) {
                                                         true -> RC_ERR_BOUNDARY_ID_OR_IDENTITY,
                                                         _ -> RC_OK
                                                     }
@@ -1223,81 +1252,87 @@ public machine build_review_context_into(
                                     }
                             }
                     };
-                    match id_status != RC_OK {
-                        true -> header_err(id_status, target_profile),
+                    match identity_status != RC_OK {
+                        true -> header_error(identity_status, target_profile),
                         _ -> {
-                            copy_boundary_rows_loop(boundaries_in, out_boundaries, 0, b_n);
-                            mutable b_dup: bool = false;
-                            match b_n > 1 {
+                            copy_boundary_rows_loop(boundaries_in, out_boundaries, 0, boundary_count);
+                            mutable has_duplicate_boundary: bool = false;
+                            match boundary_count > 1 {
                                 true -> {
-                                    match bounds_is_sorted(@out_boundaries[..], 0, b_n) {
+                                    match boundaries_are_sorted(@out_boundaries[..], 0, boundary_count) {
                                         true -> {},
-                                        _ -> sort_bounds_heapsort(out_boundaries, b_n)
+                                        _ -> sort_boundaries_heapsort(out_boundaries, boundary_count)
                                     };
-                                    b_dup = bounds_has_dup(@out_boundaries[..], 0, b_n);
+                                    has_duplicate_boundary = boundaries_have_duplicate(@out_boundaries[..], 0, boundary_count);
                                 },
                                 _ -> {}
                             };
-                            match b_dup {
-                                true -> header_err(RC_ERR_BOUNDARY_ID_OR_IDENTITY, target_profile),
+                            match has_duplicate_boundary {
+                                true -> header_error(RC_ERR_BOUNDARY_ID_OR_IDENTITY, target_profile),
                                 _ ->
-                                    match !all_mechs_valid_kind(mechanisms_in, 0, m_n) {
-                                        true -> header_err(RC_ERR_INVALID_TAG, target_profile),
+                                    match !all_mechanisms_have_valid_kind(mechanisms_in, 0, mechanism_count) {
+                                        true -> header_error(RC_ERR_INVALID_TAG, target_profile),
                                         _ -> {
-                                            fill_mechanism_map(mechanisms_in, 0, m_n, out_mechanisms);
-                                            mutable m_dup: bool = false;
-                                            match m_n > 1 {
+                                            fill_mechanism_map(mechanisms_in, 0, mechanism_count, out_mechanisms);
+                                            mutable has_duplicate_mechanism: bool = false;
+                                            match mechanism_count > 1 {
                                                 true -> {
-                                                    match mechs_is_sorted(@out_mechanisms[..], 0, m_n) {
+                                                    match mechanisms_are_sorted(@out_mechanisms[..], 0, mechanism_count) {
                                                         true -> {},
-                                                        _ -> sort_mechs_heapsort(out_mechanisms, m_n)
+                                                        _ -> sort_mechanisms_heapsort(out_mechanisms, mechanism_count)
                                                     };
-                                                    m_dup = mechs_has_dup(@out_mechanisms[..], 0, m_n);
+                                                    has_duplicate_mechanism = mechanisms_have_duplicate(@out_mechanisms[..], 0, mechanism_count);
                                                 },
                                                 _ -> {}
                                             };
-                                            match m_dup {
-                                                true -> header_err(RC_ERR_DUPLICATE_MECHANISM, target_profile),
+                                            match has_duplicate_mechanism {
+                                                true -> header_error(RC_ERR_DUPLICATE_MECHANISM, target_profile),
                                                 _ -> {
-                                                    let comp_active_n: u64 = collect_active_components(components_in, 0, c_n, out_components, 0);
-                                                    match comp_active_n > 1 {
+                                                    let active_component_count: u64 = collect_active_components(
+                                                        components_in,
+                                                        0,
+                                                        component_count,
+                                                        out_components,
+                                                        0
+                                                    );
+                                                    match active_component_count > 1 {
                                                         true ->
-                                                            match comps_is_sorted(@out_components[..], 0, comp_active_n) {
+                                                            match components_are_sorted(@out_components[..], 0, active_component_count) {
                                                                 true -> {},
-                                                                _ -> sort_comps_heapsort(out_components, comp_active_n)
+                                                                _ -> sort_components_heapsort(out_components, active_component_count)
                                                             },
                                                         _ -> {}
                                                     };
-                                                    let st: u64 = attach_settlements_loop(
+                                                    let attach_status: u64 = attach_settlements_loop(
                                                         settlements,
                                                         0,
-                                                        s_n,
+                                                        settlement_count,
                                                         @out_components[..],
-                                                        comp_active_n,
+                                                        active_component_count,
                                                         out_mechanisms,
-                                                        m_n
+                                                        mechanism_count
                                                     );
-                                                    match st == RC_OK {
+                                                    match attach_status == RC_OK {
                                                         true -> {
-                                                            copy_candidate_rows_loop(candidates_in, out_candidates, 0, cand_n);
-                                                            match cand_n > 1 {
+                                                            copy_candidate_rows_loop(candidates_in, out_candidates, 0, candidate_count);
+                                                            match candidate_count > 1 {
                                                                 true ->
-                                                                    match cands_is_sorted(@out_candidates[..], 0, cand_n) {
+                                                                    match candidates_are_sorted(@out_candidates[..], 0, candidate_count) {
                                                                         true -> {},
-                                                                        _ -> sort_cands_heapsort(out_candidates, cand_n)
+                                                                        _ -> sort_candidates_heapsort(out_candidates, candidate_count)
                                                                     },
                                                                 _ -> {}
                                                             };
                                                             ReviewContextHeader {
                                                                 status: RC_OK,
                                                                 target_profile: target_profile,
-                                                                boundary_count: b_n,
-                                                                mechanism_count: m_n,
-                                                                component_count: comp_active_n,
-                                                                candidate_count: cand_n
+                                                                boundary_count: boundary_count,
+                                                                mechanism_count: mechanism_count,
+                                                                component_count: active_component_count,
+                                                                candidate_count: candidate_count
                                                             }
                                                         },
-                                                        _ -> header_err(st, target_profile)
+                                                        _ -> header_error(attach_status, target_profile)
                                                     }
                                                 }
                                             }
@@ -1315,17 +1350,17 @@ public machine build_review_context_into(
 public machine build_review_context(
     input: @ReviewContextInput
 ) -> ReviewContext {
-    mutable ctx: ReviewContext;
-    ctx.target_profile = input.target_profile;
+    mutable context: ReviewContext;
+    context.target_profile = input.target_profile;
     transition input.boundary_count > MAX_BOUNDARIES || input.mechanism_count > MAX_MECHANISMS || input.settlement_count > MAX_SETTLEMENTS || input.component_count > MAX_COMPONENTS
             || input.candidate_count > MAX_ADAPTERS {
         true -> {
-            ctx.status = RC_ERR_CAPACITY;
-            ctx
+            context.status = RC_ERR_CAPACITY;
+            context
         },
         _ -> {
-            mutable ids: [u64; 16];
-            let hdr: ReviewContextHeader = build_review_context_into(
+            mutable identity_scratch: [u64; 16];
+            let header: ReviewContextHeader = build_review_context_into(
                 input.target_profile,
                 @input.boundaries[..],
                 input.boundary_count,
@@ -1337,18 +1372,18 @@ public machine build_review_context(
                 input.component_count,
                 @input.candidates[..],
                 input.candidate_count,
-                @mutable ids[..],
-                @mutable ctx.boundaries[..],
-                @mutable ctx.mechanisms[..],
-                @mutable ctx.components[..],
-                @mutable ctx.candidates[..]
+                @mutable identity_scratch[..],
+                @mutable context.boundaries[..],
+                @mutable context.mechanisms[..],
+                @mutable context.components[..],
+                @mutable context.candidates[..]
             );
-            ctx.status = hdr.status;
-            ctx.boundary_count = hdr.boundary_count;
-            ctx.mechanism_count = hdr.mechanism_count;
-            ctx.component_count = hdr.component_count;
-            ctx.candidate_count = hdr.candidate_count;
-            ctx
+            context.status = header.status;
+            context.boundary_count = header.boundary_count;
+            context.mechanism_count = header.mechanism_count;
+            context.component_count = header.component_count;
+            context.candidate_count = header.candidate_count;
+            context
         }
     }
 }
@@ -1361,18 +1396,17 @@ public machine lookup_boundary_slice(
     status: u64,
     boundaries: @[BoundaryRow],
     boundary_count: u64,
-    bid: u64
+    boundary_id: u64
 ) -> LookupResult {
     transition status != RC_OK || boundary_count > boundaries.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
-            let n: u64 = boundary_count;
-            let idx: u64 = bsearch_bound(boundaries, 0, n, bid);
-            match idx < n {
+            let found_index: u64 = binary_search_boundary(boundaries, 0, boundary_count, boundary_id);
+            match found_index < boundary_count {
                 true -> LookupResult {
                         found: true,
-                        value: boundaries[idx].identity,
-                        extra: boundaries[idx].param_arity
+                        value: boundaries[found_index].identity,
+                        extra: boundaries[found_index].param_arity
                     },
                 _ -> LookupResult { found: false, value: 0, extra: 0 }
             }
@@ -1381,28 +1415,27 @@ public machine lookup_boundary_slice(
 }
 
 public machine lookup_boundary(
-    ctx: @ReviewContext,
-    bid: u64
+    context: @ReviewContext,
+    boundary_id: u64
 ) -> LookupResult {
-    lookup_boundary_slice(ctx.status, @ctx.boundaries[..], ctx.boundary_count, bid)
+    lookup_boundary_slice(context.status, @context.boundaries[..], context.boundary_count, boundary_id)
 }
 
 public machine lookup_mechanism_slice(
     status: u64,
     mechanisms: @[MechanismIndexRow],
     mechanism_count: u64,
-    bid: u64
+    boundary_id: u64
 ) -> LookupResult {
     transition status != RC_OK || mechanism_count > mechanisms.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
-            let n: u64 = mechanism_count;
-            let idx: u64 = bsearch_mech(mechanisms, 0, n, bid);
-            match idx < n {
+            let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
+            match found_index < mechanism_count {
                 true -> LookupResult {
                         found: true,
-                        value: mechanisms[idx].mechanism_id,
-                        extra: mechanisms[idx].mech_kind
+                        value: mechanisms[found_index].mechanism_id,
+                        extra: mechanisms[found_index].mech_kind
                     },
                 _ -> LookupResult { found: false, value: 0, extra: 0 }
             }
@@ -1411,28 +1444,27 @@ public machine lookup_mechanism_slice(
 }
 
 public machine lookup_mechanism(
-    ctx: @ReviewContext,
-    bid: u64
+    context: @ReviewContext,
+    boundary_id: u64
 ) -> LookupResult {
-    lookup_mechanism_slice(ctx.status, @ctx.mechanisms[..], ctx.mechanism_count, bid)
+    lookup_mechanism_slice(context.status, @context.mechanisms[..], context.mechanism_count, boundary_id)
 }
 
 public machine lookup_native_binding_slice(
     status: u64,
     mechanisms: @[MechanismIndexRow],
     mechanism_count: u64,
-    bid: u64
+    boundary_id: u64
 ) -> LookupResult {
     transition status != RC_OK || mechanism_count > mechanisms.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
-            let n: u64 = mechanism_count;
-            let idx: u64 = bsearch_mech(mechanisms, 0, n, bid);
-            match idx < n && mechanisms[idx].has_native_binding {
+            let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
+            match found_index < mechanism_count && mechanisms[found_index].has_native_binding {
                 true -> LookupResult {
                         found: true,
-                        value: mechanisms[idx].native_exec_id,
-                        extra: mechanisms[idx].native_schema_digest
+                        value: mechanisms[found_index].native_exec_id,
+                        extra: mechanisms[found_index].native_schema_digest
                     },
                 _ -> LookupResult { found: false, value: 0, extra: 0 }
             }
@@ -1441,40 +1473,46 @@ public machine lookup_native_binding_slice(
 }
 
 public machine lookup_native_binding(
-    ctx: @ReviewContext,
-    bid: u64
+    context: @ReviewContext,
+    boundary_id: u64
 ) -> LookupResult {
-    lookup_native_binding_slice(ctx.status, @ctx.mechanisms[..], ctx.mechanism_count, bid)
+    lookup_native_binding_slice(context.status, @context.mechanisms[..], context.mechanism_count, boundary_id)
 }
 
-data MatchAcc [copy] {
+data MatchAccumulator [copy] {
     count: u64;
     value: u64;
 }
 
 machine scan_component_auth(
-    comps: @[ComponentSettlementRow],
-    i: u64,
-    n: u64,
-    bid: u64,
-    acc: MatchAcc
-) -> MatchAcc
-    requires i <= n && n <= comps.length && acc.count <= i
-    terminates by n - i
+    components: @[ComponentSettlementRow],
+    row_index: u64,
+    component_count: u64,
+    boundary_id: u64,
+    matches: MatchAccumulator
+) -> MatchAccumulator
+    requires row_index <= component_count && component_count <= components.length && matches.count <= row_index
+    terminates by component_count - row_index
 {
-    transition i < n {
+    transition row_index < component_count {
         true ->
-            match comps[i].is_component && comps[i].receiving_boundary == bid {
+            match components[row_index].is_component && components[row_index].receiving_boundary == boundary_id {
                 true -> {
-                    let v: u64 = match acc.count == 0 {
-                        true -> comps[i].authority_id,
-                        _ -> acc.value
+                    let matched_authority: u64 = match matches.count == 0 {
+                        true -> components[row_index].authority_id,
+                        _ -> matches.value
                     };
-                    scan_component_auth(comps, i + 1, n, bid, MatchAcc { count: acc.count + 1, value: v })
+                    scan_component_auth(
+                        components,
+                        row_index + 1,
+                        component_count,
+                        boundary_id,
+                        MatchAccumulator { count: matches.count + 1, value: matched_authority }
+                    )
                 },
-                _ -> scan_component_auth(comps, i + 1, n, bid, acc)
+                _ -> scan_component_auth(components, row_index + 1, component_count, boundary_id, matches)
             },
-        _ -> acc
+        _ -> matches
     }
 }
 
@@ -1482,7 +1520,7 @@ public machine component_authority_slice(
     status: u64,
     components: @[ComponentSettlementRow],
     component_count: u64,
-    bid: u64
+    boundary_id: u64
 ) -> StatusValueResult {
     transition status != RC_OK {
         true -> StatusValueResult { status: status, found: false, value: 0 },
@@ -1490,17 +1528,16 @@ public machine component_authority_slice(
             match component_count > components.length {
                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                 _ -> {
-                    let n: u64 = component_count;
-                    let acc: MatchAcc = scan_component_auth(components, 0, n, bid, MatchAcc { count: 0, value: 0 });
-                    match acc.count > 1 {
+                    let matches: MatchAccumulator = scan_component_auth(components, 0, component_count, boundary_id, MatchAccumulator { count: 0, value: 0 });
+                    match matches.count > 1 {
                         true -> StatusValueResult {
                                 status: RC_ERR_COMPONENT_AUTH_COMPETING,
                                 found: false,
                                 value: 0
                             },
                         _ ->
-                            match acc.count == 1 {
-                                true -> StatusValueResult { status: RC_OK, found: true, value: acc.value },
+                            match matches.count == 1 {
+                                true -> StatusValueResult { status: RC_OK, found: true, value: matches.value },
                                 _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
                             }
                     }
@@ -1513,7 +1550,7 @@ public machine component_authority_indexed(
     status: u64,
     components: @[ComponentSettlementRow],
     component_count: u64,
-    bid: u64
+    boundary_id: u64
 ) -> StatusValueResult {
     transition status != RC_OK {
         true -> StatusValueResult { status: status, found: false, value: 0 },
@@ -1521,11 +1558,10 @@ public machine component_authority_indexed(
             match component_count > components.length {
                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                 _ -> {
-                    let n: u64 = component_count;
-                    let start: u64 = lower_bound_comp(components, 0, n, bid);
-                    match start < n && components[start].receiving_boundary == bid {
+                    let start_index: u64 = lower_bound_component(components, 0, component_count, boundary_id);
+                    match start_index < component_count && components[start_index].receiving_boundary == boundary_id {
                         true ->
-                            match start + 1 < n && components[start + 1].receiving_boundary == bid {
+                            match start_index + 1 < component_count && components[start_index + 1].receiving_boundary == boundary_id {
                                 true -> StatusValueResult {
                                         status: RC_ERR_COMPONENT_AUTH_COMPETING,
                                         found: false,
@@ -1534,7 +1570,7 @@ public machine component_authority_indexed(
                                 _ -> StatusValueResult {
                                         status: RC_OK,
                                         found: true,
-                                        value: components[start].authority_id
+                                        value: components[start_index].authority_id
                                     }
                             },
                         _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
@@ -1545,73 +1581,99 @@ public machine component_authority_indexed(
 }
 
 public machine component_authority(
-    ctx: @ReviewContext,
-    bid: u64
+    context: @ReviewContext,
+    boundary_id: u64
 ) -> StatusValueResult {
-    component_authority_indexed(ctx.status, @ctx.components[..], ctx.component_count, bid)
+    component_authority_indexed(context.status, @context.components[..], context.component_count, boundary_id)
 }
 
 machine scan_adapter_candidates(
-    cands: @[InstalledCandidateRow],
-    i: u64,
-    n: u64,
-    req_id: u64,
-    prov_id: u64,
-    real_id: u64,
-    acc: MatchAcc
-) -> MatchAcc
-    requires i <= n && n <= cands.length && acc.count <= i
-    terminates by n - i
+    candidates: @[InstalledCandidateRow],
+    row_index: u64,
+    candidate_count: u64,
+    requirement_id: u64,
+    provider_id: u64,
+    realization_identity: u64,
+    matches: MatchAccumulator
+) -> MatchAccumulator
+    requires row_index <= candidate_count && candidate_count <= candidates.length && matches.count <= row_index
+    terminates by candidate_count - row_index
 {
-    transition i < n {
+    transition row_index < candidate_count {
         true ->
-            match cands[i].requirement_id == req_id && cands[i].provider_id == prov_id && cands[i].candidate_identity == real_id {
+            match candidates[row_index].requirement_id == requirement_id && candidates[row_index].provider_id == provider_id && candidates[row_index].candidate_identity == realization_identity {
                 true -> {
-                    let v: u64 = match acc.count == 0 {
-                        true -> cands[i].machine_id,
-                        _ -> acc.value
+                    let matched_machine: u64 = match matches.count == 0 {
+                        true -> candidates[row_index].machine_id,
+                        _ -> matches.value
                     };
-                    scan_adapter_candidates(cands, i + 1, n, req_id, prov_id, real_id, MatchAcc { count: acc.count + 1, value: v })
+                    scan_adapter_candidates(
+                        candidates,
+                        row_index + 1,
+                        candidate_count,
+                        requirement_id,
+                        provider_id,
+                        realization_identity,
+                        MatchAccumulator { count: matches.count + 1, value: matched_machine }
+                    )
                 },
-                _ -> scan_adapter_candidates(cands, i + 1, n, req_id, prov_id, real_id, acc)
+                _ -> scan_adapter_candidates(candidates, row_index + 1, candidate_count, requirement_id, provider_id, realization_identity, matches)
             },
-        _ -> acc
+        _ -> matches
     }
 }
 
 machine scan_adapter_candidates_indexed(
-    cands: @[InstalledCandidateRow],
-    i: u64,
-    n: u64,
-    req_id: u64,
-    prov_id: u64,
-    real_id: u64,
-    acc: MatchAcc
-) -> MatchAcc
-    requires i <= n && n <= cands.length && acc.count <= i
-    terminates by n - i
+    candidates: @[InstalledCandidateRow],
+    row_index: u64,
+    candidate_count: u64,
+    requirement_id: u64,
+    provider_id: u64,
+    realization_identity: u64,
+    matches: MatchAccumulator
+) -> MatchAccumulator
+    requires row_index <= candidate_count && candidate_count <= candidates.length && matches.count <= row_index
+    terminates by candidate_count - row_index
 {
-    transition i < n {
+    transition row_index < candidate_count {
         true ->
-            match cands[i].requirement_id != req_id {
-                true -> acc,
+            match candidates[row_index].requirement_id != requirement_id {
+                true -> matches,
                 _ ->
-                    match cands[i].provider_id == prov_id && cands[i].candidate_identity == real_id {
+                    match candidates[row_index].provider_id == provider_id && candidates[row_index].candidate_identity == realization_identity {
                         true -> {
-                            let next_count: u64 = acc.count + 1;
-                            let v: u64 = match acc.count == 0 {
-                                true -> cands[i].machine_id,
-                                _ -> acc.value
+                            let next_count: u64 = matches.count + 1;
+                            let matched_machine: u64 = match matches.count == 0 {
+                                true -> candidates[row_index].machine_id,
+                                _ -> matches.value
                             };
                             match next_count > 1 {
-                                true -> MatchAcc { count: next_count, value: v },
-                                _ -> scan_adapter_candidates_indexed(cands, i + 1, n, req_id, prov_id, real_id, MatchAcc { count: next_count, value: v })
+                                true -> MatchAccumulator { count: next_count, value: matched_machine },
+                                _ ->
+                                    scan_adapter_candidates_indexed(
+                                        candidates,
+                                        row_index + 1,
+                                        candidate_count,
+                                        requirement_id,
+                                        provider_id,
+                                        realization_identity,
+                                        MatchAccumulator { count: next_count, value: matched_machine }
+                                    )
                             }
                         },
-                        _ -> scan_adapter_candidates_indexed(cands, i + 1, n, req_id, prov_id, real_id, acc)
+                        _ ->
+                            scan_adapter_candidates_indexed(
+                                candidates,
+                                row_index + 1,
+                                candidate_count,
+                                requirement_id,
+                                provider_id,
+                                realization_identity,
+                                matches
+                            )
                     }
             },
-        _ -> acc
+        _ -> matches
     }
 }
 
@@ -1645,26 +1707,25 @@ public machine checked_adapter_slice(
                                             match candidate_count > candidates.length {
                                                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                                                 _ -> {
-                                                    let real_id: u64 = match spec.has_specialization {
+                                                    let realization_identity: u64 = match spec.has_specialization {
                                                         true -> spec.specialized_machine_identity,
                                                         _ -> spec.machine_identity
                                                     };
-                                                    let n: u64 = candidate_count;
-                                                    let acc: MatchAcc = scan_adapter_candidates(
+                                                    let matches: MatchAccumulator = scan_adapter_candidates(
                                                         candidates,
                                                         0,
-                                                        n,
+                                                        candidate_count,
                                                         requirement_id,
                                                         spec.provider_id,
-                                                        real_id,
-                                                        MatchAcc { count: 0, value: 0 }
+                                                        realization_identity,
+                                                        MatchAccumulator { count: 0, value: 0 }
                                                     );
-                                                    match acc.count == 0 {
+                                                    match matches.count == 0 {
                                                         true -> StatusValueResult { status: RC_ERR_ADAPTER_NOT_INSTALLED, found: false, value: 0 },
                                                         _ ->
-                                                            match acc.count > 1 {
+                                                            match matches.count > 1 {
                                                                 true -> StatusValueResult { status: RC_ERR_ADAPTER_DUPLICATE, found: false, value: 0 },
-                                                                _ -> StatusValueResult { status: RC_OK, found: true, value: acc.value }
+                                                                _ -> StatusValueResult { status: RC_OK, found: true, value: matches.value }
                                                             }
                                                     }
                                                 }
@@ -1706,27 +1767,26 @@ public machine checked_adapter_indexed(
                                             match candidate_count > candidates.length {
                                                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                                                 _ -> {
-                                                    let real_id: u64 = match spec.has_specialization {
+                                                    let realization_identity: u64 = match spec.has_specialization {
                                                         true -> spec.specialized_machine_identity,
                                                         _ -> spec.machine_identity
                                                     };
-                                                    let n: u64 = candidate_count;
-                                                    let start: u64 = lower_bound_cand(candidates, 0, n, requirement_id);
-                                                    let acc: MatchAcc = scan_adapter_candidates_indexed(
+                                                    let start_index: u64 = lower_bound_candidate(candidates, 0, candidate_count, requirement_id);
+                                                    let matches: MatchAccumulator = scan_adapter_candidates_indexed(
                                                         candidates,
-                                                        start,
-                                                        n,
+                                                        start_index,
+                                                        candidate_count,
                                                         requirement_id,
                                                         spec.provider_id,
-                                                        real_id,
-                                                        MatchAcc { count: 0, value: 0 }
+                                                        realization_identity,
+                                                        MatchAccumulator { count: 0, value: 0 }
                                                     );
-                                                    match acc.count == 0 {
+                                                    match matches.count == 0 {
                                                         true -> StatusValueResult { status: RC_ERR_ADAPTER_NOT_INSTALLED, found: false, value: 0 },
                                                         _ ->
-                                                            match acc.count > 1 {
+                                                            match matches.count > 1 {
                                                                 true -> StatusValueResult { status: RC_ERR_ADAPTER_DUPLICATE, found: false, value: 0 },
-                                                                _ -> StatusValueResult { status: RC_OK, found: true, value: acc.value }
+                                                                _ -> StatusValueResult { status: RC_OK, found: true, value: matches.value }
                                                             }
                                                     }
                                                 }
@@ -1739,11 +1799,11 @@ public machine checked_adapter_indexed(
 }
 
 public machine checked_adapter(
-    ctx: @ReviewContext,
+    context: @ReviewContext,
     requirement_id: u64,
     spec: @SelectedAdapterSpec
 ) -> StatusValueResult {
-    checked_adapter_indexed(ctx.status, ctx.target_profile, @ctx.candidates[..], ctx.candidate_count, requirement_id, spec)
+    checked_adapter_indexed(context.status, context.target_profile, @context.candidates[..], context.candidate_count, requirement_id, spec)
 }
 
 public machine exact_mechanism_slice(
@@ -1751,7 +1811,7 @@ public machine exact_mechanism_slice(
     target_profile: u64,
     mechanisms: @[MechanismIndexRow],
     mechanism_count: u64,
-    bid: u64,
+    boundary_id: u64,
     binding_kind: u64,
     syscall_number: u64
 ) -> StatusValueResult {
@@ -1761,29 +1821,28 @@ public machine exact_mechanism_slice(
             match mechanism_count > mechanisms.length {
                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                 _ -> {
-                    let n: u64 = mechanism_count;
-                    let idx: u64 = bsearch_mech(mechanisms, 0, n, bid);
-                    match idx >= n {
+                    let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
+                    match found_index >= mechanism_count {
                         true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
                         _ -> {
-                            let m: MechanismIndexRow = mechanisms[idx];
-                            let role_ok: bool = match binding_kind == BIND_COMPILER_INTRINSIC && m.mech_kind == MECH_COMPILER_INTRINSIC {
+                            let mechanism: MechanismIndexRow = mechanisms[found_index];
+                            let role_matches: bool = match binding_kind == BIND_COMPILER_INTRINSIC && mechanism.mech_kind == MECH_COMPILER_INTRINSIC {
                                 true -> true,
                                 _ ->
-                                    match binding_kind == BIND_IMPORT && m.mech_kind == MECH_NORMALIZED_FOREIGN {
+                                    match binding_kind == BIND_IMPORT && mechanism.mech_kind == MECH_NORMALIZED_FOREIGN {
                                         true -> true,
                                         _ ->
-                                            (binding_kind == BIND_SYSCALL && m.mech_kind == MECH_SYSCALL && m.syscall_number == syscall_number
-                                                && m.syscall_target == target_profile)
+                                            (binding_kind == BIND_SYSCALL && mechanism.mech_kind == MECH_SYSCALL && mechanism.syscall_number == syscall_number
+                                                && mechanism.syscall_target == target_profile)
                                     }
                             };
-                            match !role_ok {
+                            match !role_matches {
                                 true -> StatusValueResult {
                                         status: RC_ERR_BINDING_ROLE_SUBSTITUTED,
                                         found: false,
                                         value: 0
                                     },
-                                _ -> StatusValueResult { status: RC_OK, found: true, value: m.mechanism_id }
+                                _ -> StatusValueResult { status: RC_OK, found: true, value: mechanism.mechanism_id }
                             }
                         }
                     }
@@ -1793,71 +1852,75 @@ public machine exact_mechanism_slice(
 }
 
 public machine exact_mechanism(
-    ctx: @ReviewContext,
-    bid: u64,
+    context: @ReviewContext,
+    boundary_id: u64,
     binding_kind: u64,
     syscall_number: u64
 ) -> StatusValueResult {
-    exact_mechanism_slice(ctx.status, ctx.target_profile, @ctx.mechanisms[..], ctx.mechanism_count, bid, binding_kind, syscall_number)
+    exact_mechanism_slice(context.status, context.target_profile, @context.mechanisms[..], context.mechanism_count, boundary_id, binding_kind, syscall_number)
 }
 
 // =========================================================================
 // Primitive access lifecycle index (`ReviewContext::primitive_lifecycle`)
 // =========================================================================
 
-machine prim_lc_gt(
-    a: PrimitiveLifecycleIndexRow,
-    b: PrimitiveLifecycleIndexRow
+machine primitive_lifecycle_greater(
+    left: PrimitiveLifecycleIndexRow,
+    right: PrimitiveLifecycleIndexRow
 ) -> bool {
-    a.boundary_id > b.boundary_id || (a.boundary_id == b.boundary_id && a.source_index > b.source_index)
+    left.boundary_id > right.boundary_id || (left.boundary_id == right.boundary_id && left.source_index > right.source_index)
 }
 
-machine prim_lc_is_sorted(
-    arr: @[PrimitiveLifecycleIndexRow],
-    i: u64,
-    n: u64
+machine primitive_lifecycles_are_sorted(
+    lifecycles: @[PrimitiveLifecycleIndexRow],
+    row_index: u64,
+    lifecycle_count: u64
 ) -> bool
-    requires i <= n && n <= arr.length
-    terminates by n - i
+    requires row_index <= lifecycle_count && lifecycle_count <= lifecycles.length
+    terminates by lifecycle_count - row_index
 {
-    transition i < n {
+    transition row_index < lifecycle_count {
         true ->
-            match i > 0 && prim_lc_gt(arr[i - 1], arr[i]) {
+            match row_index > 0 && primitive_lifecycle_greater(lifecycles[row_index - 1], lifecycles[row_index]) {
                 true -> false,
-                _ -> prim_lc_is_sorted(arr, i + 1, n)
+                _ -> primitive_lifecycles_are_sorted(lifecycles, row_index + 1, lifecycle_count)
             },
         _ -> true
     }
 }
 
-machine sift_down_prim_lc(
-    arr: @mutable [PrimitiveLifecycleIndexRow],
+machine sift_down_primitive_lifecycles(
+    lifecycles: @mutable [PrimitiveLifecycleIndexRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_len <= lifecycles.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && prim_lc_gt(arr[right_child], arr[left_child]) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match primitive_lifecycle_greater(lifecycles[right_child], lifecycles[left_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && prim_lc_gt(arr[largest_child], arr[root_index]) {
-                        true -> {
-                            let tmp: PrimitiveLifecycleIndexRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_prim_lc(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && primitive_lifecycle_greater(
+                    lifecycles[best_child],
+                    lifecycles[root_index]
+                ) {
+                true -> {
+                    let saved_root: PrimitiveLifecycleIndexRow = lifecycles[root_index];
+                    lifecycles[root_index] = lifecycles[best_child];
+                    lifecycles[best_child] = saved_root;
+                    sift_down_primitive_lifecycles(lifecycles, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -1866,114 +1929,114 @@ machine sift_down_prim_lc(
     }
 }
 
-machine build_prim_lc_heap(
-    arr: @mutable [PrimitiveLifecycleIndexRow],
-    n: u64,
-    remaining: u64
+machine build_primitive_lifecycles_heap(
+    lifecycles: @mutable [PrimitiveLifecycleIndexRow],
+    lifecycle_count: u64,
+    remaining_roots: u64
 )
-    requires n <= arr.length && remaining <= n
-    terminates by remaining
+    requires lifecycle_count <= lifecycles.length && remaining_roots <= lifecycle_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_prim_lc(arr, n, node_index, n);
-            build_prim_lc_heap(arr, n, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_primitive_lifecycles(lifecycles, lifecycle_count, node_index);
+            build_primitive_lifecycles_heap(lifecycles, lifecycle_count, node_index)
         },
         false -> {}
     }
 }
 
-machine extract_prim_lc_heap(
-    arr: @mutable [PrimitiveLifecycleIndexRow],
+machine extract_primitive_lifecycles_heap(
+    lifecycles: @mutable [PrimitiveLifecycleIndexRow],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= lifecycles.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: PrimitiveLifecycleIndexRow = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_prim_lc(arr, last_index, 0u64, last_index);
-            extract_prim_lc_heap(arr, last_index)
+            let top_row: PrimitiveLifecycleIndexRow = lifecycles[0u64];
+            lifecycles[0u64] = lifecycles[last_index];
+            lifecycles[last_index] = top_row;
+            sift_down_primitive_lifecycles(lifecycles, last_index, 0u64);
+            extract_primitive_lifecycles_heap(lifecycles, last_index)
         },
         false -> {}
     }
 }
 
-machine sort_prim_lc_heapsort(
-    arr: @mutable [PrimitiveLifecycleIndexRow],
-    n: u64
+machine sort_primitive_lifecycles_heapsort(
+    lifecycles: @mutable [PrimitiveLifecycleIndexRow],
+    lifecycle_count: u64
 )
-    requires n <= arr.length
+    requires lifecycle_count <= lifecycles.length
 {
-    match n <= 1u64 {
+    match lifecycle_count <= 1u64 {
         true -> {},
         false -> {
-            build_prim_lc_heap(arr, n, n / 2u64);
-            extract_prim_lc_heap(arr, n)
+            build_primitive_lifecycles_heap(lifecycles, lifecycle_count, lifecycle_count / 2u64);
+            extract_primitive_lifecycles_heap(lifecycles, lifecycle_count)
         }
     }
 }
 
 machine collect_primitive_lifecycles(
     plans: @[PrimitiveLifecycleInputRow],
-    i: u64,
-    n: u64,
-    dst: @mutable [PrimitiveLifecycleIndexRow],
-    out_i: u64
+    plan_index: u64,
+    plan_count: u64,
+    out_lifecycles: @mutable [PrimitiveLifecycleIndexRow],
+    write_index: u64
 ) -> StatusCountResult
-    requires i <= n && n <= plans.length && out_i <= dst.length
-    ensures result.count <= dst.length
-    terminates by n - i
+    requires plan_index <= plan_count && plan_count <= plans.length && write_index <= out_lifecycles.length
+    ensures result.count <= out_lifecycles.length
+    terminates by plan_count - plan_index
 {
-    transition i < n {
+    transition plan_index < plan_count {
         true ->
-            match plans[i].is_compiler_primitive {
+            match plans[plan_index].is_compiler_primitive {
                 true ->
-                    match out_i >= dst.length {
+                    match write_index >= out_lifecycles.length {
                         true -> StatusCountResult { status: RC_ERR_CAPACITY, count: 0 },
                         _ -> {
-                            dst[out_i] = PrimitiveLifecycleIndexRow {
-                                boundary_id: plans[i].boundary_id,
-                                operation: plans[i].operation,
-                                source_index: i
+                            out_lifecycles[write_index] = PrimitiveLifecycleIndexRow {
+                                boundary_id: plans[plan_index].boundary_id,
+                                operation: plans[plan_index].operation,
+                                source_index: plan_index
                             };
-                            collect_primitive_lifecycles(plans, i + 1, n, dst, out_i + 1)
+                            collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index + 1)
                         }
                     },
-                _ -> collect_primitive_lifecycles(plans, i + 1, n, dst, out_i)
+                _ -> collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index)
             },
-        _ -> StatusCountResult { status: RC_OK, count: out_i }
+        _ -> StatusCountResult { status: RC_OK, count: write_index }
     }
 }
 
-machine lower_bound_prim_lc(
-    arr: @[PrimitiveLifecycleIndexRow],
-    lo: u64,
-    hi: u64,
-    bid: u64
+machine lower_bound_primitive_lifecycle(
+    lifecycles: @[PrimitiveLifecycleIndexRow],
+    low_index: u64,
+    high_index: u64,
+    boundary_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= hi && result <= arr.length
-    terminates by hi - lo
+    requires low_index <= high_index && high_index <= lifecycles.length
+    ensures result <= high_index && result <= lifecycles.length
+    terminates by high_index - low_index
 {
-    transition lo < hi {
+    transition low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true ->
-                    match arr[mid].boundary_id < bid {
-                        true -> lower_bound_prim_lc(arr, mid + 1, hi, bid),
-                        _ -> lower_bound_prim_lc(arr, lo, mid, bid)
+                    match lifecycles[mid_index].boundary_id < boundary_id {
+                        true -> lower_bound_primitive_lifecycle(lifecycles, mid_index + 1, high_index, boundary_id),
+                        _ -> lower_bound_primitive_lifecycle(lifecycles, low_index, mid_index, boundary_id)
                     },
-                _ -> lo
+                _ -> low_index
             }
         },
-        _ -> lo
+        _ -> low_index
     }
 }
 
@@ -1991,9 +2054,9 @@ public machine index_primitive_lifecycles_into(
                 _ -> {
                     match collected.count > 1 {
                         true ->
-                            match prim_lc_is_sorted(@out_lifecycles[..], 0, collected.count) {
+                            match primitive_lifecycles_are_sorted(@out_lifecycles[..], 0, collected.count) {
                                 true -> {},
-                                _ -> sort_prim_lc_heapsort(out_lifecycles, collected.count)
+                                _ -> sort_primitive_lifecycles_heapsort(out_lifecycles, collected.count)
                             },
                         _ -> {}
                     };
@@ -2008,18 +2071,17 @@ public machine lookup_primitive_lifecycle_indexed(
     status: u64,
     lifecycles: @[PrimitiveLifecycleIndexRow],
     lifecycle_count: u64,
-    bid: u64
+    boundary_id: u64
 ) -> LookupResult {
     transition status != RC_OK || lifecycle_count > lifecycles.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
-            let n: u64 = lifecycle_count;
-            let idx: u64 = lower_bound_prim_lc(lifecycles, 0, n, bid);
-            match idx < n && lifecycles[idx].boundary_id == bid {
+            let found_index: u64 = lower_bound_primitive_lifecycle(lifecycles, 0, lifecycle_count, boundary_id);
+            match found_index < lifecycle_count && lifecycles[found_index].boundary_id == boundary_id {
                 true -> LookupResult {
                         found: true,
-                        value: lifecycles[idx].operation,
-                        extra: lifecycles[idx].source_index
+                        value: lifecycles[found_index].operation,
+                        extra: lifecycles[found_index].source_index
                     },
                 _ -> LookupResult { found: false, value: 0, extra: 0 }
             }
