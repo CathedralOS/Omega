@@ -284,25 +284,38 @@ public machine verify_contents_paths_strictly_sorted(
 // Endpoint-probing `partition_point_sorted` for prefix match (`contents.rs:7-22`).
 machine bsearch_prefix_partition(
     paths: @[ContentsPathSpan],
-    lo: u64,
-    hi: u64,
-    remaining: u64,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
     path_segs: @[ContentsPathSegment],
     prefix_segs: @[ContentsPathSegment],
     prefix_span: ContentsPathSpan
 ) -> u64
-    requires lo <= hi && hi <= paths.length
-    ensures result >= lo && result <= hi
-    terminates by remaining
+    requires upper_bound <= paths.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
     reaches none
 {
-    match lo < hi && remaining > 0u64 {
-        false -> lo,
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match contents_path_starts_with(path_segs, paths[mid], prefix_segs, prefix_span) {
-                true -> bsearch_prefix_partition(paths, mid + 1u64, hi, remaining - 1u64, path_segs, prefix_segs, prefix_span),
-                false -> bsearch_prefix_partition(paths, lo, mid, remaining - 1u64, path_segs, prefix_segs, prefix_span)
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match contents_path_starts_with(path_segs, paths[mid], prefix_segs, prefix_span) {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_prefix_partition(paths, next_low, upper_bound, next_span, path_segs, prefix_segs, prefix_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> bsearch_prefix_partition(paths, low_index, upper_bound, half_span, path_segs, prefix_segs, prefix_span)
+                    }
+                }
             }
         }
     }
@@ -332,7 +345,8 @@ public machine partition_point_by_prefix(
                         false ->
                             match last_index <= start + 1u64 {
                                 true -> start + 1u64,
-                                false -> bsearch_prefix_partition(paths, start + 1u64, last_index, end - start, path_segs, prefix_segs, prefix_span)
+                                false ->
+                                    bsearch_prefix_partition(paths, start + 1u64, last_index, last_index - (start + 1u64), path_segs, prefix_segs, prefix_span)
                             }
                     }
                 }
@@ -343,25 +357,38 @@ public machine partition_point_by_prefix(
 // Endpoint-probing `partition_point_sorted` for `value.path < target` (`contents.rs:7-22`, `414`).
 machine bsearch_less_than_path(
     paths: @[ContentsPathSpan],
-    lo: u64,
-    hi: u64,
-    remaining: u64,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
     path_segs: @[ContentsPathSegment],
     target_segs: @[ContentsPathSegment],
     target_span: ContentsPathSpan
 ) -> u64
-    requires lo <= hi && hi <= paths.length
-    ensures result >= lo && result <= hi
-    terminates by remaining
+    requires upper_bound <= paths.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
     reaches none
 {
-    match lo < hi && remaining > 0u64 {
-        false -> lo,
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match compare_contents_paths(path_segs, paths[mid], target_segs, target_span) < 0i8 {
-                true -> bsearch_less_than_path(paths, mid + 1u64, hi, remaining - 1u64, path_segs, target_segs, target_span),
-                false -> bsearch_less_than_path(paths, lo, mid, remaining - 1u64, path_segs, target_segs, target_span)
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match compare_contents_paths(path_segs, paths[mid], target_segs, target_span) < 0i8 {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_less_than_path(paths, next_low, upper_bound, next_span, path_segs, target_segs, target_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> bsearch_less_than_path(paths, low_index, upper_bound, half_span, path_segs, target_segs, target_span)
+                    }
+                }
             }
         }
     }
@@ -391,7 +418,8 @@ public machine partition_point_less_than_path(
                         false ->
                             match last_index <= start + 1u64 {
                                 true -> start + 1u64,
-                                false -> bsearch_less_than_path(paths, start + 1u64, last_index, end - start, path_segs, target_segs, target_span)
+                                false ->
+                                    bsearch_less_than_path(paths, start + 1u64, last_index, last_index - (start + 1u64), path_segs, target_segs, target_span)
                             }
                     }
                 }
@@ -508,36 +536,37 @@ machine sift_down_index_by_path(
     leaf_segs: @[ContentsPathSegment],
     indices: @mutable [u64],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires leaf_count <= leaves.length
     requires heap_len <= indices.length
     requires root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
     reaches none
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && index_gt_by_path(leaves, leaf_count, leaf_segs, indices[right], indices[left]) {
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[right], indices[left]) {
                         true -> right,
                         false -> left
-                    };
-                    match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[best], indices[root]) {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = indices[root];
-                            indices[root] = indices[best];
-                            indices[best] = tmp;
-                            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, heap_len, best, steps_remaining - 1u64)
-                        }
                     }
+                },
+                false -> left
+            };
+            match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[best], indices[root]) && best < heap_len && heap_len - best < heap_len - root {
+                false -> {},
+                true -> {
+                    let tmp: u64 = indices[root];
+                    indices[root] = indices[best];
+                    indices[best] = tmp;
+                    sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, heap_len, best)
                 }
             }
         }
@@ -562,7 +591,7 @@ machine build_index_heap_loop(
         true -> {},
         false -> {
             let node: u64 = remaining - 1u64;
-            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, count, node, 64u64);
+            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, count, node);
             build_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count, node)
         }
     }
@@ -587,7 +616,7 @@ machine extract_index_heap_loop(
             let top: u64 = indices[0u64];
             indices[0u64] = indices[last];
             indices[last] = top;
-            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, last, 0u64, 64u64);
+            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, last, 0u64);
             extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, last)
         }
     }

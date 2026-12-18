@@ -174,32 +174,44 @@ public machine binding_lookup_sorted(
 ) -> u64
     reaches none
 {
-    search_binding(sorted_bindings, boundary_id, is_exit, 0u64, sorted_bindings.length, 64u64)
+    search_binding(sorted_bindings, boundary_id, is_exit, 0u64, sorted_bindings.length)
 
     machine search_binding(
         rows: @[SerialBinding],
         target_id: u64,
         target_exit: bool,
-        lo: u64,
-        hi: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= rows.length
-        terminates by remaining_steps
+        requires low_index <= rows.length
+        requires remaining_span <= rows.length - low_index
+        terminates by remaining_span
     {
-        match lo == hi || remaining_steps == 0u64 {
+        match remaining_span == 0u64 {
             true -> INDEX_ABSENT,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let entry: SerialBinding = rows[mid];
-                match entry.boundary_id == target_id && entry.is_exit == target_exit {
-                    true -> mid,
-                    false ->
-                        match binding_key_lt(entry.boundary_id, entry.is_exit, target_id, target_exit) {
-                            true -> search_binding(rows, target_id, target_exit, mid + 1u64, hi, remaining_steps - 1u64),
-                            false -> search_binding(rows, target_id, target_exit, lo, mid, remaining_steps - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < rows.length - low_index {
+                    false -> INDEX_ABSENT,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let entry: SerialBinding = rows[mid];
+                        match entry.boundary_id == target_id && entry.is_exit == target_exit {
+                            true -> mid,
+                            false ->
+                                match binding_key_lt(entry.boundary_id, entry.is_exit, target_id, target_exit) {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                            true -> search_binding(rows, target_id, target_exit, next_low, next_span),
+                                            false -> INDEX_ABSENT
+                                        }
+                                    },
+                                    false -> search_binding(rows, target_id, target_exit, low_index, half_span)
+                                }
                         }
+                    }
                 }
             }
         }
@@ -225,32 +237,44 @@ public machine offer_exists_sorted(
 ) -> bool
     reaches none
 {
-    search_offer(sorted_offers, boundary_id, candidate_machine_id, 0u64, sorted_offers.length, 64u64)
+    search_offer(sorted_offers, boundary_id, candidate_machine_id, 0u64, sorted_offers.length)
 
     machine search_offer(
         rows: @[SerialOffer],
         target_boundary: u64,
         target_candidate: u64,
-        lo: u64,
-        hi: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires lo <= hi
-        requires hi <= rows.length
-        terminates by remaining_steps
+        requires low_index <= rows.length
+        requires remaining_span <= rows.length - low_index
+        terminates by remaining_span
     {
-        match lo == hi || remaining_steps == 0u64 {
+        match remaining_span == 0u64 {
             true -> false,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let entry: SerialOffer = rows[mid];
-                match entry.boundary_id == target_boundary && entry.candidate_machine_id == target_candidate {
-                    true -> true,
-                    false ->
-                        match offer_key_lt(entry.boundary_id, entry.candidate_machine_id, target_boundary, target_candidate) {
-                            true -> search_offer(rows, target_boundary, target_candidate, mid + 1u64, hi, remaining_steps - 1u64),
-                            false -> search_offer(rows, target_boundary, target_candidate, lo, mid, remaining_steps - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < rows.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let entry: SerialOffer = rows[mid];
+                        match entry.boundary_id == target_boundary && entry.candidate_machine_id == target_candidate {
+                            true -> true,
+                            false ->
+                                match offer_key_lt(entry.boundary_id, entry.candidate_machine_id, target_boundary, target_candidate) {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                            true -> search_offer(rows, target_boundary, target_candidate, next_low, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> search_offer(rows, target_boundary, target_candidate, low_index, half_span)
+                                }
                         }
+                    }
                 }
             }
         }
@@ -265,31 +289,43 @@ machine lookup_id_slot(
     requires count <= sorted_ids.length
     reaches none
 {
-    search_id(sorted_ids, target_id, 0u64, count, 64u64)
+    search_id(sorted_ids, target_id, 0u64, count)
 
     machine search_id(
         ids: @[IdSlot],
         target: u64,
-        lo: u64,
-        hi: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= ids.length
-        terminates by remaining_steps
+        requires low_index <= ids.length
+        requires remaining_span <= ids.length - low_index
+        terminates by remaining_span
     {
-        match lo == hi || remaining_steps == 0u64 {
+        match remaining_span == 0u64 {
             true -> INDEX_ABSENT,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let entry: IdSlot = ids[mid];
-                match entry.id == target {
-                    true -> entry.slot,
-                    false ->
-                        match entry.id < target {
-                            true -> search_id(ids, target, mid + 1u64, hi, remaining_steps - 1u64),
-                            false -> search_id(ids, target, lo, mid, remaining_steps - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < ids.length - low_index {
+                    false -> INDEX_ABSENT,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let entry: IdSlot = ids[mid];
+                        match entry.id == target {
+                            true -> entry.slot,
+                            false ->
+                                match entry.id < target {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
+                                            true -> search_id(ids, target, next_low, next_span),
+                                            false -> INDEX_ABSENT
+                                        }
+                                    },
+                                    false -> search_id(ids, target, low_index, half_span)
+                                }
                         }
+                    }
                 }
             }
         }

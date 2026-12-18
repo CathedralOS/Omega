@@ -793,34 +793,35 @@ machine copy_nonzero_services_loop(
 machine sift_down_service_u64(
     services: @mutable [u64],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= services.length
     requires root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    transition root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < heap_len {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && services[right] > services[left] {
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match services[right] > services[left] {
                         true -> right,
                         false -> left
-                    };
-                    transition services[best] > services[root] {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = services[root];
-                            services[root] = services[best];
-                            services[best] = tmp;
-                            sift_down_service_u64(services, heap_len, best, steps_remaining - 1u64)
-                        }
                     }
+                },
+                false -> left
+            };
+            transition services[best] > services[root] && best < heap_len && heap_len - best < heap_len - root {
+                false -> {},
+                true -> {
+                    let tmp: u64 = services[root];
+                    services[root] = services[best];
+                    services[best] = tmp;
+                    sift_down_service_u64(services, heap_len, best)
                 }
             }
         }
@@ -840,7 +841,7 @@ machine build_service_heap_loop(
         true -> {},
         false -> {
             let node: u64 = remaining - 1u64;
-            sift_down_service_u64(services, count, node, 64u64);
+            sift_down_service_u64(services, count, node);
             build_service_heap_loop(services, count, node)
         }
     }
@@ -860,7 +861,7 @@ machine extract_service_heap_loop(
             let top: u64 = services[0u64];
             services[0u64] = services[last];
             services[last] = top;
-            sift_down_service_u64(services, last, 0u64, 64u64);
+            sift_down_service_u64(services, last, 0u64);
             extract_service_heap_loop(services, last)
         }
     }

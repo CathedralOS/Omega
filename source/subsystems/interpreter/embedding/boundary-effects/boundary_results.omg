@@ -947,7 +947,7 @@ public machine captured_normal_qualification_contains(
                                                 false ->
                                                     match last_index <= 1u64 {
                                                         true -> false,
-                                                        false -> binary_search(sorted_rows, last_index, target, 1u64, last_index, last_index)
+                                                        false -> binary_search(sorted_rows, target, 1u64, last_index - 1u64)
                                                     }
                                             }
                                     }
@@ -961,27 +961,38 @@ public machine captured_normal_qualification_contains(
 
     machine binary_search(
         rows: @[CapturedNormalQualificationKey],
-        end_exclusive: u64,
         target: CapturedNormalQualificationKey,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires end_exclusive <= rows.length && lo <= hi && hi <= end_exclusive
-        terminates by remaining
+        requires low_index <= rows.length && remaining_span <= rows.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
-            false -> false,
-            true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let cmp: i8 = compare_captured_normal_qualification_keys(rows[mid], target);
-                match cmp == 0i8 {
-                    true -> true,
-                    false ->
-                        match cmp < 0i8 {
-                            true -> binary_search(rows, end_exclusive, target, mid + 1u64, hi, remaining - 1u64),
-                            false -> binary_search(rows, end_exclusive, target, lo, mid, remaining - 1u64)
+        transition remaining_span == 0u64 {
+            true -> false,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < rows.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let cmp: i8 = compare_captured_normal_qualification_keys(rows[mid], target);
+                        match cmp == 0i8 {
+                            true -> true,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                            true -> binary_search(rows, target, next_low, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> binary_search(rows, target, low_index, half_span)
+                                }
                         }
+                    }
                 }
             }
         }

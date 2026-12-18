@@ -221,31 +221,36 @@ machine checked_add_u64(
 
 machine binary_search_sorted_place(
     places: @[u64],
-    lower_bound: u64,
-    upper_bound: u64,
-    target_place: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64,
+    target_place: u64
 ) -> bool
-    requires lower_bound <= upper_bound
-    requires upper_bound <= places.length
-    terminates by remaining_steps
+    requires low_index <= places.length
+    requires remaining_span <= places.length - low_index
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || lower_bound >= upper_bound {
+    match remaining_span == 0u64 {
         true -> false,
         false -> {
-            let span: u64 = upper_bound - lower_bound;
-            let half_span: u64 = span / 2u64;
-            let probe_index: u64 = lower_bound + half_span;
-            match probe_index < places.length {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < places.length - low_index {
                 false -> false,
                 true -> {
+                    let probe_index: u64 = low_index + half_span;
                     let probe_value: u64 = places[probe_index];
                     match probe_value == target_place {
                         true -> true,
                         false ->
                             match probe_value < target_place {
-                                true -> binary_search_sorted_place(places, probe_index + 1u64, upper_bound, target_place, remaining_steps - 1u64),
-                                false -> binary_search_sorted_place(places, lower_bound, probe_index, target_place, remaining_steps - 1u64)
+                                true -> {
+                                    let next_low: u64 = probe_index + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= places.length && next_span <= places.length - next_low && next_span < remaining_span {
+                                        true -> binary_search_sorted_place(places, next_low, next_span, target_place),
+                                        false -> false
+                                    }
+                                },
+                                false -> binary_search_sorted_place(places, low_index, half_span, target_place)
                             }
                     }
                 }
@@ -287,9 +292,9 @@ public machine contains_sorted_place(
                                                         true ->
                                                             match places[offset_guess] == target_place {
                                                                 true -> true,
-                                                                false -> binary_search_sorted_place(places, 1u64, last_index, target_place, place_count)
+                                                                false -> binary_search_sorted_place(places, 1u64, last_index - 1u64, target_place)
                                                             },
-                                                        false -> binary_search_sorted_place(places, 1u64, last_index, target_place, place_count)
+                                                        false -> binary_search_sorted_place(places, 1u64, last_index - 1u64, target_place)
                                                     }
                                                 }
                                             }
