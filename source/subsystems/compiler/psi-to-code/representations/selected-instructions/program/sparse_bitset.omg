@@ -11,6 +11,15 @@ public data SparseWord [copy] {
     bits: u64;
 }
 
+public data SparseBitSetHeader [copy] {
+    len: u64;
+}
+
+public data BitSetBuilderHeader [copy] {
+    dense_len: u64;
+    overflow_len: u64;
+}
+
 public data SparseBitSet {
     len: u64;
     words: [SparseWord; 128];
@@ -117,48 +126,49 @@ machine shift_right_words(
     }
 }
 
-public machine sparse_bitset_set(
-    s: @mutable SparseBitSet,
+public machine sparse_bitset_set_slice(
+    header: @mutable SparseBitSetHeader,
+    words: @mutable [SparseWord],
     id: u32
 ) -> bool {
     let word: u32 = id >> 6u32;
     let shift: u64 = (id & 63u32) as u64;
     let mask: u64 = 1u64 << shift;
-    let n: u64 = s.len;
-    match n <= BITSET_MAX_WORDS {
+    let n: u64 = header.len;
+    match n <= words.length {
         true ->
             match n > 0u64 {
                 true -> {
-                    let last_w: u32 = s.words[n - 1u64].word;
+                    let last_w: u32 = words[n - 1u64].word;
                     match last_w == word {
                         true -> {
-                            s.words[n - 1u64].bits = s.words[n - 1u64].bits | mask;
+                            words[n - 1u64].bits = words[n - 1u64].bits | mask;
                             true
                         },
                         _ ->
                             match last_w < word {
                                 true ->
-                                    match n < BITSET_MAX_WORDS {
+                                    match n < words.length {
                                         true -> {
-                                            s.words[n] = SparseWord { word: word, bits: mask };
-                                            s.len = n + 1u64;
+                                            words[n] = SparseWord { word: word, bits: mask };
+                                            header.len = n + 1u64;
                                             true
                                         },
                                         _ -> false
                                     },
                                 _ -> {
-                                    let res: WordAndRank = bsearch_word(@s.words[..], 0u64, n, n, word, n);
+                                    let res: WordAndRank = bsearch_word(@words[..], 0u64, n, n, word, n);
                                     match res.present && res.word_index < n {
                                         true -> {
-                                            s.words[res.word_index].bits = s.words[res.word_index].bits | mask;
+                                            words[res.word_index].bits = words[res.word_index].bits | mask;
                                             true
                                         },
                                         _ ->
-                                            match !res.present && n < BITSET_MAX_WORDS && res.word_index <= n {
+                                            match !res.present && n < words.length && res.word_index <= n {
                                                 true -> {
-                                                    shift_right_words(@mutable s.words[..], res.word_index, n);
-                                                    s.words[res.word_index] = SparseWord { word: word, bits: mask };
-                                                    s.len = n + 1u64;
+                                                    shift_right_words(words, res.word_index, n);
+                                                    words[res.word_index] = SparseWord { word: word, bits: mask };
+                                                    header.len = n + 1u64;
                                                     true
                                                 },
                                                 _ -> false
@@ -168,43 +178,57 @@ public machine sparse_bitset_set(
                             }
                     }
                 },
-                _ -> {
-                    s.words[0] = SparseWord { word: word, bits: mask };
-                    s.len = 1u64;
-                    true
-                }
+                _ ->
+                    match words.length > 0u64 {
+                        true -> {
+                            words[0u64] = SparseWord { word: word, bits: mask };
+                            header.len = 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
             },
         _ -> false
     }
 }
 
-public machine sparse_bitset_find_word(
-    s: @SparseBitSet,
+public machine sparse_bitset_set(
+    s: @mutable SparseBitSet,
+    id: u32
+) -> bool {
+    mutable header: SparseBitSetHeader = SparseBitSetHeader { len: s.len };
+    let ok: bool = sparse_bitset_set_slice(@mutable header, @mutable s.words[..], id);
+    s.len = header.len;
+    ok
+}
+
+public machine sparse_bitset_find_word_slice(
+    words: @[SparseWord],
+    len: u64,
     word: u32
 ) -> OptionalU64 {
-    let n: u64 = s.len;
-    match n > 0u64 && n <= BITSET_MAX_WORDS {
+    match len > 0u64 && len <= words.length {
         true -> {
-            let first_w: u32 = s.words[0].word;
+            let first_w: u32 = words[0u64].word;
             match word < first_w {
                 true -> OptionalU64 { present: false, value: 0u64 },
                 _ -> {
                     let dist: u64 = (word - first_w) as u64;
-                    match dist < n && dist < BITSET_MAX_WORDS {
+                    match dist < len {
                         true ->
-                            match s.words[dist].word == word {
+                            match words[dist].word == word {
                                 true -> OptionalU64 { present: true, value: dist },
                                 _ -> {
-                                    let res: WordAndRank = bsearch_word(@s.words[..], 0u64, n, n, word, n);
-                                    match res.present && res.word_index < n {
+                                    let res: WordAndRank = bsearch_word(words, 0u64, len, len, word, len);
+                                    match res.present && res.word_index < len {
                                         true -> OptionalU64 { present: true, value: res.word_index },
                                         _ -> OptionalU64 { present: false, value: 0u64 }
                                     }
                                 }
                             },
                         _ -> {
-                            let res: WordAndRank = bsearch_word(@s.words[..], 0u64, n, n, word, n);
-                            match res.present && res.word_index < n {
+                            let res: WordAndRank = bsearch_word(words, 0u64, len, len, word, len);
+                            match res.present && res.word_index < len {
                                 true -> OptionalU64 { present: true, value: res.word_index },
                                 _ -> OptionalU64 { present: false, value: 0u64 }
                             }
@@ -217,32 +241,46 @@ public machine sparse_bitset_find_word(
     }
 }
 
-public machine sparse_bitset_test(
+public machine sparse_bitset_find_word(
     s: @SparseBitSet,
+    word: u32
+) -> OptionalU64 {
+    sparse_bitset_find_word_slice(@s.words[..], s.len, word)
+}
+
+public machine sparse_bitset_test_slice(
+    words: @[SparseWord],
+    len: u64,
     id: u32
 ) -> bool {
     let word: u32 = id >> 6u32;
-    let found: OptionalU64 = sparse_bitset_find_word(s, word);
-    let n: u64 = s.len;
-    match found.present && found.value < n && n <= BITSET_MAX_WORDS {
+    let found: OptionalU64 = sparse_bitset_find_word_slice(words, len, word);
+    match found.present && found.value < len && len <= words.length {
         true -> {
             let mask: u64 = 1u64 << ((id & 63u32) as u64);
-            (s.words[found.value].bits & mask) != 0u64
+            (words[found.value].bits & mask) != 0u64
         },
         _ -> false
     }
 }
 
-public machine sparse_bitset_word_and_rank(
+public machine sparse_bitset_test(
     s: @SparseBitSet,
+    id: u32
+) -> bool {
+    sparse_bitset_test_slice(@s.words[..], s.len, id)
+}
+
+public machine sparse_bitset_word_and_rank_slice(
+    words: @[SparseWord],
+    len: u64,
     id: u32
 ) -> WordAndRank {
     let word: u32 = id >> 6u32;
-    let found: OptionalU64 = sparse_bitset_find_word(s, word);
-    let n: u64 = s.len;
-    match found.present && found.value < n && n <= BITSET_MAX_WORDS {
+    let found: OptionalU64 = sparse_bitset_find_word_slice(words, len, word);
+    match found.present && found.value < len && len <= words.length {
         true -> {
-            let bits: u64 = s.words[found.value].bits;
+            let bits: u64 = words[found.value].bits;
             let mask: u64 = 1u64 << ((id & 63u32) as u64);
             match (bits & mask) != 0u64 {
                 true -> WordAndRank {
@@ -257,14 +295,27 @@ public machine sparse_bitset_word_and_rank(
     }
 }
 
+public machine sparse_bitset_word_and_rank(
+    s: @SparseBitSet,
+    id: u32
+) -> WordAndRank {
+    sparse_bitset_word_and_rank_slice(@s.words[..], s.len, id)
+}
+
+public machine sparse_bitset_max_word_count_slice(
+    words: @[SparseWord],
+    len: u64
+) -> u64 {
+    match len > 0u64 && len <= words.length {
+        true -> (words[len - 1u64].word as u64) + 1u64,
+        _ -> 0u64
+    }
+}
+
 public machine sparse_bitset_max_word_count(
     s: @SparseBitSet
 ) -> u64 {
-    let n: u64 = s.len;
-    match n > 0u64 && n <= BITSET_MAX_WORDS {
-        true -> (s.words[n - 1u64].word as u64) + 1u64,
-        _ -> 0u64
-    }
+    sparse_bitset_max_word_count_slice(@s.words[..], s.len)
 }
 
 machine zero_u64_range(
@@ -284,31 +335,132 @@ machine zero_u64_range(
     }
 }
 
-public machine bitset_builder_set(
-    b: @mutable BitSetBuilder,
+public machine bitset_builder_set_slice(
+    header: @mutable BitSetBuilderHeader,
+    dense: @mutable [u64],
+    overflow: @mutable [SparseWord],
     id: u32
 ) -> bool {
     let word: u64 = (id >> 6u32) as u64;
-    match word < BITSET_MAX_DENSE_WORDS {
+    match word < dense.length {
         true -> {
-            let dlen: u64 = b.dense_len;
-            match dlen <= BITSET_MAX_DENSE_WORDS {
+            let dlen: u64 = header.dense_len;
+            match dlen <= dense.length {
                 false -> false,
                 true -> {
                     let target_len: u64 = word + 1u64;
-                    match dlen < target_len && target_len <= BITSET_MAX_DENSE_WORDS {
+                    match dlen < target_len && target_len <= dense.length {
                         true -> {
-                            zero_u64_range(@mutable b.dense[..], dlen, target_len);
-                            b.dense_len = target_len;
+                            zero_u64_range(dense, dlen, target_len);
+                            header.dense_len = target_len;
                         },
                         _ -> {}
                     };
-                    b.dense[word] = b.dense[word] | (1u64 << ((id & 63u32) as u64));
+                    dense[word] = dense[word] | (1u64 << ((id & 63u32) as u64));
                     true
                 }
             }
         },
-        _ -> sparse_bitset_set(@mutable b.overflow, id)
+        _ -> {
+            mutable ov_hdr: SparseBitSetHeader = SparseBitSetHeader { len: header.overflow_len };
+            let ok: bool = sparse_bitset_set_slice(@mutable ov_hdr, overflow, id);
+            header.overflow_len = ov_hdr.len;
+            ok
+        }
+    }
+}
+
+public machine bitset_builder_set(
+    b: @mutable BitSetBuilder,
+    id: u32
+) -> bool {
+    mutable header: BitSetBuilderHeader = BitSetBuilderHeader { dense_len: b.dense_len, overflow_len: b.overflow.len };
+    let ok: bool = bitset_builder_set_slice(@mutable header, @mutable b.dense[..], @mutable b.overflow.words[..], id);
+    b.dense_len = header.dense_len;
+    b.overflow.len = header.overflow_len;
+    ok
+}
+
+// Compacts dense and overflow builder slices into `out_words` and `out_header`.
+// Fails closed (`false`) if `header` lengths exceed input slices or `out_words`
+// lacks capacity for every populated word.
+public machine bitset_builder_finish_slice(
+    header: BitSetBuilderHeader,
+    dense: @[u64],
+    overflow: @[SparseWord],
+    out_header: @mutable SparseBitSetHeader,
+    out_words: @mutable [SparseWord]
+) -> bool {
+    out_header.len = 0u64;
+    let dlen: u64 = header.dense_len;
+    let olen: u64 = header.overflow_len;
+    match dlen > dense.length || dlen > 4294967296u64 || olen > overflow.length {
+        true -> false,
+        _ -> {
+            let dense_ok: bool = emit_dense(dense, 0u64, dlen, out_header, out_words);
+            match dense_ok {
+                true -> emit_overflow(overflow, 0u64, olen, out_header, out_words),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_dense(
+        dense: @[u64],
+        i: u64,
+        dlen: u64,
+        out_header: @mutable SparseBitSetHeader,
+        out_words: @mutable [SparseWord]
+    ) -> bool
+        requires i <= dlen && dlen <= dense.length && dlen <= 4294967296u64
+        terminates by dlen - i
+    {
+        transition i < dlen {
+            true -> {
+                let bits: u64 = dense[i];
+                match bits == 0u64 {
+                    true -> emit_dense(dense, i + 1u64, dlen, out_header, out_words),
+                    _ -> {
+                        let cur: u64 = out_header.len;
+                        match cur < out_words.length {
+                            true -> {
+                                out_words[cur] = SparseWord { word: i as u32, bits: bits };
+                                out_header.len = cur + 1u64;
+                                emit_dense(dense, i + 1u64, dlen, out_header, out_words)
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine emit_overflow(
+        overflow: @[SparseWord],
+        i: u64,
+        olen: u64,
+        out_header: @mutable SparseBitSetHeader,
+        out_words: @mutable [SparseWord]
+    ) -> bool
+        requires i <= olen && olen <= overflow.length
+        terminates by olen - i
+    {
+        transition i < olen {
+            true -> {
+                let cur: u64 = out_header.len;
+                match cur < out_words.length {
+                    true -> {
+                        out_words[cur] = overflow[i];
+                        out_header.len = cur + 1u64;
+                        emit_overflow(overflow, i + 1u64, olen, out_header, out_words)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 }
 
@@ -316,68 +468,10 @@ public machine bitset_builder_finish(
     b: @BitSetBuilder,
     out: @mutable SparseBitSet
 ) {
-    out.len = 0u64;
-    let dlen: u64 = b.dense_len;
-    match dlen <= BITSET_MAX_DENSE_WORDS {
-        true -> emit_dense(b, 0u64, dlen, out),
-        _ -> {}
-    };
-    let olen: u64 = b.overflow.len;
-    match olen <= BITSET_MAX_WORDS {
-        true -> emit_overflow(b, 0u64, olen, out),
-        _ -> {}
-    };
-
-    machine emit_dense(
-        b: @BitSetBuilder,
-        i: u64,
-        dlen: u64,
-        out: @mutable SparseBitSet
-    )
-        requires i <= dlen && dlen <= BITSET_MAX_DENSE_WORDS
-        terminates by dlen - i
-    {
-        transition i < dlen {
-            true -> {
-                let bits: u64 = b.dense[i];
-                let cur: u64 = out.len;
-                match bits != 0u64 && cur < BITSET_MAX_WORDS {
-                    true -> {
-                        out.words[cur] = SparseWord { word: i as u32, bits: bits };
-                        out.len = cur + 1u64;
-                    },
-                    _ -> {}
-                };
-                emit_dense(b, i + 1u64, dlen, out)
-            },
-            _ -> {}
-        }
-    }
-
-    machine emit_overflow(
-        b: @BitSetBuilder,
-        i: u64,
-        olen: u64,
-        out: @mutable SparseBitSet
-    )
-        requires i <= olen && olen <= BITSET_MAX_WORDS
-        terminates by olen - i
-    {
-        transition i < olen {
-            true -> {
-                let cur: u64 = out.len;
-                match cur < BITSET_MAX_WORDS {
-                    true -> {
-                        out.words[cur] = b.overflow.words[i];
-                        out.len = cur + 1u64;
-                    },
-                    _ -> {}
-                };
-                emit_overflow(b, i + 1u64, olen, out)
-            },
-            _ -> {}
-        }
-    }
+    let header: BitSetBuilderHeader = BitSetBuilderHeader { dense_len: b.dense_len, overflow_len: b.overflow.len };
+    mutable out_header: SparseBitSetHeader = SparseBitSetHeader { len: 0u64 };
+    let _ok: bool = bitset_builder_finish_slice(header, @b.dense[..], @b.overflow.words[..], @mutable out_header, @mutable out.words[..]);
+    out.len = out_header.len;
 }
 
 public machine register_span_at(
