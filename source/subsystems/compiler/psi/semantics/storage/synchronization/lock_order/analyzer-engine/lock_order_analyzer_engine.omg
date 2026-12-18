@@ -120,3 +120,217 @@ public machine compute_interrupt_wait_subjects(
         }
     }
 }
+
+public const BUCKET_EMPTY: u32 = 4294967295u32;
+
+public data IncomingEdgeNode [copy] {
+    source_block: u32;
+    arm: u32;
+    next: u32;
+}
+
+public data BucketInsertOutcome [copy] {
+    ok: bool;
+    inserted: bool;
+    next_len: u64;
+}
+
+// 1:1 with `IncomingEdgeBuckets::contains` over flat intrusive `u32` bucket chains.
+public machine incoming_edge_contains(
+    heads: @[u32],
+    nodes: @[IncomingEdgeNode],
+    node_len: u64,
+    block: u64,
+    source_block: u32,
+    arm: u32
+) -> bool
+    requires block < heads.length && node_len <= nodes.length
+{
+    walk(nodes, node_len, heads[block], source_block, arm, node_len)
+
+    machine walk(
+        nodes: @[IncomingEdgeNode],
+        node_len: u64,
+        cursor: u32,
+        source_block: u32,
+        arm: u32,
+        budget: u64
+    ) -> bool
+        requires node_len <= nodes.length
+        terminates by budget
+    {
+        transition cursor == BUCKET_EMPTY || budget == 0u64 {
+            true -> false,
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_len {
+                    false -> false,
+                    true -> {
+                        let node: IncomingEdgeNode = nodes[idx];
+                        match node.source_block == source_block && node.arm == arm {
+                            true -> true,
+                            false -> walk(nodes, node_len, node.next, source_block, arm, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `IncomingEdgeBuckets::insert` over flat intrusive `u32` bucket chains.
+public machine incoming_edge_insert(
+    heads: @mutable [u32],
+    nodes: @mutable [IncomingEdgeNode],
+    node_len: u64,
+    block: u64,
+    source_block: u32,
+    arm: u32
+) -> BucketInsertOutcome
+    requires block < heads.length && node_len <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    transition incoming_edge_contains(@heads[..], @nodes[..], node_len, block, source_block, arm) {
+        true -> BucketInsertOutcome { ok: true, inserted: false, next_len: node_len },
+        false -> {
+            transition node_len < nodes.length && node_len < 4294967295u64 {
+                false -> BucketInsertOutcome { ok: false, inserted: false, next_len: node_len },
+                true -> {
+                    nodes[node_len] = IncomingEdgeNode { source_block: source_block, arm: arm, next: heads[block] };
+                    heads[block] = node_len as u32;
+                    BucketInsertOutcome { ok: true, inserted: true, next_len: node_len + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `edge.previous == [edge.incoming]` check in `propagate_edge_with_held_changed`.
+public machine incoming_edge_is_sole_match(
+    heads: @[u32],
+    nodes: @[IncomingEdgeNode],
+    node_len: u64,
+    block: u64,
+    source_block: u32,
+    arm: u32
+) -> bool
+    requires block < heads.length && node_len <= nodes.length
+{
+    let head: u32 = heads[block];
+    transition head == BUCKET_EMPTY {
+        true -> false,
+        false -> {
+            let idx: u64 = head as u64;
+            transition idx < node_len {
+                false -> false,
+                true -> {
+                    let node: IncomingEdgeNode = nodes[idx];
+                    node.next == BUCKET_EMPTY && node.source_block == source_block && node.arm == arm
+                }
+            }
+        }
+    }
+}
+
+public data BlockHeldNode [copy] {
+    resource_id: u32;
+    condition_tag: u32;
+    next: u32;
+}
+
+// 1:1 with `BlockHeldBuckets::contains` over flat intrusive `u32` bucket chains.
+public machine block_held_contains(
+    heads: @[u32],
+    nodes: @[BlockHeldNode],
+    node_len: u64,
+    block: u64,
+    resource_id: u32,
+    condition_tag: u32
+) -> bool
+    requires block < heads.length && node_len <= nodes.length
+{
+    walk(nodes, node_len, heads[block], resource_id, condition_tag, node_len)
+
+    machine walk(
+        nodes: @[BlockHeldNode],
+        node_len: u64,
+        cursor: u32,
+        resource_id: u32,
+        condition_tag: u32,
+        budget: u64
+    ) -> bool
+        requires node_len <= nodes.length
+        terminates by budget
+    {
+        transition cursor == BUCKET_EMPTY || budget == 0u64 {
+            true -> false,
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_len {
+                    false -> false,
+                    true -> {
+                        let node: BlockHeldNode = nodes[idx];
+                        match node.resource_id == resource_id && node.condition_tag == condition_tag {
+                            true -> true,
+                            false -> walk(nodes, node_len, node.next, resource_id, condition_tag, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `BlockHeldBuckets::union` single-entry insertion over flat intrusive `u32` chains.
+public machine block_held_union_entry(
+    heads: @mutable [u32],
+    nodes: @mutable [BlockHeldNode],
+    node_len: u64,
+    block: u64,
+    resource_id: u32,
+    condition_tag: u32
+) -> BucketInsertOutcome
+    requires block < heads.length && node_len <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    transition block_held_contains(@heads[..], @nodes[..], node_len, block, resource_id, condition_tag) {
+        true -> BucketInsertOutcome { ok: true, inserted: false, next_len: node_len },
+        false -> {
+            transition node_len < nodes.length && node_len < 4294967295u64 {
+                false -> BucketInsertOutcome { ok: false, inserted: false, next_len: node_len },
+                true -> {
+                    nodes[node_len] = BlockHeldNode {
+                        resource_id: resource_id,
+                        condition_tag: condition_tag,
+                        next: heads[block]
+                    };
+                    heads[block] = node_len as u32;
+                    BucketInsertOutcome { ok: true, inserted: true, next_len: node_len + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+public data BlockWorkerRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+// 1:1 with `block_worker_ranges[b_idx]` commit at the end of a worklist iteration.
+public machine commit_block_worker_range(
+    pool_len: u64,
+    added_count: u64,
+    pool_cap: u64
+) -> BlockWorkerRange {
+    transition added_count == 0u64 || pool_len > pool_cap || added_count > pool_cap - pool_len || pool_len + added_count > 4294967295u64 {
+        true -> BlockWorkerRange { start: 0u32, end: 0u32 },
+        false -> BlockWorkerRange { start: pool_len as u32, end: (pool_len + added_count) as u32 }
+    }
+}
+
+public machine block_worker_range_has_entries(
+    range: BlockWorkerRange
+) -> bool {
+    range.start < range.end
+}
