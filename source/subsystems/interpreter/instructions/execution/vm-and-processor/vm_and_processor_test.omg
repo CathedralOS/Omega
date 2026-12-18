@@ -541,3 +541,260 @@ public machine test_unified_vm_and_processor_entrypoints()
     assert_true(|entry|::lookup_machine_index(t1, 0u64) == |vm|::MISSING_INDEX);
     assert_true(|entry|::lookup_machine_index(t1, 4u64) == |vm|::MISSING_INDEX);
 }
+
+machine register_dense_range(
+    state: |vm|::MachineIndexState,
+    dense: @mutable [u64],
+    overflow: @mutable [|vm|::OverflowMachineEntry],
+    offset: u64,
+    total: u64
+) -> |vm|::MachineIndexState
+    requires offset <= total
+    requires total <= 64u64
+    terminates by total - offset
+{
+    transition offset < total {
+        false -> state,
+        true -> {
+            let next_state: |vm|::MachineIndexState = |entry|::register_machine_slices(state, dense, overflow, 1u64 + offset, 100u64 + offset);
+            register_dense_range(next_state, dense, overflow, offset + 1u64, total)
+        }
+    }
+}
+
+machine register_overflow_reverse_range(
+    state: |vm|::MachineIndexState,
+    dense: @mutable [u64],
+    overflow: @mutable [|vm|::OverflowMachineEntry],
+    offset: u64,
+    total: u64
+) -> |vm|::MachineIndexState
+    requires offset <= total
+    requires total <= 64u64
+    terminates by total - offset
+{
+    transition offset < total {
+        false -> state,
+        true -> {
+            let reverse_index: u64 = total - 1u64 - offset;
+            let machine_id: u64 = 1000u64 + reverse_index * 10u64;
+            let next_state: |vm|::MachineIndexState = |entry|::register_machine_slices(state, dense, overflow, machine_id, 500u64 + reverse_index);
+            register_overflow_reverse_range(next_state, dense, overflow, offset + 1u64, total)
+        }
+    }
+}
+
+machine init_slots_and_cyclic_edge(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    arg_slots: @mutable [u64],
+    param_slots: @mutable [u64],
+    slot_index: u64,
+    total_slots: u64
+)
+    requires slot_index <= total_slots
+    requires total_slots <= 64u64
+    requires total_slots <= present.length
+    requires total_slots <= values.length
+    requires total_slots <= arg_slots.length
+    requires total_slots <= param_slots.length
+    terminates by total_slots - slot_index
+{
+    transition slot_index < total_slots {
+        false -> {},
+        true -> {
+            present[slot_index] = true;
+            values[slot_index] = 10u64 + slot_index;
+            arg_slots[slot_index] = slot_index;
+            param_slots[slot_index] = (slot_index + 1u64) % total_slots;
+            init_slots_and_cyclic_edge(present, values, arg_slots, param_slots, slot_index + 1u64, total_slots)
+        }
+    }
+}
+
+machine populate_eight_fast_arrays(
+    state: |vm|::FastArrayTableState,
+    descriptors: @mutable [|vm|::FastArraySlotDescriptor],
+    present_pool: @mutable [bool],
+    value_pool: @mutable [u64],
+    field_index: u64,
+    total_fields: u64
+) -> |vm|::FastArrayTableState
+    requires field_index <= total_fields
+    requires total_fields <= 16u64
+    terminates by total_fields - field_index
+{
+    transition field_index < total_fields {
+        false -> state,
+        true -> {
+            let next_state: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+                state,
+                descriptors,
+                present_pool,
+                value_pool,
+                1u64,
+                777u64,
+                100u64 + field_index,
+                9u64,
+                10u64,
+                900u64 + field_index
+            );
+            populate_eight_fast_arrays(next_state, descriptors, present_pool, value_pool, field_index + 1u64, total_fields)
+        }
+    }
+}
+
+public machine test_vm_dispatch_unbounded_slices()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+{
+    // 1. Machine index table exceeding BOTH legacy dense (8) and overflow (8) caps:
+    //    16 dense IDs (1..16) and 14 sparse overflow IDs inserted in reverse order.
+    mutable dense_16: [u64; 16];
+    mutable overflow_14: [|vm|::OverflowMachineEntry; 14];
+    |vm|::init_dense_machine_slice(@mutable dense_16[..]);
+    let state_0: |vm|::MachineIndexState = |vm|::empty_machine_index_state();
+    let state_1: |vm|::MachineIndexState = register_dense_range(state_0, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 16u64);
+    let state_2: |vm|::MachineIndexState = register_overflow_reverse_range(state_1, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 14u64);
+    assert_true(!state_2.overflowed && state_2.dense_length == 16u64 && state_2.overflow_length == 14u64);
+    assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 16u64) == 115u64);
+    assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1000u64) == 500u64);
+    assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1130u64) == 513u64);
+    assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1055u64) == |vm|::MISSING_INDEX);
+    // Negative twin: 15th distinct overflow ID marks overflowed on 14-slot slice.
+    let state_overflow: |vm|::MachineIndexState = |entry|::register_machine_slices(state_2, @mutable dense_16[..], @mutable overflow_14[..], 9999u64, 1u64);
+    assert_true(state_overflow.overflowed && state_overflow.overflow_length == 14u64);
+
+    // 2. Structural retirement analysis for 12 blocks (> legacy MAX_VM_BLOCKS = 8):
+    //    Block 0 has structural params and dominates blocks 0..9, but NOT blocks 10 and 11.
+    mutable blocks_12: [|vm|::BlockStructuralSummary; 12];
+    blocks_12[0u64] = |vm|::BlockStructuralSummary {
+        block_id: 1u64,
+        has_structural_params: true,
+        has_structural_ops: false
+    };
+    mutable dominates_144: [bool; 144];
+    dominates_144[0u64] = true;
+    dominates_144[1u64] = true;
+    dominates_144[2u64] = true;
+    dominates_144[3u64] = true;
+    dominates_144[4u64] = true;
+    dominates_144[5u64] = true;
+    dominates_144[6u64] = true;
+    dominates_144[7u64] = true;
+    dominates_144[8u64] = true;
+    dominates_144[9u64] = true;
+    mutable scratch_12: [u64; 12];
+    mutable retires_12: [bool; 12];
+    let ret_out: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_slices(
+        @blocks_12[..],
+        12u64,
+        @dominates_144[..],
+        @mutable scratch_12[..],
+        @mutable retires_12[..]
+    );
+    assert_true(ret_out.block_count == 12u64 && ret_out.computed_dominators);
+    assert_true(!retires_12[0u64] && !retires_12[9u64] && retires_12[10u64] && retires_12[11u64]);
+
+    // 3. Fast scalar ops and 12-argument cyclic self-rebind edge over 20 frame slots (>8 slots & >8 edge args).
+    mutable present_20: [bool; 20];
+    mutable values_20: [u64; 20];
+    mutable arg_slots_12: [u64; 12];
+    mutable param_slots_12: [u64; 12];
+    init_slots_and_cyclic_edge(@mutable present_20[..], @mutable values_20[..], @mutable arg_slots_12[..], @mutable param_slots_12[..], 0u64, 12u64);
+    assert_true(|vm|::compute_edge_has_self_rebind_slice(@arg_slots_12[..], @param_slots_12[..], 12u64));
+
+    // Add slot 10 (20) + slot 11 (21) -> slot 19 (41) above legacy slot 8 cap.
+    let binop_flow: u64 = |entry|::execute_fast_u64_binop_slice(
+        @mutable present_20[..],
+        @mutable values_20[..],
+        |vm|::BINOP_EXACT_ADD,
+        19u64,
+        10u64,
+        11u64,
+        true
+    );
+    assert_true(binop_flow == |vm|::FLOW_ADVANCE && present_20[19u64] && values_20[19u64] == 41u64);
+    let cmp_flow: u64 = |vm|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |vm|::CMP_LT, 18u64, 11u64, 19u64);
+    assert_true(cmp_flow == |vm|::FLOW_ADVANCE && present_20[18u64] && values_20[18u64] == 1u64);
+
+    // Negative twin: undersized staged_values (8 < 12) falls back safely without mutating frame slots.
+    mutable staged_12: [u64; 12];
+    let short_stage_flow: u64 = |entry|::execute_fast_edge_binding_slices(
+        @mutable present_20[..],
+        @mutable values_20[..],
+        @arg_slots_12[..],
+        @param_slots_12[..],
+        12u64,
+        true,
+        false,
+        @mutable staged_12[0u64..8u64]
+    );
+    assert_true(short_stage_flow == |vm|::FLOW_FALLBACK && values_20[0u64] == 10u64);
+
+    // Full 12-way cyclic rotation: slot[k] receives old slot[(k + 11) % 12].
+    let edge_flow: u64 = |entry|::execute_fast_edge_binding_slices(
+        @mutable present_20[..],
+        @mutable values_20[..],
+        @arg_slots_12[..],
+        @param_slots_12[..],
+        12u64,
+        true,
+        false,
+        @mutable staged_12[..]
+    );
+    assert_true(edge_flow == |vm|::FLOW_ADVANCE);
+    assert_true(values_20[0u64] == 21u64 && values_20[1u64] == 10u64 && values_20[11u64] == 20u64);
+
+    // 4. Fast array table with 8 arrays (> legacy 4) of length 10 (> legacy 4) and version turnover reuse.
+    mutable array_descs_8: [|vm|::FastArraySlotDescriptor; 8];
+    mutable array_present_80: [bool; 80];
+    mutable array_values_80: [u64; 80];
+    let arr_state_0: |vm|::FastArrayTableState = |vm|::empty_fast_array_table_state();
+    let arr_state_1: |vm|::FastArrayTableState = populate_eight_fast_arrays(
+        arr_state_0,
+        @mutable array_descs_8[..],
+        @mutable array_present_80[..],
+        @mutable array_values_80[..],
+        0u64,
+        8u64
+    );
+    assert_true(arr_state_1.active_count == 8u64 && arr_state_1.allocated_count == 8u64 && arr_state_1.element_pool_used == 80u64);
+    let hit_7: |vm|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+        arr_state_1,
+        @array_descs_8[..],
+        @array_present_80[..],
+        @array_values_80[..],
+        1u64,
+        777u64,
+        107u64,
+        9u64
+    );
+    assert_true(hit_7.found && hit_7.value == 907u64);
+    // Version turnover resets active_count & element_pool_used while retaining allocated_count watermark.
+    let arr_state_2: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+        arr_state_1,
+        @mutable array_descs_8[..],
+        @mutable array_present_80[..],
+        @mutable array_values_80[..],
+        2u64,
+        777u64,
+        107u64,
+        8u64,
+        10u64,
+        1234u64
+    );
+    assert_true(arr_state_2.active_count == 1u64 && arr_state_2.allocated_count == 8u64 && arr_state_2.element_pool_used == 10u64);
+    assert_true(!|entry|::fast_array_table_get_slices(arr_state_2, @array_descs_8[..], @array_present_80[..], @array_values_80[..], 2u64, 777u64, 107u64, 9u64).found);
+    let hit_v2: |vm|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+        arr_state_2,
+        @array_descs_8[..],
+        @array_present_80[..],
+        @array_values_80[..],
+        2u64,
+        777u64,
+        107u64,
+        8u64
+    );
+    assert_true(hit_v2.found && hit_v2.value == 1234u64);
+}

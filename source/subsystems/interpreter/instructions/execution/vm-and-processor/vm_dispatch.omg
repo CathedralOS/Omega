@@ -54,6 +54,32 @@ public const FLOW_ADVANCE: u64 = 1u64; // Fast path stepped cleanly and updated 
 public const FLOW_OBLIGATION_VIOLATED: u64 = 2u64; // Checked arithmetic/domain obligation failed at runtime.
 public const FLOW_MALFORMED: u64 = 3u64; // Slot/operand index out of range or unset.
 
+public data MachineIndexState [copy] {
+    dense_length: u64;
+    overflow_length: u64;
+    overflowed: bool;
+}
+
+public data StructuralRetirementSliceResult [copy] {
+    block_count: u64;
+    computed_dominators: bool;
+}
+
+public data FastArraySlotDescriptor [copy] {
+    field_identity: u64;
+    element_start: u64;
+    element_length: u64;
+}
+
+public data FastArrayTableState [copy] {
+    version: u64;
+    opaque_identity: u64;
+    valid: bool;
+    active_count: u64;
+    allocated_count: u64;
+    element_pool_used: u64;
+}
+
 public data OverflowMachineEntry [copy] {
     machine_id: u64;
     machine_idx: u64;
@@ -106,18 +132,6 @@ public data VmStepResult [copy] {
     slots: VmFrameSlots;
 }
 
-data StructuralScan [copy] {
-    struct_indices: [u64; 8];
-    struct_count: u64;
-    base_retires: [bool; 8];
-    all_have_ops: bool;
-}
-
-data StagedArgs [copy] {
-    vals: [u64; 8];
-    ok: bool;
-}
-
 machine pick_u64(
     cond: bool,
     a: u64,
@@ -134,17 +148,6 @@ machine pick_bool(
     a: bool,
     b: bool
 ) -> bool {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine pick_overflow(
-    cond: bool,
-    a: OverflowMachineEntry,
-    b: OverflowMachineEntry
-) -> OverflowMachineEntry {
     transition (cond) {
         true -> a,
         false -> b
@@ -185,23 +188,6 @@ machine set_bool_8(
     ]
 }
 
-machine set_overflow_8(
-    arr: [OverflowMachineEntry; 8],
-    idx: u64,
-    val: OverflowMachineEntry
-) -> [OverflowMachineEntry; 8] {
-    [
-        pick_overflow(idx == 0u64, val, arr[0u64]),
-        pick_overflow(idx == 1u64, val, arr[1u64]),
-        pick_overflow(idx == 2u64, val, arr[2u64]),
-        pick_overflow(idx == 3u64, val, arr[3u64]),
-        pick_overflow(idx == 4u64, val, arr[4u64]),
-        pick_overflow(idx == 5u64, val, arr[5u64]),
-        pick_overflow(idx == 6u64, val, arr[6u64]),
-        pick_overflow(idx == 7u64, val, arr[7u64])
-    ]
-}
-
 machine max_u64(
     a: u64,
     b: u64
@@ -222,6 +208,172 @@ machine min_u64(
     transition (a < b) {
         true -> a,
         false -> b
+    }
+}
+
+public machine empty_machine_index_state(
+) -> MachineIndexState {
+    MachineIndexState { dense_length: 0u64, overflow_length: 0u64, overflowed: false }
+}
+
+machine fill_dense_missing_loop(
+    dense: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= dense.length
+    terminates by dense.length - slot_index
+{
+    match slot_index < dense.length {
+        false -> {},
+        true -> {
+            dense[slot_index] = MISSING_INDEX;
+            fill_dense_missing_loop(dense, slot_index + 1u64)
+        }
+    }
+}
+
+public machine init_dense_machine_slice(
+    dense: @mutable [u64]
+) {
+    fill_dense_missing_loop(dense, 0u64)
+}
+
+machine lower_bound_overflow_slice(
+    overflow: @[OverflowMachineEntry],
+    low: u64,
+    high: u64,
+    machine_id: u64
+) -> u64
+    requires low <= high
+    requires high <= overflow.length
+    ensures result <= high
+    terminates by high - low
+{
+    match low < high {
+        false -> low,
+        true -> {
+            let half: u64 = (high - low) / 2u64;
+            let middle: u64 = low + half;
+            match overflow[middle].machine_id < machine_id {
+                true -> {
+                    let next_low: u64 = middle + 1u64;
+                    match high - next_low < high - low {
+                        true -> lower_bound_overflow_slice(overflow, next_low, high, machine_id),
+                        false -> high
+                    }
+                },
+                false ->
+                    match middle - low < high - low {
+                        true -> lower_bound_overflow_slice(overflow, low, middle, machine_id),
+                        false -> low
+                    }
+            }
+        }
+    }
+}
+
+machine shift_overflow_slice_right(
+    overflow: @mutable [OverflowMachineEntry],
+    cursor: u64,
+    stop: u64
+)
+    requires cursor < overflow.length
+    terminates by cursor
+{
+    match cursor > stop {
+        false -> {},
+        true -> {
+            let previous_index: u64 = cursor - 1u64;
+            overflow[cursor] = overflow[previous_index];
+            shift_overflow_slice_right(overflow, previous_index, stop)
+        }
+    }
+}
+
+public machine register_machine_slices(
+    state: MachineIndexState,
+    dense: @mutable [u64],
+    overflow: @mutable [OverflowMachineEntry],
+    machine_id: u64,
+    machine_index: u64
+) -> MachineIndexState {
+    match machine_id == 0u64 {
+        true -> state,
+        false -> {
+            let dense_slot: u64 = machine_id - 1u64;
+            match dense_slot < dense.length {
+                true -> {
+                    dense[dense_slot] = machine_index;
+                    MachineIndexState {
+                        dense_length: max_u64(machine_id, state.dense_length),
+                        overflow_length: state.overflow_length,
+                        overflowed: state.overflowed
+                    }
+                },
+                false -> {
+                    let entry: OverflowMachineEntry = OverflowMachineEntry { machine_id: machine_id, machine_idx: machine_index };
+                    let active_overflow: u64 = min_u64(state.overflow_length, overflow.length);
+                    let insert_position: u64 = lower_bound_overflow_slice(overflow, 0u64, active_overflow, machine_id);
+                    match insert_position < active_overflow && overflow[insert_position].machine_id == machine_id {
+                        true -> {
+                            overflow[insert_position] = entry;
+                            MachineIndexState {
+                                dense_length: state.dense_length,
+                                overflow_length: active_overflow,
+                                overflowed: state.overflowed
+                            }
+                        },
+                        false ->
+                            match active_overflow >= overflow.length {
+                                true -> MachineIndexState {
+                                        dense_length: state.dense_length,
+                                        overflow_length: active_overflow,
+                                        overflowed: true
+                                    },
+                                false -> {
+                                    shift_overflow_slice_right(overflow, active_overflow, insert_position);
+                                    overflow[insert_position] = entry;
+                                    MachineIndexState {
+                                        dense_length: state.dense_length,
+                                        overflow_length: active_overflow + 1u64,
+                                        overflowed: state.overflowed
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_machine_index_slices(
+    state: MachineIndexState,
+    dense: @[u64],
+    overflow: @[OverflowMachineEntry],
+    machine_id: u64
+) -> u64 {
+    match machine_id == 0u64 {
+        true -> MISSING_INDEX,
+        false -> {
+            let dense_slot: u64 = machine_id - 1u64;
+            match dense_slot < state.dense_length && dense_slot < dense.length {
+                true -> dense[dense_slot],
+                false -> {
+                    let active_overflow: u64 = min_u64(state.overflow_length, overflow.length);
+                    match active_overflow == 0u64 {
+                        true -> MISSING_INDEX,
+                        false -> {
+                            let position: u64 = lower_bound_overflow_slice(overflow, 0u64, active_overflow, machine_id);
+                            match position < active_overflow && overflow[position].machine_id == machine_id {
+                                true -> overflow[position].machine_idx,
+                                false -> MISSING_INDEX
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -251,217 +403,35 @@ public machine register_machine(
     machine_id: u64,
     machine_idx: u64
 ) -> MachineIndexTable {
-    transition (machine_id == 0u64) {
-        true -> table,
-        false -> {
-            let pos: u64 = machine_id - 1u64;
-            transition (pos < MAX_DENSE_MACHINES) {
-                true -> {
-                    let next_dense: [u64; 8] = set_u64_8(table.dense, pos, machine_idx);
-                    let new_len: u64 = max_u64(machine_id, table.dense_len);
-                    MachineIndexTable {
-                        dense: next_dense,
-                        dense_len: new_len,
-                        overflow: table.overflow,
-                        overflow_len: table.overflow_len,
-                        overflowed: table.overflowed
-                    }
-                },
-                false -> insert_overflow_sorted(table, machine_id, machine_idx)
-            }
-        }
-    }
-}
-
-machine insert_overflow_sorted(
-    table: MachineIndexTable,
-    machine_id: u64,
-    machine_idx: u64
-) -> MachineIndexTable {
-    let entry: OverflowMachineEntry = OverflowMachineEntry { machine_id: machine_id, machine_idx: machine_idx };
-    let pos: u64 = find_overflow_insert_pos(table.overflow, 0u64, table.overflow_len, machine_id);
-    transition (pos < table.overflow_len && pos < MAX_OVERFLOW_MACHINES && table.overflow[pos].machine_id == machine_id) {
-        true -> {
-            let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(table.overflow, pos, entry);
-            MachineIndexTable {
-                dense: table.dense,
-                dense_len: table.dense_len,
-                overflow: next_arr,
-                overflow_len: table.overflow_len,
-                overflowed: table.overflowed
-            }
-        },
-        false -> {
-            transition (table.overflow_len >= MAX_OVERFLOW_MACHINES) {
-                true ->
-                    MachineIndexTable {
-                        dense: table.dense,
-                        dense_len: table.dense_len,
-                        overflow: table.overflow,
-                        overflow_len: table.overflow_len,
-                        overflowed: true
-                    },
-                false -> {
-                    let can_append: bool = match table.overflow_len == 0u64 {
-                        true -> true,
-                        false -> table.overflow[table.overflow_len - 1u64].machine_id < machine_id
-                    };
-                    transition (can_append) {
-                        true -> {
-                            let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(table.overflow, table.overflow_len, entry);
-                            MachineIndexTable {
-                                dense: table.dense,
-                                dense_len: table.dense_len,
-                                overflow: next_arr,
-                                overflow_len: table.overflow_len + 1u64,
-                                overflowed: table.overflowed
-                            }
-                        },
-                        false -> {
-                            let shifted: [OverflowMachineEntry; 8] = shift_overflow_right(table.overflow, table.overflow_len, pos);
-                            transition (pos < MAX_OVERFLOW_MACHINES) {
-                                true -> {
-                                    let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(shifted, pos, entry);
-                                    MachineIndexTable {
-                                        dense: table.dense,
-                                        dense_len: table.dense_len,
-                                        overflow: next_arr,
-                                        overflow_len: table.overflow_len + 1u64,
-                                        overflowed: table.overflowed
-                                    }
-                                },
-                                false ->
-                                    MachineIndexTable {
-                                        dense: table.dense,
-                                        dense_len: table.dense_len,
-                                        overflow: table.overflow,
-                                        overflow_len: table.overflow_len,
-                                        overflowed: true
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_overflow_insert_pos(
-    arr: [OverflowMachineEntry; 8],
-    idx: u64,
-    len: u64,
-    machine_id: u64
-) -> u64
-    requires idx <= MAX_OVERFLOW_MACHINES
-    terminates by MAX_OVERFLOW_MACHINES - idx
-{
-    transition (idx >= len || idx >= MAX_OVERFLOW_MACHINES) {
-        true -> idx,
-        false -> {
-            transition (arr[idx].machine_id >= machine_id) {
-                true -> idx,
-                false -> find_overflow_insert_pos(arr, idx + 1u64, len, machine_id)
-            }
-        }
-    }
-}
-
-machine shift_overflow_right(
-    arr: [OverflowMachineEntry; 8],
-    cursor: u64,
-    stop: u64
-) -> [OverflowMachineEntry; 8]
-    terminates by cursor
-{
-    transition (cursor <= stop || cursor >= MAX_OVERFLOW_MACHINES) {
-        true -> arr,
-        false -> {
-            let prev: OverflowMachineEntry = arr[cursor - 1u64];
-            let next: [OverflowMachineEntry; 8] = set_overflow_8(arr, cursor, prev);
-            shift_overflow_right(next, cursor - 1u64, stop)
-        }
-    }
+    mutable updated_table: MachineIndexTable = table;
+    let state: MachineIndexState = MachineIndexState {
+        dense_length: updated_table.dense_len,
+        overflow_length: updated_table.overflow_len,
+        overflowed: updated_table.overflowed
+    };
+    let next_state: MachineIndexState = register_machine_slices(
+        state,
+        @mutable updated_table.dense[..],
+        @mutable updated_table.overflow[..],
+        machine_id,
+        machine_idx
+    );
+    updated_table.dense_len = next_state.dense_length;
+    updated_table.overflow_len = next_state.overflow_length;
+    updated_table.overflowed = next_state.overflowed;
+    updated_table
 }
 
 public machine lookup_machine_index(
     table: MachineIndexTable,
     machine_id: u64
 ) -> u64 {
-    transition (machine_id == 0u64) {
-        true -> MISSING_INDEX,
-        false -> {
-            let pos: u64 = machine_id - 1u64;
-            transition (pos < table.dense_len && pos < MAX_DENSE_MACHINES) {
-                true -> table.dense[pos],
-                false -> {
-                    let hi: u64 = min_u64(table.overflow_len, MAX_OVERFLOW_MACHINES);
-                    transition (hi == 0u64) {
-                        true -> MISSING_INDEX,
-                        false -> {
-                            let first: OverflowMachineEntry = table.overflow[0u64];
-                            transition (machine_id < first.machine_id) {
-                                true -> MISSING_INDEX,
-                                false -> {
-                                    transition (machine_id == first.machine_id) {
-                                        true -> first.machine_idx,
-                                        false -> {
-                                            let last: OverflowMachineEntry = table.overflow[hi - 1u64];
-                                            transition (machine_id > last.machine_id) {
-                                                true -> MISSING_INDEX,
-                                                false -> {
-                                                    transition (machine_id == last.machine_id) {
-                                                        true -> last.machine_idx,
-                                                        false -> binary_search_overflow(table.overflow, hi, 0u64, hi, machine_id)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine binary_search_overflow(
-    arr: [OverflowMachineEntry; 8],
-    count: u64,
-    lo: u64,
-    span: u64,
-    machine_id: u64
-) -> u64
-    requires count <= MAX_OVERFLOW_MACHINES
-    requires lo <= count
-    requires span <= count - lo
-    terminates by span
-{
-    match span == 0u64 {
-        true -> MISSING_INDEX,
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> MISSING_INDEX,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let entry: OverflowMachineEntry = arr[mid];
-                    match entry.machine_id == machine_id {
-                        true -> entry.machine_idx,
-                        false ->
-                            match entry.machine_id < machine_id {
-                                true -> binary_search_overflow(arr, count, mid + 1u64, span_minus_one - half, machine_id),
-                                false -> binary_search_overflow(arr, count, lo, half, machine_id)
-                            }
-                    }
-                }
-            }
-        }
-    }
+    let state: MachineIndexState = MachineIndexState {
+        dense_length: table.dense_len,
+        overflow_length: table.overflow_len,
+        overflowed: table.overflowed
+    };
+    lookup_machine_index_slices(state, @table.dense[..], @table.overflow[..], machine_id)
 }
 
 public machine is_pure_scalar_machine(
@@ -471,6 +441,222 @@ public machine is_pure_scalar_machine(
         && info.all_params_dense
 }
 
+data StructuralScanSliceOutcome [copy] {
+    struct_count: u64;
+    all_have_ops: bool;
+}
+
+machine scan_structural_blocks_slice(
+    blocks: @[BlockStructuralSummary],
+    block_index: u64,
+    block_count: u64,
+    struct_indices: @mutable [u64],
+    struct_count: u64,
+    out_retires: @mutable [bool],
+    all_have_ops: bool
+) -> StructuralScanSliceOutcome
+    requires block_index <= block_count
+    requires block_count <=
+    blocks.length
+    requires block_count <= out_retires.length
+    requires block_count <= struct_indices.length
+    requires struct_count <= block_index
+    terminates by block_count - block_index
+{
+    match block_index < block_count {
+        false -> StructuralScanSliceOutcome { struct_count: struct_count, all_have_ops: all_have_ops },
+        true -> {
+            let summary: BlockStructuralSummary = blocks[block_index];
+            out_retires[block_index] = summary.has_structural_ops;
+            let next_all_have_ops: bool = all_have_ops && summary.has_structural_ops;
+            let carries_structural: bool = summary.has_structural_ops || summary.has_structural_params;
+            match carries_structural {
+                true -> {
+                    struct_indices[struct_count] = block_index;
+                    scan_structural_blocks_slice(blocks, block_index + 1u64, block_count, struct_indices, struct_count + 1u64, out_retires, next_all_have_ops)
+                },
+                false -> scan_structural_blocks_slice(blocks, block_index + 1u64, block_count, struct_indices, struct_count, out_retires, next_all_have_ops)
+            }
+        }
+    }
+}
+
+machine any_nondominating_structural_matrix_slice(
+    block_index: u64,
+    block_count: u64,
+    scan_position: u64,
+    struct_indices: @[u64],
+    struct_count: u64,
+    dominates_matrix: @[bool]
+) -> bool
+    requires scan_position <= struct_count
+    requires struct_count <= struct_indices.length
+    terminates by struct_count - scan_position
+{
+    match scan_position < struct_count {
+        false -> false,
+        true -> {
+            let other_index: u64 = struct_indices[scan_position];
+            match other_index != block_index && other_index < block_count && block_index < block_count {
+                false ->
+                    any_nondominating_structural_matrix_slice(block_index, block_count, scan_position + 1u64, struct_indices, struct_count, dominates_matrix),
+                true ->
+                    match other_index <= 1073741823u64 && block_count <= 1073741823u64 {
+                        false -> true,
+                        true -> {
+                            let flat_index: u64 = other_index * block_count + block_index;
+                            match flat_index < dominates_matrix.length {
+                                false -> true,
+                                true ->
+                                    match !dominates_matrix[flat_index] {
+                                        true -> true,
+                                        false ->
+                                            any_nondominating_structural_matrix_slice(
+                                                block_index,
+                                                block_count,
+                                                scan_position + 1u64,
+                                                struct_indices,
+                                                struct_count,
+                                                dominates_matrix
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_retirement_matrix_loop(
+    block_index: u64,
+    block_count: u64,
+    out_retires: @mutable [bool],
+    struct_indices: @[u64],
+    struct_count: u64,
+    dominates_matrix: @[bool]
+)
+    requires block_index <= block_count
+    requires block_count <= out_retires.length
+    requires struct_count <= struct_indices.length
+    terminates by block_count - block_index
+{
+    match block_index < block_count {
+        false -> {},
+        true -> {
+            match out_retires[block_index] {
+                true -> {},
+                false -> {
+                    out_retires[block_index] = any_nondominating_structural_matrix_slice(
+                        block_index,
+                        block_count,
+                        0u64,
+                        struct_indices,
+                        struct_count,
+                        dominates_matrix
+                    );
+                }
+            };
+            resolve_retirement_matrix_loop(block_index + 1u64, block_count, out_retires, struct_indices, struct_count, dominates_matrix)
+        }
+    }
+}
+
+// Unbounded block retirement analysis using a flat row-major `block_count x block_count`
+// dominance matrix (`dominates_matrix[other_index * block_count + block_index]`).
+public machine compute_block_retires_structural_slices(
+    blocks: @[BlockStructuralSummary],
+    block_count: u64,
+    dominates_matrix: @[bool],
+    struct_indices_scratch: @mutable [u64],
+    out_retires: @mutable [bool]
+) -> StructuralRetirementSliceResult {
+    let bounded_count: u64 = min_u64(min_u64(block_count, blocks.length), min_u64(struct_indices_scratch.length, out_retires.length));
+    let scan: StructuralScanSliceOutcome = scan_structural_blocks_slice(blocks, 0u64, bounded_count, struct_indices_scratch, 0u64, out_retires, true);
+    match scan.struct_count == 0u64 || scan.all_have_ops || bounded_count <= 1u64 || scan.struct_count > struct_indices_scratch.length {
+        true -> StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: false },
+        false -> {
+            resolve_retirement_matrix_loop(0u64, bounded_count, out_retires, struct_indices_scratch, scan.struct_count, dominates_matrix);
+            StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: true }
+        }
+    }
+}
+
+machine any_nondominating_structural_mask_slice(
+    block_index: u64,
+    scan_position: u64,
+    struct_indices: @[u64],
+    struct_count: u64,
+    dom_masks: @[u64]
+) -> bool
+    requires scan_position <= struct_count
+    requires struct_count <= struct_indices.length
+    terminates by struct_count - scan_position
+{
+    match scan_position < struct_count {
+        false -> false,
+        true -> {
+            let other_index: u64 = struct_indices[scan_position];
+            match other_index != block_index && other_index < dom_masks.length && block_index < 64u64 {
+                true -> {
+                    let mask: u64 = dom_masks[other_index];
+                    let bit: u64 = 1u64 << block_index;
+                    transition (mask & bit) == 0u64 {
+                        true -> true,
+                        false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks)
+                    }
+                },
+                false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks)
+            }
+        }
+    }
+}
+
+machine resolve_retirement_mask_loop(
+    block_index: u64,
+    block_count: u64,
+    out_retires: @mutable [bool],
+    struct_indices: @[u64],
+    struct_count: u64,
+    dom_masks: @[u64]
+)
+    requires block_index <= block_count
+    requires block_count <= out_retires.length
+    requires struct_count <= struct_indices.length
+    terminates by block_count - block_index
+{
+    match block_index < block_count {
+        false -> {},
+        true -> {
+            match out_retires[block_index] {
+                true -> {},
+                false -> {
+                    out_retires[block_index] = any_nondominating_structural_mask_slice(block_index, 0u64, struct_indices, struct_count, dom_masks);
+                }
+            };
+            resolve_retirement_mask_loop(block_index + 1u64, block_count, out_retires, struct_indices, struct_count, dom_masks)
+        }
+    }
+}
+
+public machine compute_block_retires_structural_mask_slices(
+    blocks: @[BlockStructuralSummary],
+    block_count: u64,
+    dom_masks: @[u64],
+    struct_indices_scratch: @mutable [u64],
+    out_retires: @mutable [bool]
+) -> StructuralRetirementSliceResult {
+    let bounded_count: u64 = min_u64(min_u64(block_count, blocks.length), min_u64(struct_indices_scratch.length, out_retires.length));
+    let scan: StructuralScanSliceOutcome = scan_structural_blocks_slice(blocks, 0u64, bounded_count, struct_indices_scratch, 0u64, out_retires, true);
+    match scan.struct_count == 0u64 || scan.all_have_ops || bounded_count <= 1u64 || scan.struct_count > struct_indices_scratch.length {
+        true -> StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: false },
+        false -> {
+            resolve_retirement_mask_loop(0u64, bounded_count, out_retires, struct_indices_scratch, scan.struct_count, dom_masks);
+            StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: true }
+        }
+    }
+}
+
 // `dom_masks[other_idx]` has bit `target_idx` set iff `other_idx` dominates `target_idx`.
 public machine compute_block_retires_structural(
     blocks: [BlockStructuralSummary; 8],
@@ -478,113 +664,19 @@ public machine compute_block_retires_structural(
     dom_masks: [u64; 8]
 ) -> StructuralRetirementPlan {
     let clamped: u64 = min_u64(block_count, MAX_VM_BLOCKS);
-    let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let falses: [bool; 8] = [false, false, false, false, false, false, false, false];
-    let scan: StructuralScan = scan_structural_blocks(blocks, 0u64, clamped, zeros, 0u64, falses, true);
-    transition (scan.struct_count == 0u64 || scan.all_have_ops || clamped <= 1u64) {
-        true -> StructuralRetirementPlan {
-                retires: scan.base_retires,
-                block_count: clamped,
-                computed_dominators: false
-            },
-        false -> {
-            let resolved: [bool; 8] = resolve_retirement_loop(0u64, clamped, scan.base_retires, scan.struct_indices, scan.struct_count, dom_masks);
-            StructuralRetirementPlan {
-                retires: resolved,
-                block_count: clamped,
-                computed_dominators: true
-            }
-        }
-    }
-}
-
-machine scan_structural_blocks(
-    blocks: [BlockStructuralSummary; 8],
-    idx: u64,
-    count: u64,
-    struct_indices: [u64; 8],
-    struct_count: u64,
-    base_retires: [bool; 8],
-    all_have_ops: bool
-) -> StructuralScan
-    requires idx <= MAX_VM_BLOCKS
-    terminates by MAX_VM_BLOCKS - idx
-{
-    transition (idx >= count || idx >= MAX_VM_BLOCKS) {
-        true -> StructuralScan {
-                struct_indices: struct_indices,
-                struct_count: struct_count,
-                base_retires: base_retires,
-                all_have_ops: all_have_ops
-            },
-        false -> {
-            let blk: BlockStructuralSummary = blocks[idx];
-            let next_retires: [bool; 8] = set_bool_8(base_retires, idx, blk.has_structural_ops);
-            let next_all: bool = all_have_ops && blk.has_structural_ops;
-            let carries: bool = blk.has_structural_ops || blk.has_structural_params;
-            transition (carries && struct_count < MAX_VM_BLOCKS) {
-                true -> {
-                    let next_indices: [u64; 8] = set_u64_8(struct_indices, struct_count, idx);
-                    scan_structural_blocks(blocks, idx + 1u64, count, next_indices, struct_count + 1u64, next_retires, next_all)
-                },
-                false -> scan_structural_blocks(blocks, idx + 1u64, count, struct_indices, struct_count, next_retires, next_all)
-            }
-        }
-    }
-}
-
-machine resolve_retirement_loop(
-    block_idx: u64,
-    count: u64,
-    retires: [bool; 8],
-    struct_indices: [u64; 8],
-    struct_count: u64,
-    dom_masks: [u64; 8]
-) -> [bool; 8]
-    requires block_idx <= MAX_VM_BLOCKS
-    terminates by MAX_VM_BLOCKS - block_idx
-{
-    transition (block_idx >= count || block_idx >= MAX_VM_BLOCKS) {
-        true -> retires,
-        false -> {
-            transition (retires[block_idx]) {
-                true -> resolve_retirement_loop(block_idx + 1u64, count, retires, struct_indices, struct_count, dom_masks),
-                false -> {
-                    let needs: bool = any_nondominating_structural(block_idx, 0u64, struct_indices, struct_count, dom_masks);
-                    let next: [bool; 8] = set_bool_8(retires, block_idx, needs);
-                    resolve_retirement_loop(block_idx + 1u64, count, next, struct_indices, struct_count, dom_masks)
-                }
-            }
-        }
-    }
-}
-
-machine any_nondominating_structural(
-    block_idx: u64,
-    pos: u64,
-    struct_indices: [u64; 8],
-    struct_count: u64,
-    dom_masks: [u64; 8]
-) -> bool
-    requires pos <= MAX_VM_BLOCKS
-    terminates by MAX_VM_BLOCKS - pos
-{
-    transition (pos >= struct_count || pos >= MAX_VM_BLOCKS) {
-        true -> false,
-        false -> {
-            let other_idx: u64 = struct_indices[pos];
-            transition (other_idx != block_idx && other_idx < MAX_VM_BLOCKS && block_idx < MAX_VM_BLOCKS) {
-                true -> {
-                    let mask: u64 = dom_masks[other_idx];
-                    let bit: u64 = 1u64 << block_idx;
-                    transition ((mask & bit) == 0u64) {
-                        true -> true,
-                        false -> any_nondominating_structural(block_idx, pos + 1u64, struct_indices, struct_count, dom_masks)
-                    }
-                },
-                false -> any_nondominating_structural(block_idx, pos + 1u64, struct_indices, struct_count, dom_masks)
-            }
-        }
+    mutable struct_indices: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable retires: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let outcome: StructuralRetirementSliceResult = compute_block_retires_structural_mask_slices(
+        @blocks[..],
+        clamped,
+        @dom_masks[..],
+        @mutable struct_indices[..],
+        @mutable retires[..]
+    );
+    StructuralRetirementPlan {
+        retires: retires,
+        block_count: outcome.block_count,
+        computed_dominators: outcome.computed_dominators
     }
 }
 
@@ -643,6 +735,93 @@ machine wrap_sub_u64(
     a -% b
 }
 
+public machine execute_fast_u64_binop_slice(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    operation_kind: u64,
+    destination_slot: u64,
+    left_slot: u64,
+    right_slot: u64,
+    has_obligation: bool
+) -> u64 {
+    let slot_capacity: u64 = min_u64(present.length, values.length);
+    match destination_slot >= slot_capacity || left_slot >= slot_capacity || right_slot >= slot_capacity {
+        true -> FLOW_FALLBACK,
+        false ->
+            match !present[left_slot] || !present[right_slot] {
+                true -> FLOW_FALLBACK,
+                false -> {
+                    let left_value: u64 = values[left_slot];
+                    let right_value: u64 = values[right_slot];
+                    match operation_kind == BINOP_EXACT_ADD {
+                        true ->
+                            match left_value <= MISSING_INDEX - right_value {
+                                true -> {
+                                    present[destination_slot] = true;
+                                    values[destination_slot] = left_value + right_value;
+                                    FLOW_ADVANCE
+                                },
+                                false -> obligation_flow(has_obligation)
+                            },
+                        false ->
+                            match operation_kind == BINOP_WRAP_ADD {
+                                true -> {
+                                    present[destination_slot] = true;
+                                    values[destination_slot] = wrap_add_u64(left_value, right_value);
+                                    FLOW_ADVANCE
+                                },
+                                false ->
+                                    match operation_kind == BINOP_EXACT_SUB {
+                                        true ->
+                                            match left_value >= right_value {
+                                                true -> {
+                                                    present[destination_slot] = true;
+                                                    values[destination_slot] = left_value - right_value;
+                                                    FLOW_ADVANCE
+                                                },
+                                                false -> obligation_flow(has_obligation)
+                                            },
+                                        false ->
+                                            match operation_kind == BINOP_WRAP_SUB {
+                                                true -> {
+                                                    present[destination_slot] = true;
+                                                    values[destination_slot] = wrap_sub_u64(left_value, right_value);
+                                                    FLOW_ADVANCE
+                                                },
+                                                false ->
+                                                    match operation_kind == BINOP_BIT_AND {
+                                                        true -> {
+                                                            present[destination_slot] = true;
+                                                            values[destination_slot] = left_value & right_value;
+                                                            FLOW_ADVANCE
+                                                        },
+                                                        false ->
+                                                            match operation_kind == BINOP_BIT_OR {
+                                                                true -> {
+                                                                    present[destination_slot] = true;
+                                                                    values[destination_slot] = left_value | right_value;
+                                                                    FLOW_ADVANCE
+                                                                },
+                                                                false ->
+                                                                    match operation_kind == BINOP_BIT_XOR {
+                                                                        true -> {
+                                                                            present[destination_slot] = true;
+                                                                            values[destination_slot] = left_value ^ right_value;
+                                                                            FLOW_ADVANCE
+                                                                        },
+                                                                        false -> FLOW_FALLBACK
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 public machine execute_fast_u64_binop(
     slots: VmFrameSlots,
     op: u64,
@@ -651,75 +830,9 @@ public machine execute_fast_u64_binop(
     rhs: u64,
     has_obligation: bool
 ) -> VmStepResult {
-    transition (dst >= MAX_VM_SLOTS || lhs >= MAX_VM_SLOTS || rhs >= MAX_VM_SLOTS) {
-        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-        false -> {
-            transition (!slots.present[lhs] || !slots.present[rhs]) {
-                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-                false -> execute_u64_binop_values(slots, op, dst, slots.values[lhs], slots.values[rhs], has_obligation)
-            }
-        }
-    }
-}
-
-machine execute_u64_binop_values(
-    slots: VmFrameSlots,
-    op: u64,
-    dst: u64,
-    a: u64,
-    b: u64,
-    has_obligation: bool
-) -> VmStepResult {
-    transition (op == BINOP_EXACT_ADD) {
-        true -> {
-            transition (a <= MISSING_INDEX - b) {
-                true -> VmStepResult { flow: FLOW_ADVANCE, slots: set_frame_slot(slots, dst, a + b) },
-                false -> VmStepResult { flow: obligation_flow(has_obligation), slots: slots }
-            }
-        },
-        false -> {
-            transition (op == BINOP_WRAP_ADD) {
-                true -> VmStepResult {
-                        flow: FLOW_ADVANCE,
-                        slots: set_frame_slot(slots, dst, wrap_add_u64(a, b))
-                    },
-                false -> {
-                    transition (op == BINOP_EXACT_SUB) {
-                        true -> {
-                            transition (a >= b) {
-                                true -> VmStepResult { flow: FLOW_ADVANCE, slots: set_frame_slot(slots, dst, a - b) },
-                                false -> VmStepResult { flow: obligation_flow(has_obligation), slots: slots }
-                            }
-                        },
-                        false -> {
-                            transition (op == BINOP_WRAP_SUB) {
-                                true -> VmStepResult {
-                                        flow: FLOW_ADVANCE,
-                                        slots: set_frame_slot(slots, dst, wrap_sub_u64(a, b))
-                                    },
-                                false -> {
-                                    transition (op == BINOP_BIT_AND) {
-                                        true -> VmStepResult { flow: FLOW_ADVANCE, slots: set_frame_slot(slots, dst, a & b) },
-                                        false -> {
-                                            transition (op == BINOP_BIT_OR) {
-                                                true -> VmStepResult { flow: FLOW_ADVANCE, slots: set_frame_slot(slots, dst, a | b) },
-                                                false -> {
-                                                    transition (op == BINOP_BIT_XOR) {
-                                                        true -> VmStepResult { flow: FLOW_ADVANCE, slots: set_frame_slot(slots, dst, a ^ b) },
-                                                        false -> VmStepResult { flow: FLOW_FALLBACK, slots: slots }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable updated_slots: VmFrameSlots = slots;
+    let flow: u64 = execute_fast_u64_binop_slice(@mutable updated_slots.present[..], @mutable updated_slots.values[..], op, dst, lhs, rhs, has_obligation);
+    VmStepResult { flow: flow, slots: updated_slots }
 }
 
 machine eval_cmp(
@@ -753,6 +866,31 @@ machine bool_to_u64(
     }
 }
 
+public machine execute_fast_u64_cmp_slice(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    operation_kind: u64,
+    destination_slot: u64,
+    left_slot: u64,
+    right_slot: u64
+) -> u64 {
+    let slot_capacity: u64 = min_u64(present.length, values.length);
+    transition (operation_kind != CMP_EQ && operation_kind != CMP_LT && operation_kind != CMP_LE) || destination_slot >= slot_capacity || left_slot >= slot_capacity
+            || right_slot >= slot_capacity {
+        true -> FLOW_FALLBACK,
+        false ->
+            match !present[left_slot] || !present[right_slot] {
+                true -> FLOW_FALLBACK,
+                false -> {
+                    let condition: bool = eval_cmp(operation_kind, values[left_slot], values[right_slot]);
+                    present[destination_slot] = true;
+                    values[destination_slot] = bool_to_u64(condition);
+                    FLOW_ADVANCE
+                }
+            }
+    }
+}
+
 public machine execute_fast_u64_cmp(
     slots: VmFrameSlots,
     op: u64,
@@ -760,20 +898,63 @@ public machine execute_fast_u64_cmp(
     lhs: u64,
     rhs: u64
 ) -> VmStepResult {
-    transition ((op != CMP_EQ && op != CMP_LT && op != CMP_LE) || dst >= MAX_VM_SLOTS || lhs >= MAX_VM_SLOTS || rhs >= MAX_VM_SLOTS) {
-        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-        false -> {
-            transition (!slots.present[lhs] || !slots.present[rhs]) {
-                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-                false -> {
-                    let cond: bool = eval_cmp(op, slots.values[lhs], slots.values[rhs]);
-                    VmStepResult {
-                        flow: FLOW_ADVANCE,
-                        slots: set_frame_slot(slots, dst, bool_to_u64(cond))
-                    }
-                }
+    mutable updated_slots: VmFrameSlots = slots;
+    let flow: u64 = execute_fast_u64_cmp_slice(@mutable updated_slots.present[..], @mutable updated_slots.values[..], op, dst, lhs, rhs);
+    VmStepResult { flow: flow, slots: updated_slots }
+}
+
+machine slot_occurs_in_slice_range(
+    slots: @[u64],
+    scan_position: u64,
+    count: u64,
+    target_slot: u64
+) -> bool
+    requires scan_position <= count
+    requires count <= slots.length
+    terminates by count - scan_position
+{
+    match scan_position < count {
+        false -> false,
+        true ->
+            match slots[scan_position] == target_slot {
+                true -> true,
+                false -> slot_occurs_in_slice_range(slots, scan_position + 1u64, count, target_slot)
+            }
+    }
+}
+
+machine check_self_rebind_slice_loop(
+    arg_slots: @[u64],
+    param_slots: @[u64],
+    param_position: u64,
+    count: u64
+) -> bool
+    requires param_position <= count
+    requires count <= arg_slots.length
+    requires count <= param_slots.length
+    terminates by count - param_position
+{
+    match param_position < count {
+        false -> false,
+        true -> {
+            let param_slot: u64 = param_slots[param_position];
+            let arg_slot: u64 = arg_slots[param_position];
+            match param_slot != arg_slot && slot_occurs_in_slice_range(arg_slots, param_position + 1u64, count, param_slot) {
+                true -> true,
+                false -> check_self_rebind_slice_loop(arg_slots, param_slots, param_position + 1u64, count)
             }
         }
+    }
+}
+
+public machine compute_edge_has_self_rebind_slice(
+    arg_slots: @[u64],
+    param_slots: @[u64],
+    arg_count: u64
+) -> bool {
+    match arg_count > arg_slots.length || arg_count > param_slots.length {
+        true -> true,
+        false -> check_self_rebind_slice_loop(arg_slots, param_slots, 0u64, arg_count)
     }
 }
 
@@ -782,73 +963,197 @@ public machine compute_edge_has_self_rebind(
     param_slots: [u64; 8],
     arg_count: u64
 ) -> bool {
-    transition (arg_count > MAX_EDGE_ARGS) {
-        true -> true,
-        false -> check_self_rebind_loop(arg_slots, param_slots, 0u64, arg_count)
-    }
+    compute_edge_has_self_rebind_slice(@arg_slots[..], @param_slots[..], arg_count)
 }
 
-machine check_self_rebind_loop(
-    arg_slots: [u64; 8],
-    param_slots: [u64; 8],
+machine all_edge_params_in_bounds_slice(
+    param_slots: @[u64],
     param_position: u64,
-    count: u64
-) -> bool
-    requires param_position <= MAX_EDGE_ARGS
-    requires count <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - param_position
-{
-    transition (param_position >= count || param_position >= MAX_EDGE_ARGS) {
-        true -> false,
-        false -> {
-            let param_slot: u64 = param_slots[param_position];
-            let arg_slot: u64 = arg_slots[param_position];
-            transition (param_slot != arg_slot && slot_occurs_in_range(arg_slots, param_position + 1u64, count, param_slot)) {
-                true -> true,
-                false -> check_self_rebind_loop(arg_slots, param_slots, param_position + 1u64, count)
-            }
-        }
-    }
-}
-
-machine slot_occurs_in_range(
-    slots: [u64; 8],
-    scan_position: u64,
     count: u64,
-    target_slot: u64
+    slot_capacity: u64
 ) -> bool
-    requires scan_position <= MAX_EDGE_ARGS
-    requires count <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - scan_position
+    requires param_position <= count
+    requires count <= param_slots.length
+    terminates by count - param_position
 {
-    transition (scan_position >= count || scan_position >= MAX_EDGE_ARGS) {
-        true -> false,
-        false -> {
-            transition (slots[scan_position] == target_slot) {
-                true -> true,
-                false -> slot_occurs_in_range(slots, scan_position + 1u64, count, target_slot)
+    match param_position < count {
+        false -> true,
+        true ->
+            match param_slots[param_position] >= slot_capacity {
+                true -> false,
+                false -> all_edge_params_in_bounds_slice(param_slots, param_position + 1u64, count, slot_capacity)
+            }
+    }
+}
+
+machine all_edge_args_present_slice(
+    present: @[bool],
+    arg_slots: @[u64],
+    arg_position: u64,
+    count: u64,
+    slot_capacity: u64
+) -> bool
+    requires arg_position <= count
+    requires count <= arg_slots.length
+    requires slot_capacity <= present.length
+    terminates by count - arg_position
+{
+    match arg_position < count {
+        false -> true,
+        true -> {
+            let slot: u64 = arg_slots[arg_position];
+            match slot >= slot_capacity {
+                true -> false,
+                false ->
+                    match !present[slot] {
+                        true -> false,
+                        false -> all_edge_args_present_slice(present, arg_slots, arg_position + 1u64, count, slot_capacity)
+                    }
             }
         }
     }
 }
 
-machine all_edge_params_in_bounds(
-    param_slots: [u64; 8],
-    param_position: u64,
-    count: u64
-) -> bool
-    requires param_position <= MAX_EDGE_ARGS
-    requires count <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - param_position
+machine write_edge_params_direct_slice(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    arg_slots: @[u64],
+    param_slots: @[u64],
+    arg_position: u64,
+    count: u64,
+    slot_capacity: u64
+)
+    requires arg_position <= count
+    requires count <= arg_slots.length
+    requires count <= param_slots.length
+    requires slot_capacity <= present.length
+    requires slot_capacity <= values.length
+    terminates by count - arg_position
 {
-    transition (param_position >= count || param_position >= MAX_EDGE_ARGS) {
-        true -> true,
-        false -> {
-            transition (param_slots[param_position] >= MAX_VM_SLOTS) {
+    match arg_position < count {
+        false -> {},
+        true -> {
+            let arg_slot: u64 = arg_slots[arg_position];
+            let param_slot: u64 = param_slots[arg_position];
+            match arg_slot == param_slot || arg_slot >= slot_capacity || param_slot >= slot_capacity {
+                true -> {},
+                false -> {
+                    present[param_slot] = true;
+                    values[param_slot] = values[arg_slot];
+                }
+            };
+            write_edge_params_direct_slice(present, values, arg_slots, param_slots, arg_position + 1u64, count, slot_capacity)
+        }
+    }
+}
+
+machine stage_edge_args_slice(
+    present: @[bool],
+    values: @[u64],
+    arg_slots: @[u64],
+    arg_position: u64,
+    count: u64,
+    slot_capacity: u64,
+    staged_values: @mutable [u64]
+) -> bool
+    requires arg_position <= count
+    requires count <= arg_slots.length
+    requires count <= staged_values.length
+    requires slot_capacity <= present.length
+    requires slot_capacity <= values.length
+    terminates by count - arg_position
+{
+    match arg_position < count {
+        false -> true,
+        true -> {
+            let slot: u64 = arg_slots[arg_position];
+            match slot >= slot_capacity {
                 true -> false,
-                false -> all_edge_params_in_bounds(param_slots, param_position + 1u64, count)
+                false ->
+                    match !present[slot] {
+                        true -> false,
+                        false -> {
+                            staged_values[arg_position] = values[slot];
+                            stage_edge_args_slice(present, values, arg_slots, arg_position + 1u64, count, slot_capacity, staged_values)
+                        }
+                    }
             }
         }
+    }
+}
+
+machine write_staged_edge_params_slice(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    param_slots: @[u64],
+    staged_values: @[u64],
+    arg_position: u64,
+    count: u64,
+    slot_capacity: u64
+)
+    requires arg_position <= count
+    requires count <= param_slots.length
+    requires count <= staged_values.length
+    requires slot_capacity <= present.length
+    requires slot_capacity <= values.length
+    terminates by count - arg_position
+{
+    match arg_position < count {
+        false -> {},
+        true -> {
+            let param_slot: u64 = param_slots[arg_position];
+            match param_slot < slot_capacity {
+                true -> {
+                    present[param_slot] = true;
+                    values[param_slot] = staged_values[arg_position];
+                },
+                false -> {}
+            };
+            write_staged_edge_params_slice(present, values, param_slots, staged_values, arg_position + 1u64, count, slot_capacity)
+        }
+    }
+}
+
+public machine execute_fast_edge_binding_slices(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    arg_slots: @[u64],
+    param_slots: @[u64],
+    arg_count: u64,
+    has_self_rebind: bool,
+    has_live_frontier_or_claims: bool,
+    staged_values: @mutable [u64]
+) -> u64 {
+    let slot_capacity: u64 = min_u64(present.length, values.length);
+    match has_live_frontier_or_claims || arg_count > arg_slots.length || arg_count > param_slots.length {
+        true -> FLOW_FALLBACK,
+        false ->
+            match !all_edge_params_in_bounds_slice(param_slots, 0u64, arg_count, slot_capacity) {
+                true -> FLOW_FALLBACK,
+                false ->
+                    match has_self_rebind {
+                        true ->
+                            match arg_count > staged_values.length {
+                                true -> FLOW_FALLBACK,
+                                false ->
+                                    match !stage_edge_args_slice(present, values, arg_slots, 0u64, arg_count, slot_capacity, staged_values) {
+                                        true -> FLOW_FALLBACK,
+                                        false -> {
+                                            write_staged_edge_params_slice(present, values, param_slots, staged_values, 0u64, arg_count, slot_capacity);
+                                            FLOW_ADVANCE
+                                        }
+                                    }
+                            },
+                        false ->
+                            match !all_edge_args_present_slice(present, arg_slots, 0u64, arg_count, slot_capacity) {
+                                true -> FLOW_FALLBACK,
+                                false -> {
+                                    write_edge_params_direct_slice(present, values, arg_slots, param_slots, 0u64, arg_count, slot_capacity);
+                                    FLOW_ADVANCE
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -857,140 +1162,19 @@ public machine execute_fast_edge_binding(
     edge: FastEdgePlan,
     has_live_frontier_or_claims: bool
 ) -> VmStepResult {
-    transition (has_live_frontier_or_claims || edge.arg_count > MAX_EDGE_ARGS) {
-        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-        false -> {
-            transition (!all_edge_params_in_bounds(edge.param_slots, 0u64, edge.arg_count)) {
-                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-                false -> {
-                    transition (edge.has_self_rebind) {
-                        true -> {
-                            let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                            let staged: StagedArgs = stage_edge_args(slots, edge.arg_slots, 0u64, edge.arg_count, zeros, true);
-                            transition (!staged.ok) {
-                                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-                                false -> {
-                                    let written: VmFrameSlots = write_edge_params(slots, edge.param_slots, staged.vals, 0u64, edge.arg_count);
-                                    VmStepResult { flow: FLOW_ADVANCE, slots: written }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (!all_edge_args_present(slots, edge.arg_slots, 0u64, edge.arg_count)) {
-                                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-                                false -> {
-                                    let written: VmFrameSlots = write_edge_params_direct(slots, edge.arg_slots, edge.param_slots, 0u64, edge.arg_count);
-                                    VmStepResult { flow: FLOW_ADVANCE, slots: written }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine all_edge_args_present(
-    slots: VmFrameSlots,
-    arg_slots: [u64; 8],
-    arg_position: u64,
-    count: u64
-) -> bool
-    requires arg_position <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - arg_position
-{
-    transition (arg_position >= count || arg_position >= MAX_EDGE_ARGS) {
-        true -> true,
-        false -> {
-            let slot: u64 = arg_slots[arg_position];
-            transition (slot >= MAX_VM_SLOTS) {
-                true -> false,
-                false -> {
-                    transition (!slots.present[slot]) {
-                        true -> false,
-                        false -> all_edge_args_present(slots, arg_slots, arg_position + 1u64, count)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine write_edge_params_direct(
-    slots: VmFrameSlots,
-    arg_slots: [u64; 8],
-    param_slots: [u64; 8],
-    arg_position: u64,
-    count: u64
-) -> VmFrameSlots
-    requires arg_position <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - arg_position
-{
-    transition (arg_position >= count || arg_position >= MAX_EDGE_ARGS) {
-        true -> slots,
-        false -> {
-            let arg_slot: u64 = arg_slots[arg_position];
-            let param_slot: u64 = param_slots[arg_position];
-            transition (arg_slot == param_slot || arg_slot >= MAX_VM_SLOTS) {
-                true -> write_edge_params_direct(slots, arg_slots, param_slots, arg_position + 1u64, count),
-                false -> {
-                    let next: VmFrameSlots = set_frame_slot(slots, param_slot, slots.values[arg_slot]);
-                    write_edge_params_direct(next, arg_slots, param_slots, arg_position + 1u64, count)
-                }
-            }
-        }
-    }
-}
-
-machine stage_edge_args(
-    slots: VmFrameSlots,
-    arg_slots: [u64; 8],
-    idx: u64,
-    count: u64,
-    vals: [u64; 8],
-    ok: bool
-) -> StagedArgs
-    requires idx <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - idx
-{
-    transition (!ok || idx >= count || idx >= MAX_EDGE_ARGS) {
-        true -> StagedArgs { vals: vals, ok: ok },
-        false -> {
-            let slot: u64 = arg_slots[idx];
-            transition (slot >= MAX_VM_SLOTS) {
-                true -> StagedArgs { vals: vals, ok: false },
-                false -> {
-                    transition (!slots.present[slot]) {
-                        true -> StagedArgs { vals: vals, ok: false },
-                        false -> {
-                            let next: [u64; 8] = set_u64_8(vals, idx, slots.values[slot]);
-                            stage_edge_args(slots, arg_slots, idx + 1u64, count, next, true)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine write_edge_params(
-    slots: VmFrameSlots,
-    param_slots: [u64; 8],
-    vals: [u64; 8],
-    idx: u64,
-    count: u64
-) -> VmFrameSlots
-    requires idx <= MAX_EDGE_ARGS
-    terminates by MAX_EDGE_ARGS - idx
-{
-    transition (idx >= count || idx >= MAX_EDGE_ARGS) {
-        true -> slots,
-        false -> {
-            let next: VmFrameSlots = set_frame_slot(slots, param_slots[idx], vals[idx]);
-            write_edge_params(next, param_slots, vals, idx + 1u64, count)
-        }
-    }
+    mutable updated_slots: VmFrameSlots = slots;
+    mutable staged_values: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let flow: u64 = execute_fast_edge_binding_slices(
+        @mutable updated_slots.present[..],
+        @mutable updated_slots.values[..],
+        @edge.arg_slots[..],
+        @edge.param_slots[..],
+        edge.arg_count,
+        edge.has_self_rebind,
+        has_live_frontier_or_claims,
+        @mutable staged_values[..]
+    );
+    VmStepResult { flow: flow, slots: updated_slots }
 }
 
 public const MAX_FAST_ARRAYS: u64 = 4u64;
@@ -1072,6 +1256,191 @@ machine empty_fast_array_slot(
         field_identity: 0u64,
         present: [false, false, false, false],
         values: [0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine empty_fast_array_table_state(
+) -> FastArrayTableState {
+    FastArrayTableState {
+        version: 0u64,
+        opaque_identity: 0u64,
+        valid: false,
+        active_count: 0u64,
+        allocated_count: 0u64,
+        element_pool_used: 0u64
+    }
+}
+
+machine find_fast_array_descriptor_slice(
+    descriptors: @[FastArraySlotDescriptor],
+    entry_position: u64,
+    active_count: u64,
+    field_identity: u64
+) -> u64
+    requires entry_position <= active_count
+    requires active_count <= descriptors.length
+    terminates by active_count - entry_position
+{
+    match entry_position < active_count {
+        false -> MISSING_INDEX,
+        true ->
+            match descriptors[entry_position].field_identity == field_identity {
+                true -> entry_position,
+                false -> find_fast_array_descriptor_slice(descriptors, entry_position + 1u64, active_count, field_identity)
+            }
+    }
+}
+
+machine clear_present_range_slice(
+    present_pool: @mutable [bool],
+    start: u64,
+    offset: u64,
+    length: u64
+)
+    requires start <= present_pool.length
+    requires length <= present_pool.length - start
+    requires offset <= length
+    terminates by length - offset
+{
+    match offset < length {
+        false -> {},
+        true -> {
+            present_pool[start + offset] = false;
+            clear_present_range_slice(present_pool, start, offset + 1u64, length)
+        }
+    }
+}
+
+public machine fast_array_table_get_slices(
+    state: FastArrayTableState,
+    descriptors: @[FastArraySlotDescriptor],
+    present_pool: @[bool],
+    value_pool: @[u64],
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64
+) -> FastArrayLookup {
+    match !state.valid || state.version != version || state.opaque_identity != opaque_identity {
+        true -> FastArrayLookup { found: false, value: 0u64 },
+        false -> {
+            let active_count: u64 = min_u64(state.active_count, descriptors.length);
+            let slot_index: u64 = find_fast_array_descriptor_slice(descriptors, 0u64, active_count, field_identity);
+            match slot_index >= active_count {
+                true -> FastArrayLookup { found: false, value: 0u64 },
+                false -> {
+                    let descriptor: FastArraySlotDescriptor = descriptors[slot_index];
+                    match element_index >= descriptor.element_length || descriptor.element_start > present_pool.length || element_index >= present_pool.length - descriptor.element_start
+                            || descriptor.element_start > value_pool.length || element_index >= value_pool.length - descriptor.element_start {
+                        true -> FastArrayLookup { found: false, value: 0u64 },
+                        false -> {
+                            let element_offset: u64 = descriptor.element_start + element_index;
+                            FastArrayLookup {
+                                found: present_pool[element_offset],
+                                value: value_pool[element_offset]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fast_array_table_set_slices(
+    state: FastArrayTableState,
+    descriptors: @mutable [FastArraySlotDescriptor],
+    present_pool: @mutable [bool],
+    value_pool: @mutable [u64],
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64,
+    array_length: u64,
+    value: u64
+) -> FastArrayTableState {
+    match element_index >= array_length || array_length == 0u64 {
+        true -> state,
+        false -> {
+            let needs_reset: bool = !state.valid || state.version != version || state.opaque_identity != opaque_identity;
+            let active_now: u64 = match needs_reset {
+                true -> 0u64,
+                false -> min_u64(state.active_count, descriptors.length)
+            };
+            let existing_position: u64 = find_fast_array_descriptor_slice(descriptors, 0u64, active_now, field_identity);
+            match existing_position < active_now {
+                true -> {
+                    let descriptor: FastArraySlotDescriptor = descriptors[existing_position];
+                    match element_index < descriptor.element_length && descriptor.element_start <= present_pool.length && element_index < present_pool.length - descriptor.element_start
+                            && descriptor.element_start <= value_pool.length && element_index < value_pool.length - descriptor.element_start {
+                        true -> {
+                            let element_offset: u64 = descriptor.element_start + element_index;
+                            present_pool[element_offset] = true;
+                            value_pool[element_offset] = value;
+                        },
+                        false -> {}
+                    };
+                    FastArrayTableState {
+                        version: version,
+                        opaque_identity: opaque_identity,
+                        valid: true,
+                        active_count: active_now,
+                        allocated_count: state.allocated_count,
+                        element_pool_used: state.element_pool_used
+                    }
+                },
+                false ->
+                    match active_now >= descriptors.length {
+                        true ->
+                            FastArrayTableState {
+                                version: version,
+                                opaque_identity: opaque_identity,
+                                valid: true,
+                                active_count: active_now,
+                                allocated_count: state.allocated_count,
+                                element_pool_used: state.element_pool_used
+                            },
+                        false -> {
+                            let pool_capacity: u64 = min_u64(present_pool.length, value_pool.length);
+                            let reused_pool_used: u64 = match needs_reset {
+                                true -> 0u64,
+                                false -> min_u64(state.element_pool_used, pool_capacity)
+                            };
+                            match reused_pool_used > present_pool.length || array_length > present_pool.length - reused_pool_used || reused_pool_used > value_pool.length
+                                    || array_length > value_pool.length - reused_pool_used {
+                                true ->
+                                    FastArrayTableState {
+                                        version: version,
+                                        opaque_identity: opaque_identity,
+                                        valid: true,
+                                        active_count: active_now,
+                                        allocated_count: state.allocated_count,
+                                        element_pool_used: reused_pool_used
+                                    },
+                                false -> {
+                                    clear_present_range_slice(present_pool, reused_pool_used, 0u64, array_length);
+                                    present_pool[reused_pool_used + element_index] = true;
+                                    value_pool[reused_pool_used + element_index] = value;
+                                    descriptors[active_now] = FastArraySlotDescriptor {
+                                        field_identity: field_identity,
+                                        element_start: reused_pool_used,
+                                        element_length: array_length
+                                    };
+                                    let next_active: u64 = active_now + 1u64;
+                                    FastArrayTableState {
+                                        version: version,
+                                        opaque_identity: opaque_identity,
+                                        valid: true,
+                                        active_count: next_active,
+                                        allocated_count: max_u64(state.allocated_count, next_active),
+                                        element_pool_used: reused_pool_used + array_length
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
