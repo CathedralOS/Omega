@@ -81,6 +81,7 @@ impl<'input> SideTableTyper<'input> {
     // A binary peer can supply the first concrete destination only after
     // the entire match has been typed. Land each normal predecessor too.
     fn land_numeric_arms(&mut self, expression: ExpressionHandle, expected: TypeId) {
+        use syntax_trees::expression::BinaryOperator;
         let ast = self.ast;
         let mut land = |value: ExpressionHandle| {
             if let Some(actual) = self
@@ -98,6 +99,19 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             ExpressionNode::Block(block) if block.tail.is_valid() => land(block.tail),
+            // Both sides of a bitwise join share one carrier. Unlike exact
+            // arithmetic, this has no intermediate rational rounding boundary.
+            ExpressionNode::Binary(binary)
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::BitwiseOr
+                        | BinaryOperator::BitwiseAnd
+                        | BinaryOperator::BitwiseXor
+                ) =>
+            {
+                land(binary.left);
+                land(binary.right);
+            }
             _ => {}
         }
     }

@@ -189,6 +189,30 @@ fn arithmetic_peers_land_all_anonymous_match_arms() {
 }
 
 #[test]
+fn bitwise_chains_land_each_dynamic_match_at_the_destination() {
+    let typed = parse_resolve_and_type(
+        "
+        machine flags(a:bool,b:bool,c:bool) -> u8 {
+            match a {true -> 1, false -> 0}
+            | match b {true -> 2, false -> 0}
+            | match c {true -> 4, false -> 0}
+        }
+    ",
+    );
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    // Six literals, three matches and two bitwise joins.
+    assert_eq!(
+        typed
+            .typed
+            .coercions
+            .iter()
+            .filter(|entry| entry.target_type == TypeId::U8)
+            .count(),
+        11
+    );
+}
+
+#[test]
 fn incompatible_match_arms_report_the_offending_expression() {
     for (arms, offending, expected, found) in [
         (
