@@ -38,11 +38,33 @@ pub(crate) enum RawWriteFrameMapping {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RawWriteFrameArgTargets {
+    pub(crate) offsets: Vec<u32>,
+    pub(crate) targets: Vec<RawWriteFrameTarget>,
+}
+
+impl RawWriteFrameArgTargets {
+    pub(crate) fn slot_count(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    pub(crate) fn slot(&self, formal: usize) -> &[RawWriteFrameTarget] {
+        let Some(&start) = self.offsets.get(formal) else {
+            return &[];
+        };
+        let Some(&end) = self.offsets.get(formal + 1) else {
+            return &[];
+        };
+        &self.targets[start as usize..end as usize]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RawForwardedWriteFrameSite {
     pub(crate) site: terminal_psi::CallSite,
     pub(crate) callee: MachineId,
     pub(crate) bindings: Vec<(u32, u32)>,
-    pub(crate) arg_targets: Vec<Vec<RawWriteFrameTarget>>,
+    pub(crate) arg_targets: RawWriteFrameArgTargets,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1645,107 +1667,117 @@ impl<'a> DescriptorDataflow<'a> {
         callee_structural_count: usize,
         callee_scalar_ids: &[ValueId],
         tracks_native_addresses: bool,
-    ) -> Result<Vec<Vec<RawWriteFrameTarget>>, &'static str> {
+    ) -> Result<RawWriteFrameArgTargets, &'static str> {
         let total = callee_structural_count
             + if tracks_native_addresses {
                 callee_scalar_ids.len()
             } else {
                 0
             };
-        let mut out = Vec::with_capacity(total);
+        let mut offsets = Vec::with_capacity(total + 1);
+        let mut flat_targets = Vec::with_capacity(total);
+        offsets.push(0);
         for parameter in 0..callee_structural_count {
-            let Some(actual) = self.actual_slot(call, parameter, &[]) else {
-                out.push(vec![RawWriteFrameTarget::Opaque]);
-                continue;
-            };
-            if let Some(targets) = self.native_write_targets(machine, before, &actual) {
-                let mut resolved = Vec::with_capacity(targets.len());
-                for target in targets {
-                    match target {
-                        StorageWriteTarget::NativeAddress(formal) => {
-                            resolved.push(RawWriteFrameTarget::NativeAddress(formal));
-                        }
-                        StorageWriteTarget::Storage(location) => {
-                            if let Some(classified) =
-                                self.classify_arg_location(machine, location, true)?
-                            {
-                                resolved.push(classified);
+            if let Some(actual) = self.actual_slot(call, parameter, &[]) {
+                if let Some(targets) = self.native_write_targets(machine, before, &actual) {
+                    for target in targets {
+                        match target {
+                            StorageWriteTarget::NativeAddress(formal) => {
+                                flat_targets.push(RawWriteFrameTarget::NativeAddress(formal));
+                            }
+                            StorageWriteTarget::Storage(location) => {
+                                if let Some(classified) =
+                                    self.classify_arg_location(machine, location, true)?
+                                {
+                                    flat_targets.push(classified);
+                                }
+                            }
+                            StorageWriteTarget::Unlocated => {
+                                flat_targets.push(RawWriteFrameTarget::Opaque);
                             }
                         }
-                        StorageWriteTarget::Unlocated => {
-                            resolved.push(RawWriteFrameTarget::Opaque);
-                        }
                     }
+                } else if let Some(storage) = self.canonical_storage(machine, before, &actual, None)
+                {
+                    if let Some(classified) = self.classify_arg_location(machine, storage, false)? {
+                        flat_targets.push(classified);
+                    }
+                } else {
+                    flat_targets.push(RawWriteFrameTarget::Opaque);
                 }
-                out.push(resolved);
-            } else if let Some(storage) = self.canonical_storage(machine, before, &actual, None) {
-                let mut resolved = Vec::new();
-                if let Some(classified) = self.classify_arg_location(machine, storage, false)? {
-                    resolved.push(classified);
-                }
-                out.push(resolved);
             } else {
-                out.push(vec![RawWriteFrameTarget::Opaque]);
+                flat_targets.push(RawWriteFrameTarget::Opaque);
             }
+            let end = u32::try_from(flat_targets.len())
+                .map_err(|_| "write-frame argument target count exceeds u32 range")?;
+            offsets.push(end);
         }
         if tracks_native_addresses {
             for &scalar_id in callee_scalar_ids {
-                let Some(actual) = call
+                if let Some(actual) = call
                     .native_address_arguments
                     .iter()
                     .find(|row| row.parameter == scalar_id)
-                else {
-                    out.push(vec![RawWriteFrameTarget::Opaque]);
-                    continue;
-                };
-                if actual.opaque || (actual.sources.is_empty() && actual.parameters.is_empty()) {
-                    out.push(vec![RawWriteFrameTarget::Opaque]);
-                    continue;
-                }
-                let mut resolved = Vec::new();
-                for &formal in &actual.parameters {
-                    resolved.push(RawWriteFrameTarget::NativeAddress(formal));
-                }
-                for observed in &actual.sources {
-                    let Some(captured) = states.get(&observed.at) else {
-                        resolved.push(RawWriteFrameTarget::Opaque);
-                        continue;
-                    };
-                    let source = &observed.location;
-                    if let Some(targets) = self.native_write_targets(machine, captured, source) {
-                        for target in targets {
-                            match target {
-                                StorageWriteTarget::NativeAddress(formal) => {
-                                    resolved.push(RawWriteFrameTarget::NativeAddress(formal));
-                                }
-                                StorageWriteTarget::Storage(location) => {
-                                    if let Some(classified) =
-                                        self.classify_arg_location(machine, location, true)?
-                                    {
-                                        resolved.push(classified);
+                {
+                    if actual.opaque || (actual.sources.is_empty() && actual.parameters.is_empty())
+                    {
+                        flat_targets.push(RawWriteFrameTarget::Opaque);
+                    } else {
+                        for &formal in &actual.parameters {
+                            flat_targets.push(RawWriteFrameTarget::NativeAddress(formal));
+                        }
+                        for observed in &actual.sources {
+                            let Some(captured) = states.get(&observed.at) else {
+                                flat_targets.push(RawWriteFrameTarget::Opaque);
+                                continue;
+                            };
+                            let source = &observed.location;
+                            if let Some(targets) =
+                                self.native_write_targets(machine, captured, source)
+                            {
+                                for target in targets {
+                                    match target {
+                                        StorageWriteTarget::NativeAddress(formal) => {
+                                            flat_targets
+                                                .push(RawWriteFrameTarget::NativeAddress(formal));
+                                        }
+                                        StorageWriteTarget::Storage(location) => {
+                                            if let Some(classified) =
+                                                self.classify_arg_location(machine, location, true)?
+                                            {
+                                                flat_targets.push(classified);
+                                            }
+                                        }
+                                        StorageWriteTarget::Unlocated => {
+                                            flat_targets.push(RawWriteFrameTarget::Opaque);
+                                        }
                                     }
                                 }
-                                StorageWriteTarget::Unlocated => {
-                                    resolved.push(RawWriteFrameTarget::Opaque);
+                            } else if let Some(storage) =
+                                self.canonical_storage(machine, captured, source, None)
+                            {
+                                if let Some(classified) =
+                                    self.classify_arg_location(machine, storage, true)?
+                                {
+                                    flat_targets.push(classified);
                                 }
+                            } else {
+                                flat_targets.push(RawWriteFrameTarget::Opaque);
                             }
                         }
-                    } else if let Some(storage) =
-                        self.canonical_storage(machine, captured, source, None)
-                    {
-                        if let Some(classified) =
-                            self.classify_arg_location(machine, storage, true)?
-                        {
-                            resolved.push(classified);
-                        }
-                    } else {
-                        resolved.push(RawWriteFrameTarget::Opaque);
                     }
+                } else {
+                    flat_targets.push(RawWriteFrameTarget::Opaque);
                 }
-                out.push(resolved);
+                let end = u32::try_from(flat_targets.len())
+                    .map_err(|_| "write-frame argument target count exceeds u32 range")?;
+                offsets.push(end);
             }
         }
-        Ok(out)
+        Ok(RawWriteFrameArgTargets {
+            offsets,
+            targets: flat_targets,
+        })
     }
 
     pub(crate) fn infer_direct_write_frame_dependency(
@@ -1893,11 +1925,13 @@ impl<'a> DescriptorDataflow<'a> {
                             cb.callee_scalar_ids,
                             tracks_native_addresses,
                         )?;
-                        for (callee_formal, targets) in arg_targets.into_iter().enumerate() {
+                        let mut target_iter = arg_targets.targets.into_iter();
+                        for (callee_formal, span) in arg_targets.offsets.windows(2).enumerate() {
                             let callee_formal = u32::try_from(callee_formal).map_err(
                                 |_| "write-frame dependency formal exceeds ordinal range",
                             )?;
-                            for target in targets {
+                            let count = (span[1] - span[0]) as usize;
+                            for target in target_iter.by_ref().take(count) {
                                 projections.push(RawWriteFrameMapping::Formal {
                                     binder: cb.binder,
                                     callee_formal,
