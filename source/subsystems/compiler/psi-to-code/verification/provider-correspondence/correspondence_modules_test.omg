@@ -1,12 +1,12 @@
 // Comprehensive tests for external_providers, bodies, callbacks, callback_roots,
 // boundary, and intrinsic_selection in `provider_correspondence`.
 
-use external_providers.omg as ep;
 use bodies.omg as bd;
-use callbacks.omg as cb;
-use callback_roots.omg as cbr;
 use boundary.omg as bnd;
-use intrinsic_selection.omg as isel;
+use callbacks/callback_roots.omg as cbr;
+use callbacks/callbacks.omg as cb;
+use selection/external_providers.omg as ep;
+use selection/intrinsic_selection.omg as isel;
 
 public data CorrespondenceModulesBufs {
     ext_providers: [|ep|::ExternalProviderRecord; 8];

@@ -1,8 +1,8 @@
 // Pre-optimization callback roots and installed interrupt helper roots.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/bodies/callback_roots.rs` 1:1.
 
-use callbacks.omg as cb;
-use external_providers.omg as ep;
+use callbacks/callbacks.omg as cb;
+use selection/external_providers.omg as ep;
 
 public const CBROOT_OK: u32 = 0u32;
 public const CBROOT_ERR_NO_UNIQUE_HELPER_APP: u32 = 1u32;

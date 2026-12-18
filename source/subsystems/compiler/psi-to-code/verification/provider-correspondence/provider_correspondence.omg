@@ -1,21 +1,24 @@
-// Package facade wiring all 9 `provider_correspondence` modules (`bodies`,
-// `boundary`, `callback_roots`, `callbacks`, `external_providers`,
-// `installation_reach`, `intrinsic_selection`, `provider_grants`,
-// `scoped_selection`) and `backend_direct_boundaries`
-// (`direct_boundaries_entrypoints.omg`) behind a single package entrypoint.
+// Canonical entry point and facade for `provider_correspondence`.
+//
+// Directory map:
+// - Root modules: `bodies`, `boundary`
+// - `callbacks/`: `callback_roots`, `callbacks`
+// - `selection/`: `external_providers`, `installation_reach`,
+//   `intrinsic_selection`, `provider_grants`, `scoped_selection`
+// - Sub-package: `direct-boundaries/` (`backend_direct_boundaries`)
 
 use {compiler_foundation}/graphs/reach.omg;
 use {backend_direct_boundaries}/direct_boundaries_entrypoints.omg as db_entry;
 use {backend_direct_boundaries}/schemas.omg as db_schemas;
 use bodies.omg as bd;
 use boundary.omg as bnd;
-use callback_roots.omg as cbr;
-use callbacks.omg as cb;
-use external_providers.omg as ep;
-use installation_reach.omg as ir;
-use intrinsic_selection.omg as isel;
-use provider_grants.omg as pg;
-use scoped_selection.omg as ss;
+use callbacks/callback_roots.omg as cbr;
+use callbacks/callbacks.omg as cb;
+use selection/external_providers.omg as ep;
+use selection/installation_reach.omg as ir;
+use selection/intrinsic_selection.omg as isel;
+use selection/provider_grants.omg as pg;
+use selection/scoped_selection.omg as ss;
 
 public machine pc_direct_binding_source_from_execution(
     execution_kind: u8

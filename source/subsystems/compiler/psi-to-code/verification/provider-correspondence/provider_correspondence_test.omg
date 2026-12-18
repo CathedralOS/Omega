@@ -6,15 +6,15 @@ use {compiler_foundation}/graphs/reach.omg;
 use {backend_direct_boundaries}/scoped_selection.omg as db_scoped;
 use {backend_direct_boundaries}/bindings.omg as db_bindings;
 use {backend_direct_boundaries}/schemas.omg as db_schemas;
-use scoped_selection.omg as ss;
-use installation_reach.omg as ir;
-use provider_grants.omg as pg;
 use bodies.omg as bd;
 use boundary.omg as bnd;
-use callback_roots.omg as cbr;
-use external_providers.omg as ep;
-use intrinsic_selection.omg as isel;
-use provider_correspondence_entrypoints.omg as pce;
+use callbacks/callback_roots.omg as cbr;
+use provider_correspondence.omg as pce;
+use selection/external_providers.omg as ep;
+use selection/installation_reach.omg as ir;
+use selection/intrinsic_selection.omg as isel;
+use selection/provider_grants.omg as pg;
+use selection/scoped_selection.omg as ss;
 
 public data CorrespondenceBufs {
     ws: |reach|::ReachWorkspace;
