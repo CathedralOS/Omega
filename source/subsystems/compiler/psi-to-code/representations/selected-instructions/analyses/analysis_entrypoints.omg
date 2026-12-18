@@ -19,6 +19,7 @@ use auto_vectorize_disjointness.omg as avd;
 use auto_vectorize_widening.omg as avw;
 use auto_vectorize_saturating.omg as avs;
 use auto_vectorize_memory_index.omg as avm;
+use auto_vectorize_reduction.omg as avr;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -353,4 +354,46 @@ public machine an_mixed_width_parameter(
     root_vreg: u32
 ) -> |avm|::ProjectedParamResult {
     |avm|::mixed_width_parameter(origins, entry_insts, params, base_kind, root_vreg)
+}
+
+public machine an_recognize_reduction_recurrence_with_scratch(
+    has_boundary_settlement: bool,
+    bindings: @[|avr|::EdgeRegBinding],
+    body: @[|avr|::ReductionBodyInst],
+    index_vreg: u32,
+    has_register_limit: bool,
+    limit_vreg: u32,
+    acc_is_comp_i32: bool,
+    acc_is_signed: bool,
+    vreg_count: u64,
+    originals_scratch: @mutable [u32]
+) -> |avr|::RecurrenceResult
+    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64
+{
+    |avr|::recognize_reduction_recurrence_with_scratch(
+        has_boundary_settlement,
+        bindings,
+        body,
+        index_vreg,
+        has_register_limit,
+        limit_vreg,
+        acc_is_comp_i32,
+        acc_is_signed,
+        vreg_count,
+        originals_scratch
+    )
+}
+
+public machine an_finish_reduction_into(
+    dag: @[|avr|::ReductionDagNodeSpec],
+    dag_len: u64,
+    root: u64,
+    caps: u32,
+    header_defs: @[|avr|::HeaderDefSpec],
+    reloads: u64,
+    accumulator: u32
+) -> |avr|::ReductionFinishResult
+    requires dag_len <= dag.length && root < dag_len
+{
+    |avr|::finish_reduction_into(dag, dag_len, root, caps, header_defs, reloads, accumulator)
 }

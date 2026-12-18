@@ -8,6 +8,7 @@ use auto_vectorize_disjointness.omg as avd;
 use auto_vectorize_widening.omg as avw;
 use auto_vectorize_saturating.omg as avs;
 use auto_vectorize_memory_index.omg as avm;
+use auto_vectorize_reduction.omg as avr;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -1985,4 +1986,167 @@ public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins(
     mutable acc_tbl: [u32; 4];
     |avm|::build_access_by_inst_into(4u64, @acc_rows[..], @mutable acc_tbl[..]);
     require_true(acc_tbl[0u64] == 1u32 && acc_tbl[1u64] == |avm|::NO_ACCESS_INDEX && acc_tbl[2u64] == 0u32 && acc_tbl[3u64] == |avm|::NO_ACCESS_INDEX);
+}
+
+public machine test_auto_vectorize_reduction_recurrence_and_finish(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    // 1. ForwardedBases header reload parsing & structural transport preservation.
+    let pairs: [|avr|::ForwardedHeaderPair; 2] = [
+        |avr|::ForwardedHeaderPair {
+            is_param_frame_addr_zero: true,
+            slot_id: 7u32,
+            addr_def_vreg: 20u32,
+            is_load64_zero: true,
+            load_src_vreg: 20u32,
+            load_dst_vreg: 21u32,
+            has_obligations_or_unclaimed_work: false
+        },
+        |avr|::ForwardedHeaderPair {
+            is_param_frame_addr_zero: false,
+            slot_id: 0u32,
+            addr_def_vreg: 0u32,
+            is_load64_zero: false,
+            load_src_vreg: 0u32,
+            load_dst_vreg: 0u32,
+            has_obligations_or_unclaimed_work: false
+        }
+    ];
+    mutable slots: [|avr|::ForwardedBaseSlot; 4];
+    let f_res: |avr|::ForwardedParseResult = |avr|::parse_forwarded_bases_into(@pairs[..], @mutable slots[..]);
+    require_true(f_res.ok && f_res.slot_count == 1u64 && f_res.instruction_count == 2u64);
+    require_true(|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_UNUSED, true, 0u32, 0u32));
+    require_true(|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 7u32, 21u32));
+    require_true(!|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 7u32, 22u32));
+
+    // 2. Reduction recurrence recognition: carried accumulator v1 updated via WrappingAddI64(v1, v4) -> SignExtendI32 -> CopyI64.
+    //    Also carries an invariant copied parameter v2 -> v6 (copied back to v2), which must be ignored!
+    let bindings: [|avr|::EdgeRegBinding; 3] = [
+        |avr|::EdgeRegBinding { is_register_transport: true, parameter: 0u32, argument: 5u32 },
+        |avr|::EdgeRegBinding { is_register_transport: true, parameter: 2u32, argument: 6u32 },
+        |avr|::EdgeRegBinding { is_register_transport: true, parameter: 1u32, argument: 9u32 }
+    ];
+    let body: [|avr|::ReductionBodyInst; 4] = [
+        |avr|::ReductionBodyInst {
+            inst_id: 10u32,
+            kind: |avr|::RED_INST_COPY_I64,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 6u32,
+            in0_vreg: 2u32,
+            has_in1: false,
+            in1_vreg: 0u32
+        },
+        |avr|::ReductionBodyInst {
+            inst_id: 11u32,
+            kind: |avr|::RED_INST_WRAPPING_ADD_I64,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 7u32,
+            in0_vreg: 1u32,
+            has_in1: true,
+            in1_vreg: 4u32
+        },
+        |avr|::ReductionBodyInst {
+            inst_id: 12u32,
+            kind: |avr|::RED_INST_SIGN_EXTEND_I32,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 8u32,
+            in0_vreg: 7u32,
+            has_in1: false,
+            in1_vreg: 0u32
+        },
+        |avr|::ReductionBodyInst {
+            inst_id: 13u32,
+            kind: |avr|::RED_INST_COPY_I64,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 9u32,
+            in0_vreg: 8u32,
+            has_in1: false,
+            in1_vreg: 0u32
+        }
+    ];
+    mutable originals: [u32; 16];
+    let rec_ok: |avr|::RecurrenceResult = |ae|::an_recognize_reduction_recurrence_with_scratch(
+        false,
+        @bindings[..],
+        @body[..],
+        0u32,
+        true,
+        3u32,
+        true,
+        true,
+        16u64,
+        @mutable originals[..]
+    );
+    require_true(rec_ok.found && rec_ok.accumulator == 1u32 && rec_ok.update_inst_id == 11u32 && rec_ok.term_vreg == 4u32 && rec_ok.normalize_kind == |avr|::NORM_SIGN_EXTEND_I32);
+
+    // Negative twin: boundary settlement or unsigned sign-mismatch fails closed.
+    let rec_boundary: |avr|::RecurrenceResult = |ae|::an_recognize_reduction_recurrence_with_scratch(
+        true,
+        @bindings[..],
+        @body[..],
+        0u32,
+        false,
+        0u32,
+        true,
+        true,
+        16u64,
+        @mutable originals[..]
+    );
+    require_true(!rec_boundary.found);
+    let rec_wrong_norm: |avr|::RecurrenceResult = |ae|::an_recognize_reduction_recurrence_with_scratch(
+        false,
+        @bindings[..],
+        @body[..],
+        0u32,
+        false,
+        0u32,
+        true,
+        false,
+        16u64,
+        @mutable originals[..]
+    );
+    require_true(!rec_wrong_norm.found);
+
+    // 3. `finish_reduction_into`: terminal MulI32x4 -> MLA pop, missing FMA key rejection, and header base-def conflict rejection.
+    let dag: [|avr|::ReductionDagNodeSpec; 3] = [
+        |avr|::ReductionDagNodeSpec {
+            kind: |avr|::RED_NODE_LOAD,
+            base_root_vreg: 10u32,
+            lhs: 0u64,
+            rhs: 0u64
+        },
+        |avr|::ReductionDagNodeSpec {
+            kind: |avr|::RED_NODE_LOAD,
+            base_root_vreg: 11u32,
+            lhs: 0u64,
+            rhs: 0u64
+        },
+        |avr|::ReductionDagNodeSpec {
+            kind: |avr|::RED_NODE_MUL_I32X4,
+            base_root_vreg: 0u32,
+            lhs: 0u64,
+            rhs: 1u64
+        }
+    ];
+    let h_ok: [|avr|::HeaderDefSpec; 1] = [|avr|::HeaderDefSpec { position: 0u64, def_vreg: 10u32 }];
+    let h_conflict: [|avr|::HeaderDefSpec; 1] = [|avr|::HeaderDefSpec { position: 2u64, def_vreg: 10u32 }];
+    let fin_no_fma: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 7u32, @h_ok[..], 2u64, 1u32);
+    require_true(!fin_no_fma.ok && fin_no_fma.new_dag_len == 3u64);
+    let fin_ok: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 15u32, @h_ok[..], 2u64, 1u32);
+    require_true(fin_ok.ok && fin_ok.input_idx == 0u64 && fin_ok.has_multiplier && fin_ok.multiplier_idx == 1u64 && fin_ok.new_dag_len == 2u64);
+    let fin_conflict: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 15u32, @h_conflict[..], 2u64, 1u32);
+    require_true(!fin_conflict.ok && fin_conflict.new_dag_len == 3u64);
 }
