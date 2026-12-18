@@ -216,3 +216,69 @@ public machine test_unbounded_policy_row_slice_builder()
     rows40[39u64].schema = 79u16;
     assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_INVALID_SCHEMA);
 }
+
+machine push_256_reverse_rows_loop(
+    sb: @mutable |pre|::RowSliceBuilder,
+    rows: @mutable [|pre|::ProjectedRow],
+    idx: u64
+) -> u8
+    requires rows.length == 256u64 && idx <= 256u64 && sb.row_count <= rows.length
+    ensures sb.row_count <= rows.length
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> |pre|::ERR_OK,
+        true -> {
+            let rev_key: u64 = 255u64 - idx;
+            let kind: u8 = match (rev_key % 2u64) == 0u64 {
+                true -> |pre|::KIND_PUBLIC_TRAIT,
+                false -> |pre|::KIND_PUBLIC_DATA
+            };
+            let err: u8 = |pre|::row_slice_builder_push(sb, rows, kind, true, false, rev_key, 4u64, 16u64, 16u64, 8u64, 8u64, 1u64);
+            match err != |pre|::ERR_OK {
+                true -> err,
+                false -> push_256_reverse_rows_loop(sb, rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_256_sorted_rows_loop(
+    rows: @[|pre|::ProjectedRow],
+    idx: u64
+) -> bool
+    requires rows.length == 256u64 && idx >= 1u64 && idx <= 256u64
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> true,
+        true -> {
+            let a: |pre|::ProjectedRow = rows[idx - 1u64];
+            let b: |pre|::ProjectedRow = rows[idx];
+            match a.kind < b.kind || (a.kind == b.kind && a.key_id < b.key_id) {
+                false -> false,
+                true -> verify_256_sorted_rows_loop(rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_row_slice_builder_heapsort_256_reverse_rows()
+    satisfies PolicyRowsEncodingTests::run
+    crashes? Trap
+{
+    let limits: |pre|::RowLimits = |pre|::RowLimits {
+        maximum_rows: 256u64,
+        maximum_owned_bytes: 262144u64,
+        maximum_sequence_elements: 1024u64,
+        row_slot_bytes: 64u64
+    };
+    mutable sb: |pre|::RowSliceBuilder;
+    mutable rows256: [|pre|::ProjectedRow; 256];
+    assert_true(|pre|::row_slice_builder_init(limits, 256u64, false, 256u64, @mutable sb) == |pre|::ERR_OK);
+    assert_true(push_256_reverse_rows_loop(@mutable sb, @mutable rows256[..], 0u64) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows256[..]) == |pre|::ERR_OK);
+    assert_true(verify_256_sorted_rows_loop(@rows256[..], 1u64));
+    // Re-running finish hits the strictly-sorted fast path.
+    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows256[..]) == |pre|::ERR_OK);
+}
