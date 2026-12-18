@@ -2,10 +2,13 @@
 // composing `instruction-selection/*`, `target-lowering/control_flow_and_calls`,
 // and `slp_vectorize` to lower `representations/abstract-operations` into
 // `representations/selected-instructions` for register targets.
+// Directory map:
+// - `select_pipeline.omg` — package entry point, abstract-operation selection pipeline, and unified lowering entrypoints
+// - `lowering/` — saturating arithmetic, record result layouts, and indirect result projection (`saturation`, `record_results`, `indirect_results`)
 
-use saturation.omg;
-use record_results.omg as record;
-use indirect_results.omg as indirect;
+use lowering/saturation.omg;
+use lowering/record_results.omg as record;
+use lowering/indirect_results.omg as indirect;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {backend_calling_conventions}/vocabulary.omg as abi;
@@ -2636,4 +2639,30 @@ public machine select_range(
             }
         }
     }
+}
+
+// Unified lowering entrypoints.
+
+public machine record_result_layout(
+    fields: @[u8]
+) -> |record|::Layout {
+    |record|::layout(fields)
+}
+
+public machine project_indirect_result(
+    plan: @|record|::Layout,
+    out: @mutable |selected_ir|::SelectedInstructionProgram,
+    pointer: u64,
+    destination: u64
+) -> bool {
+    |indirect|::project(plan, out, pointer, destination)
+}
+
+public machine clamp_saturating_word(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    instruction: |selected_ir|::SelectedInstructionEntry,
+    ty: u8,
+    first: u64
+) -> bool {
+    |saturation|::clamp_saturating_word(program, instruction, ty, first)
 }
