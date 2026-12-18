@@ -330,3 +330,276 @@ public machine test_result_lifetimes_and_views_entrypoints_wiring()
     let vres: |sv|::SourceViewResult = |entry|::resolve_source_view(@view_in);
     assert_true((vres.status == |sv|::sv_ok()) && !vres.found);
 }
+
+machine fill_sub_chain(
+    subs: @mutable [|rl|::RegionSubEntry],
+    idx: u64,
+    count: u64,
+    terminal: |rl|::RegionKey
+)
+    requires count <= subs.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            let next_target: |rl|::RegionKey = match idx + 1u64 == count {
+                true -> terminal,
+                false -> |rl|::make_region_param(5u32, 1u32, idx + 1u64)
+            };
+            subs[idx] = |rl|::RegionSubEntry {
+                param_arena: 5u32,
+                param_gen: 1u32,
+                param_ordinal: idx,
+                target: next_target
+            };
+            fill_sub_chain(subs, idx + 1u64, count, terminal)
+        }
+    }
+}
+
+machine init_deep_spine_levels(
+    types: @mutable [|rl|::TypeShapeEntry],
+    level: u64,
+    max_level: u64
+)
+    requires max_level <= 100u64
+    requires types.length >= 3u64
+    requires max_level <= types.length - 3u64
+    requires level <= max_level
+    terminates by max_level - level
+{
+    let tid: u64 = 2u64 + level;
+    types[tid].id = tid;
+    types[tid].shape_kind = |rl|::shape_record();
+    types[tid].canonical_matches_shape = true;
+    types[tid].field_count = 4u64;
+    types[tid].field_ids[0u64] = 100u64 + level * 10u64;
+    types[tid].field_ids[1u64] = 101u64 + level * 10u64;
+    types[tid].field_ids[2u64] = 102u64 + level * 10u64;
+    types[tid].field_ids[3u64] = 103u64 + level * 10u64;
+    match level == 0u64 {
+        true -> {
+            types[tid].field_types[0u64] = 1u64;
+            types[tid].field_region_start[0u64] = 0u64;
+            types[tid].field_region_count[0u64] = 1u64;
+        },
+        false -> {
+            types[tid].field_types[0u64] = tid - 1u64;
+            types[tid].field_region_start[0u64] = 0u64;
+            types[tid].field_region_count[0u64] = 4u64;
+        }
+    };
+    types[tid].field_types[1u64] = 1u64;
+    types[tid].field_region_start[1u64] = 1u64;
+    types[tid].field_region_count[1u64] = 1u64;
+    types[tid].field_types[2u64] = 1u64;
+    types[tid].field_region_start[2u64] = 2u64;
+    types[tid].field_region_count[2u64] = 1u64;
+    types[tid].field_types[3u64] = 1u64;
+    types[tid].field_region_start[3u64] = 3u64;
+    types[tid].field_region_count[3u64] = 1u64;
+    match level == max_level {
+        true -> {},
+        false -> init_deep_spine_levels(types, level + 1u64, max_level)
+    }
+}
+
+machine fill_ref_output_slots_and_inputs(
+    slots: @mutable [|rl|::OutputSlotInput],
+    inputs: @mutable [|rl|::InputDependency],
+    idx: u64,
+    slot_count: u64
+)
+    requires slot_count <= 1000u64
+    requires slot_count <= slots.length
+    requires slot_count + slot_count <= inputs.length
+    requires idx <= slot_count
+    terminates by slot_count - idx
+{
+    match idx == slot_count {
+        true -> {},
+        false -> {
+            let reg: |rl|::RegionKey = |rl|::make_region_param(9u32, 1u32, idx);
+            let slot_path: |rl|::StructuralPath = |rl|::path_push(
+                |rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), idx + 1u64),
+                |rl|::seg_fixed_index(),
+                idx
+            );
+            let fam_path: |rl|::StructuralPath = |rl|::declared_storage_path(slot_path);
+            slots[idx] = |rl|::OutputSlotInput {
+                position: idx,
+                path: slot_path,
+                formal_access: |rl|::access_mutable(),
+                descriptor_access: |rl|::access_shared()
+            };
+            inputs[idx] = |rl|::InputDependency {
+                region: reg,
+                is_stored: true,
+                arg_index: idx,
+                access: |rl|::access_write_only(),
+                path: fam_path
+            };
+            inputs[slot_count + idx] = |rl|::InputDependency {
+                region: reg,
+                is_stored: false,
+                arg_index: slot_count + idx,
+                access: |rl|::access_shared(),
+                path: |rl|::empty_path()
+            };
+            fill_ref_output_slots_and_inputs(slots, inputs, idx + 1u64, slot_count)
+        }
+    }
+}
+
+machine check_ref_outputs(
+    entries: @[|rl|::RefOutputEntry],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= entries.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match entries[idx].position == idx && entries[idx].access == |rl|::access_shared() && entries[idx].dep_count == 1u64 {
+                false -> false,
+                true -> check_ref_outputs(entries, idx + 1u64, count)
+            }
+    }
+}
+
+public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+{
+    // 1. Acyclic region substitution chain of length 12 (> legacy 9-step cap).
+    let r_start: |rl|::RegionKey = |rl|::make_region_param(5u32, 1u32, 0u64);
+    let r_end: |rl|::RegionKey = |rl|::make_region_fixed(99u32);
+    mutable chain: [|rl|::RegionSubEntry; 16];
+    fill_sub_chain(@mutable chain[..], 0u64, 12u64, r_end);
+    let chain_res: |rl|::RegionResolveResult = |rl|::resolve_region(r_start, @chain[..], 12u64);
+    assert_true(chain_res.status == |rl|::rl_ok());
+    assert_true(chain_res.known);
+    assert_true(|rl|::region_key_eq(chain_res.region, r_end));
+
+    // Negative twin: 12-step cycle fails closed with err_sub_cycle.
+    chain[11u64].target = r_start;
+    let cyc_res: |rl|::RegionResolveResult = |rl|::resolve_region(r_start, @chain[..], 12u64);
+    assert_true(cyc_res.status == |rl|::err_sub_cycle());
+
+    // 2. Frontier walk over a 6-level 4-field record spine: peak stack depth 22 (> 16),
+    //    22 reference members (> 8), and 4-region propagation preserving regions 2 and 3.
+    mutable types: [|rl|::TypeShapeEntry; 10];
+    types[0u64].id = 0u64;
+    types[0u64].shape_kind = |rl|::shape_scalar();
+    types[1u64].id = 1u64;
+    types[1u64].shape_kind = |rl|::shape_reference();
+    types[1u64].access = |rl|::access_shared();
+    types[1u64].child_type = 0u64;
+    init_deep_spine_levels(@mutable types[..], 0u64, 6u64);
+
+    let r0: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 0u64);
+    let r1: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 1u64);
+    let r2: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 2u64);
+    let r3: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 3u64);
+    let root_regs: [|rl|::RegionKey; 4] = [r0, r1, r2, r3];
+
+    // Dirty caller-owned stack and output buffers must be overwritten cleanly.
+    mutable stack_buf: [|rl|::WorkFrame; 32];
+    stack_buf[0u64].is_erased_check = true;
+    stack_buf[5u64].record_id = 777u64;
+    mutable member_buf: [|rl|::MemberEntry; 32];
+    member_buf[0u64].region = |rl|::make_region_fixed(555u32);
+    member_buf[21u64].region = |rl|::make_region_fixed(555u32);
+
+    let walk_ok: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        8u64,
+        @root_regs[..],
+        4u64,
+        false,
+        false,
+        @mutable stack_buf[..],
+        @mutable member_buf[..]
+    );
+    assert_true(walk_ok.status == |rl|::rl_ok());
+    assert_true(walk_ok.known);
+    assert_true(walk_ok.member_count == 22u64);
+    // Deepest level-0 leaves emit r0, r1, r2, r3 first, then unwind levels 1..6 (r1, r2, r3 each).
+    assert_true(|rl|::region_key_eq(member_buf[0u64].region, r0));
+    assert_true(|rl|::region_key_eq(member_buf[1u64].region, r1));
+    assert_true(|rl|::region_key_eq(member_buf[2u64].region, r2));
+    assert_true(|rl|::region_key_eq(member_buf[3u64].region, r3));
+    assert_true(|rl|::region_key_eq(member_buf[20u64].region, r2));
+    assert_true(|rl|::region_key_eq(member_buf[21u64].region, r3));
+
+    // Negative twins: legacy walk_frontier and undersized stack/members slices fail closed.
+    let legacy_walk: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 8u64, root_regs, 4u64, false, false);
+    assert_true(legacy_walk.status == |rl|::err_capacity());
+    assert_true(!legacy_walk.known);
+
+    let small_stack_walk: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        8u64,
+        @root_regs[..],
+        4u64,
+        false,
+        false,
+        @mutable stack_buf[0u64..18u64],
+        @mutable member_buf[..]
+    );
+    assert_true(small_stack_walk.status == |rl|::err_capacity());
+
+    let small_member_walk: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        8u64,
+        @root_regs[..],
+        4u64,
+        false,
+        false,
+        @mutable stack_buf[..],
+        @mutable member_buf[0u64..16u64]
+    );
+    assert_true(small_member_walk.status == |rl|::err_capacity());
+
+    // 3. Declared reference outputs over 12 slots (> legacy 8-slot cap).
+    mutable slots: [|rl|::OutputSlotInput; 16];
+    mutable inputs: [|rl|::InputDependency; 32];
+    fill_ref_output_slots_and_inputs(@mutable slots[..], @mutable inputs[..], 0u64, 12u64);
+
+    mutable out_entries: [|rl|::RefOutputEntry; 16];
+    out_entries[0u64].position = 999u64;
+    out_entries[11u64].dep_count = 999u64;
+
+    let outs_ok: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 24u64, @mutable out_entries[..]);
+    assert_true(outs_ok.status == |rl|::rl_ok());
+    assert_true(outs_ok.count == 12u64);
+    assert_true(check_ref_outputs(@out_entries[..], 0u64, 12u64));
+
+    // Negative twins: legacy wrapper and undersized output slice fail closed with err_capacity
+    // instead of silently skipping slots >= 8.
+    let legacy_outs: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 12u64, @inputs[..], 24u64);
+    assert_true(legacy_outs.status == |rl|::err_capacity());
+
+    let small_outs: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(
+        @slots[..],
+        12u64,
+        @inputs[..],
+        24u64,
+        @mutable out_entries[0u64..8u64]
+    );
+    assert_true(small_outs.status == |rl|::err_capacity());
+
+    // Negative twin: missing readable anchor on slot 11 (beyond legacy 8-slot cap) is caught.
+    let missing_anchor: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 23u64, @mutable out_entries[..]);
+    assert_true(missing_anchor.status == |rl|::err_no_readable_anchor());
+
+    // Negative twin: invalid writable path on slot 11 is caught with err_bad_writable_path.
+    slots[11u64].path = |rl|::path_push(|rl|::empty_path(), |rl|::seg_all_elements(), 0u64);
+    let bad_path: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 24u64, @mutable out_entries[..]);
+    assert_true(bad_path.status == |rl|::err_bad_writable_path());
+}
