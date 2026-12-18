@@ -1154,3 +1154,110 @@ public machine test_region_tree_and_meet_unbounded_slices()
         }
     }
 }
+
+public machine test_resident_contents_unbounded_slices()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    mutable entries: [|rc|::ResidentEntry; 24] = zero_value::<[|rc|::ResidentEntry; 24]>();
+    mutable len: u64 = 0u64;
+    let claims: [u64; 2] = [10u64, 20u64];
+
+    // Insert 24 distinct slots in reverse order (> RC_MAX_SLOTS = 16).
+    insert_24_slots_reverse(@mutable entries[..], @mutable len, 24u64);
+    assert_true(len == 24u64);
+
+    let slot1: |rc|::ResidentSlot = make_slot(1u64);
+    let slot20: |rc|::ResidentSlot = make_slot(20u64);
+    let slot24: |rc|::ResidentSlot = make_slot(24u64);
+    let slot99: |rc|::ResidentSlot = make_slot(99u64);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot1) == 1u64);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot20) == 20u64);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot24) == 24u64);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot99) == 0u64);
+
+    // Full buffer fails closed on new distinct slot, but allows in-place overwrite.
+    let extra_entry: |rc|::ResidentEntry = |rc|::ResidentEntry {
+        slot: slot99,
+        field_kind: |rc|::RC_FIELD_INSTALLED,
+        claim_start: 0u64,
+        claim_count: 1u64
+    };
+    assert_true(!|rc|::rc_insert_slice(@mutable entries[..], @mutable len, extra_entry));
+    assert_true(len == 24u64);
+
+    let vacant20: |rc|::ResidentEntry = |rc|::ResidentEntry {
+        slot: slot20,
+        field_kind: |rc|::RC_FIELD_VACANT,
+        claim_start: 0u64,
+        claim_count: 0u64
+    };
+    assert_true(|rc|::rc_insert_slice(@mutable entries[..], @mutable len, vacant20));
+    assert_true(len == 24u64);
+
+    // Vacant owner scan reaches past index 16 and finds place 20.
+    let vac: |rc|::VacantOwnerResult = |rc|::rc_vacant_owner_slice(@entries[..], len);
+    assert_true(vac.found && vac.place == 20u64);
+
+    // Exposing place 20 fails closed with RC_ERR_UNRESTORED; exposing place 24 replaces it.
+    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 20u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
+    assert_true(len == 24u64);
+    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 24u64, false, 0u64) == |rc|::RC_OK);
+    assert_true(len == 23u64 && |rc|::rc_get_slice(@entries[..], len, slot24) == 0u64);
+
+    // Removing slot 20 clears the vacancy; meet agrees across 22-entry slices (> 16).
+    assert_true(|rc|::rc_remove_slice(@mutable entries[..], @mutable len, slot20));
+    assert_true(len == 22u64 && (!|rc|::rc_vacant_owner_slice(@entries[..], len).found));
+
+    mutable other: [|rc|::ResidentEntry; 24] = entries;
+    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other[..], len, @claims[..]) == |rc|::RC_OK);
+    other[21u64].claim_start = 1u64;
+    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other[..], len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
+
+    // Fail-closed corrupt length checks (> backing slice capacity).
+    mutable bad_len: u64 = 25u64;
+    assert_true(|rc|::rc_get_slice(@entries[..], bad_len, slot1) == 0u64);
+    assert_true(!|rc|::rc_insert_slice(@mutable entries[..], @mutable bad_len, extra_entry));
+    assert_true(!|rc|::rc_remove_slice(@mutable entries[..], @mutable bad_len, slot1));
+    assert_true(!|rc|::rc_vacant_owner_slice(@entries[..], bad_len).found);
+    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], bad_len, @other[..], bad_len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
+    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable bad_len, true, 1u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
+
+    machine make_slot(
+        place: u64
+    ) -> |rc|::ResidentSlot {
+        |rc|::ResidentSlot {
+            owner_place: place,
+            owner_seg: 0u64,
+            has_owner_seg: false,
+            carrier: 10u64,
+            field_seg: 1u64,
+            elem_seg: 0u64,
+            has_elem_seg: false
+        }
+    }
+
+    machine insert_24_slots_reverse(
+        entries: @mutable [|rc|::ResidentEntry],
+        len: @mutable u64,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 24u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let entry: |rc|::ResidentEntry = |rc|::ResidentEntry {
+                    slot: make_slot(remaining),
+                    field_kind: |rc|::RC_FIELD_INSTALLED,
+                    claim_start: 0u64,
+                    claim_count: 1u64
+                };
+                assert_true(|rc|::rc_insert_slice(entries, len, entry));
+                insert_24_slots_reverse(entries, len, remaining - 1u64)
+            }
+        }
+    }
+}
