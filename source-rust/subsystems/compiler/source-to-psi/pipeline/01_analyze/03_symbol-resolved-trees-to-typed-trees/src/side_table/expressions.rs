@@ -1294,7 +1294,9 @@ impl<'input> SideTableTyper<'input> {
                     None
                 };
 
-                let (owner_symbol, mut bindings) = nominal_type
+                let field_lookup_type =
+                    nominal_type.map(|ty| self.unwrap_layout_storage_value_type(ty).unwrap_or(ty));
+                let (owner_symbol, mut bindings) = field_lookup_type
                     .and_then(|ty| self.typed.type_pool.row(ty))
                     .map(|row| match row.kind {
                         TypeKind::Data => (Some(row.data_first), Vec::new()),
