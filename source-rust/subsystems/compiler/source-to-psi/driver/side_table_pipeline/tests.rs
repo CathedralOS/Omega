@@ -1887,6 +1887,50 @@ machine main() {{ overwrite(@mutable NAME[{range}]); }}
 }
 
 #[test]
+fn qualified_record_array_keeps_issued_elements_through_a_stored_borrow() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let family = "samples/spec/resources/linear_owner_borrowed_projection";
+    let _artifact =
+        publish_sample_entry_with_imports(&root, &format!("{family}/local/main.omg"), &library)
+            .expect("the stored array reference preserves issued element memberships");
+    let errors = publish_sample_entry_with_imports(
+        &root,
+        &format!("{family}/invalid_local/main.omg"),
+        &library,
+    )
+    .expect_err("the owner still holds an exclusive borrow");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("while local borrow")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn returned_mutable_slice_preserves_extent_across_a_local_write() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let family = "samples/spec/resources/mutable_slice_element_write_bound";
+    let _artifact =
+        publish_sample_entry_with_imports(&root, &format!("{family}/local/main.omg"), &library)
+            .expect("writing index one preserves the two-element lower bound");
+    let errors = publish_sample_entry_with_imports(
+        &root,
+        &format!("{family}/invalid_local/main.omg"),
+        &library,
+    )
+    .expect_err("the lower bound does not cover index two");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot prove storage index bounds")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn writes_through_fixed_windows_preserve_parent_slice_length() {
     let source = include_str!("../../tests/fixtures/slices/run/window_writes/main.omg");
     assert_main_returns_true(source);

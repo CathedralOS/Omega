@@ -3823,20 +3823,20 @@ impl<'a> SideTableContext<'a> {
         None
     }
 
-    fn type_reference_has_nested_policy(&self, type_reference: TypeReferenceHandle) -> bool {
+    // Array and slice TypeIds identify carriers. Lower constrained elements from
+    // their authored references so domain memberships survive alongside policies.
+    fn type_reference_has_nested_constraint(&self, type_reference: TypeReferenceHandle) -> bool {
         if !type_reference.is_valid() {
             return false;
         }
         match self.syntax.type_references.type_reference(type_reference) {
-            syntax_trees::types::TypeReferenceNode::Constrained { .. } => {
-                self.policy_for_type_reference(type_reference).is_some()
-            }
+            syntax_trees::types::TypeReferenceNode::Constrained { .. } => true,
             syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. }
             | syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
-                self.type_reference_has_nested_policy(*element_type)
+                self.type_reference_has_nested_constraint(*element_type)
             }
             syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
-                self.type_reference_has_nested_policy(*referee)
+                self.type_reference_has_nested_constraint(*referee)
             }
             _ => false,
         }
@@ -4500,7 +4500,7 @@ impl<'a> SideTableContext<'a> {
                 element_type,
                 ref length,
             } = *self.syntax.type_references.type_reference(type_reference)
-            && (self.type_reference_has_nested_policy(element_type)
+            && (self.type_reference_has_nested_constraint(element_type)
                 || matches!(
                     length,
                     syntax_trees::types::FixedArrayLength::ConstParameter(_)
@@ -4517,14 +4517,14 @@ impl<'a> SideTableContext<'a> {
             );
         }
         if type_reference.is_valid() {
-            let slice_with_policy =
+            let slice_with_constraint =
                 match *self.syntax.type_references.type_reference(type_reference) {
                     syntax_trees::types::TypeReferenceNode::Reference {
                         access, referee, ..
                     } => {
                         if let syntax_trees::types::TypeReferenceNode::Slice { element_type } =
                             *self.syntax.type_references.type_reference(referee)
-                            && self.type_reference_has_nested_policy(element_type)
+                            && self.type_reference_has_nested_constraint(element_type)
                             && let Some(row) = self.typed.type_pool.row(type_id)
                         {
                             if row.kind == TypeKind::Reference
@@ -4557,7 +4557,7 @@ impl<'a> SideTableContext<'a> {
                         }
                     }
                     syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
-                        if self.type_reference_has_nested_policy(element_type)
+                        if self.type_reference_has_nested_constraint(element_type)
                             && let Some(row) = self.typed.type_pool.row(type_id)
                             && row.kind == TypeKind::Slice
                             && let Some(element_type_id) = TypeId::new(row.data_first)
@@ -4569,7 +4569,7 @@ impl<'a> SideTableContext<'a> {
                     }
                     _ => None,
                 };
-            if let Some((element_type, element_type_id, access)) = slice_with_policy {
+            if let Some((element_type, element_type_id, access)) = slice_with_constraint {
                 let element_value = self
                     .lower_type_for_reference(
                         machine_id,
