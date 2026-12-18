@@ -8233,7 +8233,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 )?;
             }
-            if named_domain_excluded {
+            let has_mixed_case_and_non_case = arms
+                .iter()
+                .any(|(selector, _)| matches!(selector, Selector::Case(_)))
+                && arms
+                    .iter()
+                    .any(|(selector, _)| !matches!(selector, Selector::Case(_)));
+            if named_domain_excluded || has_mixed_case_and_non_case {
                 for (selector, arm_value) in &mut arms {
                     if let Selector::Case(case_sel) = selector {
                         let case_test = Expression {
