@@ -1357,7 +1357,8 @@ public machine canonicalize_unsafe_service_identities_with_scratch(
                     };
                     match sort_ok {
                         false -> CanonicalizeUnsafeIdentitiesResult { ok: false, count: 0u64 },
-                        true -> CanonicalizeUnsafeIdentitiesResult {
+                        true ->
+                            CanonicalizeUnsafeIdentitiesResult {
                                 ok: true,
                                 count: dedup_unsafe_identities_keep_last_loop(identities, identity_count, 1u64, 1u64)
                             }
@@ -1416,4 +1417,151 @@ public machine lookup_unsafe_service_atom(
     requires identity_count <= identities.length
 {
     lookup_unsafe_service_loop(identities, 0u64, identity_count, identity_digest)
+}
+
+// Mirrors PR #22145 `07_checked-program-to-psi/src/production/accepted.rs::unsafe_services_from_identities`:
+// accepts sparse strictly-ordered positive `ServiceId`s while failing closed on
+// zero, duplicate, out-of-order IDs, or undersized dense output slices.
+public const SPARSE_SERVICES_OK: u64 = 0u64;
+public const SPARSE_SERVICES_ERR_UNORDERED_OR_ZERO: u64 = 1u64;
+public const SPARSE_SERVICES_ERR_CAPACITY: u64 = 2u64;
+
+public data PublishedServiceRow [copy] {
+    service_id: u64;
+    identity_digest: u64;
+}
+
+public data SparseUnsafeServicesResult [copy] {
+    status_code: u64;
+    slot_count: u64;
+}
+
+machine validate_strict_service_ids_loop(
+    services: @[PublishedServiceRow],
+    service_count: u64,
+    current_index: u64,
+    previous_id: u64
+) -> u64
+    requires service_count <= services.length
+    requires current_index <= service_count
+    terminates by service_count - current_index
+{
+    match current_index < service_count {
+        false -> previous_id,
+        true -> {
+            let service_id: u64 = services[current_index].service_id;
+            match service_id > previous_id {
+                false -> 0u64,
+                true -> validate_strict_service_ids_loop(services, service_count, current_index + 1u64, service_id)
+            }
+        }
+    }
+}
+
+machine clear_sparse_service_slots_loop(
+    slot_has_atom: @mutable [bool],
+    slot_atom_kind: @mutable [u64],
+    slot_count: u64,
+    current_index: u64
+)
+    requires slot_count <= slot_has_atom.length
+    requires slot_count <= slot_atom_kind.length
+    requires current_index <= slot_count
+    terminates by slot_count - current_index
+{
+    match current_index < slot_count {
+        false -> {},
+        true -> {
+            slot_has_atom[current_index] = false;
+            slot_atom_kind[current_index] = 0u64;
+            clear_sparse_service_slots_loop(slot_has_atom, slot_atom_kind, slot_count, current_index + 1u64)
+        }
+    }
+}
+
+machine populate_sparse_unsafe_services_loop(
+    services: @[PublishedServiceRow],
+    service_count: u64,
+    canonical_identities: @[UnsafeServiceIdentityRow],
+    canonical_count: u64,
+    slot_has_atom: @mutable [bool],
+    slot_atom_kind: @mutable [u64],
+    slot_count: u64,
+    current_index: u64
+)
+    requires service_count <= services.length
+    requires canonical_count <= canonical_identities.length
+    requires slot_count <= slot_has_atom.length
+    requires slot_count <= slot_atom_kind.length
+    requires current_index <= service_count
+    terminates by service_count - current_index
+{
+    match current_index < service_count {
+        false -> {},
+        true -> {
+            let row: PublishedServiceRow = services[current_index];
+            match row.service_id > 0u64 && row.service_id <= slot_count {
+                false -> {},
+                true -> {
+                    let slot_index: u64 = row.service_id - 1u64;
+                    let found: UnsafeServiceLookup = lookup_unsafe_service_atom(canonical_identities, canonical_count, row.identity_digest);
+                    slot_has_atom[slot_index] = found.found;
+                    slot_atom_kind[slot_index] = found.atom_kind;
+                }
+            };
+            populate_sparse_unsafe_services_loop(
+                services,
+                service_count,
+                canonical_identities,
+                canonical_count,
+                slot_has_atom,
+                slot_atom_kind,
+                slot_count,
+                current_index + 1u64
+            )
+        }
+    }
+}
+
+public machine map_sparse_unsafe_services(
+    services: @[PublishedServiceRow],
+    service_count: u64,
+    canonical_identities: @[UnsafeServiceIdentityRow],
+    canonical_count: u64,
+    slot_has_atom: @mutable [bool],
+    slot_atom_kind: @mutable [u64]
+) -> SparseUnsafeServicesResult
+    requires service_count <= services.length
+    requires canonical_count <= canonical_identities.length
+{
+    match service_count == 0u64 {
+        true -> SparseUnsafeServicesResult { status_code: SPARSE_SERVICES_OK, slot_count: 0u64 },
+        false -> {
+            let max_id: u64 = validate_strict_service_ids_loop(services, service_count, 0u64, 0u64);
+            match max_id == 0u64 {
+                true -> SparseUnsafeServicesResult {
+                        status_code: SPARSE_SERVICES_ERR_UNORDERED_OR_ZERO,
+                        slot_count: 0u64
+                    },
+                false ->
+                    match max_id <= slot_has_atom.length && max_id <= slot_atom_kind.length {
+                        false -> SparseUnsafeServicesResult { status_code: SPARSE_SERVICES_ERR_CAPACITY, slot_count: 0u64 },
+                        true -> {
+                            clear_sparse_service_slots_loop(slot_has_atom, slot_atom_kind, max_id, 0u64);
+                            populate_sparse_unsafe_services_loop(
+                                services,
+                                service_count,
+                                canonical_identities,
+                                canonical_count,
+                                slot_has_atom,
+                                slot_atom_kind,
+                                max_id,
+                                0u64
+                            );
+                            SparseUnsafeServicesResult { status_code: SPARSE_SERVICES_OK, slot_count: max_id }
+                        }
+                    }
+            }
+        }
+    }
 }

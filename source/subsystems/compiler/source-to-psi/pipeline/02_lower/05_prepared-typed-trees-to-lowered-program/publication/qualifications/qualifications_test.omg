@@ -1153,3 +1153,25 @@ public machine test_boundary_route_kind_and_canonical_identity_twins()
     assert_eq_u64(|entry|::resolve_canonical_declaration_identity(42u64, 9u64), 42u64);
     assert_eq_u64(|entry|::resolve_canonical_declaration_identity(0u64, 9u64), 9u64);
 }
+
+public machine test_boundary_route_declaration_identity_for_access_grants_twins()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    // Positive: issuance and reader/writer access grants constructed with the same
+    // declared boundary state identity produce identical BoundaryRequirement routes.
+    let issuance_route: |r|::EstablishmentRouteRow = |entry|::build_boundary_requirement_route(700u64, 12u64, 99u64, 0u64);
+    let access_grant_route: |r|::EstablishmentRouteRow = |entry|::build_boundary_requirement_route(700u64, 12u64, 99u64, 1u64);
+    assert_eq_u64(issuance_route.kind, |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT);
+    assert_eq_u64(issuance_route.declaration_id, 700u64);
+    assert_true(|entry|::route_eq(issuance_route, access_grant_route));
+
+    // Positive fallback: when no explicit declaring source identity is present (0),
+    // both issuance and access grants fall back to the entry identity.
+    let fallback_route: |r|::EstablishmentRouteRow = |entry|::build_boundary_requirement_route(0u64, 12u64, 99u64, 2u64);
+    assert_eq_u64(fallback_route.declaration_id, 12u64);
+
+    // Negative twin: a short fallback entry identity does NOT match a declared boundary
+    // state identity, preventing mismatched reader/writer grants from aliasing issuance.
+    assert_true(!|entry|::route_eq(issuance_route, fallback_route));
+}
