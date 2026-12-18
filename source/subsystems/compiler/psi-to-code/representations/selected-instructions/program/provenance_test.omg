@@ -1,5 +1,6 @@
 // Unit & parity tests for `provenance.omg`.
 
+use program_entrypoints.omg as prog_ep;
 use provenance.omg as prov;
 
 public data ProvenanceTestBufs {
@@ -234,7 +235,7 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
     init_72_work(@mutable ops[..], @mutable edges[..], @mutable work[..], 0u64);
 
     // Positive 1: sorted ops/edges + strictly ascending work (> 64 entries) succeeds via binary-search fast path.
-    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
+    require_true(|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
 
     // Positive 2: unsorted ops/edges + unsorted work still succeeds via fallback.
     ops[0u64] = 171u32;
@@ -244,29 +245,29 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
     let tmp_w: |prov|::WorkSettlement = work[0u64];
     work[0u64] = work[71u64];
     work[71u64] = tmp_w;
-    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
+    require_true(|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
 
     // Restore sorted order for focused negative twins.
     init_72_work(@mutable ops[..], @mutable edges[..], @mutable work[..], 0u64);
 
     // Negative twin 1: forged unclaimed op id (999) at index 71 rejected.
     work[71u64].site = |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 999u32 };
-    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
+    require_true(!|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
     init_72_work(@mutable ops[..], @mutable edges[..], @mutable work[..], 0u64);
 
     // Negative twin 2: duplicate settlement at index 71 (same as index 0) rejected.
     work[71u64].site = work[0u64].site;
-    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
+    require_true(!|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
     init_72_work(@mutable ops[..], @mutable edges[..], @mutable work[..], 0u64);
 
     // Negative twin 3: zero-unit settlement at index 70 rejected.
     work[70u64].units = 0u64;
-    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
+    require_true(!|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
     work[70u64].units = 1u64;
 
     // Negative twin 4: unknown site kind tag (2) rejected.
     work[70u64].site.kind = 2u8;
-    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
+    require_true(!|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
 
     // Positive 3 + Negative twin 5: unbounded inlined obligation attachment (> 64 entries) with deduplication & overflow refusal.
     mutable target_inlined: [|prov|::InlinedObligation; 72];
@@ -276,7 +277,7 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
     // Entry 32 duplicates (callee_machine=9, ob=10) from callee_own -> deduplicated, leaving exactly 72 entries!
     callee_nested[32u64] = |prov|::InlinedObligation { machine_id: 9u64, obligation_id: 10u32 };
 
-    let ok_attach: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
+    let ok_attach: |prov|::AttachInlinedResult = |prog_ep|::prog_provenance_attach_inlined_slices(
         @mutable target_inlined[..],
         0u64,
         @callee_own[..],
@@ -286,8 +287,20 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
     require_true(ok_attach.ok && ok_attach.count == 72u64);
     require_true(target_inlined[71u64].machine_id == 11u64 && target_inlined[71u64].obligation_id == 31u32);
 
+    // Direct facade check of push_inlined_obligation_slice (dedup + capacity overflow).
+    let dedup_push: |prov|::AttachInlinedResult = |prog_ep|::prog_provenance_push_inlined_obligation_slice(@mutable target_inlined[..], 72u64, 9u64, 10u32);
+    require_true(dedup_push.ok && dedup_push.count == 72u64);
+    let over_push: |prov|::AttachInlinedResult = |prog_ep|::prog_provenance_push_inlined_obligation_slice(@mutable target_inlined[..], 72u64, 99u64, 999u32);
+    require_true(!over_push.ok && over_push.count == 72u64);
+
     mutable small_inlined: [|prov|::InlinedObligation; 64];
-    let ov_attach: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(@mutable small_inlined[..], 0u64, @callee_own[..], @callee_nested[..], 9u64);
+    let ov_attach: |prov|::AttachInlinedResult = |prog_ep|::prog_provenance_attach_inlined_slices(
+        @mutable small_inlined[..],
+        0u64,
+        @callee_own[..],
+        @callee_nested[..],
+        9u64
+    );
     require_true(!ov_attach.ok && ov_attach.count == 64u64);
 
     machine init_72_work(
