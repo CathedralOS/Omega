@@ -1,8 +1,8 @@
-use observations_and_references.omg as oar;
-use reference_establishment_and_transfers.omg as ret;
-use stored_calls.omg as sc;
-use views_and_backings.omg as vb;
-use observations_and_references_entrypoints.omg as oare;
+use model/observations_model.omg as oar;
+use lowering/reference_establishment_and_transfers.omg as ret;
+use lowering/stored_calls.omg as sc;
+use lowering/views_and_backings.omg as vb;
+use observations_and_references.omg as oare;
 
 public trait ObservationsAndReferencesTests {
     machine run()

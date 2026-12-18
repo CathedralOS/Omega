@@ -6,7 +6,7 @@
 //   - target-lowering/src/target_lowering/control_flow/references/copies.rs
 //   - target-lowering/src/target_lowering/control_flow/blocks/transfers.rs
 
-use observations_and_references.omg as oar;
+use model/observations_model.omg as oar;
 
 public const RET_OK: u8 = 0u8;
 public const RET_ERR_UNSUPPORTED_CONTROL_FLOW: u8 = 1u8;
