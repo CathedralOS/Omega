@@ -13,38 +13,36 @@
       (match scan
         ((EpsilonLocalResolutionScanSyntax catalog references fields callables
           stateApplications types candidate)
-          (match catalog
-            ((EpsilonResolutionCatalogSyntax rows)
-              (let stateLookup EpsilonCatalogStateLookup
-                (epsilon_catalog_find_state source machineValue name)
-                (let machineLookup EpsilonCatalogMachineLookup
-                  (epsilon_catalog_find_unqualified_machine source name rows)
-                  (match stateLookup
-                    ((OneEpsilonCatalogState stateValue)
-                      (match machineLookup
-                        ((OneEpsilonCatalogMachine targetMachine)
-                          (epsilon_local_scan_add_candidate InvalidControlTarget
-                            continuationStart scan))
-                        (NoEpsilonCatalogMachine
-                          (epsilon_local_scan_admitted_state_application source
-                            expressionValue arguments machineValue stateValue
-                            scan))))
-                    (NoEpsilonCatalogState
-                      (match machineLookup
-                        ((OneEpsilonCatalogMachine targetMachine)
-                          (epsilon_local_scan_admitted_machine_application source
-                            expressionValue arguments targetMachine
-                            (epsilon_local_scan_add_callable_reference
-                              expressionValue
-                              (EpsilonResolvedUnqualifiedMachineCallable
-                                targetMachine)
-                              scan)))
-                        (NoEpsilonCatalogMachine
-                          (epsilon_local_scan_propagate_grouped_call_head_result
-                            callBase
-                            (epsilon_resolve_local_value_name source
-                              (EpsilonNameExpression start end name) name active
-                              pending scan)))))))))))))
+          (let stateLookup EpsilonCatalogStateLookup
+            (epsilon_catalog_find_state source machineValue name)
+            (let machineLookup EpsilonCatalogMachineLookup
+              (epsilon_catalog_find_unqualified_machine source name catalog)
+              (match stateLookup
+                ((OneEpsilonCatalogState stateValue)
+                  (match machineLookup
+                    ((OneEpsilonCatalogMachine targetMachine)
+                      (epsilon_local_scan_add_candidate InvalidControlTarget
+                        continuationStart scan))
+                    (NoEpsilonCatalogMachine
+                      (epsilon_local_scan_admitted_state_application source
+                        expressionValue arguments machineValue stateValue
+                        scan))))
+                (NoEpsilonCatalogState
+                  (match machineLookup
+                    ((OneEpsilonCatalogMachine targetMachine)
+                      (epsilon_local_scan_admitted_machine_application source
+                        expressionValue arguments targetMachine
+                        (epsilon_local_scan_add_callable_reference
+                          expressionValue
+                          (EpsilonResolvedUnqualifiedMachineCallable
+                            targetMachine)
+                          scan)))
+                    (NoEpsilonCatalogMachine
+                      (epsilon_local_scan_propagate_grouped_call_head_result
+                        callBase
+                        (epsilon_resolve_local_value_name source
+                          (EpsilonNameExpression start end name) name active
+                          pending scan)))))))))))
     ((EpsilonIntegerExpression start end literal) scan)
     ((EpsilonCharacterExpression start end literal) scan)
     ((EpsilonStringExpression start end literal) scan)
@@ -74,31 +72,29 @@
   (match scan
     ((EpsilonLocalResolutionScanSyntax catalog references fields callables
       stateApplications types candidate)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (let stateLookup EpsilonCatalogStateLookup (epsilon_catalog_find_state source machineValue name)
-            (let machineLookup EpsilonCatalogMachineLookup
-              (epsilon_catalog_find_unqualified_machine source name rows)
-              (match stateLookup
-                ((OneEpsilonCatalogState stateValue)
-                  (match machineLookup
-                    ((OneEpsilonCatalogMachine targetMachine)
-                      (epsilon_local_scan_add_candidate InvalidControlTarget
-                        continuationStart scan))
-                    (NoEpsilonCatalogMachine
-                      (epsilon_local_scan_add_candidate InvalidControlTarget
-                        continuationStart scan))))
-                (NoEpsilonCatalogState
-                  (match machineLookup
-                    ((OneEpsilonCatalogMachine targetMachine)
-                      (epsilon_local_scan_add_candidate InvalidControlTarget
-                        continuationStart
-                        (epsilon_local_scan_add_callable_reference expressionValue
-                          (EpsilonResolvedUnqualifiedMachineCallable targetMachine)
-                          scan)))
-                    (NoEpsilonCatalogMachine
-                      (epsilon_resolve_local_value_name source expressionValue
-                        name active pending scan))))))))))))
+      (let stateLookup EpsilonCatalogStateLookup (epsilon_catalog_find_state source machineValue name)
+        (let machineLookup EpsilonCatalogMachineLookup
+          (epsilon_catalog_find_unqualified_machine source name catalog)
+          (match stateLookup
+            ((OneEpsilonCatalogState stateValue)
+              (match machineLookup
+                ((OneEpsilonCatalogMachine targetMachine)
+                  (epsilon_local_scan_add_candidate InvalidControlTarget
+                    continuationStart scan))
+                (NoEpsilonCatalogMachine
+                  (epsilon_local_scan_add_candidate InvalidControlTarget
+                    continuationStart scan))))
+            (NoEpsilonCatalogState
+              (match machineLookup
+                ((OneEpsilonCatalogMachine targetMachine)
+                  (epsilon_local_scan_add_candidate InvalidControlTarget
+                    continuationStart
+                    (epsilon_local_scan_add_callable_reference expressionValue
+                      (EpsilonResolvedUnqualifiedMachineCallable targetMachine)
+                      scan)))
+                (NoEpsilonCatalogMachine
+                  (epsilon_resolve_local_value_name source expressionValue
+                    name active pending scan))))))))))
 
 ; An invalid value application has no result to propagate through grouping.
 ; Inspect its core head, but retain the authored outer continuation anchor.

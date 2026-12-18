@@ -30,24 +30,83 @@
 ; contributes no by-value graph edge here.  The complete immutable edge list
 ; is retained for later layout; cycle classification performs one visited-set
 ; graph walk per edge, avoiding path-exponential expansion through diamonds.
-(def epsilon_name_is_data_owner ((source EpsilonSourceView) (target EpsilonName)
-  (declarations EpsilonDeclarationList)) Int
-  (match declarations
-    (NoEpsilonDeclarations 0)
-    ((MoreEpsilonDeclarations item rest)
+(def epsilon_owner_rows_have_data_owner ((source EpsilonSourceView)
+  (target EpsilonName) (rows EpsilonOwnerRowList)) Int
+  (match rows
+    (NoEpsilonOwnerRows 0)
+    ((MoreEpsilonOwnerRows item rest)
       (match item
-        ((EpsilonBoundaryDeclaration start end name machines)
-          (epsilon_name_is_data_owner source target rest))
-        ((EpsilonDataDeclaration start end name members)
-          (if (epsilon_names_equal source target name)
-            1
-            (epsilon_name_is_data_owner source target rest)))
-        ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
-          (epsilon_name_is_data_owner source target rest))))))
+        ((EpsilonOwnerRowSyntax declarationStart rowName kind)
+          (match kind
+            (EpsilonBoundaryOwnerKind
+              (epsilon_owner_rows_have_data_owner source target rest))
+            (EpsilonDataOwnerKind
+              (if (epsilon_names_equal source target rowName)
+                1
+                (epsilon_owner_rows_have_data_owner source target rest)))))))))
+
+(def epsilon_name_is_data_owner_in_tree ((source EpsilonSourceView)
+  (target EpsilonName) (ownerTree EpsilonOwnerRowTree)) Int
+  (epsilon_owner_rows_have_data_owner source target
+    (epsilon_owner_row_tree_lookup (epsilon_name_hash source target) 10
+      ownerTree)))
+
+(def epsilon_value_edge_tree_lookup ((hash Int) (depth Int)
+  (tree EpsilonValueEdgeTree)) EpsilonValueEdgeList
+  (match tree
+    (EmptyEpsilonValueEdgeTree NoEpsilonValueEdges)
+    ((LeafEpsilonValueEdgeTree items) items)
+    ((BranchEpsilonValueEdgeTree left right)
+      (if (eq depth 0)
+        NoEpsilonValueEdges
+        (if (eq (% hash 2) 0)
+          (epsilon_value_edge_tree_lookup (/ hash 2) (- depth 1) left)
+          (epsilon_value_edge_tree_lookup (/ hash 2) (- depth 1) right))))))
+
+(def epsilon_value_edge_tree_insert ((edge EpsilonValueEdge) (hash Int)
+  (depth Int) (tree EpsilonValueEdgeTree)) EpsilonValueEdgeTree
+  (if (eq depth 0)
+    (match tree
+      (EmptyEpsilonValueEdgeTree
+        (LeafEpsilonValueEdgeTree (MoreEpsilonValueEdges edge NoEpsilonValueEdges)))
+      ((LeafEpsilonValueEdgeTree items)
+        (LeafEpsilonValueEdgeTree (MoreEpsilonValueEdges edge items)))
+      ((BranchEpsilonValueEdgeTree left right) tree))
+    (match tree
+      (EmptyEpsilonValueEdgeTree
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonValueEdgeTree
+            (epsilon_value_edge_tree_insert edge (/ hash 2) (- depth 1)
+              EmptyEpsilonValueEdgeTree)
+            EmptyEpsilonValueEdgeTree)
+          (BranchEpsilonValueEdgeTree
+            EmptyEpsilonValueEdgeTree
+            (epsilon_value_edge_tree_insert edge (/ hash 2) (- depth 1)
+              EmptyEpsilonValueEdgeTree))))
+      ((LeafEpsilonValueEdgeTree items) tree)
+      ((BranchEpsilonValueEdgeTree left right)
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonValueEdgeTree
+            (epsilon_value_edge_tree_insert edge (/ hash 2) (- depth 1) left)
+            right)
+          (BranchEpsilonValueEdgeTree
+            left
+            (epsilon_value_edge_tree_insert edge (/ hash 2) (- depth 1) right)))))))
+
+(def epsilon_build_value_edge_tree ((source EpsilonSourceView)
+  (edges EpsilonValueEdgeList) (tree EpsilonValueEdgeTree)) EpsilonValueEdgeTree
+  (match edges
+    (NoEpsilonValueEdges tree)
+    ((MoreEpsilonValueEdges item rest)
+      (match item
+        ((EpsilonValueEdgeSyntax ownerStart edgeSource edgeTarget typeOffset)
+          (epsilon_build_value_edge_tree source rest
+            (epsilon_value_edge_tree_insert item
+              (epsilon_name_hash source edgeSource) 10 tree)))))))
 
 (def epsilon_collect_type_value_edges ((source EpsilonSourceView) (ownerStart Int)
   (owner EpsilonName) (typeValue EpsilonType)
-  (declarations EpsilonDeclarationList) (accumulator EpsilonValueEdgeList))
+  (ownerTree EpsilonOwnerRowTree) (accumulator EpsilonValueEdgeList))
   EpsilonValueEdgeList
   (match typeValue
     ((EpsilonI32Type start end) accumulator)
@@ -56,18 +115,18 @@
     ((EpsilonNamedType start end name)
       (if (epsilon_name_is_console_type source name)
         accumulator
-        (if (epsilon_name_is_data_owner source name declarations)
+        (if (epsilon_name_is_data_owner_in_tree source name ownerTree)
           (MoreEpsilonValueEdges
             (EpsilonValueEdgeSyntax ownerStart owner name start) accumulator)
           accumulator)))
     ((EpsilonArrayType start end elementType lengthValue)
       (epsilon_collect_type_value_edges source ownerStart owner elementType
-        declarations accumulator))
+        ownerTree accumulator))
     ((EpsilonViewType start end elementType) accumulator)))
 
 (def epsilon_collect_parameter_value_edges ((source EpsilonSourceView) (ownerStart Int)
   (owner EpsilonName) (parameters EpsilonParameterList)
-  (declarations EpsilonDeclarationList) (accumulator EpsilonValueEdgeList))
+  (ownerTree EpsilonOwnerRowTree) (accumulator EpsilonValueEdgeList))
   EpsilonValueEdgeList
   (match parameters
     (NoEpsilonParameters accumulator)
@@ -75,23 +134,23 @@
       (match item
         ((EpsilonParameterSyntax start end name typeValue)
           (epsilon_collect_parameter_value_edges source ownerStart owner rest
-            declarations
+            ownerTree
             (epsilon_collect_type_value_edges source ownerStart owner typeValue
-              declarations accumulator)))))))
+              ownerTree accumulator)))))))
 
 (def epsilon_collect_payload_value_edges ((source EpsilonSourceView) (ownerStart Int)
   (owner EpsilonName) (payload EpsilonOptionalPayload)
-  (declarations EpsilonDeclarationList) (accumulator EpsilonValueEdgeList))
+  (ownerTree EpsilonOwnerRowTree) (accumulator EpsilonValueEdgeList))
   EpsilonValueEdgeList
   (match payload
     (NoEpsilonPayload accumulator)
     ((SomeEpsilonPayload start end parameters)
       (epsilon_collect_parameter_value_edges source ownerStart owner parameters
-        declarations accumulator))))
+        ownerTree accumulator))))
 
 (def epsilon_collect_member_value_edges ((source EpsilonSourceView) (ownerStart Int)
   (owner EpsilonName) (members EpsilonDataMemberList)
-  (declarations EpsilonDeclarationList) (accumulator EpsilonValueEdgeList))
+  (ownerTree EpsilonOwnerRowTree) (accumulator EpsilonValueEdgeList))
   EpsilonValueEdgeList
   (match members
     (NoEpsilonDataMembers accumulator)
@@ -102,12 +161,12 @@
             (if (epsilon_is_main_console_field source owner name)
               accumulator
               (epsilon_collect_type_value_edges source ownerStart owner typeValue
-                declarations accumulator)))
+                ownerTree accumulator)))
           ((EpsilonCaseMember start end name payload)
             (epsilon_collect_payload_value_edges source ownerStart owner payload
-              declarations accumulator)))
+              ownerTree accumulator)))
         (epsilon_collect_member_value_edges source ownerStart owner rest
-          declarations next)))))
+          ownerTree next)))))
 
 (def epsilon_reverse_value_edges ((input EpsilonValueEdgeList)
   (output EpsilonValueEdgeList)) EpsilonValueEdgeList
@@ -118,7 +177,7 @@
 
 (def epsilon_collect_value_edges_acc ((source EpsilonSourceView)
   (declarations EpsilonDeclarationList)
-  (allDeclarations EpsilonDeclarationList)
+  (ownerTree EpsilonOwnerRowTree)
   (accumulator EpsilonValueEdgeList)) EpsilonValueEdgeList
   (match declarations
     (NoEpsilonDeclarations
@@ -126,18 +185,18 @@
     ((MoreEpsilonDeclarations item rest)
       (match item
         ((EpsilonBoundaryDeclaration start end name machines)
-          (epsilon_collect_value_edges_acc source rest allDeclarations
+          (epsilon_collect_value_edges_acc source rest ownerTree
             accumulator))
         ((EpsilonDataDeclaration start end name members)
-          (epsilon_collect_value_edges_acc source rest allDeclarations
+          (epsilon_collect_value_edges_acc source rest ownerTree
             (epsilon_collect_member_value_edges source start name members
-              allDeclarations accumulator)))
+              ownerTree accumulator)))
         ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
-          (epsilon_collect_value_edges_acc source rest allDeclarations
+          (epsilon_collect_value_edges_acc source rest ownerTree
             accumulator))))))
 
 (def epsilon_value_graph_scan_edges ((source EpsilonSourceView) (current EpsilonName)
-  (goal EpsilonName) (search EpsilonValueEdgeList) (allEdges EpsilonValueEdgeList)
+  (goal EpsilonName) (search EpsilonValueEdgeList) (edgeTree EpsilonValueEdgeTree)
   (visited EpsilonNameList)) EpsilonReachabilityScan
   (match search
     (NoEpsilonValueEdges (EpsilonReachabilityScanResult 0 visited))
@@ -145,31 +204,34 @@
       (match item
         ((EpsilonValueEdgeSyntax ownerStart edgeSource edgeTarget typeOffset)
           (if (epsilon_names_equal source current edgeSource)
-            (match (epsilon_value_graph_reaches source edgeTarget goal allEdges
+            (match (epsilon_value_graph_reaches source edgeTarget goal edgeTree
               visited)
               ((EpsilonReachabilityScanResult reached nextVisited)
                 (if reached
                   (EpsilonReachabilityScanResult 1 nextVisited)
                   (epsilon_value_graph_scan_edges source current goal rest
-                    allEdges nextVisited))))
-            (epsilon_value_graph_scan_edges source current goal rest allEdges
+                    edgeTree nextVisited))))
+            (epsilon_value_graph_scan_edges source current goal rest edgeTree
               visited)))))))
 
 (def epsilon_value_graph_reaches ((source EpsilonSourceView) (current EpsilonName)
-  (goal EpsilonName) (edges EpsilonValueEdgeList) (visited EpsilonNameList))
+  (goal EpsilonName) (edgeTree EpsilonValueEdgeTree) (visited EpsilonNameList))
   EpsilonReachabilityScan
   (if (epsilon_names_equal source current goal)
     (EpsilonReachabilityScanResult 1 visited)
     (if (epsilon_census_name_in_list source current visited)
       (EpsilonReachabilityScanResult 0 visited)
-      (epsilon_value_graph_scan_edges source current goal edges edges
+      (epsilon_value_graph_scan_edges source current goal
+        (epsilon_value_edge_tree_lookup (epsilon_name_hash source current) 10
+          edgeTree)
+        edgeTree
         (MoreEpsilonNames current visited)))))
 
 (def epsilon_recursive_edge_candidate ((source EpsilonSourceView) (edge EpsilonValueEdge)
-  (edges EpsilonValueEdgeList)) EpsilonTypeFormationCandidate
+  (edgeTree EpsilonValueEdgeTree)) EpsilonTypeFormationCandidate
   (match edge
     ((EpsilonValueEdgeSyntax ownerStart edgeSource edgeTarget typeOffset)
-      (match (epsilon_value_graph_reaches source edgeTarget edgeSource edges
+      (match (epsilon_value_graph_reaches source edgeTarget edgeSource edgeTree
         NoEpsilonNames)
         ((EpsilonReachabilityScanResult reached visited)
           (if reached
@@ -177,23 +239,23 @@
             NoEpsilonTypeFormationCandidate))))))
 
 (def epsilon_validate_recursive_edges ((source EpsilonSourceView)
-  (search EpsilonValueEdgeList) (allEdges EpsilonValueEdgeList))
+  (search EpsilonValueEdgeList) (edgeTree EpsilonValueEdgeTree))
   EpsilonTypeFormationCandidate
   (epsilon_validate_recursive_edges_fold source
-    (epsilon_reverse_value_edges search NoEpsilonValueEdges) allEdges
+    (epsilon_reverse_value_edges search NoEpsilonValueEdges) edgeTree
     NoEpsilonTypeFormationCandidate))
 
 ; Reverse only the candidate traversal spine, not the graph used by each
 ; reachability query. Keep the original right-associated candidate selection.
 (def epsilon_validate_recursive_edges_fold ((source EpsilonSourceView)
-  (search EpsilonValueEdgeList) (allEdges EpsilonValueEdgeList)
+  (search EpsilonValueEdgeList) (edgeTree EpsilonValueEdgeTree)
   (candidate EpsilonTypeFormationCandidate)) EpsilonTypeFormationCandidate
   (match search
     (NoEpsilonValueEdges candidate)
     ((MoreEpsilonValueEdges item rest)
-      (epsilon_validate_recursive_edges_fold source rest allEdges
+      (epsilon_validate_recursive_edges_fold source rest edgeTree
         (epsilon_type_formation_candidate_min
-          (epsilon_recursive_edge_candidate source item allEdges)
+          (epsilon_recursive_edge_candidate source item edgeTree)
           candidate)))))
 
 (def epsilon_form_collected_types ((source EpsilonSourceView)
@@ -202,30 +264,36 @@
     ((EpsilonCollectedProgramSyntax program owners machines)
       (match program
         ((EpsilonSyntaxProgram start end declarations)
-          (let valueEdges EpsilonValueEdgeList
-            (epsilon_collect_value_edges_acc source declarations declarations
-              NoEpsilonValueEdges)
-            (let candidate EpsilonTypeFormationCandidate
-              (epsilon_type_formation_candidate_min
-                (epsilon_validate_data_shapes declarations)
-                (epsilon_type_formation_candidate_min
-                  (epsilon_validate_declaration_formed_types source declarations
-                    owners)
+          (let ownerTree EpsilonOwnerRowTree
+            (epsilon_build_owner_row_tree source owners EmptyEpsilonOwnerRowTree)
+            (let valueEdges EpsilonValueEdgeList
+              (epsilon_collect_value_edges_acc source declarations ownerTree
+                NoEpsilonValueEdges)
+              (let edgeTree EpsilonValueEdgeTree
+                (epsilon_build_value_edge_tree source
+                  (epsilon_reverse_value_edges valueEdges NoEpsilonValueEdges)
+                  EmptyEpsilonValueEdgeTree)
+                (let candidate EpsilonTypeFormationCandidate
                   (epsilon_type_formation_candidate_min
-                    (epsilon_validate_recursive_edges source valueEdges
-                      valueEdges)
-                    (epsilon_entry_shape_candidate source declarations))))
-              (match candidate
-                (NoEpsilonTypeFormationCandidate
-                  (EpsilonTypeFormationAccepted
-                    (EpsilonFormedProgramSyntax collected
-                      (epsilon_collect_data_shape_rows_acc declarations
-                        NoEpsilonDataShapeRows)
-                      valueEdges)))
-                ((EpsilonTypeFormationCandidateAt reasonValue errorOffset)
-                  (EpsilonTypeFormationRejected reasonValue errorOffset))
-                ((EpsilonTypeFormationConflict errorOffset)
-                  (EpsilonTypeFormationInternal errorOffset))))))))))
+                    (epsilon_validate_data_shapes declarations)
+                    (epsilon_type_formation_candidate_min
+                      (epsilon_validate_declaration_formed_types source declarations
+                        ownerTree)
+                      (epsilon_type_formation_candidate_min
+                        (epsilon_validate_recursive_edges source valueEdges
+                          edgeTree)
+                        (epsilon_entry_shape_candidate source declarations))))
+                  (match candidate
+                    (NoEpsilonTypeFormationCandidate
+                      (EpsilonTypeFormationAccepted
+                        (EpsilonFormedProgramSyntax collected
+                          (epsilon_collect_data_shape_rows_acc declarations
+                            NoEpsilonDataShapeRows)
+                          valueEdges)))
+                    ((EpsilonTypeFormationCandidateAt reasonValue errorOffset)
+                      (EpsilonTypeFormationRejected reasonValue errorOffset))
+                    ((EpsilonTypeFormationConflict errorOffset)
+                      (EpsilonTypeFormationInternal errorOffset))))))))))))
 
 (def epsilon_parse_collect_and_form_types ((source EpsilonSourceView))
   EpsilonTypeFormationOutcome

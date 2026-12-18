@@ -1,4 +1,25 @@
 
+(def epsilon_resolve_isolated_terminal ((source EpsilonSourceView)
+  (terminalValue EpsilonOptionalTerminal) (end Int)
+  (finalActive EpsilonLocalBindingList) (machineValue EpsilonDeclaration)
+  (returnType EpsilonOptionalType) (flow EpsilonStatementSequenceFlow)
+  (scan EpsilonLocalResolutionScan)) EpsilonLocalResolutionScan
+  (match scan
+    ((EpsilonLocalResolutionScanSyntax catalog references fields accCallables
+      accControl accTypes candidate)
+      (let isolatedScan EpsilonLocalResolutionScan
+        (EpsilonLocalResolutionScanSyntax catalog references fields
+          NoEpsilonResolvedCallableReferences (epsilon_empty_control_ledger)
+          NoEpsilonTypedExpressions candidate)
+        (epsilon_splice_isolated_scan
+          (epsilon_local_scan_terminal_block_exits source terminalValue end
+            returnType flow
+            (epsilon_resolve_local_terminal source terminalValue finalActive
+              machineValue returnType flow
+              (epsilon_local_scan_terminal_after_never
+                terminalValue flow isolatedScan)))
+          accCallables accControl accTypes)))))
+
 (def epsilon_resolve_state_body_locals ((source EpsilonSourceView)
   (bodyValue EpsilonStateBody) (active EpsilonLocalBindingList)
   (machineValue EpsilonDeclaration) (returnType EpsilonOptionalType)
@@ -8,12 +29,8 @@
       (match (epsilon_resolve_local_statements source statements active
         (epsilon_collect_pending_lets statements NoEpsilonLocalBindings) scan)
         ((EpsilonLocalBlockScanSyntax finalActive finalPending flow nextScan)
-          (epsilon_local_scan_terminal_block_exits source terminalValue end
-            returnType flow
-            (epsilon_resolve_local_terminal source terminalValue finalActive
-                machineValue returnType flow
-              (epsilon_local_scan_terminal_after_never
-                terminalValue flow nextScan))))))))
+          (epsilon_resolve_isolated_terminal source terminalValue end finalActive
+            machineValue returnType flow nextScan))))))
 
 (def epsilon_resolve_state_locals ((source EpsilonSourceView) (stateValue EpsilonState)
   (machineValue EpsilonDeclaration) (machineBindings EpsilonLocalBindingList)
@@ -48,12 +65,8 @@
         ((EpsilonLocalBlockScanSyntax finalActive finalPending flow nextScan)
           (epsilon_resolve_states_locals source states machineValue
             machineBindings returnType
-            (epsilon_local_scan_terminal_block_exits source terminalValue end
-              returnType flow
-              (epsilon_resolve_local_terminal source terminalValue finalActive
-                machineValue returnType flow
-                (epsilon_local_scan_terminal_after_never
-                  terminalValue flow nextScan)))))))))
+            (epsilon_resolve_isolated_terminal source terminalValue end
+              finalActive machineValue returnType flow nextScan)))))))
 
 (def epsilon_resolve_catalog_declaration_locals ((source EpsilonSourceView)
   (row EpsilonCatalogDeclaration) (scan EpsilonLocalResolutionScan))
@@ -95,7 +108,8 @@
                   (match program
                     ((EpsilonSyntaxProgram start end declarations)
                       (match catalog
-                        ((EpsilonResolutionCatalogSyntax rows)
+                        ((EpsilonResolutionCatalogSyntax rows ownerTree
+                          unqualifiedTree qualifiedTree)
                           (match
                             (epsilon_resolve_catalog_declarations_locals source
                               rows

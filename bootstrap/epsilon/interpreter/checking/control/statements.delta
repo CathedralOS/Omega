@@ -181,6 +181,59 @@
                     (EpsilonNeverExpressionResult
                       EpsilonStatementSequenceEndedByNever)))))))))))
 
+(def epsilon_empty_control_ledger () EpsilonControlReferenceLedger
+  (EpsilonControlReferenceLedgerSyntax
+    NoEpsilonStateApplicationReferences
+    NoEpsilonTransitionSubjectReferences
+    NoEpsilonTransitionPatternReferences
+    NoEpsilonTransitionCoverageReferences))
+
+(def epsilon_prepend_control_ledger
+  ((localControl EpsilonControlReferenceLedger)
+   (accControl EpsilonControlReferenceLedger)) EpsilonControlReferenceLedger
+  (match localControl
+    ((EpsilonControlReferenceLedgerSyntax localStates localSubjects localPatterns
+      localCoverages)
+      (match accControl
+        ((EpsilonControlReferenceLedgerSyntax accStates accSubjects accPatterns
+          accCoverages)
+          (EpsilonControlReferenceLedgerSyntax
+            (epsilon_reverse_state_application_references
+              (epsilon_reverse_state_application_references localStates
+                NoEpsilonStateApplicationReferences)
+              accStates)
+            (epsilon_reverse_transition_subject_references
+              (epsilon_reverse_transition_subject_references localSubjects
+                NoEpsilonTransitionSubjectReferences)
+              accSubjects)
+            (epsilon_reverse_transition_pattern_references
+              (epsilon_reverse_transition_pattern_references localPatterns
+                NoEpsilonTransitionPatternReferences)
+              accPatterns)
+            (epsilon_reverse_transition_coverage_references
+              (epsilon_reverse_transition_coverage_references localCoverages
+                NoEpsilonTransitionCoverageReferences)
+              accCoverages)))))))
+
+(def epsilon_splice_isolated_scan ((localScan EpsilonLocalResolutionScan)
+  (accCallables EpsilonResolvedCallableReferenceList)
+  (accControl EpsilonControlReferenceLedger)
+  (accTypes EpsilonTypedExpressionList)) EpsilonLocalResolutionScan
+  (match localScan
+    ((EpsilonLocalResolutionScanSyntax catalog references fields localCallables
+      localControl localTypes candidate)
+      (EpsilonLocalResolutionScanSyntax catalog references fields
+        (epsilon_reverse_resolved_callable_references
+          (epsilon_reverse_resolved_callable_references localCallables
+            NoEpsilonResolvedCallableReferences)
+          accCallables)
+        (epsilon_prepend_control_ledger localControl accControl)
+        (epsilon_reverse_typed_expressions
+          (epsilon_reverse_typed_expressions localTypes
+            NoEpsilonTypedExpressions)
+          accTypes)
+        candidate))))
+
 (def epsilon_resolve_local_statements_with_flow ((source EpsilonSourceView)
   (statements EpsilonStatementList) (active EpsilonLocalBindingList)
   (pending EpsilonLocalBindingList) (flow EpsilonStatementSequenceFlow)
@@ -189,16 +242,26 @@
     (NoEpsilonStatements
       (EpsilonLocalBlockScanSyntax active pending flow scan))
     ((MoreEpsilonStatements item rest)
-      (let candidateScan EpsilonLocalResolutionScan
-        (epsilon_local_scan_statement_after_never item flow scan)
-        (let expressionScan EpsilonLocalResolutionScan
-          (epsilon_resolve_local_statement_expressions source item active pending
-            candidateScan)
-          (epsilon_resolve_local_statements_with_flow source rest
-            (epsilon_local_activate_statement item active)
-            (epsilon_local_pending_after_statement source item pending)
-            (epsilon_statement_flow_after item flow expressionScan)
-            expressionScan))))))
+      (match scan
+        ((EpsilonLocalResolutionScanSyntax catalog references fields accCallables
+          accControl accTypes candidate)
+          (let isolatedScan EpsilonLocalResolutionScan
+            (EpsilonLocalResolutionScanSyntax catalog references fields
+              NoEpsilonResolvedCallableReferences (epsilon_empty_control_ledger)
+              NoEpsilonTypedExpressions candidate)
+            (let candidateScan EpsilonLocalResolutionScan
+              (epsilon_local_scan_statement_after_never item flow isolatedScan)
+              (let expressionScan EpsilonLocalResolutionScan
+                (epsilon_resolve_local_statement_expressions source item active
+                  pending candidateScan)
+                (let nextFlow EpsilonStatementSequenceFlow
+                  (epsilon_statement_flow_after item flow expressionScan)
+                  (epsilon_resolve_local_statements_with_flow source rest
+                    (epsilon_local_activate_statement item active)
+                    (epsilon_local_pending_after_statement source item pending)
+                    nextFlow
+                    (epsilon_splice_isolated_scan expressionScan accCallables
+                      accControl accTypes)))))))))))
 
 (def epsilon_resolve_local_statements ((source EpsilonSourceView)
   (statements EpsilonStatementList) (active EpsilonLocalBindingList)

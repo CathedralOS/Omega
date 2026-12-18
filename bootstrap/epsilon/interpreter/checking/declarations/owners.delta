@@ -164,6 +164,183 @@
       (epsilon_owner_identity_merge_present OneEpsilonDataOwner right))
     (AmbiguousEpsilonOwnerIdentity AmbiguousEpsilonOwnerIdentity)))
 
+(def epsilon_name_hash_step ((source EpsilonSourceView) (index Int) (end Int)
+  (acc Int)) Int
+  (if (lt index end)
+    (epsilon_name_hash_step source (+ index 1) end
+      (% (+ (* acc 31) (epsilon_source_byte source index)) 1073741824))
+    acc))
+
+(def epsilon_name_hash ((source EpsilonSourceView) (nameValue EpsilonName)) Int
+  (match nameValue
+    ((EpsilonNameSpan start end)
+      (epsilon_name_hash_step source start end 0))))
+
+(def epsilon_pair_name_hash ((source EpsilonSourceView) (owner EpsilonName)
+  (nameValue EpsilonName)) Int
+  (% (+ (* (epsilon_name_hash source owner) 31)
+        (epsilon_name_hash source nameValue))
+     1073741824))
+
+(def epsilon_qualified_name_hash ((source EpsilonSourceView)
+  (nameValue EpsilonQualifiedName)) Int
+  (match nameValue
+    ((EpsilonUnqualifiedName start end name)
+      (epsilon_name_hash source name))
+    ((EpsilonQualifiedNameSyntax start end owner name)
+      (epsilon_pair_name_hash source owner name))))
+
+(def epsilon_name_tree_lookup ((hash Int) (depth Int)
+  (tree EpsilonNameTree)) EpsilonNameList
+  (match tree
+    (EmptyEpsilonNameTree NoEpsilonNames)
+    ((LeafEpsilonNameTree items) items)
+    ((BranchEpsilonNameTree left right)
+      (if (eq depth 0)
+        NoEpsilonNames
+        (if (eq (% hash 2) 0)
+          (epsilon_name_tree_lookup (/ hash 2) (- depth 1) left)
+          (epsilon_name_tree_lookup (/ hash 2) (- depth 1) right))))))
+
+(def epsilon_name_tree_insert ((nameValue EpsilonName) (hash Int) (depth Int)
+  (tree EpsilonNameTree)) EpsilonNameTree
+  (if (eq depth 0)
+    (match tree
+      (EmptyEpsilonNameTree
+        (LeafEpsilonNameTree (MoreEpsilonNames nameValue NoEpsilonNames)))
+      ((LeafEpsilonNameTree items)
+        (LeafEpsilonNameTree (MoreEpsilonNames nameValue items)))
+      ((BranchEpsilonNameTree left right) tree))
+    (match tree
+      (EmptyEpsilonNameTree
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonNameTree
+            (epsilon_name_tree_insert nameValue (/ hash 2) (- depth 1)
+              EmptyEpsilonNameTree)
+            EmptyEpsilonNameTree)
+          (BranchEpsilonNameTree
+            EmptyEpsilonNameTree
+            (epsilon_name_tree_insert nameValue (/ hash 2) (- depth 1)
+              EmptyEpsilonNameTree))))
+      ((LeafEpsilonNameTree items) tree)
+      ((BranchEpsilonNameTree left right)
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonNameTree
+            (epsilon_name_tree_insert nameValue (/ hash 2) (- depth 1) left)
+            right)
+          (BranchEpsilonNameTree
+            left
+            (epsilon_name_tree_insert nameValue (/ hash 2) (- depth 1) right)))))))
+
+(def epsilon_qualified_name_in_list ((source EpsilonSourceView)
+  (target EpsilonQualifiedName) (names EpsilonQualifiedNameList)) Int
+  (match names
+    (NoEpsilonQualifiedNames 0)
+    ((MoreEpsilonQualifiedNames item rest)
+      (if (epsilon_qualified_names_equal source target item)
+        1
+        (epsilon_qualified_name_in_list source target rest)))))
+
+(def epsilon_qualified_name_tree_lookup ((hash Int) (depth Int)
+  (tree EpsilonQualifiedNameTree)) EpsilonQualifiedNameList
+  (match tree
+    (EmptyEpsilonQualifiedNameTree NoEpsilonQualifiedNames)
+    ((LeafEpsilonQualifiedNameTree items) items)
+    ((BranchEpsilonQualifiedNameTree left right)
+      (if (eq depth 0)
+        NoEpsilonQualifiedNames
+        (if (eq (% hash 2) 0)
+          (epsilon_qualified_name_tree_lookup (/ hash 2) (- depth 1) left)
+          (epsilon_qualified_name_tree_lookup (/ hash 2) (- depth 1) right))))))
+
+(def epsilon_qualified_name_tree_insert ((nameValue EpsilonQualifiedName)
+  (hash Int) (depth Int) (tree EpsilonQualifiedNameTree))
+  EpsilonQualifiedNameTree
+  (if (eq depth 0)
+    (match tree
+      (EmptyEpsilonQualifiedNameTree
+        (LeafEpsilonQualifiedNameTree
+          (MoreEpsilonQualifiedNames nameValue NoEpsilonQualifiedNames)))
+      ((LeafEpsilonQualifiedNameTree items)
+        (LeafEpsilonQualifiedNameTree
+          (MoreEpsilonQualifiedNames nameValue items)))
+      ((BranchEpsilonQualifiedNameTree left right) tree))
+    (match tree
+      (EmptyEpsilonQualifiedNameTree
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonQualifiedNameTree
+            (epsilon_qualified_name_tree_insert nameValue (/ hash 2) (- depth 1)
+              EmptyEpsilonQualifiedNameTree)
+            EmptyEpsilonQualifiedNameTree)
+          (BranchEpsilonQualifiedNameTree
+            EmptyEpsilonQualifiedNameTree
+            (epsilon_qualified_name_tree_insert nameValue (/ hash 2) (- depth 1)
+              EmptyEpsilonQualifiedNameTree))))
+      ((LeafEpsilonQualifiedNameTree items) tree)
+      ((BranchEpsilonQualifiedNameTree left right)
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonQualifiedNameTree
+            (epsilon_qualified_name_tree_insert nameValue (/ hash 2) (- depth 1)
+              left)
+            right)
+          (BranchEpsilonQualifiedNameTree
+            left
+            (epsilon_qualified_name_tree_insert nameValue (/ hash 2) (- depth 1)
+              right)))))))
+
+(def epsilon_owner_row_tree_lookup ((hash Int) (depth Int)
+  (tree EpsilonOwnerRowTree)) EpsilonOwnerRowList
+  (match tree
+    (EmptyEpsilonOwnerRowTree NoEpsilonOwnerRows)
+    ((LeafEpsilonOwnerRowTree items) items)
+    ((BranchEpsilonOwnerRowTree left right)
+      (if (eq depth 0)
+        NoEpsilonOwnerRows
+        (if (eq (% hash 2) 0)
+          (epsilon_owner_row_tree_lookup (/ hash 2) (- depth 1) left)
+          (epsilon_owner_row_tree_lookup (/ hash 2) (- depth 1) right))))))
+
+(def epsilon_owner_row_tree_insert ((row EpsilonOwnerRow) (hash Int) (depth Int)
+  (tree EpsilonOwnerRowTree)) EpsilonOwnerRowTree
+  (if (eq depth 0)
+    (match tree
+      (EmptyEpsilonOwnerRowTree
+        (LeafEpsilonOwnerRowTree (MoreEpsilonOwnerRows row NoEpsilonOwnerRows)))
+      ((LeafEpsilonOwnerRowTree items)
+        (LeafEpsilonOwnerRowTree (MoreEpsilonOwnerRows row items)))
+      ((BranchEpsilonOwnerRowTree left right) tree))
+    (match tree
+      (EmptyEpsilonOwnerRowTree
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonOwnerRowTree
+            (epsilon_owner_row_tree_insert row (/ hash 2) (- depth 1)
+              EmptyEpsilonOwnerRowTree)
+            EmptyEpsilonOwnerRowTree)
+          (BranchEpsilonOwnerRowTree
+            EmptyEpsilonOwnerRowTree
+            (epsilon_owner_row_tree_insert row (/ hash 2) (- depth 1)
+              EmptyEpsilonOwnerRowTree))))
+      ((LeafEpsilonOwnerRowTree items) tree)
+      ((BranchEpsilonOwnerRowTree left right)
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonOwnerRowTree
+            (epsilon_owner_row_tree_insert row (/ hash 2) (- depth 1) left)
+            right)
+          (BranchEpsilonOwnerRowTree
+            left
+            (epsilon_owner_row_tree_insert row (/ hash 2) (- depth 1) right)))))))
+
+(def epsilon_build_owner_row_tree ((source EpsilonSourceView)
+  (rows EpsilonOwnerRowList) (tree EpsilonOwnerRowTree)) EpsilonOwnerRowTree
+  (match rows
+    (NoEpsilonOwnerRows tree)
+    ((MoreEpsilonOwnerRows item rest)
+      (match item
+        ((EpsilonOwnerRowSyntax declarationStart rowName kind)
+          (epsilon_build_owner_row_tree source rest
+            (epsilon_owner_row_tree_insert item
+              (epsilon_name_hash source rowName) 10 tree)))))))
+
 (def epsilon_owner_identity_for_rows ((source EpsilonSourceView) (owner EpsilonName)
   (rows EpsilonOwnerRowList)) EpsilonOwnerIdentity
   (match rows
@@ -306,9 +483,15 @@
     ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
       (epsilon_census_machine_name_against source name rest hasEntry))))
 
+(def epsilon_owner_identity_for_tree ((source EpsilonSourceView)
+  (owner EpsilonName) (ownerTree EpsilonOwnerRowTree)) EpsilonOwnerIdentity
+  (epsilon_owner_identity_for_rows source owner
+    (epsilon_owner_row_tree_lookup (epsilon_name_hash source owner) 10
+      ownerTree)))
+
 (def epsilon_census_invalid_boundary ((source EpsilonSourceView)
   (declarationValue EpsilonDeclaration)
-  (owners EpsilonOwnerRowList) (hasEntry Int)) EpsilonCensusCandidate
+  (ownerTree EpsilonOwnerRowTree) (hasEntry Int)) EpsilonCensusCandidate
   (match declarationValue
     ((EpsilonBoundaryDeclaration start end name machines)
       NoEpsilonCensusCandidate)
@@ -319,7 +502,7 @@
         ((EpsilonUnqualifiedName nameStart nameEnd machineName)
           NoEpsilonCensusCandidate)
         ((EpsilonQualifiedNameSyntax nameStart nameEnd owner machineName)
-          (match (epsilon_owner_identity_for_rows source owner owners)
+          (match (epsilon_owner_identity_for_tree source owner ownerTree)
             (NoEpsilonOwnerIdentity NoEpsilonCensusCandidate)
             (OneEpsilonBoundaryOwner
               (if (if hasEntry
@@ -347,26 +530,92 @@
 
 (def epsilon_census_declarations ((source EpsilonSourceView)
   (declarations EpsilonDeclarationList)
-  (owners EpsilonOwnerRowList) (hasEntry Int)) EpsilonCensusCandidate
-  (epsilon_census_declarations_fold source declarations owners hasEntry
+  (ownerTree EpsilonOwnerRowTree) (hasEntry Int)) EpsilonCensusCandidate
+  (epsilon_census_declarations_fold source declarations ownerTree
+    EmptyEpsilonNameTree EmptyEpsilonQualifiedNameTree hasEntry
     NoEpsilonCensusCandidate))
 
 (def epsilon_census_declarations_fold ((source EpsilonSourceView)
-  (declarations EpsilonDeclarationList) (owners EpsilonOwnerRowList)
+  (declarations EpsilonDeclarationList) (ownerTree EpsilonOwnerRowTree)
+  (seenOwners EpsilonNameTree) (seenMachines EpsilonQualifiedNameTree)
   (hasEntry Int) (candidate EpsilonCensusCandidate)) EpsilonCensusCandidate
   (match declarations
     (NoEpsilonDeclarations candidate)
     ((MoreEpsilonDeclarations item rest)
-      (let current EpsilonCensusCandidate
-        (epsilon_census_min
-          (epsilon_census_owner_against source item rest hasEntry)
-          (epsilon_census_min
-            (epsilon_census_machine_against source item rest hasEntry)
-            (epsilon_census_min
-              (epsilon_census_invalid_boundary source item owners hasEntry)
-              (epsilon_census_declaration_contents source item hasEntry))))
-        (epsilon_census_declarations_fold source rest owners hasEntry
-          (epsilon_census_min candidate current))))))
+      (match item
+        ((EpsilonBoundaryDeclaration start end name machines)
+          (let hash Int (epsilon_name_hash source name)
+            (let dup Int
+              (epsilon_census_name_in_list source name
+                (epsilon_name_tree_lookup hash 10 seenOwners))
+              (let dupCandidate EpsilonCensusCandidate
+                (if dup
+                  (if (if hasEntry
+                        (epsilon_name_is_reserved_entry_owner source name)
+                        0)
+                    NoEpsilonCensusCandidate
+                    (epsilon_census_duplicate start))
+                  NoEpsilonCensusCandidate)
+                (let nextOwners EpsilonNameTree
+                  (if dup
+                    seenOwners
+                    (epsilon_name_tree_insert name hash 10 seenOwners))
+                  (epsilon_census_declarations_fold source rest ownerTree
+                    nextOwners seenMachines hasEntry
+                    (epsilon_census_min candidate
+                      (epsilon_census_min dupCandidate
+                        (epsilon_census_declaration_contents source item
+                          hasEntry)))))))))
+        ((EpsilonDataDeclaration start end name members)
+          (let hash Int (epsilon_name_hash source name)
+            (let dup Int
+              (epsilon_census_name_in_list source name
+                (epsilon_name_tree_lookup hash 10 seenOwners))
+              (let dupCandidate EpsilonCensusCandidate
+                (if dup
+                  (if (if hasEntry
+                        (epsilon_name_is_reserved_entry_owner source name)
+                        0)
+                    NoEpsilonCensusCandidate
+                    (epsilon_census_duplicate start))
+                  NoEpsilonCensusCandidate)
+                (let nextOwners EpsilonNameTree
+                  (if dup
+                    seenOwners
+                    (epsilon_name_tree_insert name hash 10 seenOwners))
+                  (epsilon_census_declarations_fold source rest ownerTree
+                    nextOwners seenMachines hasEntry
+                    (epsilon_census_min candidate
+                      (epsilon_census_min dupCandidate
+                        (epsilon_census_declaration_contents source item
+                          hasEntry)))))))))
+        ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
+          (let qhash Int (epsilon_qualified_name_hash source name)
+            (let dup Int
+              (epsilon_qualified_name_in_list source name
+                (epsilon_qualified_name_tree_lookup qhash 10 seenMachines))
+              (let dupCandidate EpsilonCensusCandidate
+                (if dup
+                  (if (if hasEntry
+                        (epsilon_qualified_name_is_main_entry source name)
+                        0)
+                    NoEpsilonCensusCandidate
+                    (epsilon_census_duplicate start))
+                  NoEpsilonCensusCandidate)
+                (let nextMachines EpsilonQualifiedNameTree
+                  (if dup
+                    seenMachines
+                    (epsilon_qualified_name_tree_insert name qhash 10
+                      seenMachines))
+                  (epsilon_census_declarations_fold source rest ownerTree
+                    seenOwners nextMachines hasEntry
+                    (epsilon_census_min candidate
+                      (epsilon_census_min dupCandidate
+                        (epsilon_census_min
+                          (epsilon_census_invalid_boundary source item ownerTree
+                            hasEntry)
+                          (epsilon_census_declaration_contents source item
+                            hasEntry))))))))))))))
 
 (def epsilon_collect_program_identities ((source EpsilonSourceView)
   (program EpsilonProgram)) EpsilonCensusOutcome
@@ -376,18 +625,20 @@
       ; classified. Duplicate owners of either kind therefore yield Ambiguous,
       ; never a first-row boundary decision.
       (let owners EpsilonOwnerRowList (epsilon_collect_owner_rows_acc declarations NoEpsilonOwnerRows)
-        (let machines EpsilonMachineRowList
-          (epsilon_collect_machine_rows_acc declarations NoEpsilonMachineRows)
-          (let hasEntry Int
-            (epsilon_declarations_have_entry_name source declarations)
-            (let candidate EpsilonCensusCandidate
-              (epsilon_census_declarations source declarations owners hasEntry)
-            (match candidate
-              (NoEpsilonCensusCandidate
-                (EpsilonCensusAccepted
-                  (EpsilonCollectedProgramSyntax program owners machines)))
-              ((EpsilonCensusCandidateAt reasonValue errorOffset)
-                (EpsilonCensusRejected reasonValue errorOffset))))))))))
+        (let ownerTree EpsilonOwnerRowTree
+          (epsilon_build_owner_row_tree source owners EmptyEpsilonOwnerRowTree)
+          (let machines EpsilonMachineRowList
+            (epsilon_collect_machine_rows_acc declarations NoEpsilonMachineRows)
+            (let hasEntry Int
+              (epsilon_declarations_have_entry_name source declarations)
+              (let candidate EpsilonCensusCandidate
+                (epsilon_census_declarations source declarations ownerTree hasEntry)
+              (match candidate
+                (NoEpsilonCensusCandidate
+                  (EpsilonCensusAccepted
+                    (EpsilonCollectedProgramSyntax program owners machines)))
+                ((EpsilonCensusCandidateAt reasonValue errorOffset)
+                  (EpsilonCensusRejected reasonValue errorOffset)))))))))))
 
 (def epsilon_parse_and_collect_program ((source EpsilonSourceView)) EpsilonCensusOutcome
   (match (epsilon_parse_program_syntax source)

@@ -11,13 +11,11 @@
       (match scan
         ((EpsilonLocalResolutionScanSyntax catalog references fields callables
           stateApplications types candidate)
-          (match catalog
-            ((EpsilonResolutionCatalogSyntax rows)
-              (match (epsilon_catalog_find_unqualified_machine source name rows)
-                ((OneEpsilonCatalogMachine targetMachine) scan)
-                (NoEpsilonCatalogMachine
-                  (epsilon_resolve_local_value_name source expressionValue name
-                    active NoEpsilonLocalBindings scan))))))))))
+          (match (epsilon_catalog_find_unqualified_machine source name catalog)
+            ((OneEpsilonCatalogMachine targetMachine) scan)
+            (NoEpsilonCatalogMachine
+              (epsilon_resolve_local_value_name source expressionValue name
+                active NoEpsilonLocalBindings scan))))))))
 
 ; Qualification selects the same owner/member namespace before admission.
 ; A known wrong kind contributes no dependent control or arity judgment.
@@ -27,25 +25,23 @@
   (match scan
     ((EpsilonLocalResolutionScanSyntax catalog references fields callables
       stateApplications types candidate)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (match (epsilon_catalog_find_owner source owner rows)
-            (NoEpsilonCatalogOwner
+      (match (epsilon_catalog_find_owner source owner catalog)
+        (NoEpsilonCatalogOwner
+          (epsilon_local_scan_add_candidate UnknownName
+            (epsilon_name_start owner) scan))
+        ((OneEpsilonCatalogBoundaryOwner declaration)
+          (match (epsilon_catalog_find_boundary_member source owner member catalog)
+            (NoEpsilonCatalogBoundaryMember
               (epsilon_local_scan_add_candidate UnknownName
-                (epsilon_name_start owner) scan))
-            ((OneEpsilonCatalogBoundaryOwner declaration)
-              (match (epsilon_catalog_find_boundary_member source owner member rows)
-                (NoEpsilonCatalogBoundaryMember
-                  (epsilon_local_scan_add_candidate UnknownName
-                    (epsilon_name_start member) scan))
-                ((OneEpsilonCatalogBoundaryMember memberValue) scan)))
-            ((OneEpsilonCatalogDataOwner declaration shape)
-              (match (epsilon_catalog_find_data_member source owner member rows)
-                (NoEpsilonCatalogDataMember
-                  (epsilon_local_scan_add_candidate UnknownName
-                    (epsilon_name_start member) scan))
-                ((OneEpsilonCatalogCase caseOwner caseValue) scan)
-                ((OneEpsilonCatalogField fieldOwner fieldValue) scan)))))))))
+                (epsilon_name_start member) scan))
+            ((OneEpsilonCatalogBoundaryMember memberValue) scan)))
+        ((OneEpsilonCatalogDataOwner declaration shape)
+          (match (epsilon_catalog_find_data_member source owner member catalog)
+            (NoEpsilonCatalogDataMember
+              (epsilon_local_scan_add_candidate UnknownName
+                (epsilon_name_start member) scan))
+            ((OneEpsilonCatalogCase caseOwner caseValue) scan)
+            ((OneEpsilonCatalogField fieldOwner fieldValue) scan)))))))
 
 ; Receiver identity depends on its complete value type, not on the suppressed
 ; application's result, place, or argument join. Contextual members are known
@@ -67,15 +63,13 @@
               ((EpsilonValueExpressionResult typeValue placeType)
                 (match typeValue
                   ((EpsilonNamedType start end owner)
-                    (match catalog
-                      ((EpsilonResolutionCatalogSyntax rows)
-                        (match (epsilon_catalog_find_qualified_data_machine
-                          source owner member rows)
-                          ((OneEpsilonCatalogDataMachine ownerValue machineValue)
-                            scan)
-                          (NoEpsilonCatalogDataMachine
-                            (epsilon_resolve_suppressed_qualified_name source
-                              owner member scan))))))
+                    (match (epsilon_catalog_find_qualified_data_machine
+                      source owner member catalog)
+                      ((OneEpsilonCatalogDataMachine ownerValue machineValue)
+                        scan)
+                      (NoEpsilonCatalogDataMachine
+                        (epsilon_resolve_suppressed_qualified_name source
+                          owner member scan))))
                   ((EpsilonI32Type start end)
                     (epsilon_local_scan_add_candidate UnknownName
                       (epsilon_name_start member) scan))

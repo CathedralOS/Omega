@@ -1,27 +1,100 @@
 
-(def epsilon_find_data_declaration ((source EpsilonSourceView) (owner EpsilonName)
-  (declarations EpsilonDeclarationList)) EpsilonDataDeclarationLookup
+(def epsilon_catalog_tree_lookup ((hash Int) (depth Int)
+  (tree EpsilonCatalogDeclarationTree)) EpsilonCatalogDeclarationList
+  (match tree
+    (EmptyEpsilonCatalogDeclarationTree NoEpsilonCatalogDeclarations)
+    ((LeafEpsilonCatalogDeclarationTree items) items)
+    ((BranchEpsilonCatalogDeclarationTree left right)
+      (if (eq depth 0)
+        NoEpsilonCatalogDeclarations
+        (if (eq (% hash 2) 0)
+          (epsilon_catalog_tree_lookup (/ hash 2) (- depth 1) left)
+          (epsilon_catalog_tree_lookup (/ hash 2) (- depth 1) right))))))
+
+(def epsilon_catalog_tree_insert ((row EpsilonCatalogDeclaration) (hash Int)
+  (depth Int) (tree EpsilonCatalogDeclarationTree)) EpsilonCatalogDeclarationTree
+  (if (eq depth 0)
+    (match tree
+      (EmptyEpsilonCatalogDeclarationTree
+        (LeafEpsilonCatalogDeclarationTree
+          (MoreEpsilonCatalogDeclarations row NoEpsilonCatalogDeclarations)))
+      ((LeafEpsilonCatalogDeclarationTree items)
+        (LeafEpsilonCatalogDeclarationTree
+          (MoreEpsilonCatalogDeclarations row items)))
+      ((BranchEpsilonCatalogDeclarationTree left right) tree))
+    (match tree
+      (EmptyEpsilonCatalogDeclarationTree
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonCatalogDeclarationTree
+            (epsilon_catalog_tree_insert row (/ hash 2) (- depth 1)
+              EmptyEpsilonCatalogDeclarationTree)
+            EmptyEpsilonCatalogDeclarationTree)
+          (BranchEpsilonCatalogDeclarationTree
+            EmptyEpsilonCatalogDeclarationTree
+            (epsilon_catalog_tree_insert row (/ hash 2) (- depth 1)
+              EmptyEpsilonCatalogDeclarationTree))))
+      ((LeafEpsilonCatalogDeclarationTree items) tree)
+      ((BranchEpsilonCatalogDeclarationTree left right)
+        (if (eq (% hash 2) 0)
+          (BranchEpsilonCatalogDeclarationTree
+            (epsilon_catalog_tree_insert row (/ hash 2) (- depth 1) left)
+            right)
+          (BranchEpsilonCatalogDeclarationTree
+            left
+            (epsilon_catalog_tree_insert row (/ hash 2) (- depth 1) right)))))))
+
+(def epsilon_build_catalog_owner_tree ((source EpsilonSourceView)
+  (declarations EpsilonDeclarationList) (tree EpsilonCatalogDeclarationTree))
+  EpsilonCatalogDeclarationTree
   (match declarations
-    (NoEpsilonDeclarations NoEpsilonDataDeclaration)
+    (NoEpsilonDeclarations tree)
     ((MoreEpsilonDeclarations item rest)
       (match item
         ((EpsilonBoundaryDeclaration start end name machines)
-          (epsilon_find_data_declaration source owner rest))
+          (epsilon_build_catalog_owner_tree source rest
+            (epsilon_catalog_tree_insert (EpsilonCatalogBoundaryDeclaration item)
+              (epsilon_name_hash source name) 10 tree)))
         ((EpsilonDataDeclaration start end name members)
-          (if (epsilon_names_equal source owner name)
-            (OneEpsilonDataDeclaration item)
-            (epsilon_find_data_declaration source owner rest)))
+          (epsilon_build_catalog_owner_tree source rest
+            (epsilon_catalog_tree_insert
+              (EpsilonCatalogDataDeclaration item
+                (epsilon_data_shape_kind members))
+              (epsilon_name_hash source name) 10 tree)))
         ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
-          (epsilon_find_data_declaration source owner rest))))))
+          (epsilon_build_catalog_owner_tree source rest tree))))))
+
+(def epsilon_find_data_declaration_in_rows ((source EpsilonSourceView)
+  (owner EpsilonName) (rows EpsilonCatalogDeclarationList))
+  EpsilonDataDeclarationLookup
+  (match rows
+    (NoEpsilonCatalogDeclarations NoEpsilonDataDeclaration)
+    ((MoreEpsilonCatalogDeclarations row rest)
+      (match row
+        ((EpsilonCatalogBoundaryDeclaration declarationValue)
+          (epsilon_find_data_declaration_in_rows source owner rest))
+        ((EpsilonCatalogDataDeclaration declarationValue shape)
+          (match declarationValue
+            ((EpsilonBoundaryDeclaration start end name machines)
+              (epsilon_find_data_declaration_in_rows source owner rest))
+            ((EpsilonDataDeclaration start end name members)
+              (if (epsilon_names_equal source owner name)
+                (OneEpsilonDataDeclaration declarationValue)
+                (epsilon_find_data_declaration_in_rows source owner rest)))
+            ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
+              (epsilon_find_data_declaration_in_rows source owner rest))))
+        ((EpsilonCatalogMachineDeclaration declarationValue machineOwner)
+          (epsilon_find_data_declaration_in_rows source owner rest))))))
 
 (def epsilon_catalog_machine_owner ((source EpsilonSourceView)
-  (nameValue EpsilonQualifiedName) (declarations EpsilonDeclarationList))
+  (nameValue EpsilonQualifiedName) (ownerTree EpsilonCatalogDeclarationTree))
   EpsilonCatalogMachineOwner
   (match nameValue
     ((EpsilonUnqualifiedName start end name)
       EpsilonCatalogUnqualifiedMachine)
     ((EpsilonQualifiedNameSyntax start end owner name)
-      (match (epsilon_find_data_declaration source owner declarations)
+      (match (epsilon_find_data_declaration_in_rows source owner
+          (epsilon_catalog_tree_lookup (epsilon_name_hash source owner) 10
+            ownerTree))
         (NoEpsilonDataDeclaration (EpsilonCatalogUnknownMachineOwner owner))
         ((OneEpsilonDataDeclaration declarationValue)
           (EpsilonCatalogDataMachineOwner declarationValue))))))
@@ -37,7 +110,7 @@
 
 (def epsilon_catalog_declarations_acc ((source EpsilonSourceView)
   (declarations EpsilonDeclarationList)
-  (allDeclarations EpsilonDeclarationList)
+  (ownerTree EpsilonCatalogDeclarationTree)
   (accumulator EpsilonCatalogDeclarationList)) EpsilonCatalogDeclarationList
   (match declarations
     (NoEpsilonDeclarations
@@ -53,9 +126,73 @@
               (epsilon_data_shape_kind members)))
           ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
             (EpsilonCatalogMachineDeclaration item
-              (epsilon_catalog_machine_owner source name allDeclarations))))
-        (epsilon_catalog_declarations_acc source rest allDeclarations
+              (epsilon_catalog_machine_owner source name ownerTree))))
+        (epsilon_catalog_declarations_acc source rest ownerTree
           (MoreEpsilonCatalogDeclarations row accumulator))))))
+
+(def epsilon_build_catalog_unqualified_tree ((source EpsilonSourceView)
+  (rows EpsilonCatalogDeclarationList) (tree EpsilonCatalogDeclarationTree))
+  EpsilonCatalogDeclarationTree
+  (match rows
+    (NoEpsilonCatalogDeclarations tree)
+    ((MoreEpsilonCatalogDeclarations row rest)
+      (match row
+        ((EpsilonCatalogBoundaryDeclaration declarationValue)
+          (epsilon_build_catalog_unqualified_tree source rest tree))
+        ((EpsilonCatalogDataDeclaration declarationValue shape)
+          (epsilon_build_catalog_unqualified_tree source rest tree))
+        ((EpsilonCatalogMachineDeclaration declarationValue owner)
+          (match declarationValue
+            ((EpsilonBoundaryDeclaration start end name machines)
+              (epsilon_build_catalog_unqualified_tree source rest tree))
+            ((EpsilonDataDeclaration start end name members)
+              (epsilon_build_catalog_unqualified_tree source rest tree))
+            ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
+              (match name
+                ((EpsilonUnqualifiedName nameStart nameEnd machineName)
+                  (epsilon_build_catalog_unqualified_tree source rest
+                    (epsilon_catalog_tree_insert row
+                      (epsilon_name_hash source machineName) 10 tree)))
+                ((EpsilonQualifiedNameSyntax nameStart nameEnd machineOwner
+                  machineName)
+                  (epsilon_build_catalog_unqualified_tree source rest
+                    tree))))))))))
+
+(def epsilon_build_catalog_qualified_tree ((source EpsilonSourceView)
+  (rows EpsilonCatalogDeclarationList) (tree EpsilonCatalogDeclarationTree))
+  EpsilonCatalogDeclarationTree
+  (match rows
+    (NoEpsilonCatalogDeclarations tree)
+    ((MoreEpsilonCatalogDeclarations row rest)
+      (match row
+        ((EpsilonCatalogBoundaryDeclaration declarationValue)
+          (epsilon_build_catalog_qualified_tree source rest tree))
+        ((EpsilonCatalogDataDeclaration declarationValue shape)
+          (epsilon_build_catalog_qualified_tree source rest tree))
+        ((EpsilonCatalogMachineDeclaration declarationValue owner)
+          (match owner
+            (EpsilonCatalogUnqualifiedMachine
+              (epsilon_build_catalog_qualified_tree source rest tree))
+            ((EpsilonCatalogUnknownMachineOwner unknownOwner)
+              (epsilon_build_catalog_qualified_tree source rest tree))
+            ((EpsilonCatalogDataMachineOwner ownerDeclaration)
+              (match declarationValue
+                ((EpsilonBoundaryDeclaration start end name machines)
+                  (epsilon_build_catalog_qualified_tree source rest tree))
+                ((EpsilonDataDeclaration start end name members)
+                  (epsilon_build_catalog_qualified_tree source rest tree))
+                ((EpsilonMachineDeclaration start end name inputs returnType
+                  bodyValue)
+                  (match name
+                    ((EpsilonUnqualifiedName nameStart nameEnd machineName)
+                      (epsilon_build_catalog_qualified_tree source rest tree))
+                    ((EpsilonQualifiedNameSyntax nameStart nameEnd machineOwner
+                      machineName)
+                      (epsilon_build_catalog_qualified_tree source rest
+                        (epsilon_catalog_tree_insert row
+                          (epsilon_pair_name_hash source machineOwner
+                            machineName)
+                          10 tree)))))))))))))
 
 (def epsilon_catalog_unknown_machine_owner_candidate
   ((rows EpsilonCatalogDeclarationList)) EpsilonFinalCandidate
@@ -86,8 +223,9 @@
         (epsilon_catalog_unknown_machine_owner_fold rest
           (epsilon_final_candidate_merge current candidate))))))
 
-(def epsilon_catalog_find_owner ((source EpsilonSourceView) (target EpsilonName)
-  (rows EpsilonCatalogDeclarationList)) EpsilonCatalogOwnerLookup
+(def epsilon_catalog_find_owner_in_rows ((source EpsilonSourceView)
+  (target EpsilonName) (rows EpsilonCatalogDeclarationList))
+  EpsilonCatalogOwnerLookup
   (match rows
     (NoEpsilonCatalogDeclarations NoEpsilonCatalogOwner)
     ((MoreEpsilonCatalogDeclarations row rest)
@@ -97,25 +235,33 @@
             ((EpsilonBoundaryDeclaration start end name machines)
               (if (epsilon_names_equal source target name)
                 (OneEpsilonCatalogBoundaryOwner declarationValue)
-                (epsilon_catalog_find_owner source target rest)))
+                (epsilon_catalog_find_owner_in_rows source target rest)))
             ((EpsilonDataDeclaration start end name members)
-              (epsilon_catalog_find_owner source target rest))
+              (epsilon_catalog_find_owner_in_rows source target rest))
             ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
-              (epsilon_catalog_find_owner source target rest))))
+              (epsilon_catalog_find_owner_in_rows source target rest))))
         ((EpsilonCatalogDataDeclaration declarationValue shape)
           (match declarationValue
             ((EpsilonBoundaryDeclaration start end name machines)
-              (epsilon_catalog_find_owner source target rest))
+              (epsilon_catalog_find_owner_in_rows source target rest))
             ((EpsilonDataDeclaration start end name members)
               (if (epsilon_names_equal source target name)
                 (OneEpsilonCatalogDataOwner declarationValue shape)
-                (epsilon_catalog_find_owner source target rest)))
+                (epsilon_catalog_find_owner_in_rows source target rest)))
             ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
-              (epsilon_catalog_find_owner source target rest))))
+              (epsilon_catalog_find_owner_in_rows source target rest))))
         ((EpsilonCatalogMachineDeclaration declarationValue owner)
-          (epsilon_catalog_find_owner source target rest))))))
+          (epsilon_catalog_find_owner_in_rows source target rest))))))
 
-(def epsilon_catalog_find_unqualified_machine ((source EpsilonSourceView)
+(def epsilon_catalog_find_owner ((source EpsilonSourceView) (target EpsilonName)
+  (catalog EpsilonResolutionCatalog)) EpsilonCatalogOwnerLookup
+  (match catalog
+    ((EpsilonResolutionCatalogSyntax rows ownerTree unqualifiedTree qualifiedTree)
+      (epsilon_catalog_find_owner_in_rows source target
+        (epsilon_catalog_tree_lookup (epsilon_name_hash source target) 10
+          ownerTree)))))
+
+(def epsilon_catalog_find_unqualified_machine_in_rows ((source EpsilonSourceView)
   (target EpsilonName) (rows EpsilonCatalogDeclarationList))
   EpsilonCatalogMachineLookup
   (match rows
@@ -123,64 +269,73 @@
     ((MoreEpsilonCatalogDeclarations row rest)
       (match row
         ((EpsilonCatalogBoundaryDeclaration declarationValue)
-          (epsilon_catalog_find_unqualified_machine source target rest))
+          (epsilon_catalog_find_unqualified_machine_in_rows source target rest))
         ((EpsilonCatalogDataDeclaration declarationValue shape)
-          (epsilon_catalog_find_unqualified_machine source target rest))
+          (epsilon_catalog_find_unqualified_machine_in_rows source target rest))
         ((EpsilonCatalogMachineDeclaration declarationValue owner)
           (match declarationValue
             ((EpsilonBoundaryDeclaration start end name machines)
-              (epsilon_catalog_find_unqualified_machine source target rest))
+              (epsilon_catalog_find_unqualified_machine_in_rows source target rest))
             ((EpsilonDataDeclaration start end name members)
-              (epsilon_catalog_find_unqualified_machine source target rest))
+              (epsilon_catalog_find_unqualified_machine_in_rows source target rest))
             ((EpsilonMachineDeclaration start end name inputs returnType bodyValue)
               (match name
                 ((EpsilonUnqualifiedName nameStart nameEnd machineName)
                   (if (epsilon_names_equal source target machineName)
                     (OneEpsilonCatalogMachine declarationValue)
-                    (epsilon_catalog_find_unqualified_machine source target
+                    (epsilon_catalog_find_unqualified_machine_in_rows source target
                       rest)))
                 ((EpsilonQualifiedNameSyntax nameStart nameEnd machineOwner
                   machineName)
-                  (epsilon_catalog_find_unqualified_machine source target
+                  (epsilon_catalog_find_unqualified_machine_in_rows source target
                     rest))))))))))
+
+(def epsilon_catalog_find_unqualified_machine ((source EpsilonSourceView)
+  (target EpsilonName) (catalog EpsilonResolutionCatalog))
+  EpsilonCatalogMachineLookup
+  (match catalog
+    ((EpsilonResolutionCatalogSyntax rows ownerTree unqualifiedTree qualifiedTree)
+      (epsilon_catalog_find_unqualified_machine_in_rows source target
+        (epsilon_catalog_tree_lookup (epsilon_name_hash source target) 10
+          unqualifiedTree)))))
 
 ; Semantic qualified application lookup excludes unresolved owner spellings.
 ; D36 application identity requires the exact resolved data owner as custody,
 ; so there is one qualified-machine walk rather than a raw spelling-only twin.
-(def epsilon_catalog_find_qualified_data_machine ((source EpsilonSourceView)
-  (targetOwner EpsilonName) (targetName EpsilonName)
-  (rows EpsilonCatalogDeclarationList)) EpsilonCatalogDataMachineLookup
+(def epsilon_catalog_find_qualified_data_machine_in_rows
+  ((source EpsilonSourceView) (targetOwner EpsilonName) (targetName EpsilonName)
+   (rows EpsilonCatalogDeclarationList)) EpsilonCatalogDataMachineLookup
   (match rows
     (NoEpsilonCatalogDeclarations NoEpsilonCatalogDataMachine)
     ((MoreEpsilonCatalogDeclarations row rest)
       (match row
         ((EpsilonCatalogBoundaryDeclaration declarationValue)
-          (epsilon_catalog_find_qualified_data_machine source targetOwner
+          (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
             targetName rest))
         ((EpsilonCatalogDataDeclaration declarationValue shape)
-          (epsilon_catalog_find_qualified_data_machine source targetOwner
+          (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
             targetName rest))
         ((EpsilonCatalogMachineDeclaration declarationValue owner)
           (match owner
             (EpsilonCatalogUnqualifiedMachine
-              (epsilon_catalog_find_qualified_data_machine source targetOwner
+              (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
                 targetName rest))
             ((EpsilonCatalogUnknownMachineOwner unknownOwner)
-              (epsilon_catalog_find_qualified_data_machine source targetOwner
+              (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
                 targetName rest))
             ((EpsilonCatalogDataMachineOwner ownerDeclaration)
               (match declarationValue
                 ((EpsilonBoundaryDeclaration start end name machines)
-                  (epsilon_catalog_find_qualified_data_machine source targetOwner
+                  (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
                     targetName rest))
                 ((EpsilonDataDeclaration start end name members)
-                  (epsilon_catalog_find_qualified_data_machine source targetOwner
+                  (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
                     targetName rest))
                 ((EpsilonMachineDeclaration start end name inputs returnType
                   bodyValue)
                   (match name
                     ((EpsilonUnqualifiedName nameStart nameEnd machineName)
-                      (epsilon_catalog_find_qualified_data_machine source
+                      (epsilon_catalog_find_qualified_data_machine_in_rows source
                         targetOwner targetName rest))
                     ((EpsilonQualifiedNameSyntax nameStart nameEnd machineOwner
                       machineName)
@@ -188,10 +343,21 @@
                         (if (epsilon_names_equal source targetName machineName)
                           (OneEpsilonCatalogDataMachine ownerDeclaration
                             declarationValue)
-                          (epsilon_catalog_find_qualified_data_machine source
+                          (epsilon_catalog_find_qualified_data_machine_in_rows source
                             targetOwner targetName rest))
-                        (epsilon_catalog_find_qualified_data_machine source
+                        (epsilon_catalog_find_qualified_data_machine_in_rows source
                           targetOwner targetName rest)))))))))))))
+
+(def epsilon_catalog_find_qualified_data_machine ((source EpsilonSourceView)
+  (targetOwner EpsilonName) (targetName EpsilonName)
+  (catalog EpsilonResolutionCatalog)) EpsilonCatalogDataMachineLookup
+  (match catalog
+    ((EpsilonResolutionCatalogSyntax rows ownerTree unqualifiedTree qualifiedTree)
+      (epsilon_catalog_find_qualified_data_machine_in_rows source targetOwner
+        targetName
+        (epsilon_catalog_tree_lookup
+          (epsilon_pair_name_hash source targetOwner targetName) 10
+          qualifiedTree)))))
 
 (def epsilon_catalog_find_boundary_machine ((source EpsilonSourceView)
   (target EpsilonName) (machines EpsilonBoundaryMachineList))
@@ -207,8 +373,8 @@
 
 (def epsilon_catalog_find_boundary_member ((source EpsilonSourceView)
   (owner EpsilonName) (member EpsilonName)
-  (rows EpsilonCatalogDeclarationList)) EpsilonCatalogBoundaryMemberLookup
-  (match (epsilon_catalog_find_owner source owner rows)
+  (catalog EpsilonResolutionCatalog)) EpsilonCatalogBoundaryMemberLookup
+  (match (epsilon_catalog_find_owner source owner catalog)
     (NoEpsilonCatalogOwner NoEpsilonCatalogBoundaryMember)
     ((OneEpsilonCatalogDataOwner declarationValue shape)
       NoEpsilonCatalogBoundaryMember)
@@ -241,9 +407,9 @@
               rest)))))))
 
 (def epsilon_catalog_find_data_member ((source EpsilonSourceView) (owner EpsilonName)
-  (member EpsilonName) (rows EpsilonCatalogDeclarationList))
+  (member EpsilonName) (catalog EpsilonResolutionCatalog))
   EpsilonCatalogDataMemberLookup
-  (match (epsilon_catalog_find_owner source owner rows)
+  (match (epsilon_catalog_find_owner source owner catalog)
     (NoEpsilonCatalogOwner NoEpsilonCatalogDataMember)
     ((OneEpsilonCatalogBoundaryOwner declarationValue)
       NoEpsilonCatalogDataMember)
@@ -275,9 +441,9 @@
               rest)))))))
 
 (def epsilon_catalog_find_sum_case ((source EpsilonSourceView) (owner EpsilonName)
-  (caseName EpsilonName) (rows EpsilonCatalogDeclarationList))
+  (caseName EpsilonName) (catalog EpsilonResolutionCatalog))
   EpsilonCatalogSumCaseLookup
-  (match (epsilon_catalog_find_owner source owner rows)
+  (match (epsilon_catalog_find_owner source owner catalog)
     (NoEpsilonCatalogOwner NoEpsilonCatalogSumCase)
     ((OneEpsilonCatalogBoundaryOwner declarationValue)
       NoEpsilonCatalogSumCase)
@@ -356,14 +522,28 @@
         ((EpsilonCollectedProgramSyntax program owners machines)
           (match program
             ((EpsilonSyntaxProgram start end declarations)
-              (let rows EpsilonCatalogDeclarationList
-                (epsilon_catalog_declarations_acc source declarations
-                  declarations NoEpsilonCatalogDeclarations)
-                (EpsilonCatalogedProgramSyntax formed
-                  (EpsilonCatalogStateSyntax
-                    (EpsilonResolutionCatalogSyntax rows)
-                    (epsilon_catalog_unknown_machine_owner_candidate
-                      rows)))))))))))
+              (let ownerTree EpsilonCatalogDeclarationTree
+                (epsilon_build_catalog_owner_tree source
+                  (epsilon_reverse_declarations declarations NoEpsilonDeclarations)
+                  EmptyEpsilonCatalogDeclarationTree)
+                (let rows EpsilonCatalogDeclarationList
+                  (epsilon_catalog_declarations_acc source declarations
+                    ownerTree NoEpsilonCatalogDeclarations)
+                  (let reversedRows EpsilonCatalogDeclarationList
+                    (epsilon_reverse_catalog_declarations rows
+                      NoEpsilonCatalogDeclarations)
+                    (let unqualifiedTree EpsilonCatalogDeclarationTree
+                      (epsilon_build_catalog_unqualified_tree source
+                        reversedRows EmptyEpsilonCatalogDeclarationTree)
+                      (let qualifiedTree EpsilonCatalogDeclarationTree
+                        (epsilon_build_catalog_qualified_tree source
+                          reversedRows EmptyEpsilonCatalogDeclarationTree)
+                        (EpsilonCatalogedProgramSyntax formed
+                          (EpsilonCatalogStateSyntax
+                            (EpsilonResolutionCatalogSyntax rows ownerTree
+                              unqualifiedTree qualifiedTree)
+                            (epsilon_catalog_unknown_machine_owner_candidate
+                              rows)))))))))))))))
 
 (def epsilon_parse_collect_form_and_catalog ((source EpsilonSourceView))
   EpsilonCatalogOutcome

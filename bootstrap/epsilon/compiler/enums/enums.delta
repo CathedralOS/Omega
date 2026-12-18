@@ -81,20 +81,18 @@
   (name EpsilonName)) EpsilonDeltaCompilation
   (match context
     ((EpsilonDeltaContextAt source catalog references declaration writes pool)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (match (epsilon_catalog_find_owner source name rows)
-            (NoEpsilonCatalogOwner (EpsilonDeltaInternal (epsilon_name_start name)))
-            ((OneEpsilonCatalogBoundaryOwner owner) (EpsilonDeltaUnsupported (epsilon_name_start name)))
-            ((OneEpsilonCatalogDataOwner owner shape)
-              (match owner
-                ((EpsilonDataDeclaration start end ownerName members)
-                  (if (epsilon_delta_is_closed_enum members)
-                    (EpsilonDeltaCompiled (epsilon_delta_enum_type_name source ownerName))
-                    (EpsilonDeltaUnsupported (epsilon_name_start name))))
-                ((EpsilonBoundaryDeclaration start end ownerName members) (EpsilonDeltaInternal start))
-                ((EpsilonMachineDeclaration start end ownerName inputs returnType body)
-                  (EpsilonDeltaInternal start))))))))))
+      (match (epsilon_catalog_find_owner source name catalog)
+        (NoEpsilonCatalogOwner (EpsilonDeltaInternal (epsilon_name_start name)))
+        ((OneEpsilonCatalogBoundaryOwner owner) (EpsilonDeltaUnsupported (epsilon_name_start name)))
+        ((OneEpsilonCatalogDataOwner owner shape)
+          (match owner
+            ((EpsilonDataDeclaration start end ownerName members)
+              (if (epsilon_delta_is_closed_enum members)
+                (EpsilonDeltaCompiled (epsilon_delta_enum_type_name source ownerName))
+                (EpsilonDeltaUnsupported (epsilon_name_start name))))
+            ((EpsilonBoundaryDeclaration start end ownerName members) (EpsilonDeltaInternal start))
+            ((EpsilonMachineDeclaration start end ownerName inputs returnType body)
+              (EpsilonDeltaInternal start))))))))
 
 (def epsilon_delta_parameter_type ((context EpsilonDeltaContext)
   (typeValue EpsilonType)) EpsilonDeltaCompilation

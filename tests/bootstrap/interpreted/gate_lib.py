@@ -58,8 +58,8 @@ def require_rung_identities(directory, adapter):
     Return the checked D and Epsilon bytes so callers frame exactly that
     validated evaluator subject; callers keep their per-entry checks."""
     epsilon = (directory / "epsilon_compiler.delta").read_bytes()
-    require_identity("Epsilon", epsilon, 619996,
-                     "e0caf5bb6425ed65dfd5ada275769fe44b48693b08dce321afd76f5d5c55ebf0")
+    require_identity("Epsilon", epsilon, 647533,
+                     "390b3cd185f478409b883491bb8912560a4f6a319b1003d8706bc298e0d37255")
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
@@ -71,5 +71,5 @@ def require_receipt_identity(receipt):
     # DCREQ profile 2 (ConstructionBytesV1, 8 MiB application input cap) is
     # required because the packed Omega D compiler closure exceeds the 4 MiB
     # profile-1 ConformanceBytesV1 sealed-input cap.
-    require_identity("Epsilon execution receipt", receipt, 701308,
-                     "bb34b0e397547251176936ac39bd1f275cb67ccbb33df56215d719eba5336ce5")
+    require_identity("Epsilon execution receipt", receipt, 735364,
+                     "78dbdfdd78d0694ea7ab87470440ed4ab275a64d2b6a3b3ebd02ad19a2d7ac47")

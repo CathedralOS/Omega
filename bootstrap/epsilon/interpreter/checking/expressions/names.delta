@@ -11,18 +11,16 @@
   (match scan
     ((EpsilonLocalResolutionScanSyntax catalog references fields callables stateApplications types
       candidate)
-      (match catalog
-        ((EpsilonResolutionCatalogSyntax rows)
-          (match (epsilon_catalog_find_unqualified_machine source name rows)
-            ((OneEpsilonCatalogMachine machineDeclaration)
-              (epsilon_local_scan_add_candidate TypeMismatch
-                statementStart
-                (epsilon_local_scan_add_callable_reference expressionValue
-                  (EpsilonResolvedUnqualifiedMachineCallable machineDeclaration)
-                  scan)))
-            (NoEpsilonCatalogMachine
-              (epsilon_resolve_local_value_name source expressionValue name active
-                pending scan))))))))
+      (match (epsilon_catalog_find_unqualified_machine source name catalog)
+        ((OneEpsilonCatalogMachine machineDeclaration)
+          (epsilon_local_scan_add_candidate TypeMismatch
+            statementStart
+            (epsilon_local_scan_add_callable_reference expressionValue
+              (EpsilonResolvedUnqualifiedMachineCallable machineDeclaration)
+              scan)))
+        (NoEpsilonCatalogMachine
+          (epsilon_resolve_local_value_name source expressionValue name active
+            pending scan))))))
 
 ; Local storage identity does not make an immutable view assignable. D37 keeps
 ; this distinction in the optional place fact, not in a mutability flag.

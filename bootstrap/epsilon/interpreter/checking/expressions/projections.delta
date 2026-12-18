@@ -94,76 +94,74 @@
                   (epsilon_local_scan_absent_field_candidate source
                     expressionValue member scan))
                 ((EpsilonNamedType start end ownerName)
-                  (match catalog
-                    ((EpsilonResolutionCatalogSyntax rows)
-                      (match (epsilon_catalog_find_owner source ownerName rows)
-                        (NoEpsilonCatalogOwner
-                          (epsilon_local_scan_absent_field_candidate source
-                            expressionValue member scan))
-                        ((OneEpsilonCatalogBoundaryOwner ownerDeclaration)
-                          (match ownerDeclaration
-                            ((EpsilonBoundaryDeclaration ownerStart ownerEnd
-                              ownerNameValue machines)
-                              (match (epsilon_catalog_find_boundary_machine source
-                                member machines)
-                                (NoEpsilonCatalogBoundaryMember
-                                  (if (epsilon_name_is_remaining_input source member)
-                                    (epsilon_local_scan_add_value expressionValue
-                                      (epsilon_expression_byte_view_type expressionValue)
-                                      NoEpsilonPlaceType scan)
+                  (match (epsilon_catalog_find_owner source ownerName catalog)
+                    (NoEpsilonCatalogOwner
+                      (epsilon_local_scan_absent_field_candidate source
+                        expressionValue member scan))
+                    ((OneEpsilonCatalogBoundaryOwner ownerDeclaration)
+                      (match ownerDeclaration
+                        ((EpsilonBoundaryDeclaration ownerStart ownerEnd
+                          ownerNameValue machines)
+                          (match (epsilon_catalog_find_boundary_machine source
+                            member machines)
+                            (NoEpsilonCatalogBoundaryMember
+                              (if (epsilon_name_is_remaining_input source member)
+                                (epsilon_local_scan_add_value expressionValue
+                                  (epsilon_expression_byte_view_type expressionValue)
+                                  NoEpsilonPlaceType scan)
+                                (epsilon_local_scan_absent_field_candidate
+                                  source expressionValue member scan)))
+                            ((OneEpsilonCatalogBoundaryMember memberValue)
+                              (epsilon_local_scan_known_machine_field_candidate
+                                expressionValue useValue scan))))
+                        ((EpsilonDataDeclaration ownerStart ownerEnd
+                          ownerNameValue members) scan)
+                        ((EpsilonMachineDeclaration ownerStart ownerEnd
+                          machineName inputs returnType bodyValue) scan)))
+                    ((OneEpsilonCatalogDataOwner ownerDeclaration shape)
+                      (match ownerDeclaration
+                        ((EpsilonBoundaryDeclaration ownerStart ownerEnd
+                          ownerNameValue machines) scan)
+                        ((EpsilonDataDeclaration ownerStart ownerEnd
+                          ownerNameValue members)
+                          (let memberLookup EpsilonCatalogDataMemberLookup
+                            (epsilon_catalog_find_member_in_data source member
+                              ownerDeclaration members)
+                            (match memberLookup
+                              ((OneEpsilonCatalogField ownerValue fieldValue)
+                                (match fieldValue
+                                  ((EpsilonFieldMember fieldStart fieldEnd
+                                    fieldName fieldType)
+                                    (epsilon_local_scan_add_value
+                                      expressionValue
+                                      (epsilon_storage_read_type
+                                        expressionValue fieldType)
+                                      (epsilon_projected_place_type basePlace
+                                        fieldType)
+                                      (epsilon_local_scan_add_field_reference
+                                        expressionValue ownerValue
+                                        fieldValue scan)))
+                                  ((EpsilonCaseMember fieldStart fieldEnd
+                                    fieldName payload) scan)))
+                              ((OneEpsilonCatalogCase caseOwner caseValue)
+                                (epsilon_local_scan_add_candidate TypeMismatch
+                                  (epsilon_expression_start expressionValue)
+                                  scan))
+                              (NoEpsilonCatalogDataMember
+                                (match
+                                  (epsilon_catalog_find_qualified_data_machine
+                                    source ownerName member catalog)
+                                  ((OneEpsilonCatalogDataMachine machineOwner
+                                    machineDeclaration)
+                                    (epsilon_local_scan_known_machine_field_candidate
+                                      expressionValue useValue scan))
+                                  (NoEpsilonCatalogDataMachine
                                     (epsilon_local_scan_absent_field_candidate
-                                      source expressionValue member scan)))
-                                ((OneEpsilonCatalogBoundaryMember memberValue)
-                                  (epsilon_local_scan_known_machine_field_candidate
-                                    expressionValue useValue scan))))
-                            ((EpsilonDataDeclaration ownerStart ownerEnd
-                              ownerNameValue members) scan)
-                            ((EpsilonMachineDeclaration ownerStart ownerEnd
-                              machineName inputs returnType bodyValue) scan)))
-                        ((OneEpsilonCatalogDataOwner ownerDeclaration shape)
-                          (match ownerDeclaration
-                            ((EpsilonBoundaryDeclaration ownerStart ownerEnd
-                              ownerNameValue machines) scan)
-                            ((EpsilonDataDeclaration ownerStart ownerEnd
-                              ownerNameValue members)
-                              (let memberLookup EpsilonCatalogDataMemberLookup
-                                (epsilon_catalog_find_member_in_data source member
-                                  ownerDeclaration members)
-                                (match memberLookup
-                                  ((OneEpsilonCatalogField ownerValue fieldValue)
-                                    (match fieldValue
-                                      ((EpsilonFieldMember fieldStart fieldEnd
-                                        fieldName fieldType)
-                                        (epsilon_local_scan_add_value
-                                          expressionValue
-                                          (epsilon_storage_read_type
-                                            expressionValue fieldType)
-                                          (epsilon_projected_place_type basePlace
-                                            fieldType)
-                                          (epsilon_local_scan_add_field_reference
-                                            expressionValue ownerValue
-                                            fieldValue scan)))
-                                      ((EpsilonCaseMember fieldStart fieldEnd
-                                        fieldName payload) scan)))
-                                  ((OneEpsilonCatalogCase caseOwner caseValue)
-                                    (epsilon_local_scan_add_candidate TypeMismatch
-                                      (epsilon_expression_start expressionValue)
-                                      scan))
-                                  (NoEpsilonCatalogDataMember
-                                    (match
-                                      (epsilon_catalog_find_qualified_data_machine
-                                        source ownerName member rows)
-                                      ((OneEpsilonCatalogDataMachine machineOwner
-                                        machineDeclaration)
-                                        (epsilon_local_scan_known_machine_field_candidate
-                                          expressionValue useValue scan))
-                                      (NoEpsilonCatalogDataMachine
-                                        (epsilon_local_scan_absent_field_candidate
-                                          source expressionValue member
-                                          scan)))))))
-                            ((EpsilonMachineDeclaration ownerStart ownerEnd
-                              machineName inputs returnType bodyValue)
-                              scan)))))))
+                                      source expressionValue member
+                                      scan)))))))
+                        ((EpsilonMachineDeclaration ownerStart ownerEnd
+                          machineName inputs returnType bodyValue)
+                          scan)))))
                 ((EpsilonArrayType start end element lengthValue)
                   (if (epsilon_name_is_len source member)
                     (epsilon_local_scan_add_value expressionValue
