@@ -1,3 +1,4 @@
+use application_envelope_test.omg as envelope_tests;
 use main.omg as app;
 use project_build/host_target.omg as hosted;
 use {omega}/build/dependency.omg;
@@ -12,6 +13,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "omega" };
+    _ = builder.tests.group::<|envelope_tests|::ApplicationEnvelopeTests::run>();
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })

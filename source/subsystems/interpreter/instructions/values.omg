@@ -1115,10 +1115,7 @@ public machine scalar_to_i64(
         true -> raw_bits as i64,
         false -> {
             let inverted_magnitude: u64 = 18446744073709551615u64 - raw_bits;
-            transition inverted_magnitude <= 9223372036854775807u64 {
-                true -> (0i64 - (inverted_magnitude as i64)) - 1i64,
-                false -> 0i64
-            }
+            (0i64 - (inverted_magnitude as i64)) - 1i64
         }
     }
 }

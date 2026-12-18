@@ -137,6 +137,15 @@ machine build(
             location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
         })
     );
+    // VM execution needs numeric host bindings even when data-only tests need none.
+    let receiver_inputs: TestGroup = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
+    TestGroup::tag(receiver_inputs, "vm-execution");
+    let installed_requests: TestGroup = builder.tests.group::<|installed|::InstalledRequestTests::run, |receiver|::with_buffers>();
+    TestGroup::tag(installed_requests, "vm-execution");
+    let group_requests: TestGroup = builder.tests.group::<|groups|::GroupRequestTests::run, |receiver|::with_buffers>();
+    TestGroup::tag(group_requests, "vm-execution");
+    let returned_product: TestGroup = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
+    TestGroup::tag(returned_product, "vm-execution");
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product>();
@@ -148,7 +157,6 @@ machine build(
     _ = builder.tests.group::<|native_selection|::NativeImportSelectionTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|identities|::QueryIdentityTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|signatures|::QuerySignatureTests::run, |imported|::with_product>();
-    _ = builder.tests.group::<|installed|::InstalledRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|native|::NativeRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|returned_native|::ReturnedNativeTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|imports|::NativeImportTests::run, |receiver|::with_buffers>();
@@ -159,9 +167,6 @@ machine build(
     _ = builder.tests.group::<|pages|::LocalQueryPageTests::run>();
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|queries|::QueryResultTests::run>();
-    _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
-    _ = builder.tests.group::<|groups|::GroupRequestTests::run, |receiver|::with_buffers>();
-    _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|paths|::PathRequestTests::run>();
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|committed|::ChildCommitmentTests::run, |committed|::with_scratch>();

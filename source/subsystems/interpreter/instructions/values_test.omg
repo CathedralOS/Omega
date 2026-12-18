@@ -21,6 +21,17 @@ machine require_ok(
     }
 }
 
+public machine test_scalar_to_i64_decodes_twos_complement_boundaries()
+    satisfies ValueTests::run
+    crashes? Trap
+{
+    let signed: u8 = |places|::INT_WIRE_SIGNED;
+    require_ok(|vals|::scalar_to_i64(|vals|::normalize_int(signed, 64, 0, 0)) == 0i64);
+    require_ok(|vals|::scalar_to_i64(|vals|::normalize_int(signed, 64, 9223372036854775807u64, 0)) == 9223372036854775807i64);
+    require_ok(|vals|::scalar_to_i64(|vals|::normalize_int(signed, 64, 9223372036854775808u64, 0)) == (-9223372036854775807i64 - 1i64));
+    require_ok(|vals|::scalar_to_i64(|vals|::normalize_int(signed, 64, 18446744073709551615u64, 0)) == -1i64);
+}
+
 public machine test_exact_left_shift_checks_the_result()
     satisfies ValueTests::run
     crashes? Trap

@@ -261,7 +261,7 @@ public machine test_product_union_is_independent_of_batch_order_and_source_ids()
     }
 }
 
-public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_pages()
+public machine test_product_union_refuses_duplicates_and_conflicts()
     satisfies BundledConsumptionTests::run
     crashes? Trap
 {
@@ -276,6 +276,15 @@ public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_page
     check(|consumed|::absorb(@duplicate[..1], "z.omg//z", @mutable work));
     check(!|consumed|::absorb(@duplicate[..1], "z.omg//x", @mutable work));
     check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+}
+
+public machine test_product_union_refuses_unpinned_pages_and_invalid_paths()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    let rows: [|member|::Entry; 4] = inventory();
+    let duplicate: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 5)];
     check(start_union(@mutable work));
     check(|consumed|::absorb(@duplicate[..1], "z.omg//x", @mutable work));
     check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
@@ -406,8 +415,36 @@ public machine test_selected_build_core_is_reused_by_product()
     }
 }
 
-public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
+data CoreRejection [copy] {
+    case Selection;
+    case Order;
+    case Identity;
+}
+
+public machine test_selected_build_core_requires_selection()
     satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    check_core_rejection(CoreRejection::Selection);
+}
+
+public machine test_selected_build_core_rejects_duplicate_and_reversed_units()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    check_core_rejection(CoreRejection::Order);
+}
+
+public machine test_selected_build_core_rejects_wrong_scope_and_bytes()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    check_core_rejection(CoreRejection::Identity);
+}
+
+machine check_core_rejection(
+    scenario: CoreRejection
+)
     crashes? Trap
 {
     mutable work: |consumed|::Workspace;
@@ -418,37 +455,62 @@ public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
     let first: u64 = |prelude|::LOCAL_BASE;
     let last: u64 = first + 1;
     check(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == last + 1);
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
-    check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 2);
     let lower: |custody|::SourceFile = files[first];
     let higher: |custody|::SourceFile = files[last];
-    selection.flags[last] = false;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
-    selection.flags[last] = true;
-    files[last] = lower;
-    files[last].source_id.index = last;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
-    files[first] = higher;
-    files[first].source_id.index = first;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
-    files[first] = lower;
-    files[last] = higher;
-    files[last].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
-    files[last] = higher;
-    transition higher.source.start < pool.length {
-        false -> check(false),
-        true -> {
-            pool[higher.source.start] = 0;
+    transition scenario {
+        CoreRejection::Selection -> {
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+            check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 2);
+            selection.flags[last] = false;
             check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
-            let rows: [|member|::Entry; 4] = inventory();
-            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+        },
+        CoreRejection::Order -> {
+            files[last] = lower;
+            files[last].source_id.index = last;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+            files[first] = higher;
+            files[first].source_id.index = first;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+        },
+        CoreRejection::Identity -> {
+            files[last].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+            files[last] = higher;
+            transition higher.source.start < pool.length {
+                false -> check(false),
+                true -> {
+                    pool[higher.source.start] = 0;
+                    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+                    let rows: [|member|::Entry; 4] = inventory();
+                    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+                }
+            }
         }
     }
 }
 
+data HelperSource [copy] {
+    case Pinned;
+    case Changed;
+}
+
 public machine test_build_helpers_share_the_pinned_product_source_set()
     satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    check_helper_source(HelperSource::Pinned);
+}
+
+public machine test_build_helpers_reject_changed_source_bytes()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    check_helper_source(HelperSource::Changed);
+}
+
+machine check_helper_source(
+    scenario: HelperSource
+)
     crashes? Trap
 {
     mutable work: |consumed|::Workspace;
@@ -473,21 +535,26 @@ public machine test_build_helpers_share_the_pinned_product_source_set()
             prepared.byte_count = first + 8;
             selection.flag_len = id + 2;
             selection.flags[id + 1] = true;
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
-            let pages: [|custody|::SourceFile; 1] = [product(0, 0, 5)];
-            check(|consumed|::absorb(@pages[..], "z.omg//z", @mutable work));
-            check(work.build_files == 1 && work.product_files == 0);
             let rows: [|member|::Entry; 4] = inventory();
-            match |consumed|::finish(extended(), @rows[..], @mutable work) {
-                |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
-                _ -> check(false)
-            };
-            files[id].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
-            files[id].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-            check(copy("z.omg//x", @mutable pool[first..]));
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
-            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+            transition scenario {
+                HelperSource::Pinned -> {
+                    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+                    let pages: [|custody|::SourceFile; 1] = [product(0, 0, 5)];
+                    check(|consumed|::absorb(@pages[..], "z.omg//z", @mutable work));
+                    check(work.build_files == 1 && work.product_files == 0);
+                    match |consumed|::finish(extended(), @rows[..], @mutable work) {
+                        |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
+                        _ -> check(false)
+                    };
+                    files[id].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+                    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+                },
+                HelperSource::Changed -> {
+                    check(copy("z.omg//x", @mutable pool[first..]));
+                    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+                    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+                }
+            }
         }
     }
 }

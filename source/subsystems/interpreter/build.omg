@@ -65,15 +65,21 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/structural-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/terminators" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/vm-and-processor" }));
+    // VM execution needs numeric host bindings even when data-only tests need none.
+    let aggregate_results: TestGroup = builder.tests.group::<|aggregates|::AggregateResultTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(aggregate_results, "vm-execution");
+    let resident_results: TestGroup = builder.tests.group::<|resident|::ResidentResultTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(resident_results, "vm-execution");
+    let engine: TestGroup = builder.tests.group::<|etest|::EngineTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(engine, "vm-execution");
+    let callable_dispatch: TestGroup = builder.tests.group::<|computed|::CallableDispatchTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(callable_dispatch, "vm-execution");
+    let record_requests: TestGroup = builder.tests.group::<|request_tests|::RecordRequestTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(record_requests, "vm-execution");
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
     _ = builder.tests.group::<|opaque|::OpaqueIdentityTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|aggregates|::AggregateResultTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|resident|::ResidentResultTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|initial|::InitialScalarFieldTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|contents|::InitialContentsTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|etest|::EngineTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|computed|::CallableDispatchTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|request_tests|::RecordRequestTests::run, |etest|::with_engine_bufs>();
     let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
     TestGroup::tag(dispatch_tests, "psisync");
 }
