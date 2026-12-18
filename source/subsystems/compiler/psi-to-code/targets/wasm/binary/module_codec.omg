@@ -471,6 +471,7 @@ machine simple_op_opcode_cmp_and_alu(
         |am|::OP_I32_GT_U -> 0x4Bu16,
         |am|::OP_I32_LE_S -> 0x4Cu16,
         |am|::OP_I32_LE_U -> 0x4Du16,
+        |am|::OP_I32_GE_U -> 0x4Fu16,
         |am|::OP_I64_EQZ -> 0x50u16,
         |am|::OP_I64_EQ -> 0x51u16,
         |am|::OP_I64_NE -> 0x52u16,

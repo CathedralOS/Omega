@@ -600,3 +600,377 @@ public machine emit_trap_if_out_of_range_i64(
             }
     }
 }
+
+machine push_scalar_op(
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !state.ok {
+        true -> |am|::EmitStreamResult { ok: false, count: state.count },
+        false -> {
+            transition state.count < out_ops.length {
+                false -> |am|::EmitStreamResult { ok: false, count: state.count },
+                true -> {
+                    out_ops[state.count] = op;
+                    |am|::EmitStreamResult { ok: true, count: state.count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine emit_trap_if_true_stream(
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_scalar_op(out_ops, state, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+    let s2: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
+    push_scalar_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_END))
+}
+
+machine emit_load_int_local(
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult,
+    local_idx: u32,
+    src_bits: u32,
+    src_signed: bool,
+    into_i64: bool
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_scalar_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_idx));
+    let src_is_i64: bool = src_bits > 32u32;
+    match !src_is_i64 && into_i64 {
+        true ->
+            match src_signed {
+                true -> push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_S)),
+                false -> push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U))
+            },
+        false ->
+            match src_is_i64 && !into_i64 {
+                true -> push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64)),
+                false -> s1
+            }
+    }
+}
+
+machine is_power_of_two_u32(
+    value: u32
+) -> bool {
+    value != 0u32 && (value & (value - 1u32)) == 0u32
+}
+
+/// Restore the declared integer carrier on the Wasm stack before another
+/// operation observes the result through its wider i32/i64 local.
+public machine emit_integer_carrier(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    bits: u32,
+    is_signed: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let init: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+    transition bits == 0u32 || bits > 64u32 {
+        true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        false -> {
+            transition bits == 32u32 || bits == 64u32 {
+                true -> init,
+                false -> {
+                    transition bits == 8u32 && is_signed {
+                        true -> push_scalar_op(out_ops, init, |am|::wasm_op_simple(|am|::OP_I32_EXTEND8_S)),
+                        false -> {
+                            transition bits == 16u32 && is_signed {
+                                true -> push_scalar_op(out_ops, init, |am|::wasm_op_simple(|am|::OP_I32_EXTEND16_S)),
+                                false -> {
+                                    transition bits < 32u32 {
+                                        true -> {
+                                            transition is_signed {
+                                                true -> {
+                                                    let shift_amt: u32 = 32u32 - bits;
+                                                    let s1: |am|::EmitStreamResult = push_scalar_op(
+                                                        out_ops,
+                                                        init,
+                                                        |am|::wasm_op_u32(|am|::OP_I32_CONST, shift_amt)
+                                                    );
+                                                    let s2: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_SHL));
+                                                    let s3: |am|::EmitStreamResult = push_scalar_op(
+                                                        out_ops,
+                                                        s2,
+                                                        |am|::wasm_op_u32(|am|::OP_I32_CONST, shift_amt)
+                                                    );
+                                                    push_scalar_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I32_SHR_S))
+                                                },
+                                                false -> {
+                                                    let mask32: u32 = (unsigned_max_for_bits(bits) & 0xFFFFFFFFu64) as u32;
+                                                    let s1: |am|::EmitStreamResult = push_scalar_op(
+                                                        out_ops,
+                                                        init,
+                                                        |am|::wasm_op_u32(|am|::OP_I32_CONST, mask32)
+                                                    );
+                                                    push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_AND))
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition is_signed {
+                                                true -> {
+                                                    let shift_amt: u64 = (64u32 - bits) as u64;
+                                                    let s1: |am|::EmitStreamResult = push_scalar_op(
+                                                        out_ops,
+                                                        init,
+                                                        |am|::wasm_op_i64(|am|::OP_I64_CONST, shift_amt)
+                                                    );
+                                                    let s2: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_SHL));
+                                                    let s3: |am|::EmitStreamResult = push_scalar_op(
+                                                        out_ops,
+                                                        s2,
+                                                        |am|::wasm_op_i64(|am|::OP_I64_CONST, shift_amt)
+                                                    );
+                                                    push_scalar_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I64_SHR_S))
+                                                },
+                                                false -> {
+                                                    let mask64: u64 = unsigned_max_for_bits(bits);
+                                                    let s1: |am|::EmitStreamResult = push_scalar_op(
+                                                        out_ops,
+                                                        init,
+                                                        |am|::wasm_op_i64(|am|::OP_I64_CONST, mask64)
+                                                    );
+                                                    push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_AND))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_wrapping_count_stream(
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult,
+    val_bits: u32,
+    cnt_bits: u32,
+    cnt_signed: bool
+) -> |am|::EmitStreamResult
+    requires val_bits >= 1u32 && val_bits <= 64u32 && state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let wide_val: bool = val_bits > 32u32;
+    let wide_cnt: bool = cnt_bits > 32u32;
+    transition is_power_of_two_u32(val_bits) {
+        true -> {
+            let s1: |am|::EmitStreamResult = match wide_cnt && !wide_val {
+                true -> push_scalar_op(out_ops, state, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64)),
+                false ->
+                    match !wide_cnt && wide_val {
+                        true -> push_scalar_op(out_ops, state, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
+                        false -> state
+                    }
+            };
+            transition val_bits < 32u32 {
+                true -> {
+                    let s2: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, val_bits - 1u32));
+                    push_scalar_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_AND))
+                },
+                false -> s1
+            }
+        },
+        false -> {
+            let s1: |am|::EmitStreamResult = match !wide_cnt {
+                true ->
+                    match cnt_signed {
+                        true -> push_scalar_op(out_ops, state, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_S)),
+                        false -> push_scalar_op(out_ops, state, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U))
+                    },
+                false -> state
+            };
+            let modulus: |am|::WasmOp = |am|::wasm_op_i64(|am|::OP_I64_CONST, val_bits as u64);
+            let s2: |am|::EmitStreamResult = match cnt_signed {
+                true -> {
+                    let a1: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, modulus);
+                    let a2: |am|::EmitStreamResult = push_scalar_op(out_ops, a1, |am|::wasm_op_simple(|am|::OP_I64_REM_S));
+                    let a3: |am|::EmitStreamResult = push_scalar_op(out_ops, a2, modulus);
+                    push_scalar_op(out_ops, a3, |am|::wasm_op_simple(|am|::OP_I64_ADD))
+                },
+                false -> s1
+            };
+            let s3: |am|::EmitStreamResult = push_scalar_op(out_ops, s2, modulus);
+            let s4: |am|::EmitStreamResult = push_scalar_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I64_REM_U));
+            match !wide_val {
+                true -> push_scalar_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64)),
+                false -> s4
+            }
+        }
+    }
+}
+
+public machine emit_integer_shift(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    val_local: u32,
+    val_bits: u32,
+    val_signed: bool,
+    cnt_local: u32,
+    cnt_bits: u32,
+    cnt_signed: bool,
+    is_left: bool,
+    wrapping: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition val_bits >= 1u32 && val_bits <= 64u32 && cnt_bits >= 1u32 && cnt_bits <= 64u32 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        true -> {
+            let init: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+            let val_is_i64: bool = val_bits > 32u32;
+            let cnt_is_i64: bool = cnt_bits > 32u32;
+            let s_guard: |am|::EmitStreamResult = match wrapping {
+                true -> init,
+                false -> {
+                    let g1: |am|::EmitStreamResult = push_scalar_op(out_ops, init, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, cnt_local));
+                    let g2: |am|::EmitStreamResult = match cnt_is_i64 {
+                        false -> {
+                            let c1: |am|::EmitStreamResult = push_scalar_op(out_ops, g1, |am|::wasm_op_u32(|am|::OP_I32_CONST, val_bits));
+                            push_scalar_op(out_ops, c1, |am|::wasm_op_simple(|am|::OP_I32_GE_U))
+                        },
+                        true -> {
+                            let c1: |am|::EmitStreamResult = push_scalar_op(out_ops, g1, |am|::wasm_op_i64(|am|::OP_I64_CONST, val_bits as u64));
+                            push_scalar_op(out_ops, c1, |am|::wasm_op_simple(|am|::OP_I64_GE_U))
+                        }
+                    };
+                    emit_trap_if_true_stream(out_ops, g2)
+                }
+            };
+            let s_val: |am|::EmitStreamResult = push_scalar_op(out_ops, s_guard, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, val_local));
+            let s_cnt: |am|::EmitStreamResult = match wrapping {
+                true -> {
+                    let c0: |am|::EmitStreamResult = push_scalar_op(out_ops, s_val, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, cnt_local));
+                    emit_wrapping_count_stream(out_ops, c0, val_bits, cnt_bits, cnt_signed)
+                },
+                false -> emit_load_int_local(out_ops, s_val, cnt_local, cnt_bits, cnt_signed, val_is_i64)
+            };
+            let shift_op: u8 = match val_is_i64 {
+                false ->
+                    match is_left {
+                        true -> |am|::OP_I32_SHL,
+                        false ->
+                            match val_signed {
+                                true -> |am|::OP_I32_SHR_S,
+                                false -> |am|::OP_I32_SHR_U
+                            }
+                    },
+                true ->
+                    match is_left {
+                        true -> |am|::OP_I64_SHL,
+                        false ->
+                            match val_signed {
+                                true -> |am|::OP_I64_SHR_S,
+                                false -> |am|::OP_I64_SHR_U
+                            }
+                    }
+            };
+            let s_shifted: |am|::EmitStreamResult = push_scalar_op(out_ops, s_cnt, |am|::wasm_op_simple(shift_op));
+            transition !s_shifted.ok || !is_left {
+                true -> s_shifted,
+                false -> emit_integer_carrier(out_ops, s_shifted.count, val_bits, val_signed)
+            }
+        }
+    }
+}
+
+public machine emit_checked_int_conversion(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    src_local: u32,
+    src_bits: u32,
+    src_signed: bool,
+    dst_bits: u32,
+    dst_signed: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition src_bits >= 1u32 && src_bits <= 64u32 && dst_bits >= 1u32 && dst_bits <= 64u32 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        true -> {
+            let init: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+            let always_in_range: bool = (src_signed == dst_signed && src_bits <= dst_bits) || (!src_signed && dst_signed && src_bits < dst_bits);
+            let s_checked: |am|::EmitStreamResult = match always_in_range {
+                true -> init,
+                false ->
+                    match src_signed && !dst_signed && src_bits <= dst_bits {
+                        true -> {
+                            let c0: |am|::EmitStreamResult = push_scalar_op(out_ops, init, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, src_local));
+                            let c1: |am|::EmitStreamResult = match src_bits <= 32u32 {
+                                true -> {
+                                    let z: |am|::EmitStreamResult = push_scalar_op(out_ops, c0, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+                                    push_scalar_op(out_ops, z, |am|::wasm_op_simple(|am|::OP_I32_LT_S))
+                                },
+                                false -> {
+                                    let z: |am|::EmitStreamResult = push_scalar_op(out_ops, c0, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
+                                    push_scalar_op(out_ops, z, |am|::wasm_op_simple(|am|::OP_I64_LT_S))
+                                }
+                            };
+                            emit_trap_if_true_stream(out_ops, c1)
+                        },
+                        false -> {
+                            let low: u64 = match src_signed && dst_signed {
+                                true ->
+                                    match dst_bits < 64u32 {
+                                        true -> signed_min_bits(dst_bits),
+                                        false -> 0x8000000000000000u64
+                                    },
+                                false -> 0u64
+                            };
+                            let high: u64 = match dst_signed {
+                                true ->
+                                    match dst_bits > 1u32 {
+                                        true -> unsigned_max_for_bits(dst_bits - 1u32),
+                                        false -> 0u64
+                                    },
+                                false ->
+                                    match src_signed && dst_bits == 64u32 {
+                                        true -> 0x7FFFFFFFFFFFFFFFu64,
+                                        false -> unsigned_max_for_bits(dst_bits)
+                                    }
+                            };
+                            let span: u64 = high -% low;
+                            match span == 0xFFFFFFFFFFFFFFFFu64 {
+                                true -> init,
+                                false -> {
+                                    let l0: |am|::EmitStreamResult = emit_load_int_local(out_ops, init, src_local, src_bits, src_signed, true);
+                                    let l1: |am|::EmitStreamResult = match low == 0u64 {
+                                        true -> l0,
+                                        false -> {
+                                            let sub0: |am|::EmitStreamResult = push_scalar_op(out_ops, l0, |am|::wasm_op_i64(|am|::OP_I64_CONST, low));
+                                            push_scalar_op(out_ops, sub0, |am|::wasm_op_simple(|am|::OP_I64_SUB))
+                                        }
+                                    };
+                                    let l2: |am|::EmitStreamResult = push_scalar_op(out_ops, l1, |am|::wasm_op_i64(|am|::OP_I64_CONST, span));
+                                    let l3: |am|::EmitStreamResult = push_scalar_op(out_ops, l2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+                                    emit_trap_if_true_stream(out_ops, l3)
+                                }
+                            }
+                        }
+                    }
+            };
+            emit_load_int_local(out_ops, s_checked, src_local, src_bits, src_signed, dst_bits > 32u32)
+        }
+    }
+}

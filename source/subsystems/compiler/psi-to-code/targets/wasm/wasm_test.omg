@@ -3341,3 +3341,50 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
     require_ok(!|entry|::wasm_match_vectorize_diff_diamond(@blocks[..], @terminators[..], 4u64, @operations[..], 4u64, @bindings[..], 2u64, 0u64).found);
 }
+
+public machine test_wasm_scalar_carrier_shift_and_checked_conversion(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Verify OP_I32_GE_U encodes canonically as 0x4F.
+    let enc_geu32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_GE_U));
+    require_ok(enc_geu32.status == |leb|::CODEC_OK && enc_geu32.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x4Fu8);
+
+    // 1. Integer carrier normalization: i8, i16, i13, u13, i32 (no-op).
+    let c_i8: |am|::EmitStreamResult = |entry|::wasm_emit_integer_carrier(@mutable bufs.ops[..], 0u64, 8u32, true);
+    require_ok(c_i8.ok && c_i8.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_I32_EXTEND8_S);
+    let c_u13: |am|::EmitStreamResult = |entry|::wasm_emit_integer_carrier(@mutable bufs.ops[..], 0u64, 13u32, false);
+    require_ok(c_u13.ok && c_u13.count == 2u64 && bufs.ops[0u64].kind == |am|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 8191u32 && bufs.ops[1u64].kind == |am|::OP_I32_AND);
+    let c_i13: |am|::EmitStreamResult = |entry|::wasm_emit_integer_carrier(@mutable bufs.ops[..], 0u64, 13u32, true);
+    require_ok(c_i13.ok && c_i13.count == 4u64 && bufs.ops[0u64].imm_u32 == 19u32 && bufs.ops[1u64].kind == |am|::OP_I32_SHL && bufs.ops[3u64].kind == |am|::OP_I32_SHR_S);
+    let c_i32: |am|::EmitStreamResult = |entry|::wasm_emit_integer_carrier(@mutable bufs.ops[..], 0u64, 32u32, true);
+    require_ok(c_i32.ok && c_i32.count == 0u64);
+
+    // 2. Checked i32 left shift traps if count >= 32, then emits local.get val, local.get cnt, i32.shl.
+    let s_chk: |am|::EmitStreamResult = |entry|::wasm_emit_integer_shift(@mutable bufs.ops[..], 0u64, 0u32, 32u32, true, 1u32, 32u32, false, true, false);
+    require_ok(s_chk.ok && s_chk.count == 9u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 32u32 && bufs.ops[2u64].kind == |am|::OP_I32_GE_U);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_UNREACHABLE && bufs.ops[8u64].kind == |am|::OP_I32_SHL);
+
+    // Wrapping u16 right shift masks count by 15 (& 0xF) and emits i32.shr_u.
+    let s_wrap: |am|::EmitStreamResult = |entry|::wasm_emit_integer_shift(@mutable bufs.ops[..], 0u64, 0u32, 16u32, false, 1u32, 32u32, false, false, true);
+    require_ok(s_wrap.ok && s_wrap.count == 5u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I32_CONST && bufs.ops[2u64].imm_u32 == 15u32 && bufs.ops[3u64].kind == |am|::OP_I32_AND && bufs.ops[4u64].kind == |am|::OP_I32_SHR_U);
+
+    // 3. Checked integer conversion: widening elides traps; i8 -> u16 checks < 0; i64 -> i8 checks full span.
+    let cv_wide: |am|::EmitStreamResult = |entry|::wasm_emit_checked_int_conversion(@mutable bufs.ops[..], 0u64, 0u32, 8u32, false, 16u32, true);
+    require_ok(cv_wide.ok && cv_wide.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_LOCAL_GET);
+
+    let cv_s2u: |am|::EmitStreamResult = |entry|::wasm_emit_checked_int_conversion(@mutable bufs.ops[..], 0u64, 2u32, 8u32, true, 16u32, false);
+    require_ok(cv_s2u.ok && cv_s2u.count == 7u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 0u32 && bufs.ops[2u64].kind == |am|::OP_I32_LT_S);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_UNREACHABLE && bufs.ops[6u64].kind == |am|::OP_LOCAL_GET && bufs.ops[6u64].imm_u32 == 2u32);
+
+    let cv_narrow: |am|::EmitStreamResult = |entry|::wasm_emit_checked_int_conversion(@mutable bufs.ops[..], 0u64, 1u32, 64u32, true, 8u32, true);
+    require_ok(cv_narrow.ok && cv_narrow.count == 10u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 0xFFFFFFFFFFFFFF80u64);
+    require_ok(bufs.ops[3u64].kind == |am|::OP_I64_CONST && bufs.ops[3u64].imm_u64 == 255u64 && bufs.ops[4u64].kind == |am|::OP_I64_GT_U);
+    require_ok(bufs.ops[9u64].kind == |am|::OP_I32_WRAP_I64);
+}

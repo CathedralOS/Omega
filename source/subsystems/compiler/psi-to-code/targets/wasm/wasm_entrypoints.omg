@@ -505,3 +505,48 @@ public machine wasm_match_vectorize_diff_diamond(
 {
     |vdiff|::match_vectorize_diff_diamond(blocks, terminators, block_count, operations, op_count, bindings, binding_count, body_block_index)
 }
+
+public machine wasm_emit_integer_carrier(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    bits: u32,
+    is_signed: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lss|::emit_integer_carrier(out_ops, start_cursor, bits, is_signed)
+}
+
+public machine wasm_emit_integer_shift(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    val_local: u32,
+    val_bits: u32,
+    val_signed: bool,
+    cnt_local: u32,
+    cnt_bits: u32,
+    cnt_signed: bool,
+    is_left: bool,
+    wrapping: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lss|::emit_integer_shift(out_ops, start_cursor, val_local, val_bits, val_signed, cnt_local, cnt_bits, cnt_signed, is_left, wrapping)
+}
+
+public machine wasm_emit_checked_int_conversion(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    src_local: u32,
+    src_bits: u32,
+    src_signed: bool,
+    dst_bits: u32,
+    dst_signed: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |lss|::emit_checked_int_conversion(out_ops, start_cursor, src_local, src_bits, src_signed, dst_bits, dst_signed)
+}

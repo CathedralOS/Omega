@@ -185,6 +185,7 @@ public const OP_I64_ROTL: u8 = 78u8;
 public const OP_I64_ROTR: u8 = 79u8;
 public const OP_I64_LOAD: u8 = 80u8;
 public const OP_I64_GE_U: u8 = 81u8;
+public const OP_I32_GE_U: u8 = 82u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;
