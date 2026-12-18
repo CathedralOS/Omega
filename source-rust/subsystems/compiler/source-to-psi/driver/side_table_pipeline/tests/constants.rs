@@ -1,3 +1,5 @@
+// Tests for compile-time constant initializer settlement, layout queries, crash coverage, and scalar range diagnostics in the side-table pipeline.
+
 use super::{
     SealedPsiExecutionOutcome, execute_sealed_psi_artifact,
     publish_additive_sample_entry_for_parity, repo_root,

@@ -1,6 +1,4 @@
-//! Capture a dependency's Build choices over its own declaration index.
-//! Source IDs are local to an assembly. Rejoin the author before following
-//! a file alias, then retain the selected declaration, not the alias.
+// Support capture step that rejoins a dependency's Build selections (services, providers, native bindings) to its own declaration index for package handoff.
 use super::{
     SideTableProviderSelectionIdentity, native_binding_declarations, provider_declarations,
     retained_application,
@@ -69,6 +67,9 @@ impl PackageHandoffDeclarations {
         let resolved = &indexed.side_table;
         let files = &source.parsed.files;
         let scope = DependencyScope::Product;
+        // Source IDs are local to each assembly, so we match each original
+        // author file onto the single selected file in `files` that continues
+        // its capture before following any `|alias|` path or retaining spans.
         let rejoin = |original: &source_admission::SourceFile| {
             let mut matches = files
                 .selected_files()
@@ -696,6 +697,8 @@ fn capture_applied_provider_operand(
             "{authored_path} takes no static arguments"
         )));
     }
+    // Remap every authored span in the static operand graph to the rejoined
+    // `SourceMap` before validating arity and anchoring nested type declarations.
     let mut captured_graph = graph.clone();
     let mut missing_source = false;
     captured_graph.remap_source_spans(|span| {

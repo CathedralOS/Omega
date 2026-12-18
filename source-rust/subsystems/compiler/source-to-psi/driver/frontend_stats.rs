@@ -1,28 +1,4 @@
-//! Per-stage frontend counts and timing/RSS baseline hooks for `source-to-psi`.
-//!
-//! Mechanism (Notes Last Updated: 2026-12-16)
-//!
-//! This module records flat, copyable `u64` counts at each representation
-//! boundary of the target-neutral frontend (`00_ingest` through `03_check`):
-//! - Stage 01 (`SyntaxStageCounts`): root item, item, expression, statement,
-//!   and type-reference arena counts from `SyntaxTrees`.
-//! - Stage 02 (`ResolvedStageCounts`): resolved symbol counts from `SymbolTable`.
-//! - Stage 03 (`TypedStageCounts`): typed machine, expression, statement, and
-//!   type-reference counts from `TypedTrees`.
-//! - Stage 04 (`PreparedStageCounts`): prepared machine, specialization,
-//!   constant, and domain-schema counts from `PreparedTypedTrees`.
-//! - Stage 05/06 (`LoweredPsiStageCounts`): lowered Psi machine, basic-block,
-//!   operation, and checking-obligation counts from `TerminalModule` /
-//!   `Elaboration`.
-//! - Baseline (`StageBaselineSnapshot`): elapsed wall-clock microseconds plus
-//!   optional Linux `/proc/self/status` RSS / peak-RSS KiB snapshots.
-//!
-//! Scope Boundary
-//!
-//! Every count constructor reads existing arena/slice lengths in O(1) (or
-//! linear over machine headers for block/operation totals) without mutating
-//! representations or walking AST bodies. Default driver calls (`publish_stage`)
-//! pass `None` for stats so quiet compilations pay zero overhead.
+// Records flat per-stage node/symbol/obligation counts and optional wall-clock and Linux RSS baselines for `source-to-psi`.
 
 use std::time::Duration;
 
@@ -222,9 +198,9 @@ impl LoweredPsiStageCounts {
 /// Wall-clock duration and optional process-memory baseline snapshot.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StageBaselineSnapshot {
-    pub wall_microseconds: u64,
-    pub rss_kib: Option<u64>,
-    pub peak_rss_kib: Option<u64>,
+    pub wall_microseconds: u64,    // Summed across merged stages.
+    pub rss_kib: Option<u64>,      // Linux `/proc/self/status` VmRSS; `None` on non-Linux hosts.
+    pub peak_rss_kib: Option<u64>, // Linux `/proc/self/status` VmHWM; max retained on merge.
 }
 
 impl StageBaselineSnapshot {

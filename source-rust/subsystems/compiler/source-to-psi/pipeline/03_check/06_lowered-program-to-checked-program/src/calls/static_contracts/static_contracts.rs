@@ -1,5 +1,31 @@
-//! Static declarations are formed without runtime facsimiles. Each selected
-//! public implementation proves the required header in its positional scope.
+// Admits static schemas and static conformance questions without runtime
+// facsimiles, then publishes proved `provider_candidates` onto the `TerminalModule`.
+//
+// `admit` validates every `static_schemas` binding, requirement signature, and
+// operational envelope in its positional formal/result scope (`schema_context`,
+// `check_envelope`), joins `static_reach_applications` to their conformance
+// questions, and verifies every `static_conformances` entry against its
+// implementation (`Machine`, `Parameter`, `Requirement`, or checked `Native`).
+// For each question, we prepare the checking header (`captured::checking_header`
+// and `forwarded_binder_header`), check service reach, deferred callback crash
+// coverage (`check_deferred_callback_crashes`), and operational refinement
+// (`callable_operational_refines`), then discharge the contract refinement
+// goals through `crate::derive_contract_obligation`.
+//
+// `publish` calls `admit`, checks that each selected provider candidate still
+// matches its lowered boundary header, sorts candidates canonically by interned
+// text (`order_provider_candidates`), verifies content conservation, and checks
+// process-ending providers (`external_completion_providers`).
+//
+// Helper lookup tables (`SmallKeySet`, `ReachArgumentLookup`,
+// `BinderRenamingLookup`) stay as plain linear slices up to
+// `STATIC_CONTRACT_INLINE_THRESHOLD` (16) entries and promote to open-addressed
+// linear-probing tables with `EMPTY_SLOT = u32::MAX` only past that cutoff.
+
+// Captured scalar static inputs and boundary-established result domains are
+// isolated in `captured.rs`. Native external-provider conformance admission
+// belongs to `external_providers.rs`. Static envelopes carrying progress
+// premises remain `Unsupported` until declaration subjects are retained.
 
 mod captured;
 
@@ -702,7 +728,7 @@ fn static_key_hash<K: std::hash::Hash>(key: &K) -> usize {
 
 struct SmallKeySet<K> {
     items: Vec<K>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty while `items.len() <= STATIC_CONTRACT_INLINE_THRESHOLD`; power-of-two open-addressed table above it.
 }
 
 impl<K> Default for SmallKeySet<K> {
@@ -797,7 +823,7 @@ impl<K: Copy + Eq + std::hash::Hash> SmallKeySet<K> {
 
 struct ReachArgumentLookup<'a> {
     arguments: &'a [terminal_psi::static_reach::StaticReachArgument],
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty for linear scan <= 16 entries; first-match open-addressed index above it.
 }
 
 impl<'a> ReachArgumentLookup<'a> {
@@ -871,7 +897,7 @@ impl<'a> ReachArgumentLookup<'a> {
 
 struct BinderRenamingLookup<'a> {
     entries: &'a [((u32, u32), (u32, u32))],
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty for linear scan <= 16 entries; first-match open-addressed index above it.
 }
 
 impl<'a> BinderRenamingLookup<'a> {
@@ -942,12 +968,12 @@ struct ForwardedBinderLookup<'a> {
             &'a terminal_psi::static_reach::StaticReachApplication,
             &'a terminal_psi::static_reach::StaticReachArgument,
         )>,
-    >,
+    >, // Indexed by `argument.conformance` ordinal into `elaboration.static_conformances`.
     forwarded_by_call: Vec<(
         (MachineId, semantic_vocabulary::InvocationSite),
         (u32, u32),
         (u32, u32),
-    )>,
+    )>, // Sorted by `(caller, site)` for binary-search slice lookup.
 }
 
 impl<'a> ForwardedBinderLookup<'a> {

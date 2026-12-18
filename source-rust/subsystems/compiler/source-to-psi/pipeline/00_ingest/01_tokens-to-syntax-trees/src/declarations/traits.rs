@@ -1,3 +1,6 @@
+// Parses `trait` and `boundary trait` declarations, transparent refinements
+// (`= Base`), trait fields, machine requirements, and `native callback` slots.
+
 use crate::contracts::effects::EffectRow;
 use crate::contracts::facts::parse_required_logical_proof_facts_until;
 use crate::contracts::signatures::parse_signature_clauses;
@@ -553,6 +556,8 @@ fn parse_boundary_parameter_telescope<'tokens, 'source>(
     let mut input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     let mut parameters = arena::HandleSpan::empty();
     let mut native_callback_parameters = Vec::new();
+    // Counts across both ordinary and `native callback` parameters so ABI
+    // lowering knows each callback's exact foreign-signature slot index.
     let mut native_ordinal = 0u32;
 
     while !input.at_punctuation(PunctuationKind::RightParen) {

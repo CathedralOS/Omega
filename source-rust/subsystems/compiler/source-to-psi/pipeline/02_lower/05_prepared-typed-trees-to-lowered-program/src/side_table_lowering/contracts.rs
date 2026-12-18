@@ -1,6 +1,22 @@
-//! Stage 05 contract and invariant lowering (`requires`, `ensures`, `data ... requires`,
-//! and domain membership predicate expansion) directly from frozen `SyntaxTrees` and
-//! Stage 02â€“04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
+// Stage 05 contract and invariant lowering (`requires`, `ensures`, `data ... requires`,
+// and domain membership predicate expansion) directly from frozen `SyntaxTrees` and
+// Stage 02–04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
+//
+// We lower every contract clause inside a `ClauseScope` that maps source names
+// (formals, `result`, `self`, const/type parameters, and inlined call arguments) to
+// their canonical `ValueId`s, `PlaceId`s, and `ScalarTerm`s. Nested inline expansions
+// push and restore argument bindings on `SubstitutionFrames`, a flat stack backed by
+// a single `Vec` so cloning `ClauseScope` across recursive expansions avoids nested
+// `Vec<Vec<...>>` allocations. This anchor also wires up signature value-index
+// equalities (`bind_value_indices`), pure boolean literal `ensures` synthesis for
+// private helpers, and theorem parameter extraction (`collect_theorem_parameters`),
+// while delegating domain, inheritance, inlining, and proposition details to its
+// sibling submodules.
+
+// Scope boundary: this module translates authored and synthesized contract clauses
+// into canonical propositions, but it never proves or discharges them. Stage 06
+// (`06_lowered-program-to-checked-program`) is the sole verdict that checks every
+// lowered and synthesized clause against the machine body.
 
 mod constructor_result;
 pub(crate) mod content;
@@ -63,43 +79,43 @@ use crate::{Unserved, refuse};
 /// Read-only binding scope for lowering a `requires`, `ensures`, or `data ... requires` clause.
 #[derive(Clone)]
 struct ClauseScope<'a> {
-    machine_id: MachineId,
-    spec_type_args: &'a [u32],
-    formal_names: Vec<String>,
-    formal_types: Vec<ValueType>,
-    formal_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
-    formal_values: Vec<Option<ValueId>>,
-    formal_places: Vec<Option<PlaceId>>,
-    formal_is_borrowed: Vec<bool>,
-    result_value: Option<(ValueId, ScalarType)>,
-    result_policy: Option<crate::body::Policy>,
-    result_place: Option<(PlaceId, StructuralTypeId)>,
+    machine_id: MachineId, // Owning machine used to anchor refusals and canonicalize propositions.
+    spec_type_args: &'a [u32], // Active Stage 04 specialization type/const arguments for this machine.
+    formal_names: Vec<String>, // Parallel with `formal_types`, `formal_values`, `formal_places`, `formal_is_borrowed`.
+    formal_types: Vec<ValueType>, // Lowered value type of each source formal parameter.
+    formal_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>, // Semantic domain symbol for each formal, when constrained by a domain type.
+    formal_values: Vec<Option<ValueId>>, // `Some` for runtime scalar formals; `None` for places and erased formals.
+    formal_places: Vec<Option<PlaceId>>, // 1-based `PlaceId` for structural or borrowed formals; `None` for plain scalars.
+    formal_is_borrowed: Vec<bool>, // True when the corresponding formal is passed by borrow rather than owned.
+    result_value: Option<(ValueId, ScalarType)>, // Present only when `allow_result` is set and the signature returns a scalar.
+    result_policy: Option<crate::body::Policy>, // Arithmetic/domain policy attached to the return type, if any.
+    result_place: Option<(PlaceId, StructuralTypeId)>, // Present only when `allow_result` is set and the signature returns a record.
     self_structural: Option<(
         PlaceId,
         Vec<CanonicalStructuralPathSegment>,
         StructuralTypeId,
-    )>,
-    self_data_definition: Option<&'a DataDefinition>,
-    self_scalar: Option<(ScalarTerm, ScalarType)>,
-    const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
-    composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>,
-    type_param_bindings: Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)>,
-    active_case: Option<StructuralCaseId>,
-    place_version: ContentPlaceVersion,
-    conformance: Option<syntax_trees::item::ItemHandle>,
-    is_state_signature: bool,
-    is_boundary_ensures: bool,
-    arg_substitutions: Vec<(String, ExpressionHandle, usize)>,
-    parent_substitutions: SubstitutionFrames,
-    inline_depth: u8,
+    )>, // Active `self` storage root, projection path, and type during `data requires` lowering.
+    self_data_definition: Option<&'a DataDefinition>, // Source `DataDefinition` backing `self_structural`, when known.
+    self_scalar: Option<(ScalarTerm, ScalarType)>, // Active scalar `self` binding during domain-entry predicate lowering.
+    const_bindings: Vec<(String, ScalarTerm, ScalarType)>, // Named const-parameter bindings visible to scalar expression lowering.
+    composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>, // Named composite constant bindings resolved from Stage 04.
+    type_param_bindings: Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)>, // Concrete `TypeId` substitutions for generic type parameters in scope.
+    active_case: Option<StructuralCaseId>, // Sum-type case currently narrowed by an enclosing match/guard.
+    place_version: ContentPlaceVersion, // Selects pre-call (`Entry`) vs. post-call (`Current`) storage state in `ensures`.
+    conformance: Option<syntax_trees::item::ItemHandle>, // Enclosing conformance item when lowering a trait-conformance member contract.
+    is_state_signature: bool, // True when lowering a bodyless state/theorem signature rather than a machine state.
+    is_boundary_ensures: bool, // True when lowering `ensures` on a boundary declaration.
+    arg_substitutions: Vec<(String, ExpressionHandle, usize)>, // Current inline call's `(param_name, arg_expr, caller_frame_depth)` bindings.
+    parent_substitutions: SubstitutionFrames, // Saved caller substitution frames for nested inline contract expansions.
+    inline_depth: u8, // Guarded at 128 to prevent infinite recursion on cyclic inline predicates.
 }
 
 /// Flat stack of saved argument-substitution frames, avoiding nested `Vec<Vec<...>>`
 /// allocations when cloning `ClauseScope` across inline contract expansions.
 #[derive(Clone, Default)]
 struct SubstitutionFrames {
-    entries: Vec<(String, ExpressionHandle, usize)>,
-    frame_starts: Vec<(u32, usize)>,
+    entries: Vec<(String, ExpressionHandle, usize)>, // Contiguous pool of `(param_name, arg_expr, eval_depth)` across all pushed frames.
+    frame_starts: Vec<(u32, usize)>, // `(start_offset_in_entries, saved_const_bindings_len)` for each pushed frame.
 }
 
 impl SubstitutionFrames {
@@ -192,6 +208,8 @@ impl<'a> ClauseScope<'a> {
         let (result_value, result_policy, result_place) = if allow_result {
             match signature.result {
                 Some(ValueType::Scalar(scalar_type, qualification)) => {
+                    // Runtime scalar ValueIds are 1-based and count only non-erased, non-borrowed
+                    // scalar formals, so the scalar result occupies `scalar_formals + 1`.
                     let scalar_formals = signature
                         .parameters
                         .iter()
@@ -443,7 +461,8 @@ impl<'a> ClauseScope<'a> {
             .iter()
             .find_map(|(param, expr, depth)| (param == name).then_some((*expr, *depth)))?;
         let mut eval_scope = self.clone();
-        // Value arguments are evaluated in the caller's constant environment.
+        // Value arguments are evaluated in the caller's constant environment; callee
+        // const bindings are prepended, so draining the `added` prefix restores the caller's slice.
         let (_, count) = *self.parent_substitutions.frame_starts.get(eval_depth)?;
         let added = eval_scope.const_bindings.len().checked_sub(count)?;
         eval_scope.const_bindings.drain(..added);
@@ -616,6 +635,8 @@ fn bind_value_indices(
             .and_then(|row| context.item_for_symbol(row.data_first))
             .ok_or_else(invalid)?;
         let position = field.value_parameter.ok_or_else(invalid)?;
+        // Reject if the type reference resolves to a different owner item (e.g., an alias)
+        // so we never bind positional generic arguments against the wrong record's value indices.
         if context
             .record_metadata_for(record)
             .and_then(|metadata| metadata.owner)

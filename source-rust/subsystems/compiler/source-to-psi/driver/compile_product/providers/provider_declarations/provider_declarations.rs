@@ -1,4 +1,18 @@
-//! Rejoin the provider declarations selected by Build to their exact source and closed operands.
+// We rejoin Build-selected provider slots and named conformances to their exact
+// frozen `SyntaxTrees` declarations and Stage 02 `SymbolId`s. `record` handles
+// scope-bounded operand lookup and verifies that the provider is a named
+// conformance (never a `data` type or an unevaluated `const`);
+// `form_provider_selection_from_side_tables` classifies each slot as a
+// `BoundaryTrait`, `BoundaryRequirement`, or `BoundaryOperatorFamily` (via
+// `operator_family_from_side_tables`), requires complete static applications
+// for generic traits and conformances, and verifies that non-generic
+// conformances spell all trait lifetime arguments from their own lifetime
+// parameters. `requests` and `retained` handle Build request collection and
+// cross-package capture/rejoining.
+
+// Scope boundary: this module validates declaration identity, slot
+// classification, and static application presence only. Conformance body
+// satisfaction and native ABI provider planning happen downstream.
 
 mod record;
 mod requests;
@@ -24,17 +38,17 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableOperatorFamilyCoordinate {
-    pub symbol: SymbolId,
-    pub requirement_name: String,
-    pub static_parameter_count: usize,
+    pub symbol: SymbolId, // Stage 02 symbol of one bodyless boundary operator overload.
+    pub requirement_name: String, // Shared operator name across the family.
+    pub static_parameter_count: usize, // Combined lifetime + type parameter count of this overload.
 }
 
 /// Side-table classification of an admitted provider selection subject.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableProviderSubjectKind {
-    BoundaryTrait,
-    BoundaryRequirement,
-    BoundaryOperatorFamily(Vec<SideTableOperatorFamilyCoordinate>),
+    BoundaryTrait,       // `boundary trait` declaration.
+    BoundaryRequirement, // Single bodyless top-level machine requirement.
+    BoundaryOperatorFamily(Vec<SideTableOperatorFamilyCoordinate>), // Same-package family of bodyless boundary operator overloads.
 }
 
 /// Side-table counterpart of a fully formed [`ProviderSelection`], retaining
@@ -42,9 +56,9 @@ pub enum SideTableProviderSubjectKind {
 /// `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableFormedProviderSelection {
-    pub selection: SideTableProviderSelection,
-    pub subject_kind: SideTableProviderSubjectKind,
-    pub composition_mode: CompositionMode,
+    pub selection: SideTableProviderSelection, // Validated subject/provider symbol pair and target.
+    pub subject_kind: SideTableProviderSubjectKind, // Classification of `selection.subject`.
+    pub composition_mode: CompositionMode,     // Selected composition mode (`Fused`, etc.).
 }
 
 /// Side-table counterpart of [`operator_family`]: collects every boundary

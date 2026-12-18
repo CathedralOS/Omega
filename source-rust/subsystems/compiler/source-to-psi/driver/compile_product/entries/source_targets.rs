@@ -1,36 +1,35 @@
-//! Target observations admitted before source preparation. These are data:
-//! source closure cannot call a native planner to discover more declarations.
+// Support data structures for pre-admitted target profiles, entry slots, and physical entry contract custody checks.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 
 /// Layout observations and the exact source declarations that demand them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedLayoutTargetScope {
-    pub target: String,
-    pub facts: Option<layout_plans::LayoutTargetFacts>,
+    pub target: String, // Canonical target name (e.g. `linux_x86_64`).
+    pub facts: Option<layout_plans::LayoutTargetFacts>, // Pre-admitted target ABI/layout facts.
     /// Check geometry consumed by subject declarations for this requested output.
     pub checks_subject: bool,
-    pub entry_declarations: Vec<symbols::SymbolHandle>,
-    pub provider_declarations: Vec<provider_choice_inputs::ProviderSelection>,
+    pub entry_declarations: Vec<symbols::SymbolHandle>, // Root declarations checked under this target.
+    pub provider_declarations: Vec<provider_choice_inputs::ProviderSelection>, // Providers active on this target.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceEntrySlot {
-    pub entry: semantic_vocabulary::ProgramEntrySourceContract,
-    pub boundary_schema: Option<&'static str>,
+    pub entry: semantic_vocabulary::ProgramEntrySourceContract, // Slot owner, name, schema, and arrival args.
+    pub boundary_schema: Option<&'static str>, // Optional target-owned boundary trait path.
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceTarget {
-    pub name: &'static str,
-    pub entry: semantic_vocabulary::ProgramEntrySourceContract,
-    pub boundary_schema: Option<&'static str>,
-    pub alternate_entries: Vec<SourceEntrySlot>,
-    pub entry_contract: Option<SourceEntryContract>,
-    pub layout: Option<layout_plans::LayoutTargetFacts>,
-    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
-    pub cpu_feature_policies: Option<language_core::cpu_features::TargetCpuFeaturePolicies>,
-    pub numeric_support: language_core::float_operations::NumericTargetCapabilities,
+    pub name: &'static str, // Canonical target profile name.
+    pub entry: semantic_vocabulary::ProgramEntrySourceContract, // Primary entry slot contract.
+    pub boundary_schema: Option<&'static str>, // Primary entry's boundary trait path, if physical.
+    pub alternate_entries: Vec<SourceEntrySlot>, // Secondary entry slots admitted for this target.
+    pub entry_contract: Option<SourceEntryContract>, // Custody record for physical entry source files.
+    pub layout: Option<layout_plans::LayoutTargetFacts>, // Target data layout facts, if supplied.
+    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>, // Target address width carrier.
+    pub cpu_feature_policies: Option<language_core::cpu_features::TargetCpuFeaturePolicies>, // Target CPU feature gate.
+    pub numeric_support: language_core::float_operations::NumericTargetCapabilities, // Supported float ops.
 }
 
 impl SourceTarget {
@@ -71,14 +70,17 @@ impl SourceTarget {
 
 #[derive(Debug, Clone)]
 pub struct SourceEntryContract {
-    pub manifest_identity: &'static str,
-    pub relative_source: &'static str,
-    pub package_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub installed_root: std::path::PathBuf,
-    pub source_digest: [u8; 32],
+    pub manifest_identity: &'static str, // Target manifest identity folded into `source_digest`.
+    pub relative_source: &'static str,   // Expected path relative to `installed_root`.
+    pub package_owner: Option<semantic_vocabulary::PackageKeyIdentity>, // `None` for toolchain contracts.
+    pub installed_root: std::path::PathBuf, // Installed package root that must contain the file.
+    pub source_digest: [u8; 32], // Exact content + manifest digest authenticating the file.
 }
 
 impl SourceEntryContract {
+    // We pin package identity, installed root, relative path, Base stratum,
+    // Product scope, origin/package pairing, and content digest together so a
+    // Build-scoped copy or impostor file can never spoof a physical entry trait.
     pub(crate) fn owns(&self, file: &source_admission::SourceFile) -> bool {
         file.package_identity == self.package_owner
             && file.package_root == self.installed_root

@@ -1,3 +1,7 @@
+// Parses operational contract clauses (`reaches`, `suspends`, `blocks`,
+// `crashes`, `stack N bytes`) and buffers service rows before publishing them
+// into the type-reference arena.
+
 use crate::errors::parse_error::ParseError;
 use syntax_trees::types::TypeReferenceHandle;
 
@@ -5,8 +9,8 @@ use syntax_trees::types::TypeReferenceHandle;
 // Keep its first handle inline so a single service needs no scratch allocation.
 #[derive(Default)]
 pub(crate) struct EffectRow {
-    first: TypeReferenceHandle,
-    additional: Vec<TypeReferenceHandle>,
+    first: TypeReferenceHandle, // Invalid until the first service is pushed; avoids a Vec alloc for 0–1 services.
+    additional: Vec<TypeReferenceHandle>, // Overflow handles after `first`; empty for single-service rows.
 }
 
 impl EffectRow {

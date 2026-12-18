@@ -1,7 +1,15 @@
-//! Read-only context and dense lookup tables for Stage 05 additive side-table lowering.
-//!
-//! All symbol, specialization, record, type, and machine lookups use flat dense `Vec`
-//! tables indexed by 1-based `u32` IDs (zero `HashMap`/`BTreeMap`).
+// Shared lowering context for Stage 05 additive side-table lowering, spanning
+// frozen `SyntaxTrees` and the Stage 02–04 side-tables (`ResolvedSideTable`,
+// `TypedSideTable`, `PreparedSideTable`). We store every symbol, type,
+// specialization, record, boundary, and callable lookup in flat dense `Vec`s
+// (indexed by 1-based `u32` IDs), CSR pools (`CaseFieldNames`,
+// `DataInstanceTable`, `NominalIndexTable`), segmented stacks
+// (`ActiveLayoutStack`, `OuterSpecTypeArgsStack`), and `FlatFnvMap` tables so
+// lookups avoid `HashMap`/`BTreeMap` overhead and nested heap allocations.
+//
+// Scope boundary: this module owns module-wide declaration, type, boundary,
+// and callable materialization state. Per-machine slot scopes and reusable
+// lowering scratch buffers live in `bodies::BodyLoweringScratch`.
 
 mod boundaries_and_interning;
 mod domains_and_queries;
@@ -70,8 +78,8 @@ pub(crate) struct SideTableRootBinding {
 /// Flat CSR storage of sum-case payload field names indexed by case ordinal.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CaseFieldNames {
-    names: Vec<String>,
-    offsets: Vec<u32>,
+    names: Vec<String>, // Concatenated field names across all cases.
+    offsets: Vec<u32>, // Length `case_count + 1` once populated; case `i` owns `offsets[i]..offsets[i + 1]`.
 }
 
 impl CaseFieldNames {
@@ -403,10 +411,10 @@ fn hash_owner_args(owner: u32, args: &[CanonicalGenericArg]) -> u64 {
 #[derive(Debug, Default)]
 struct DataInstanceTable {
     entries: Vec<DataInstanceEntry>,
-    args: Vec<CanonicalGenericArg>,
-    by_record: FlatFnvMap<u64, usize>,
+    args: Vec<CanonicalGenericArg>, // Backing pool sliced by `DataInstanceEntry::{args_start, args_len}`.
+    by_record: FlatFnvMap<u64, usize>, // Maps `StructuralTypeId::get()` to its first `entries` index.
     /// Power-of-two open-addressed probe table storing `entry_index + 1`, or `0` for empty.
-    owner_args_buckets: Vec<u32>,
+    owner_args_buckets: Vec<u32>, // Rehashed at 50% load factor (`entries.len() * 2 > len`).
 }
 
 impl DataInstanceTable {
@@ -539,8 +547,8 @@ struct ActiveLayoutFrame {
 /// Flat segmented stack of in-progress data layout materializations.
 #[derive(Debug, Default)]
 struct ActiveLayoutStack {
-    frames: Vec<ActiveLayoutFrame>,
-    args: Vec<CanonicalGenericArg>,
+    frames: Vec<ActiveLayoutFrame>, // Active recursion stack; checked by `contains` to break layout cycles.
+    args: Vec<CanonicalGenericArg>, // Concatenated arg slices; `pop_into` drains or truncates back to `args_start`.
 }
 
 impl ActiveLayoutStack {
@@ -578,7 +586,7 @@ impl ActiveLayoutStack {
 /// Flat segmented stack of enclosing specialization type arguments.
 #[derive(Debug, Default)]
 struct OuterSpecTypeArgsStack {
-    spans: Vec<(u32, u32)>,
+    spans: Vec<(u32, u32)>, // `(start, len)` into `values`; callers may temporarily mask top frames via `pop_frame_span`/`restore_frame_span`.
     values: Vec<u32>,
 }
 

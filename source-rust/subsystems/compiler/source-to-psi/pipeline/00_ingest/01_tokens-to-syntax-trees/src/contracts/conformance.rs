@@ -1,3 +1,6 @@
+// Parses `satisfies Trait::member` clauses on machines and trait applications
+// (`Trait<'a, T>`) shared by conformances and quotient equivalences.
+
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::types::references::{TypeList, parse_optional_lifetime, parse_type_list};
 use arena::HandleSpan;

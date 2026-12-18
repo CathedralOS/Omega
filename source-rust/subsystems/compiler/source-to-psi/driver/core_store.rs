@@ -1,5 +1,4 @@
-//! Process-wide backend registration for custody-verified core state and
-//! toolchain parse persistence under `<cache>/CathedralOS/Omega/core-state-store/v1/`.
+// Process-wide backend registration for custody-verified core state, toolchain parse, and interface-summary persistence.
 
 use std::sync::OnceLock;
 
@@ -30,6 +29,8 @@ pub trait CoreArtifactBackend: Send + Sync {
     }
 }
 
+// First registration wins for the lifetime of the process; subsequent calls
+// are ignored so in-flight cache keys never see a backend swap mid-build.
 static BACKEND: OnceLock<&'static dyn CoreArtifactBackend> = OnceLock::new();
 
 pub fn register_core_artifact_backend(backend: &'static dyn CoreArtifactBackend) {
@@ -57,7 +58,8 @@ pub(crate) fn hash_domain(domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
     if let Some(store) = backend() {
         return store.hash_domain(domain, segments);
     }
-    // Deterministic 256-bit mixing for isolated unit tests when no disk backend is registered.
+    // Deterministic 256-bit mixing fallback for isolated unit tests when no
+    // disk backend is registered, keeping cache-key tests hermetic.
     let mut state = [
         0x243f_6a88_85a3_08d3u64,
         0x1319_8a2e_0370_7344u64,

@@ -1,3 +1,5 @@
+// Parses `[copy]` and `[linear]` data-property brackets and emits targeted refusals for retired or derived properties.
+
 use crate::token_input::cursor::{Input, ParseResult};
 use language_core::Multiplicity;
 use syntax_trees::item::DataProperties;

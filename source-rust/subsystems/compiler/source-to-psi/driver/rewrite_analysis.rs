@@ -1,15 +1,4 @@
-//! Checked semantic analysis for `omega source rewrite`.
-//!
-//! Reads the checked `Elaboration` tables of the primary closure and every
-//! accepted generic check form (`AcceptedTerminalSource`), computing exact
-//! least fixed points for termination, operational effects, crash causes, and
-//! synchronous invocations across private checked bodies, plus exact checked
-//! call-site operational envelopes for `redundant-call-markers`.
-//!
-//! Only authored `SourceOrigin::User` files in `SourceResolutionStratum::Base`
-//! within the requested writable root package are eligible for edits. Every
-//! public, boundary, conformance, assembly, or bodyless declaration stays
-//! untouched, and any unresolved/unknown contract fails closed (never strips).
+// Runs checked semantic analysis and in-memory staged rechecks for `omega source rewrite` over writable Base-stratum user files.
 
 use crate::compile_product::ProductPolicyInputs;
 use crate::{CompileTimings, StageSource};
@@ -95,6 +84,8 @@ pub fn analyze_source_rewrites(
     writable_root: &Path,
     timings: &mut CompileTimings,
 ) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
+    // @Cleanup: both branches now call `analyze_source_rewrites_from_side_tables`
+    // identically after the legacy path was retired.
     if (query.redundant_effect_clauses || query.redundant_terminates)
         && !query.redundant_call_markers
         && !query.redundant_invokes
@@ -114,7 +105,7 @@ pub fn analyze_source_rewrites(
 pub struct StagedSourceOverride {
     pub source_id: SourceId,
     pub updated_source: Arc<str>,
-    pub edit_deltas: Vec<(usize, usize, usize)>,
+    pub edit_deltas: Vec<(usize, usize, usize)>, // Must be sorted and non-overlapping `(old_start, old_end, replacement_len)`.
 }
 
 /// Re-parse and re-check the full Product with staged edited source bytes
@@ -542,6 +533,9 @@ fn syntax_machine_is_call_free_leaf(
     true
 }
 
+// `edits` is sorted and non-overlapping: prior edits shift both endpoints,
+// later edits terminate the scan, and any overlap fails closed so retained
+// declaration anchors cannot drift silently.
 fn remap_span_with_edits(span: Span, edits: &[(usize, usize, usize)]) -> Result<Span, String> {
     let mut delta_start: isize = 0;
     let mut delta_end: isize = 0;

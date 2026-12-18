@@ -1,4 +1,4 @@
-//! Read provider default declarations while their exact typed source is available.
+// Support harvester that reads authored `Type::provider_defaults` machines directly from frozen `SyntaxTrees` + `ResolvedSideTable`.
 use crate::compile_product::provider_declarations::{
     SideTableProviderSelection, form_provider_selection_from_side_tables,
 };
@@ -13,9 +13,9 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`TargetProviderDefaults`] keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableTargetProviderDefaults {
-    pub target: Option<String>,
-    pub machines: Vec<SymbolId>,
-    pub selections: Vec<SideTableProviderSelection>,
+    pub target: Option<String>, // Optional target qualifier; `None` applies across targets.
+    pub machines: Vec<SymbolId>, // Stage 02 symbols of the `provider_defaults` machines harvested into this row.
+    pub selections: Vec<SideTableProviderSelection>, // Validated default provider bindings from those machines.
 }
 
 /// Side-table counterpart of [`retain_provider_defaults`]: harvests every
@@ -111,6 +111,9 @@ fn harvest_side_table_defaults(
                 }
             };
             let call_span = syntax.expressions.source_span(call_expr_handle);
+            // `select_provider` inside `provider_defaults` is a compiler
+            // directive, not a user-defined machine call; if Stage 02 resolved
+            // the callee to a user symbol, refuse it.
             let call_resolved = resolved
                 .expression_symbol(dense_index, call_expr_handle)
                 .is_some();

@@ -1,6 +1,26 @@
-//! A stored machine keeps its public contract independently of its selected code.
-//! The reader registers only contracts and selections the program actually names;
-//! lowering copies these rows into the module without rediscovering _declarations.
+// Callable contract, selection descriptor, and operational-envelope catalog for Stage 05 lowering.
+//
+// A stored machine keeps its public contract (`CallableContract`) separate from its selected
+// implementation (`MachineSelection`). During lowering, the reader registers only the contracts,
+// selections, and machine envelopes the program actually names. `record_selection` deduplicates
+// selections by linear scan up to `DESCRIPTOR_INLINE_THRESHOLD` (16), then promotes to an
+// open-addressed power-of-two table (`descriptor_slots`, resized at 75% load) so small modules
+// avoid hash-table allocation while large callable sets stay O(1).
+//
+// `publish` copies the accumulated contracts, descriptors, machine envelopes, and non-accessor
+// boundary envelopes into `module.execution.callables` once (failing closed as `ForeignIdentity`
+// if the catalog is already populated). It assigns callable `ContractId`s past `module.machines.len()`,
+// allocates fresh `ObligationId`s past `tables.machines` for postconditions and callable-refinement
+// goals, lowers `stored_result_sources` into `proof.result_lifetimes`, and propagates progress
+// premises onto terminating envelopes (`progress_termination` / `conditional_termination`).
+
+// Scope boundary: this module only publishes callable contracts, descriptors, and unproved
+// obligation slots into `TerminalModule`. Stage 06 (`lowered-program-to-checked-program`) is
+// responsible for supplying proof evidence records before an artifact can be published.
+
+// Provenance: progress-premise propagation follows `termination.md` ("Opaque progress profiles").
+// Unit tests for duplicate publication, inline-to-open-addressed promotion, and lifetime input
+// views live at the bottom of this file.
 
 pub(crate) mod headers;
 
@@ -19,9 +39,9 @@ use crate::Signature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CallableLifetimeInput {
-    pub lane: u32,
-    pub referent: bool,
-    pub stored: bool,
+    pub lane: u32,      // Zero-based index into `header.structural_parameters`.
+    pub referent: bool, // True when the parameter's top-level reference itself feeds the result lifetime.
+    pub stored: bool, // True when borrowed leaves stored inside the parameter's structural value feed the result lifetime.
 }
 
 #[derive(Debug, Clone, Default)]
@@ -30,9 +50,9 @@ pub(crate) struct CallableNamespace {
     pub stored_result_sources: Vec<(CallableContractId, Vec<CallableLifetimeInput>)>,
     pub contracts: IdTable<CallableContractId, CallableContract>,
     pub descriptors: IdTable<MachineDescriptorId, MachineSelection>,
-    descriptor_slots: Vec<Option<MachineDescriptorId>>,
-    descriptor_machines: arena::IdSet<MachineId>,
-    pub envelopes: IdTable<MachineId, Option<crate::publication::reach::SourceEnvelope>>,
+    descriptor_slots: Vec<Option<MachineDescriptorId>>, // Empty while `descriptors.len() <= DESCRIPTOR_INLINE_THRESHOLD`; otherwise power-of-two open-addressed index kept under 75% load.
+    descriptor_machines: arena::IdSet<MachineId>, // Machines referenced by at least one descriptor.
+    pub envelopes: IdTable<MachineId, Option<crate::publication::reach::SourceEnvelope>>, // Indexed by `MachineId`; padded with `None` on demand in `bind_machine_envelope`.
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +73,8 @@ pub(crate) struct MachineSelection {
     pub requirement: Option<String>,
 }
 
+// Small modules rarely exceed a handful of callable selections, so linear scanning avoids
+// allocating `descriptor_slots` until the 17th unique selection.
 const DESCRIPTOR_INLINE_THRESHOLD: usize = 16;
 
 fn selection_hash(selection: &MachineSelection) -> usize {
@@ -139,6 +161,7 @@ impl CallableNamespace {
                 .max(DESCRIPTOR_INLINE_THRESHOLD * 2)
                 .next_power_of_two();
             self.rebuild_descriptor_slots(capacity);
+        // Integer 75% load-factor check (`count * 4 >= capacity * 3`) avoids division and floats.
         } else if descriptor_count.saturating_mul(4)
             >= self.descriptor_slots.len().saturating_mul(3)
         {
@@ -297,6 +320,8 @@ impl CallableNamespace {
                     return Err(foreign("callable result lifetimes have no prepared source"));
                 },
             );
+            // Callable contracts share the `ContractId` namespace with machine contracts
+            // (`1..=machine_count`), so offsetting by `machine_count` keeps them disjoint.
             proof.id = machine_count
                 .checked_add(id.get())
                 .and_then(ContractId::new)

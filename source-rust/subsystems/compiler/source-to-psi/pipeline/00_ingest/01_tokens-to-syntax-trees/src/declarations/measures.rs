@@ -1,3 +1,6 @@
+// Parses `measure` declarations (both `lexicographic` tuple measures and
+// single-parameter computed measures).
+
 use crate::expressions::parse::{ListKind, parse_expression_list};
 use crate::parameters::callable::{parse_optional_parameters, parse_optional_return_type};
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};

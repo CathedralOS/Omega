@@ -1,9 +1,31 @@
-//! Additive zero-copy Stage 03 typing pass over frozen [`SyntaxTrees`] and [`ResolvedSideTable`].
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/`
-//! (`type_declarations.omg` + `type_syntax.omg`): reads `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable)`
-//! immutably without cloning any syntax nodes and populates [`TypedSideTable`] using pure dense `u32`
-//! slot indices and flat sorted sparse tables (zero `HashMap`/`BTreeMap`).
+// Stage 03 additive zero-copy typing pass over frozen `SyntaxTrees`, `DenseSyntaxIndex`,
+// and Stage 02's `ResolvedSideTable`.
+//
+// We never clone syntax nodes. `SideTableTyper` populates `TypedSideTable` in two sequential
+// passes (`type_declarations`, then `type_bodies`) using dense `u32` slot arrays and flat
+// open-addressed tables (`FlatFnvMap` / `FlatStrFnvMap`, zero `HashMap` / `BTreeMap`).
+// `TypedSyntaxProgram` pairs the frozen frontend inputs with the resulting `TypedSideTable`
+// and a parallel `refusal_messages` vector kept 1:1 with `typed.refusals()`.
+//
+// Two entry modes share the same typer:
+// - `type_resolved_syntax` / `type_resolved_syntax_program`: full two-pass check over all
+//   declarations and machine bodies.
+// - `type_resolved_member_types`: declaration registration plus targeted `TypeReferenceHandle`
+//   lowering for package member descriptions, skipping machine bodies and returning a sealed
+//   `TypedMemberTypes` wrapper.
+
+// Scope boundary: this module assigns canonical `TypeId`s, records sparse coercions, member
+// fields, and call targets, and validates declaration/body type rules (including trait and
+// conformance effect ceilings and callback lifetime positions). It does not monomorphize
+// generics, fold dependent compile-time calls, or check ownership/proof obligations — those
+// belong to Stage 04 (`typed-trees-to-prepared-typed-trees`) and Stage 06
+// (`lowered-program-to-checked-program`). `TypedMemberTypes` is only for member descriptions;
+// executable builds must run the full two-pass check.
+
+// Provenance: mirrors the Omega-written Stage 03 passes in
+// `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/`
+// (`type_declarations.omg` + `type_syntax.omg`) as the Rust differential oracle.
+// Unit tests live in the sibling `tests` child module (`src/side_table/tests.rs`).
 
 use arena::{FlatFnvMap, FlatStrFnvMap};
 use generics::{
@@ -67,7 +89,7 @@ mod visitors;
 /// Stage 02's [`ResolvedSideTable`], and Stage 03's additive [`TypedSideTable`].
 #[derive(Debug, Clone)]
 pub struct TypedSyntaxProgram {
-    refusal_messages: Vec<String>,
+    refusal_messages: Vec<String>, // 1:1 parallel with `typed.refusals()`; populated only via `record_diagnostic`.
     pub ast: SyntaxTrees,
     pub dense_index: DenseSyntaxIndex,
     pub resolved: ResolvedSideTable,
@@ -313,6 +335,8 @@ pub fn type_resolved_syntax_program(program: ResolvedSyntaxProgram) -> TypedSynt
     TypedSyntaxProgram::from_resolved_program(program)
 }
 
+// Pre-size dense symbol-indexed tables in one pass by scanning the highest raw
+// SymbolId across all four Stage 02 resolution columns.
 fn compute_side_table_counts(
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
@@ -536,16 +560,21 @@ struct CanonicalCallableBinder {
 }
 
 struct SideTableTyper<'input> {
-    refusal_messages: Vec<String>,
+    // Diagnostic and boundary-parameter state.
+    refusal_messages: Vec<String>, // 1:1 parallel with `typed.refusals()`; push only via `record_diagnostic`.
     unrestricted_boundary_parameters: Vec<SymbolId>,
     receiving: refusals::ReceivingContext<'input>,
+
+    // Frozen frontend inputs and output side-table.
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
     typed: TypedSideTable,
+
+    // Nominal data, field, and variant indexes.
     data_names: FlatFnvMap<u32, &'input str>,
-    data_symbols_by_name: FlatStrFnvMap<'input, Option<u32>>,
-    data_symbols_by_source_name: FlatStrFnvMap<'input, Option<u32>>,
+    data_symbols_by_name: FlatStrFnvMap<'input, Option<u32>>, // `None` value is a collision sentinel meaning multiple data types share this name.
+    data_symbols_by_source_name: FlatStrFnvMap<'input, Option<u32>>, // Same collision-sentinel convention, scoped per `SourceId`.
     /// Nominal declarations whose default domain directly requires false.
     empty_data: Vec<TypeId>,
     data_sources: FlatFnvMap<u32, SourceId>,
@@ -564,13 +593,17 @@ struct SideTableTyper<'input> {
     data_variant_by_name: FlatStrFnvMap<'input, usize>,
     data_variant_by_ordinal: FlatFnvMap<(u32, u32), usize>,
     data_variant_counts: FlatFnvMap<u32, u32>,
+
+    // Generic, alias, and const-parameter scopes.
     generic_params: Vec<GenericParamEntry>,
     active_generic_params: Vec<ActiveGenericParam>,
     type_aliases: FlatFnvMap<u32, TypeReferenceHandle>,
-    active_alias_stack: Vec<u32>,
+    active_alias_stack: Vec<u32>, // Cycle-detection stack for recursive type-alias expansion.
     active_const_param_values: Vec<(SymbolId, u64)>,
     type_argument_depth: usize,
     type_argument_owner: Option<u32>,
+
+    // Traits, conformances, domains, and methods.
     conformance_owners: Vec<u32>,
     attached_methods: Vec<AttachedMethodEntry>,
     active_machine_states: Vec<(&'input str, TypeId)>,
@@ -580,26 +613,32 @@ struct SideTableTyper<'input> {
     conformance_keys: Vec<ConformanceKeyEntry>,
     conformance_member_types: Vec<ConformanceMethod>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
+
+    // Active state lifetime and return-type tracking.
     owner_lifetime_counts: FlatFnvMap<u32, u32>,
-    active_lifetimes: Vec<&'input str>,
+    active_lifetimes: Vec<&'input str>, // Lexical stack saved and truncated by `push_lifetimes`.
     state_parameter_lifetimes: Vec<(&'input str, Option<LifetimeBinding>)>,
     state_binding_type_refs: Vec<(&'input str, TypeReferenceHandle)>,
     state_return_lifetime: Option<LifetimeBinding>,
     state_return_type_ref: TypeReferenceHandle,
     state_return_has_declared_lifetime: bool,
-    const_values_by_symbol: Vec<Option<u64>>,
-    const_symbols: Vec<bool>,
+
+    // Constant evaluation and type-equation narrowing state.
+    const_values_by_symbol: Vec<Option<u64>>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
+    const_symbols: Vec<bool>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
     constant_depth: usize,
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
     active_match_variants: Vec<(u32, String)>,
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
+
+    // Top-level machine lookup tables and contract-mode flag.
     top_level_machines: Vec<(SourceId, &'input str, Option<SymbolId>, TypeId)>,
     top_level_machine_by_source_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
-    in_contract: bool,
+    in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
 }
 
 impl<'input> SideTableTyper<'input> {
@@ -722,6 +761,8 @@ impl<'input> SideTableTyper<'input> {
         self.typed.symbol_type(symbol.zero_based_index() as u32)
     }
 
+    // Record a nominal data name; if two distinct symbols share the same name (globally
+    // or within a source file), overwrite the slot with `None` so unqualified lookup fails closed.
     fn record_data_name(&mut self, symbol_id: u32, name: &'input str, source: Option<SourceId>) {
         if self.data_names.insert(symbol_id, name).is_none() {
             match self.data_symbols_by_name.get_mut(0, name) {

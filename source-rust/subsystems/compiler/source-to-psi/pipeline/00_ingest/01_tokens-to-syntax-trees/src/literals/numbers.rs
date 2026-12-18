@@ -1,3 +1,6 @@
+// Parses integer literal spellings with radix prefixes and carrier suffixes,
+// and validates float literal suffixes.
+
 use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};
 use numerics::arithmetic::ArithmeticDomain;
 use tokens::{FloatLiteralKind, IntegerLiteralKind, NumericBase};
@@ -70,10 +73,8 @@ pub(crate) fn validate_float_literal(
 }
 
 fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'static str> {
-    /*
-        A carrier suffix is the carrier's own spelling: its sign
-        letter, which no digit of any radix can be, and the width if finite.
-    */
+    // A carrier suffix is the carrier's own spelling: its sign letter (`i` or
+    // `u`, neither of which is a digit in any radix) and the width if finite.
     if let Some(suffix_start_offset) = text
         .as_bytes()
         .iter()

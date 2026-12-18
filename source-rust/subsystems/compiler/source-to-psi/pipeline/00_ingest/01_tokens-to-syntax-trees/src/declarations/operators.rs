@@ -1,3 +1,6 @@
+// Scans contiguous raw punctuation runs into bindable `OperatorSpelling` values
+// and rejects compiler-owned policy-suffixed operators (`+%`, `+|`, `+!`).
+
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::operator_spelling::OperatorSpelling;
 use tokens::PunctuationKind;

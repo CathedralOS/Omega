@@ -1,4 +1,4 @@
-//! Data and trait record declaration, materialization, storage shape lowering, and parameter borrow metadata.
+// Data and trait record declaration, materialization, storage shape lowering, and parameter borrow metadata for `SideTableContext`.
 
 use super::*;
 
@@ -39,6 +39,9 @@ impl<'a> SideTableContext<'a> {
                 .collect();
             format!("{base_name}<{}>", formatted_args.join(", "))
         };
+        // `LayoutStorage<Value, Policy>` clones the schema record's shape with freshly
+        // allocated field/case IDs so its `AuthoredLayout` (`Overlay` vs `SeparateFields`)
+        // does not alias the underlying schema record's structural paths.
         if self
             .resolved
             .layout_storage_symbols
@@ -145,6 +148,8 @@ impl<'a> SideTableContext<'a> {
                 });
             return Ok(record_id);
         }
+        // Existential `some` parameters materialize as linear opaque witness records
+        // scoped to this declaration and drained into `package_schemas` once the shape is lowered.
         let prev_witnesses_len = self.active_some_witnesses.len();
         let type_params: Vec<syntax_trees::item::TypeParameter> = self
             .syntax
@@ -185,6 +190,8 @@ impl<'a> SideTableContext<'a> {
             StructuralTypeId,
             application_identity::opaque_representations::SelectedOpaqueApplication,
         )> = None;
+        // Toolchain `concurrency/activation.omg`'s `ActivationClaim` is declared
+        // `BoundaryOpaque` in source, but its runtime carrier is a mutable byte view.
         let is_core_activation_claim = definition.supply_mode
             == language_core::DataSupplyMode::BoundaryOpaque
             && definition.name.as_str(self.syntax) == "ActivationClaim"
@@ -1211,6 +1218,8 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    // For `@mutable [T]` parameters we lower the inner `[T]` slice carrier so the
+    // slice view record holds the access while `BorrowedReferent::Slice` tracks the loan.
     pub(crate) fn parameter_carrier_type(&self, concrete_type_id: TypeId) -> TypeId {
         if self.slice_reference_access(concrete_type_id)
             == Some(language_core::ReferenceAccess::Mutable)

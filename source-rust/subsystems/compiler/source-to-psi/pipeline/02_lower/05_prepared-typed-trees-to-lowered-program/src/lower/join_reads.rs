@@ -1,8 +1,6 @@
-//! Read integer storage on arrival at a join when branches may have written
-//! different values. Each arm passes its observed value to an ordinary
-//! block parameter. The checker can then establish a bound across the
-//! arrivals while checking each read against its own reaching store.
-//! See `wiki/spec/terminal-psi/fact_validity.md`, “Premise availability.”
+// Materializes integer storage reads at a match join by lifting each read into
+// the arriving arms as a block parameter so Stage 06 can prove bounds across
+// divergent branch writes (`fact_validity.md`, "Premise availability").
 
 use semantic_vocabulary::{BlockId, EdgeId, PlaceId, ScalarType, ValueId};
 use terminal_check_tables::bindings::PlaceOrigin;
@@ -15,8 +13,9 @@ use super::places::Step;
 use crate::body::Qualification;
 use crate::{SourceOrigin, Unpositioned};
 
-/// Only roots and selectors already in scope before the split can be
-/// observed on all arrivals. Later writes tell us which places may differ.
+// Watermarks captured before branching: only roots and index selectors that
+// existed before the split dominate all arrivals, and `writes` detects whether
+// any arm mutated storage.
 pub(super) struct BeforeArms {
     roots: usize,
     values: usize,
@@ -34,10 +33,10 @@ impl BeforeArms {
 }
 
 pub(super) struct JoinReads {
-    block: BlockId,
-    before: BeforeArms,
-    arrivals: Vec<BlockId>,
-    split: bool,
+    block: BlockId,         // Join block that receives the synthesized scalar parameters.
+    before: BeforeArms,     // Pre-branch watermarks for dominance and write-detection checks.
+    arrivals: Vec<BlockId>, // Arriving arm blocks (or their split observation blocks once `split` is true).
+    split: bool, // True once each arrival jump has been split to end arm-local loans first.
 }
 
 impl JoinReads {

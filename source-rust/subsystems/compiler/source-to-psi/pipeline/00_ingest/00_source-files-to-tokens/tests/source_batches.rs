@@ -1,3 +1,6 @@
+// Integration tests for retained `Arc<str>` source backing, decoded string payloads after
+// dropping caller handles, diagnostic location formatting, and scratch recycling on lex error.
+
 use source_lexer::lex_unit_reusing;
 use source_text::SourcePosition;
 use std::path::PathBuf;

@@ -1,16 +1,31 @@
-//! Stage 05 additive side-table translation cliff: lowers frozen [`SyntaxTrees`]
-//! alongside Stage 02–04 additive side-tables directly into canonical Terminal Psi
-//! ([`Elaboration`]) without cloning AST trees or allocating `TypedTrees`.
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg`
-//! and `wiki/drafts/designs/compiler_pipeline_architecture.md`:
-//! - Reads frozen `SyntaxTrees`, `DenseSyntaxIndex`, `ResolvedSideTable`, `TypedSideTable`,
-//!   and `PreparedSideTable` by immutable reference.
-//! - Uses Stage 04 folded constants, specializations (`SpecId`), per-specialization dense
-//!   slices, and closed call targets directly without re-resolving or re-evaluating source.
-//! - Reuses Stage 05's canonical `elaboration::lower_generic` emitter so Terminal Psi
-//!   blocks, operations, obligations, storage plans, and affine cleanup are identical.
-//! - Fails closed if any prior stage recorded a refusal or if a construct cannot be lowered.
+// Stage 05 additive side-table translation cliff: lowers frozen `SyntaxTrees`
+// alongside Stage 02–04 additive side-tables (`DenseSyntaxIndex`, `ResolvedSideTable`,
+// `TypedSideTable`, `PreparedSideTable`) directly into canonical Terminal Psi
+// (`Elaboration`) without cloning AST trees or allocating `TypedTrees`.
+//
+// `lower_from_side_tables_internal` drives the cliff in order:
+// 1. Validate that Stages 02–04 recorded no refusals (fail closed).
+// 2. Plan declarations, signatures, trait-bound contracts, and theorem parameters
+//    (`declarations`, `contracts`).
+// 3. Lower machine bodies (`bodies`), plus a synthetic caller body when checking a
+//    standalone `Item::Const` initializer.
+// 4. Emit canonical Terminal Psi via `elaboration::lower_side_table_program`, then run
+//    post-emission publication passes: activation metadata, disambiguated boundary
+//    specializations, layout observations, opaque representation cloning (allocating
+//    fresh field/case IDs), finite callable family storage, target layout realizations,
+//    fixed-point termination / service-reach / synchronous-invocation propagation,
+//    service declarations, numeric and hosted primitives, prepared provider contracts
+//    and calling policies, and closed-reach callback applications.
+// 5. Drop all frontend side-tables when `Elaboration` is returned.
+
+// Scope boundary: this module never re-resolves names, re-typechecks source, or
+// proves obligations. It translates Stage 04's closed specializations and folded
+// constants into canonical Terminal Psi and leaves all semantic verification to
+// Stage 06 (`06_lowered-program-to-checked-program`).
+
+// Provenance: mirrors `source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg`
+// and `wiki/drafts/designs/compiler_pipeline_architecture.md`. Unit tests live in the
+// sibling `tests` submodule.
 
 pub(crate) mod access;
 mod activation;
@@ -57,11 +72,11 @@ use self::declarations::lower_declarations_and_signatures;
 /// All frontend tables are dropped at the translation cliff once [`lower_from_side_tables`]
 /// returns canonical Terminal Psi (`Elaboration`).
 pub struct SideTableLoweringInput<'a> {
-    pub syntax: &'a SyntaxTrees,
-    pub dense_index: &'a DenseSyntaxIndex,
-    pub resolved: &'a ResolvedSideTable,
-    pub typed: &'a TypedSideTable,
-    pub prepared: &'a PreparedSideTable,
+    pub syntax: &'a SyntaxTrees, // Frozen Stage 01 syntax trees; never mutated or cloned.
+    pub dense_index: &'a DenseSyntaxIndex, // Dense handle-to-slot lookup shared by Stages 02–05.
+    pub resolved: &'a ResolvedSideTable, // Stage 02 name, symbol, and call-route resolutions; must be refusal-free.
+    pub typed: &'a TypedSideTable, // Stage 03 type pool and expression types; must be refusal-free.
+    pub prepared: &'a PreparedSideTable, // Stage 04 folded constants, specializations, and fixed layouts; must be refusal-free.
     /// Optional entry specialization override; defaults to the first lowered machine (`MachineId(1)`).
     pub entry_specialization: Option<SpecId>,
 }
@@ -71,15 +86,15 @@ pub struct SideTableLoweringInput<'a> {
 /// and `CallingPolicyRequest` resolve the bound entry schema and target calling
 /// policy without reopening `TypedTrees`.
 pub struct SideTableEntryContractInput<'a> {
-    pub target_name: &'a str,
-    pub boundary_schema: &'a str,
-    pub semantic_arrival_requirement: &'a str,
-    pub physical_arrival_requirement: Option<&'a str>,
-    pub physical_parameters: &'a [&'a str],
-    pub physical_result: Option<&'a str>,
-    pub physical_source_digest: [u8; 32],
-    pub policy_machine: Option<MachineId>,
-    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+    pub target_name: &'a str, // Deduplicated target profile name (e.g. `linux_x86_64`).
+    pub boundary_schema: &'a str, // Non-empty schema trait identity; empty string is rejected.
+    pub semantic_arrival_requirement: &'a str, // Qualified requirement name for the semantic program entry.
+    pub physical_arrival_requirement: Option<&'a str>, // Optional distinct physical entry requirement when hosted ABI differs.
+    pub physical_parameters: &'a [&'a str], // Surface type names for `physical_arrival_requirement` parameters.
+    pub physical_result: Option<&'a str>, // Surface type name for `physical_arrival_requirement` result, or `None` for Unit.
+    pub physical_source_digest: [u8; 32], // Must be non-zero; anchors the physical entry declaration.
+    pub policy_machine: Option<MachineId>, // Lowered calling-policy machine, when this target binds a custom policy.
+    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Package or toolchain custody for proof-scope attribution.
 }
 
 fn ensure_side_table_structural_scalar(
@@ -124,11 +139,11 @@ fn ensure_side_table_structural_scalar(
 
 /// Nominal declaration identity metadata for bundled Core data records.
 pub(crate) struct ToolchainRecordIdentity {
-    pub record_id: semantic_vocabulary::StructuralTypeId,
-    pub data_name: String,
-    pub field_names: Vec<String>,
-    pub case_names: Vec<String>,
-    pub case_field_names: context::CaseFieldNames,
+    pub record_id: semantic_vocabulary::StructuralTypeId, // Lowered structural type ID in `TerminalModule`.
+    pub data_name: String,        // Source `data` item name from bundled Core.
+    pub field_names: Vec<String>, // Authored record field names in declaration order.
+    pub case_names: Vec<String>,  // Authored sum-case names in declaration order.
+    pub case_field_names: context::CaseFieldNames, // Per-case payload field names aligned with `case_names`.
 }
 
 fn collect_toolchain_record_identities(
@@ -877,33 +892,33 @@ pub fn attach_side_table_program_entry_contracts(
 /// Lowered member machine of a conformance item emitted on the side-table path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableLoweredConformanceMember {
-    pub conformance_symbol_id: u32,
-    pub requirement: Option<BoundaryRequirement>,
-    pub machine_id: MachineId,
-    pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>,
+    pub conformance_symbol_id: u32, // Stage 02 symbol ID of the owning conformance item.
+    pub requirement: Option<BoundaryRequirement>, // Matched boundary trait requirement, if this member fulfills one.
+    pub machine_id: MachineId,                    // Entry state's lowered `MachineId`.
+    pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>, // Set when planned for a specific specialized boundary instance.
 }
 
 pub struct PreparedProviderSelection {
-    pub target_name: String,
-    pub schema_name: String,
-    pub trait_symbol_id: u32,
-    pub provider_name: String,
-    pub conformance_symbol_id: u32,
-    pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-    pub selected: bool,
-    pub methods: Vec<DeclaredBoundaryMethod>,
+    pub target_name: String,   // Target profile name when `selected` is true.
+    pub schema_name: String,   // Boundary service schema identity.
+    pub trait_symbol_id: u32,  // Stage 02 symbol ID of the boundary trait.
+    pub provider_name: String, // Display identity of the provider conformance.
+    pub conformance_symbol_id: u32, // Stage 02 symbol ID of the provider conformance.
+    pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, or `None` for toolchain/local items.
+    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Custody attached to the published provider selection.
+    pub selected: bool, // True for Build-selected providers; false for unselected conformances checked statically.
+    pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
 }
 
 /// One boundary trait method realized by a side-table provider conformance.
 pub struct SideTableProviderMethodInput<'a> {
-    pub method_name: &'a str,
-    pub requirement_owner: &'a str,
-    pub requirement_name: &'a str,
-    pub candidate_machine: MachineId,
-    pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>,
-    pub parameter_types: &'a [&'a str],
-    pub result_type: Option<&'a str>,
+    pub method_name: &'a str, // Unqualified method name on the provider conformance.
+    pub requirement_owner: &'a str, // Qualified owning boundary trait identity.
+    pub requirement_name: &'a str, // Qualified requirement identity (`Owner::method`).
+    pub candidate_machine: MachineId, // Lowered implementation machine to verify against the boundary contract.
+    pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>, // `None` when the requirement is unreachable in the current Product.
+    pub parameter_types: &'a [&'a str], // Surface parameter type identities for `ServiceSurface`.
+    pub result_type: Option<&'a str>,   // Surface result type identity, or `None` for Unit.
 }
 
 /// Build-selected provider binding (or unselected user conformance for static
@@ -912,16 +927,16 @@ pub struct SideTableProviderMethodInput<'a> {
 /// verifies every conformance and emits canonical `provider_candidates`
 /// alongside `service_schemas`, `provider_selections`, and `calling_policy_requests`.
 pub struct SideTableProviderSelectionInput<'a> {
-    pub target_name: &'a str,
-    pub schema_name: &'a str,
-    pub trait_symbol_id: u32,
-    pub provider_name: &'a str,
-    pub conformance_symbol_id: u32,
-    pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-    pub calling_policy: Option<MachineId>,
-    pub selected: bool,
-    pub methods: &'a [SideTableProviderMethodInput<'a>],
+    pub target_name: &'a str, // Target profile name; required non-empty when `selected` is true.
+    pub schema_name: &'a str, // Boundary schema identity; empty entries are skipped.
+    pub trait_symbol_id: u32, // Stage 02 symbol ID of the boundary trait.
+    pub provider_name: &'a str, // Provider conformance identity; empty entries are skipped.
+    pub conformance_symbol_id: u32, // Stage 02 symbol ID of the provider conformance.
+    pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, if any.
+    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Provider declaration custody.
+    pub calling_policy: Option<MachineId>, // Specialized calling-policy machine for this schema, when selected.
+    pub selected: bool, // When false, only queues static conformance checks without publishing a selection.
+    pub methods: &'a [SideTableProviderMethodInput<'a>], // Lowered method realizations for this conformance.
 }
 
 fn attach_prepared_providers(
@@ -1631,35 +1646,35 @@ pub fn lower_from_side_tables_with_extra_roots(
 /// A plan and the helper machines it invokes may come from different packages.
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
-    private_helpers: Vec<MachineId>,
-    indexed_helpers: Vec<IndexedHelper>,
-    erased_private_machines: Vec<u32>,
-    specializations: Vec<Option<MachineId>>,
+    private_helpers: Vec<MachineId>, // Private non-conformance machines transferred to `Elaboration` during package review.
+    indexed_helpers: Vec<IndexedHelper>, // Private generic/indexed helpers and conformances tracked for review coverage.
+    erased_private_machines: Vec<u32>,   // Private machines erased before body emission.
+    specializations: Vec<Option<MachineId>>, // Indexed by `SpecId::zero_based_index()` -> lowered `MachineId`.
     service_aliases: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
         semantic_vocabulary::ServiceId,
-    )>,
-    service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
-    machines: Vec<(u32, MachineId)>,
-    policy_machines: Vec<(u32, MachineId)>,
-    machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>,
+    )>, // Duplicate toolchain marker symbols aliased to the canonical `ServiceId`.
+    service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>, // 0-based table aligned with 1-based `ServiceId`s; `None` for intrinsic/unresolved services.
+    machines: Vec<(u32, MachineId)>, // `(symbol_id, MachineId)` for explicitly seeded extra root symbols.
+    policy_machines: Vec<(u32, MachineId)>, // `(owner_trait_symbol, MachineId)` for planned calling-policy conformances.
+    machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>, // 1:1 with `MachineId`; populated whenever sources, extra roots, or policies exist.
     boundary_sources: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         source_text::SourceId,
-    )>,
+    )>, // Source file of each lowered boundary requirement signature.
     specialized_boundary_operands: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         Vec<(semantic_vocabulary::CallingOperandKind, String)>,
-    )>,
+    )>, // Concrete calling-ABI operands for specialized boundary methods.
 }
 
 /// A private helper with erased indexed arguments is internal to the checked
 /// implementation. Review every closed instance, including those reached only
 /// through calls. An unused template has no executable instance.
 pub struct IndexedHelper {
-    pub symbol: u32,
-    pub instances: Vec<MachineId>,
-    pub member_instances: Vec<(usize, MachineId)>,
+    pub symbol: u32, // Stage 02 symbol ID of the helper machine or conformance item.
+    pub instances: Vec<MachineId>, // All lowered `MachineId`s instantiated from this item.
+    pub member_instances: Vec<(usize, MachineId)>, // `(member_index, MachineId)` for entry states of conformance members; empty for plain machines.
 }
 
 fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
@@ -2940,6 +2955,7 @@ fn lower_from_side_tables_internal(
                 .collect();
             realizations.push(terminal_psi::TargetLayoutRealization {
                 schema_argument: terminal_psi::TargetLayoutSchemaArgument {
+                    // Overlay groups were introduced in layout-plan ABI v6; plain records use v4.
                     abi_version: if overlay_members.is_empty() { 4 } else { 6 },
                     fields: schema_fields,
                     retired_field_identities: entry.retired_field_identities.clone(),
@@ -4539,12 +4555,12 @@ fn lower_from_side_tables_internal(
 /// The storage proof needs the original declaration of each machine before
 /// it can authorize decomposition of a record with a selected cleanup.
 pub(crate) struct PlannedDeclaration<'source> {
-    machine: MachineId,
-    pub(crate) origin: Option<crate::SourceOrigin>,
-    pub(crate) name: &'source str,
-    state: &'source str,
-    nominal: Option<declarations::NominalSource>,
-    scalar: Option<crate::declare::BoundaryDeclarationSource>,
+    machine: MachineId, // Lowered `MachineId` that this declaration row describes.
+    pub(crate) origin: Option<crate::SourceOrigin>, // Authored span of the machine name; `None` for synthetic initializer wrappers.
+    pub(crate) name: &'source str, // Machine (or constant) name from `SyntaxTrees`.
+    state: &'source str,           // Active state name, or `"entry"` / `"initializer"` fallback.
+    nominal: Option<declarations::NominalSource>, // Package-qualified nominal path when `SourceMap` is available.
+    scalar: Option<crate::declare::BoundaryDeclarationSource>, // Present only for closed, single-state, effect-free scalar bodies.
 }
 
 impl PlannedDeclaration<'_> {
@@ -4743,6 +4759,7 @@ fn side_table_machine_contract_commitment(
     suspends: bool,
     blocks: bool,
 ) -> [u8; 32] {
+    // Mix the 64-bit FNV-1a state across four 8-byte chunks to derive a deterministic 32-byte digest.
     let mut commitment = [0u8; 32];
     let mut state: u64 = 0xcbf2_9ce4_8422_2325 ^ machine_id.get();
     let mix = |acc: &mut u64, byte: u8| {
@@ -6106,6 +6123,8 @@ fn attach_side_table_closed_reach_applications(
             continue;
         };
 
+        // Perturb the template commitment by `machine_id` and set the low bit of the last byte
+        // so the specialization commitment is guaranteed non-zero and distinct per instance.
         let mut specialization_commitment = template_commitment;
         let raw_id = plan.machine_id.get().to_le_bytes();
         for i in 0..8 {

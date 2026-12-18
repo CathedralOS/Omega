@@ -1,5 +1,4 @@
-//! Flat dense symbol table, interned name pool, and lexical lookup for Stage 02's
-//! additive [`ResolvedSideTable`] resolver over frozen [`SyntaxTrees`].
+// Flat dense `NamePool`, open-addressed `(parent, name_id)` symbol index, per-body transient scope workspace, and qualified-path lookup for Stage 02.
 
 use crate::source_symbols::{builtin_function_symbols, is_builtin_type_spelling};
 use source_text::{SourceId, SourceSpan};
@@ -22,7 +21,7 @@ pub(crate) const NS_FIELD: u32 = 1 << 7;
 
 const MAX_SCOPE_WALK_DEPTH: usize = 64;
 
-/// Symbol kind tags mirroring `resolved_syntax_side_table.omg`.
+// @Volatile: numeric `#[repr(u8)]` tags must stay in sync with `resolved_syntax_side_table.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum SideTableSymbolKind {
@@ -244,6 +243,7 @@ impl NamePool {
     pub(crate) fn intern(&mut self, text: &str) -> u32 {
         let needle = text.as_bytes();
         let hash_low = hash_name_bytes(needle) as u32;
+        // Keep load factor strictly below 70% (`(count + 1) * 10 >= cap * 7`) using integer math instead of floating-point division.
         if self.buckets.is_empty() || (self.spans.len() + 1) * 10 >= self.buckets.len() * 7 {
             let next_capacity = self.buckets.len().saturating_mul(2).max(64);
             self.grow_buckets(next_capacity);

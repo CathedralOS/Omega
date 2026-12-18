@@ -1,3 +1,5 @@
+// Tests type properties (`[copy]`, `[linear]`), traits and operator-token machines, operational/reach/crash contracts, and outcome-specific `ensures` rows.
+
 use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use language_core::DataSupplyMode;

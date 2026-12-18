@@ -1,5 +1,4 @@
-// Source entry nomination belongs before the frozen source frontier, rather
-// than in canonical provider planning. This reads declarations and proves no body.
+// Support projection that resolves each Build-bound entry slot to its arrival trait signature and visible formals without `TypedTrees`.
 use super::entry_roots::SideTableRootBinding;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
@@ -9,22 +8,22 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Parameter occurrence projected from a frozen `SyntaxTrees` arrival signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableParameterOccurrence {
-    pub ordinal: usize,
-    pub name: String,
+    pub ordinal: usize, // Zero-based index into the arrival requirement's formal parameter list.
+    pub name: String,   // Declared formal name from frozen `SyntaxTrees`.
 }
 
 /// Source-free bound entry shape projected directly from frozen `SyntaxTrees` +
 /// `ResolvedSideTable` + `SourceMap`, without `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableBoundCallableShape {
-    pub slot: String,
-    pub arrival_description: &'static str,
-    pub source_span: Option<source_text::SourceSpan>,
-    pub implementation_symbol: SymbolId,
-    pub semantic_schema_symbol: SymbolId,
-    pub requirement_name: String,
-    pub visible_parameters: Vec<SideTableParameterOccurrence>,
-    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
+    pub slot: String, // Target-qualified entry slot `<owner>::<slot_name>`.
+    pub arrival_description: &'static str, // Human-readable arrival contract summary for errors.
+    pub source_span: Option<source_text::SourceSpan>, // Build binding site, if any.
+    pub implementation_symbol: SymbolId, // Stage 02 symbol of the bound entry machine.
+    pub semantic_schema_symbol: SymbolId, // Stage 02 symbol of the owning arrival boundary trait.
+    pub requirement_name: String, // Method name on the arrival trait (e.g. `run`, `start`).
+    pub visible_parameters: Vec<SideTableParameterOccurrence>, // Host-supplied parameters in slot order.
+    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>, // Target address width carrier.
 }
 
 /// Side-table counterpart of [`bound_program_entry_shapes`]: resolves every
@@ -58,6 +57,9 @@ pub fn bound_program_entry_shapes_from_side_tables(
                     .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
             })?;
             let slot = &slot_declaration.entry;
+            // Physical entry schemas resolve their arrival trait from the target's
+            // authenticated `SourceEntryContract` file; hosted schemas resolve
+            // against the bundled toolchain `core` boundary trait instead.
             let (requirement_owner_item, requirement_signature) = if matches!(
                 slot.schema,
                 semantic_vocabulary::ProgramEntrySchema::UefiPhysicalImage

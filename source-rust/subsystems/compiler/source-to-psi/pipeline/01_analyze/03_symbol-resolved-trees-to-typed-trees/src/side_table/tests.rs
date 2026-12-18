@@ -1,3 +1,5 @@
+// We exercise Stage 03's additive side-table typer end-to-end with positive/negative twins covering generics, traits, lifetimes, domains, const extents, visitors, and diagnostics.
+
 use super::{TypedSyntaxProgram, type_resolved_syntax, type_resolved_syntax_program};
 use arena::HandleSpan;
 use language_core::ReferenceAccess;

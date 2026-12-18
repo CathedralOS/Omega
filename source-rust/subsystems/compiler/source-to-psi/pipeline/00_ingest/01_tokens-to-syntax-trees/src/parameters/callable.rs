@@ -1,3 +1,6 @@
+// Parses callable parameter lists, optional return types, and baseline
+// `StateSignature` records.
+
 use crate::errors::parse_error::ParseError;
 use crate::parameters::relevance::parse_binding_relevance_brackets;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -102,6 +105,8 @@ pub(crate) fn parse_parameter<'tokens, 'source>(
     ))
 }
 
+// Only a leading `@mutable` / `@write_only` reference type marks the parameter
+// as mutably borrowed; bare `mutable` parameter modifiers are rejected earlier.
 fn parse_parameter_type_reference<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -138,6 +143,8 @@ pub(crate) fn parse_callable_signature<'tokens, 'source>(
     ))
 }
 
+// Baseline signature before clauses narrow it: terminates by default with open
+// reach and a closed empty crash ceiling.
 pub(crate) fn blank_state_signature() -> syntax_trees::item::StateSignature {
     syntax_trees::item::StateSignature {
         name: syntax_trees::identifier::Identifier::generated("*"),

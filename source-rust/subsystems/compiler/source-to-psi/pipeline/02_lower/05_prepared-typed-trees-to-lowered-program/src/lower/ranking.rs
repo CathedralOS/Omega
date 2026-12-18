@@ -1,6 +1,6 @@
-//! A loop keeps its declared measure on the values passed to each iteration.
-//! Observations are ordinary operations; the checker independently validates
-//! their types, descriptor bindings, comparisons, and coverage of every cycle.
+// Lowers loop and recursion termination measures, rank range and fixed-bound
+// checks, and cyclic SCC rank obligations; the checker independently validates
+// types, descriptor bindings, comparisons, and cycle coverage.
 
 use super::places::Bound;
 use super::{Lowering, Value};
@@ -21,7 +21,7 @@ use terminal_psi::{
 enum Input {
     Scalar(ValueId),
     Structural(StructuralArgument),
-    Unavailable,
+    Unavailable, // Erased or unbound formal; reading it as a rank refuses in rank_expression.
 }
 
 impl Lowering<'_> {

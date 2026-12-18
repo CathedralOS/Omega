@@ -1,4 +1,13 @@
-//! Shared data types and side-table helpers used by `side_table_lowering`.
+// Entry point for the `read` module consumed by `side_table_lowering`: wires
+// the read-side submodules (`access_views`, `families`, `field_openings`,
+// `services`, `signature`) and hosts the `Program` packed-integer/SIMD
+// lowering catalog (`packed_integer_immediate_limit`,
+// `lower_packed_integer_operation`), shared wrappers (`ConstBinding`,
+// `DeclarationContract`), and the `unavailable` refusal helper.
+
+// Scope boundary: this module does not walk ASTs or emit Terminal Psi blocks
+// itself; it provides the shared read-side data types, packed-operation
+// mapping, and submodule entry points consumed by lowering.
 
 #[path = "access_views/access_views.rs"]
 pub(crate) mod access_views;

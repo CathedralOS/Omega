@@ -1,3 +1,5 @@
+// Unit tests for reference access-permission checks on projected places.
+
 use super::*;
 
 #[test]

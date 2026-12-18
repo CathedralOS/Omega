@@ -1,5 +1,4 @@
-//! Machine signatures, operational ceilings, borrowed parameter metadata,
-//! ranking clauses, and signature lookup tables for Stage 05 lowering.
+// We define Stage 05's machine `Signature`, operational ceilings, borrowed-formal metadata, ranking clauses, and read-only `Signatures` lookup view.
 
 use super::{
     Ceiling, ContentEquation, CrashCeiling, DomainInstance, Expression, Regions, ValueType,

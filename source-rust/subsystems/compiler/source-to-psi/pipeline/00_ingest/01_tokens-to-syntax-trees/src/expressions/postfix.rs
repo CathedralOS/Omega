@@ -1,3 +1,6 @@
+// Postfix expression suffixes (call argument lanes, member projections, casts,
+// range separators) and static argument / name-selection parsing.
+
 use crate::errors::parse_error::ParseError;
 use crate::expressions::operators::lookup_arithmetic_operator;
 use crate::expressions::primary::{RequirementHead, applied_requirement_member};
@@ -181,13 +184,11 @@ fn cast_entry_kind(input: Input<'_, '_>) -> Option<CastEntryKind> {
     }
 }
 
-/*
-    The run of `=D`, `-D` and `+D` entries after `as` (domains.md,
-    "Grouping"). A `+` or `-` here always begins an entry, so no name lookup
-    is needed and arithmetic on a cast result takes parentheses. Each entry
-    becomes its own cast node over the previous one, because a cast node
-    names one domain; typing accounts for the run as one simultaneous cast.
-*/
+// The run of `=D`, `-D` and `+D` entries after `as` (domains.md,
+// "Grouping"). A `+` or `-` here always begins an entry, so no name lookup
+// is needed and arithmetic on a cast result takes parentheses. Each entry
+// becomes its own cast node over the previous one, because a cast node
+// names one domain; typing accounts for the run as one simultaneous cast.
 fn parse_cast_entries<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut expression: ExpressionHandle,
@@ -381,12 +382,10 @@ pub(crate) fn try_parse_static_machine_arguments<'tokens, 'source>(
     Ok(None)
 }
 
-/*
-    Names and applied members have the same scoped syntax in static operands
-    and type positions. Keep each application's arguments on its own path
-    component; namespace resolution later decides whether it names a type,
-    requirement, or executable selection. Operand delimiters belong to the caller.
-*/
+// Names and applied members have the same scoped syntax in static operands
+// and type positions. Keep each application's arguments on its own path
+// component; namespace resolution later decides whether it names a type,
+// requirement, or executable selection. Operand delimiters belong to the caller.
 pub(crate) fn parse_static_name_selection<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -600,6 +599,8 @@ fn try_parse_static_value_argument<'tokens, 'source>(
         return None;
     };
     let argument = match syntax.expressions.expression(expression) {
+        // Bare names belong to `parse_name_selection`; standalone integers are
+        // extracted inline and rewound so they don't leave dead expression rows.
         ExpressionNode::Name { .. } => {
             syntax.rewind_appended(checkpoint);
             return None;
@@ -731,13 +732,11 @@ fn parse_static_type_argument<'tokens, 'source>(
     ))
 }
 
-/*
-    `owner.tests.group::<Requirement>()` registers a test group through the
-    Build's `tests` facet (wiki/spec/build/testing.md). The facet is a value
-    operand, so its receiver takes the same member projection an ordinary
-    `owner.tests` value does rather than the static path a dotted call
-    prefix otherwise becomes. Every other call keeps its parsed receiver.
-*/
+// `owner.tests.group::<Requirement>()` registers a test group through the
+// Build's `tests` facet (wiki/spec/build/testing.md). The facet is a value
+// operand, so its receiver takes the same member projection an ordinary
+// `owner.tests` value does rather than the static path a dotted call
+// prefix otherwise becomes. Every other call keeps its parsed receiver.
 fn spell_test_group_facet(
     syntax_trees: &mut SyntaxTrees,
     target: &Identifier,

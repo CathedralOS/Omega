@@ -1,5 +1,6 @@
-//! Lower a sum visit as one match over the borrowed place. Each arm calls
-//! the case reporter before reborrowing the active payload in declaration order.
+// Support for `bodies`: lowers sum-type reflection visits (`visit_active_fields*`)
+// into a match over the borrowed subject that reports each inhabited case and
+// reborrows its runtime payload fields in declaration order.
 use super::*;
 use language_core::ReferenceAccess;
 use syntax_trees::expression::StaticMachineArgument;
@@ -425,9 +426,9 @@ pub(super) struct Description<'text> {
     pub(super) owner: &'text str,
     pub(super) name: &'text str,
     pub(super) identity: &'text str,
-    pub(super) position: usize,
-    pub(super) number: Option<u64>,
-    pub(super) bytes: ValueType,
+    pub(super) position: usize, // Declaration ordinal (including erased fields for `FieldInfo`).
+    pub(super) number: Option<u64>, // Optional stable wire/field identity number.
+    pub(super) bytes: ValueType, // Lowered `str` byte-view carrier type.
     pub(super) source: SourceOrigin,
 }
 

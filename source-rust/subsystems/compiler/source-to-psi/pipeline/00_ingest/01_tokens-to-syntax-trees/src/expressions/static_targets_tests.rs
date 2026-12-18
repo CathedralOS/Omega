@@ -1,3 +1,6 @@
+// Parser tests for static call targets, applied requirement receivers, generic
+// type operands, struct field omission, and retired generic syntax.
+
 use crate::frontend_fixture::Lexer;
 use syntax_trees::{SyntaxTrees, expression::ExpressionNode, statement::StatementNode};
 

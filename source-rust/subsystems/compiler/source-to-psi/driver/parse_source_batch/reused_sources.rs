@@ -1,3 +1,5 @@
+// Tests verifying that retained and relocated discovery parses produce forests identical to fresh parses.
+
 use super::*;
 use crate::CompileTimings;
 use source_text::SourceId;

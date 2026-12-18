@@ -1,4 +1,19 @@
-//! Resolve Build requests for declarations from their authored source scope.
+// We resolve Build requests for Product declarations from their authored source
+// scope directly over frozen `SyntaxTrees` + Stage 02 `ResolvedSideTable` +
+// `SourceMap`. `SideTableProductScope` resolves any `|alias|` prefix through
+// `ProductNames`, pins the occurrence's package identity (or package root when
+// unnamed), and enforces same-package or `public` visibility. The four
+// submodules each handle one Build request family: `authored_requests` indexes
+// declared requests by `(source_id, start, end)` and authenticates their
+// enclosing Build-scope machine; `opaque_representations` validates
+// opaque-to-carrier mappings and carrier inertness; `root_bindings` resolves
+// entry machines for each bound slot; and `root_grants` resolves boundary
+// acceptance subjects.
+
+// Scope boundary: this module only checks declaration identity, visibility, and
+// local static structure (inertness, multiplicity, unique resolution). Entry
+// signature matching belongs to `entries/entry_shapes`, and package trust
+// settlement happens later in the lowered-form checker.
 
 #[cfg(test)]
 use semantic_vocabulary::ProgramEntrySourceCatalog;
@@ -210,11 +225,11 @@ pub struct SideTableDescribedEntry {
 /// in frozen `SyntaxTrees` is named by `path` and visible from `occurrence`
 /// using only `SourceMap` package custody and item visibility.
 pub(in super::super) struct SideTableProductScope<'path> {
-    pub(in super::super) path: &'path str,
-    occurrence_package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    occurrence_root: Option<std::path::PathBuf>,
-    has_occurrence_file: bool,
-    target: Option<source_text::SourceId>,
+    pub(in super::super) path: &'path str, // Unqualified declaration name after stripping any `|alias|` prefix.
+    occurrence_package: Option<semantic_vocabulary::PackageKeyIdentity>, // Package owning the Build occurrence, if named.
+    occurrence_root: Option<std::path::PathBuf>, // Fallback package root used when both occurrence and item are unnamed.
+    has_occurrence_file: bool, // False when the occurrence span has no file or `ProductNames::resolve` failed.
+    target: Option<source_text::SourceId>, // Pinned Product file when the authored path used a `|alias|` prefix.
 }
 
 impl<'path> SideTableProductScope<'path> {

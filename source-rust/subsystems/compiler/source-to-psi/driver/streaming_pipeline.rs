@@ -1,13 +1,5 @@
-//! Mark 3 per-machine body streaming pipeline (`ProgramArena` + reset-and-reused `ScratchArena`).
-//!
-//! Mirrors §5.7 of `wiki/drafts/designs/compiler_pipeline_architecture.md`:
-//! - [`ProgramArena`] keeps only whole-program declarations, signatures, and machine body byte
-//!   spans (zero whole-program body AST for ordinary monomorphic machines).
-//! - A machine body's AST is retained across machines in `ProgramArena::retained_bodies` only
-//!   when cross-body comptime evaluation or generic specialization demands it.
-//! - [`ScratchArena`] provides a single reset-and-reused per-machine working set (`clear()` sets
-//!   length to 0 while keeping heap capacities hot in L1/L2) through which each machine streams
-//!   `lex -> parse -> resolve -> type -> prepare -> lower -> check`.
+// Streams top-level monomorphic machine bodies one at a time through a reset-and-reused
+// `ScratchArena` while `ProgramArena` keeps only shared declarations and retained generic/comptime bodies.
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -149,11 +141,11 @@ impl ProgramArena {
 #[derive(Default)]
 pub struct ScratchArena {
     /// Reused source assembly buffer for the active machine unit (`clear()` keeps capacity).
-    pub unit_source_buffer: String,
+    pub unit_source_buffer: String, // Never shrunk between machines so capacity stays warm in L1/L2.
     /// Reused lexer token scratch (`clear()` keeps capacity across machines).
     pub token_scratch: tokens::TokenScratch,
     /// Number of times this scratch arena has been reset for a new machine.
-    pub scratch_resets: usize,
+    pub scratch_resets: usize, // Incremented once per machine streamed through `reset()`.
     /// Peak byte capacity reached by `unit_source_buffer`.
     pub peak_unit_source_capacity: usize,
     /// Peak token count observed in a single streamed machine unit.
@@ -350,7 +342,8 @@ pub fn stream_program_via_side_tables(
         stage05_peak_slot_capacity =
             stage05_peak_slot_capacity.max(stage05_scratch.peak_slot_capacity);
 
-        // Translation cliff: drop per-machine AST and side-tables before Stage 06 checking.
+        // Drop this machine's AST and side-tables before Stage 06 checking so peak memory
+        // stays bounded to one machine's lowered IR plus the shared `ProgramArena`.
         drop(prepared);
         drop(typed_program);
 

@@ -1,4 +1,4 @@
-//! Track the context of each written file qualifier while parsing one file.
+// Tracks every written `|alias|::` file qualifier while parsing one file, tagging each occurrence with its enclosing declaration and Host/Product/Description role once declarations close.
 
 use language_core::build_operations::BuildOperation;
 use source_text::Span;
@@ -11,20 +11,16 @@ use syntax_trees::{ParsedRootItems, SyntaxTrees};
 
 #[derive(Default)]
 pub(crate) struct FileQualifiers<'source> {
-    // Parsing can visit a name more than once. Its opening bar identifies one occurrence.
-    // Kept sorted by opening byte offset.
-    uses: RefCell<Vec<Occurrence<'source>>>,
-    // The first `asm` instruction that needs core's packed-integer contracts.
-    packed_instruction: std::cell::Cell<Option<source_text::SourceSpan>>,
+    uses: RefCell<Vec<Occurrence<'source>>>, // Sorted by opening byte offset; parser lookahead can revisit a name, so its opening bar deduplicates occurrences.
+    packed_instruction: std::cell::Cell<Option<source_text::SourceSpan>>, // First `asm` instruction needing core's packed-integer contracts, if any.
 }
 
 struct Occurrence<'source> {
-    offset: usize,
+    offset: usize, // Byte offset of the opening `|` in the source file.
     alias: &'source str,
     role: QualifierUse<'source>,
-    // Written declaration names and root regions always have nonempty spans.
-    declaration: Span,
-    in_machine_body: bool,
+    declaration: Span, // Empty until `close_declaration` assigns the innermost enclosing declaration's nonempty span.
+    in_machine_body: bool, // True only when `offset` falls inside that declaration's body span.
 }
 
 #[derive(Clone, Copy)]

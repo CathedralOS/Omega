@@ -1,10 +1,6 @@
-//! Stage 05 additive side-table lowering for checked `asm machine` bodies
-//! (`StatementNode::AuthoredAssembly`).
-//!
-//! Lowers frozen `AuthoredAssembly` blocks, hardware registers, catalog instructions,
-//! arithmetic flag materialization (`pushfq`/`popfq`), block `requires`/`ensures`
-//! propositions, and `terminates by` rankings directly into `Statement::AssemblyGraph`,
-//! which feeds Stage 05's canonical `lower/control/assembly_graph.rs` CFG emitter.
+// Support for `side_table_lowering`: lowers checked `asm machine` bodies
+// (`StatementNode::AuthoredAssembly`), modeled registers, arithmetic flag
+// materialization, and block contracts into `Statement::AssemblyGraph`.
 
 use arena::Handle;
 use language_core::inline_assembly::{
@@ -37,12 +33,12 @@ enum FlagProducer {
 }
 
 struct FlagSlots {
-    flags: usize,
-    flags_mask: usize,
-    flags_env: usize,
-    flags_snapshot: usize,
-    sub_left: usize,
-    sub_right: usize,
+    flags: usize, // Materialized x86_64 RFLAGS arithmetic bits (CF/PF/AF/ZF/SF/OF, mask `0x8d5`).
+    flags_mask: usize, // Bitmask of arithmetic flag bits currently defined (`0` until first producer, then `0x8d5`).
+    flags_env: usize, // Raw `pushfq` environment snapshot before overlaying modeled arithmetic flags.
+    flags_snapshot: usize, // Merged RFLAGS image written to the `pushfq` destination operand.
+    sub_left: usize, // Saved left u32 operand for flag synthesis after the arithmetic result is bound.
+    sub_right: usize, // Saved right u32 operand for flag synthesis.
 }
 
 pub(super) fn lower_authored_assembly(
@@ -462,17 +458,17 @@ pub(super) fn lower_authored_assembly(
 enum PendingExit {
     Fallthrough,
     Return,
-    JumpRaw(usize),
+    JumpRaw(usize), // Index into `authored.blocks`, patched via `block_raw_to_lowered`.
     ZeroFlagRaw {
         zf_slot: usize,
-        target_raw: usize,
+        target_raw: usize, // Taken-branch raw block index; falls through to `block_index + 1`.
         when_set: bool,
     },
     ZeroFlagWithFallthrough {
         zf_slot: usize,
         target_raw: usize,
         when_set: bool,
-        fallthrough_raw: usize,
+        fallthrough_raw: usize, // Explicit non-adjacent fallthrough; gets a trampoline block when `!= block_index + 1`.
     },
 }
 
@@ -1367,6 +1363,8 @@ fn emit_arithmetic_flags(
         slot: fs.flags,
         value,
     });
+    // `0x8d5` is the x86_64 RFLAGS arithmetic status mask:
+    // CF (bit 0) | PF (bit 2) | AF (bit 4) | ZF (bit 6) | SF (bit 7) | OF (bit 11).
     out.push(Statement::Bind {
         slot: fs.flags_mask,
         value: u64_literal(0x8d5, source),
@@ -1518,6 +1516,8 @@ fn validate_arithmetic_source(
     source: SourceOrigin,
 ) -> Checked<()> {
     let admitted = match lowerer.context.syntax.expressions.expression(handle) {
+        // AArch64 `add`/`sub`/`cmp` immediates fit either an unshifted 12-bit value
+        // (`<= 4095`) or a 12-bit value shifted left by 12 (`low 12 bits == 0`).
         ExpressionNode::Integer(literal) => literal.value_u64().is_some_and(|value| {
             value <= u64::from(u32::MAX)
                 && (register_target != AsmTargetApplicability::Aarch64

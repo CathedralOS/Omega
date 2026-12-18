@@ -1,20 +1,6 @@
-/*
-The call family of lowering: invocation rows and their `CallRequirement`
-obligations, calls as operations, no-normal calls as terminators, and the
-crash continuations and `CrashCoverage` obligations of both.
-
-A record argument is passed by value: its expression is evaluated to a root
-nothing else names (`places::record`), the call takes that root whole and
-owned, and the root's home is retired on the edge into the call's
-continuation. A loan for a borrowed formal passes the lent place itself,
-with the loan's access, and mints one `Loan` obligation; an exclusive loan
-initially invalidates the lent place as a whole. After all bodies are lowered,
-their published write frames retain facts about provably untouched fields.
-Scalar and record arguments are evaluated in one left-to-right
-order (calls_and_outcomes.md: "Mixed scalar and structural operands share
-that order; they do not form two separately evaluated lists") and then
-travel in Terminal Psi's two lanes.
-*/
+// Lowers machine, boundary, and selected-callable invocations into invocation
+// rows, `CallRequirement`/`Loan`/`CrashCoverage` obligations, call operations or
+// no-normal terminators, and post-lowering write-frame commitments.
 
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{
@@ -337,13 +323,12 @@ pub(crate) fn publish_write_frames(
     Ok(())
 }
 
-/// One loan a call forms. `formation` is the access the program wrote and
-/// the loan's occurrence records; `lent` is the formal's access, the one the
-/// callee receives (`ReferenceAccess::forms`).
+// One loan a call forms: `formation` is the access written by the caller (recorded
+// on the `Loan` obligation), while `lent` is the callee formal's access (`ReferenceAccess::forms`).
 pub(super) struct CallLoan {
     place: ExactPlaceId,
-    formation: ReferenceAccess,
-    lent: ReferenceAccess,
+    formation: ReferenceAccess, // Caller-side access checked at formation time.
+    lent: ReferenceAccess,      // Callee-side access; exclusive loans invalidate `place` on return.
     lender: Lender,
     source: SourceOrigin,
 }

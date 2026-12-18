@@ -1,35 +1,4 @@
-/*
-How each machine may leave: whether some path completes normally, and the
-crash routes it publishes. Both are read from structure, as a fixed point
-over the call graph, once every body is read. Nothing here proves a route possible or impossible:
-disproving a route is the checker's work, so a route that structure reaches
-is kept.
-
-The header selects the published crash ceiling. A closed empty ceiling
-publishes no routes. When lowering requests inference, every cause the
-body reaches contributes a route with the guard `Truth`. Callers need only
-the causes while settling their own rows. The published table retains the
-authored guards for the checker.
-
-Published service reach follows the same page: "published reach = authored
-ceiling, when a clause is present; published reach = derived body reach,
-otherwise", where "derived body reach = normalize(contributions from calls)"
-and "Reach derivation computes conservative fixed points over recursive
-checked-call components." A call of a machine contributes what that machine
-publishes; a boundary call contributes "its requirement's explicit reach
-ceiling", never the called trait's own identity. Whether a derived reach fits
-a written ceiling is the checker's judgment, made on the published rows; a
-row is only published here.
-
-Published synchronous entries (`invokes`) are the same derivation on a second
-axis (`Axis`): "the callee's published `invokes` joins the caller's, as its
-reach does". A written clause is the published ceiling, an omitted one on a
-checked body publishes what its calls contribute, and a boundary call
-contributes its requirement's row, where omission is "No synchronous entry".
-A call of a requirement is "not itself an entry", so nothing in the subset
-this route reads originates an entry: a row is non-empty only where a clause
-was written.
-*/
+// We compute each machine's call-visible `Outcome` (normal completion, crash routes, service reach, synchronous entries, and operational ceilings) by running a conservative fixed point over callee-first call components.
 
 use arena::IdTable;
 use semantic_vocabulary::{CrashCause, MachineId, ServiceId};

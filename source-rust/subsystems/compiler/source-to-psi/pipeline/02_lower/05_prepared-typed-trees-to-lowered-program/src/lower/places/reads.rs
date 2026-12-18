@@ -1,3 +1,6 @@
+// Lowers structural field, payload, index, byte-sequence, and element-view
+// reads, access-permission checks, length measurements, and structural equality.
+
 use super::*;
 
 pub(crate) fn require_access(

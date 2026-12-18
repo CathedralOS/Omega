@@ -1,4 +1,4 @@
-//! Statement typing, local bindings/domains, return and struct-literal lifetime checks, and match patterns.
+// We type statements, track local bindings and domains, check return and struct-literal reference lifetimes, and bind match/destructure pattern fields.
 
 use super::*;
 

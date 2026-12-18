@@ -1,3 +1,6 @@
+// Parses structural machine parameter contracts, rejects retired `requires machine`
+// clauses, and checks that no untyped machine parameter remains without a contract.
+
 use crate::contracts::signatures::parse_signature_clauses;
 use crate::parameters::callable::{parse_optional_parameters, parse_optional_return_type};
 use crate::parameters::generics::GenericParameterSyntax;

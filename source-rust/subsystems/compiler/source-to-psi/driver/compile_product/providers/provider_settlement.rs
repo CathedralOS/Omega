@@ -1,5 +1,5 @@
-//! Resolves provider bodies during source checking. Targets supply only
-//! declared numeric capabilities; native ABI planning and codegen run later.
+// Computes the remaining layout-preparation or provider-judgment work needed to settle boundary slots for a target.
+
 use crate::compile_product::provider_declarations::SideTableProviderSelection;
 use symbol_resolved_trees::side_table::SymbolId;
 
@@ -7,14 +7,14 @@ use symbol_resolved_trees::side_table::SymbolId;
 /// its admitted provider [`SymbolId`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideTableSupply {
-    pub slot: SymbolId,
-    pub provider: SymbolId,
+    pub slot: SymbolId,     // Boundary trait slot being satisfied.
+    pub provider: SymbolId, // Admitted provider declaration chosen for `slot`.
 }
 
 /// Side-table counterpart of [`ChosenDefaultLayout`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableChosenDefaultLayout {
-    pub target: String,
+    pub target: String, // Canonical target name (matches `ProductTarget::canonical_name`).
     pub selection: SideTableProviderSelection,
 }
 
@@ -22,8 +22,8 @@ pub struct SideTableChosenDefaultLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableProviderWork {
     Complete,
-    JudgeProviders(Vec<SideTableSupply>),
-    PrepareLayouts(Vec<SideTableChosenDefaultLayout>),
+    JudgeProviders(Vec<SideTableSupply>), // Providers whose layouts are ready and whose bodies still need Stage 06 checking.
+    PrepareLayouts(Vec<SideTableChosenDefaultLayout>), // Cumulative set of default layouts (existing + newly missing) to prepare before judging.
 }
 
 /// Project a [`SideTableProviderSelection`] into its [`SideTableSupply`].
@@ -87,6 +87,8 @@ pub fn settle_provider_work_from_side_tables(
         }
     }
 
+    // Layout preparation must finish before we judge default provider bodies,
+    // so any missing default layouts preempt pending provider judgments.
     if !missing_layouts.is_empty() {
         let mut combined = prepared_defaults.to_vec();
         for layout in missing_layouts {

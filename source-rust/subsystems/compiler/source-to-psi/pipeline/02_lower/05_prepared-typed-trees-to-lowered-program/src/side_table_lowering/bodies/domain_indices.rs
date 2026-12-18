@@ -1,6 +1,6 @@
-//! Keep indices on immutable marker-domain slots until an explicit exit.
-//! Open expressions may change shape only by an unconditional equality of
-//! the selected trait. Its implementation remains in the Stage 06 check.
+// Support for `bodies`: tracks const-indexed marker domains on immutable slots
+// and checks index transport against matching indices or unconditional trait
+// equalities.
 
 use super::*;
 use language_core::OperatorSpelling;
@@ -13,8 +13,8 @@ use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
 #[derive(Clone, Copy)]
 pub(super) struct Marker {
-    domain: ItemHandle,
-    index: ExpressionHandle,
+    domain: ItemHandle, // Unique root `Item::Domain` with one const index and no facts/policy.
+    index: ExpressionHandle, // Authored index expression inside the marker's type argument.
 }
 
 impl BodyLowerer<'_, '_> {
@@ -281,9 +281,9 @@ enum Term {
 
 struct Supplier<'syntax> {
     syntax: &'syntax SyntaxTrees,
-    index_type: &'syntax str,
-    methods: Vec<&'syntax StateSignature>,
-    parameters: &'syntax [syntax_trees::item::TypeParameter],
+    index_type: &'syntax str, // Expected carrier spelling for all operator operands and return types.
+    methods: Vec<&'syntax StateSignature>, // Trait methods; ordinals index `Term::Apply`.
+    parameters: &'syntax [syntax_trees::item::TypeParameter], // Machine type params; ordinals index `Term::Parameter`.
 }
 
 impl Supplier<'_> {

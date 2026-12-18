@@ -1,4 +1,4 @@
-//! Content postconditions before the module assigns identities to domain declarations.
+// We represent normal-return content postconditions (`ContentEquation` and `ProjectedContent`) before the module assigns final projection IDs to domain declarations.
 use super::DomainInstance;
 use semantic_vocabulary::StructuralTypeId;
 /// A guarantee over qualified structural places. The checked domain catalogue

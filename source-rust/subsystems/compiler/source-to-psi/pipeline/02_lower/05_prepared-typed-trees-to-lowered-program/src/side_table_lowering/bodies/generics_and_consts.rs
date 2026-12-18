@@ -1,4 +1,6 @@
-//! Generic/static parameter resolution, quotient/theorem calls, and prepared const lowering.
+// Support for `bodies`: resolves generic/static parameters, erased constructor
+// witnesses, quotient/theorem calls, type-equality guards, and prepared const
+// payloads.
 
 use super::*;
 
@@ -861,6 +863,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 continue;
             }
+            // High tag bits `0b01` (`0x4000_0000`) mark an encoded symbol ID in `spec_type_args`.
             if (raw_arg & 0xc000_0000) == 0x4000_0000 {
                 if let Some(symbol) = prepared_source::side_table::decode_spec_symbol(raw_arg)
                     .and_then(symbol_resolved_trees::side_table::SymbolId::new)

@@ -1,5 +1,6 @@
-//! A closed call can make a case empty that is inhabited in the generic body.
-//! Use the declaration's type arguments before accepting such an omission.
+// Support for `bodies`: rejects omitted sum cases in generic specializations
+// unless the declaration's `requires` clauses fix the type parameters that make
+// the omitted case empty.
 use super::*;
 use semantic_vocabulary::StructuralTypeId;
 use syntax_trees::item::{CapabilityContractKind, ProofFact};

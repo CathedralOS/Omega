@@ -1,3 +1,6 @@
+// Patches AccessView and Accessor storage layouts, TerminalAccessViewPlan rows,
+// and sorted TerminalAccessViewInput rows onto TerminalModule.
+
 use super::*;
 
 fn structural_type_index(
@@ -44,6 +47,8 @@ pub(crate) fn publish_access_view_storage(
             byte_size: layout_size,
             byte_alignment: layout_align,
         });
+        // Build a temporary open-addressed field-ID index only when the record
+        // has enough fields to beat linear scans.
         if fields.len() > 16 && view.fields.len() > 2 {
             const EMPTY_SLOT: u32 = u32::MAX;
             let capacity = fields.len().saturating_mul(2).max(32).next_power_of_two();

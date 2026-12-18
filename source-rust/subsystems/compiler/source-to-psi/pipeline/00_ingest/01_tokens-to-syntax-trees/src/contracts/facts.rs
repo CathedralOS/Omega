@@ -1,3 +1,6 @@
+// Parses proof-fact lists for contracts and domains, separating domain
+// conjunctions, disjunctions, numeric ranges, and postfix predicates.
+
 use crate::declarations::items::starts_following_item;
 use crate::errors::parse_error::ParseError;
 use crate::expressions::membership::{MembershipForm, parse_membership_chain};
@@ -74,9 +77,9 @@ fn domain_argument_start<'tokens, 'source>(
 }
 
 enum FactMembership {
-    Range,
-    Conjunction,
-    Alternatives,
+    Range,        // `x in lo..hi` or `x in lo..=hi`, lowered to a conjunction of inequalities.
+    Conjunction,  // `x in A & B`, emitted as one `ProofFact::Membership` row per domain.
+    Alternatives, // `x in A | B` (or mixed `&`/`|`), parsed as a boolean membership expression.
 }
 
 /// A qualified path can be a domain or the lower bound of a range. A chain
@@ -253,6 +256,8 @@ fn parse_fact_list<'tokens, 'source>(
             facts.push_contiguous(handle);
         }
 
+        // A conjunction like `x in A & B` expands to multiple `ProofFact` rows,
+        // but diagnostics attribute all of them to the same authored fact span.
         let authored_source_span = fact_input.source_span_until(input);
         for row_offset in 0..authored_facts.count() {
             syntax_trees.items.set_proof_fact_source_span(

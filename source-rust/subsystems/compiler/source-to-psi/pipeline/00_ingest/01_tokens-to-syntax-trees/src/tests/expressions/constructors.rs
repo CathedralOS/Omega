@@ -1,3 +1,5 @@
+// Tests struct literal constructor paths, nested field qualifiers and `..` omissions, and applied generic constructors and patterns.
+
 use crate::frontend_fixture::Lexer;
 use crate::token_input::cursor::Input;
 use std::sync::Arc;

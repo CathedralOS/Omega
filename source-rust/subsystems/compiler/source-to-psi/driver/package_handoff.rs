@@ -1,4 +1,5 @@
-//! Bind the returned Build's selections to the dependency's own Product declarations.
+// Carries package-handoff declarations and resolves source paths needed to re-form interpreted provider selections in a receiving Build.
+
 use crate::declaration_selection;
 use declaration_selection::CapturedNativeIntent;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -16,8 +17,8 @@ pub struct PackageHandoffDeclarations {
 /// and package defaults separate until the receiving Build settles each slot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InterpretedProviderSelections {
-    pub(crate) overrides: Vec<RetainedProviderSelection>,
-    pub(crate) defaults: Vec<RetainedProviderSelection>,
+    pub(crate) overrides: Vec<RetainedProviderSelection>, // Explicit caller selections; always require their source files.
+    pub(crate) defaults: Vec<RetainedProviderSelection>, // Package defaults; only loaded once their subject enters the Build.
 }
 
 impl InterpretedProviderSelections {
@@ -68,6 +69,8 @@ impl InterpretedProviderSelections {
         });
         let mut missing = Vec::new();
         let mut require = |file: &source_admission::SourceFile| {
+            // Only Base-stratum files need reloading from disk; generated files
+            // arrive via their syntax-tree handoff.
             if file.resolution_stratum == SourceResolutionStratum::Base
                 && build_files.binary_search(&file.path.as_path()).is_err()
             {

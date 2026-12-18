@@ -1,7 +1,18 @@
-//! Placed access views: joins an evaluated `LayoutStorage<Schema, Layout>` with an
-//! evaluated `AccessPolicy` domain into an `AccessView` record, its per-field
-//! `Accessor` leaf types and boundary operations, and publishes `TerminalAccessViewPlan`
-//! and `TerminalAccessViewInput` onto `TerminalModule`.
+// Placed access views anchor: joins an evaluated `LayoutStorage<Schema, Layout>`
+// placement with an evaluated `AccessPolicy` domain into a `ReadAccessView`
+// record, registers per-field `Accessor` leaf boundary operations (`read`,
+// `take`, `write`, `swap`) via `register_accessor_boundary`, and delegates
+// patching `StructuralRecordStorage`, `TerminalAccessViewPlan`, and
+// `TerminalAccessViewInput` onto `TerminalModule` to `publication`. Each
+// generated accessor boundary takes a borrowed `accessor_leaf` at parameter 0
+// (shared for `read`, mutable for `take`/`write`/`swap`), an optional
+// replacement value for `write`/`swap`, and returns `leaf_value` except on
+// `write`.
+
+// Scope boundary: this module does not validate layout geometry or access
+// policy rules itself. It consumes an already-`ValidatedPlacement` from
+// `access_admission` and publishes the lowered plans and boundary stubs for
+// lowering and Stage 06 checking.
 
 use access_admission::ValidatedPlacement;
 use language_core::ReferenceAccess;
@@ -30,9 +41,9 @@ pub(crate) struct ReadAccessViewField {
     pub schema_field_identity: String,
     pub view_field_id: StructuralFieldId,
     pub view_field_identity: String,
-    pub accessor: StructuralTypeId,
-    pub accessor_leaf: StructuralTypeId,
-    pub byte_offset: u64,
+    pub accessor: StructuralTypeId, // Outer accessor type exposed on the AccessView field.
+    pub accessor_leaf: StructuralTypeId, // Inner leaf carrier patched with StructuralRecordStorage::Accessor.
+    pub byte_offset: u64,                // Direct byte offset from the AccessView base address.
     pub leaf_byte_size: u64,
     pub operations: Vec<TerminalAccessor>,
 }

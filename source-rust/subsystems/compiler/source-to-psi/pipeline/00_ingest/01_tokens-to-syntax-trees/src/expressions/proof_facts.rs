@@ -1,3 +1,6 @@
+// Parses proof-fact expressions, speculatively allowing `&&`/`||` chains that
+// contain type expressions before falling back to the plain fact context.
+
 use crate::expressions::context::ExpressionContext;
 use crate::expressions::parse::parse_expression_handle_in;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -15,6 +18,9 @@ pub(crate) fn parse<'tokens, 'source>(
     } else {
         ExpressionContext::TypeExpressionNoStructLiteral
     };
+    // Only keep the speculative type-expression parse when it produced a
+    // non-empty logical conjunction/disjunction; otherwise rewind so we never
+    // leak provisional type-expression nodes into the arena.
     if let Ok((expression, rest)) = parse_expression_handle_in(syntax, input, expression_context) {
         let expressions = &syntax.expressions;
         if matches!(

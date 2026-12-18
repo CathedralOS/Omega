@@ -1,4 +1,5 @@
-//! The lexical parameters of a data declaration stay part of its nested types.
+// Tracks enclosing `data` headers so hoisted nested types inherit ancestor
+// static and lifetime parameters and disambiguate shadowed binders.
 
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
@@ -10,7 +11,7 @@ use syntax_trees::item::{GenericConformanceBound, TypeParameter};
 /// Its source span still identifies the original binder.
 #[derive(Default)]
 pub(super) struct HiddenParameters {
-    pub(super) names: Vec<Identifier>,
+    pub(super) names: Vec<Identifier>, // Disambiguated `Owner.Param` spellings keyed by the original binder's source span.
 }
 
 impl HiddenParameters {
@@ -25,12 +26,12 @@ impl HiddenParameters {
 /// One lexical data header. A selected nested name takes the ordinary static
 /// arguments from every enclosing declaration, even when none occur in its fields.
 pub(super) struct DataOwner<'a> {
-    pub(super) leaf: Identifier,
-    pub(super) qualified: Identifier,
-    pub(super) parent: Option<&'a DataOwner<'a>>,
-    pub(super) lifetimes: &'a [Identifier],
-    pub(super) parameters: HandleSpan<TypeParameter>,
-    pub(super) bounds: &'a [GenericConformanceBound],
+    pub(super) leaf: Identifier, // Unqualified name of this `data` declaration.
+    pub(super) qualified: Identifier, // Full hoisted `Outer::Inner` name.
+    pub(super) parent: Option<&'a DataOwner<'a>>, // Enclosing `data` scope, if nested.
+    pub(super) lifetimes: &'a [Identifier], // This declaration's own raw lifetime parameters (before ancestor inheritance).
+    pub(super) parameters: HandleSpan<TypeParameter>, // This declaration's own raw static parameters (before ancestor inheritance).
+    pub(super) bounds: &'a [GenericConformanceBound], // This declaration's own conformance bounds.
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -233,8 +234,8 @@ const INLINE_BINDERS: usize = 8;
 type BinderSlot<'a> = Option<(Namespace, &'a str)>;
 
 enum BinderNames<'a> {
-    Inline([BinderSlot<'a>; INLINE_BINDERS]),
-    Hashed(Box<[BinderSlot<'a>]>),
+    Inline([BinderSlot<'a>; INLINE_BINDERS]), // Linear scan for scopes with <= 8 total binders; zero heap allocation.
+    Hashed(Box<[BinderSlot<'a>]>), // Power-of-two FNV-1a open-addressed table sized for <= 2/3 load factor.
 }
 
 impl<'a> BinderNames<'a> {

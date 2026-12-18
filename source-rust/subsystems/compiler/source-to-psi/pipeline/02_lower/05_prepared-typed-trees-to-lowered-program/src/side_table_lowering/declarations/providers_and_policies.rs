@@ -1,4 +1,4 @@
-//! Selected provider method indexing and calling-policy specialization planning.
+// Support file for `side_table_lowering::declarations`: indexes selected provider conformance methods and plans specialized provider and calling-policy member machines.
 
 use super::*;
 
@@ -163,56 +163,59 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 .map_or(0, |decl| decl.type_parameters.len());
             let (mapped_type_args, mapped_const_overrides) =
                 if conformance_type_params.is_empty() && trait_param_count == 0 {
-                (
-                    boundary_spec.type_args.clone(),
-                    boundary_spec.const_overrides.clone(),
-                )
-            } else {
-                let conf_param_count = conformance_type_params.len();
-                let mut mapped_types = vec![0u32; conf_param_count + method_param_count];
-                let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
-                for (trait_idx, &arg_ref) in conformance_trait_args.iter().enumerate() {
-                    if let syntax_trees::types::TypeReferenceNode::Named(ident) =
-                        context.syntax.type_references.type_reference(arg_ref)
-                    {
-                        let arg_name = ident.as_str(context.syntax);
-                        if let Some(conf_idx) = conformance_type_params
-                            .iter()
-                            .position(|param| param.name.as_str(context.syntax) == arg_name)
+                    (
+                        boundary_spec.type_args.clone(),
+                        boundary_spec.const_overrides.clone(),
+                    )
+                } else {
+                    // Boundary specializations index arguments by `[trait_params..., method_params...]`,
+                    // while conformance members index by `[conformance_params..., method_params...]`.
+                    // Match trait arguments to conformance parameters by name, then shift method args.
+                    let conf_param_count = conformance_type_params.len();
+                    let mut mapped_types = vec![0u32; conf_param_count + method_param_count];
+                    let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
+                    for (trait_idx, &arg_ref) in conformance_trait_args.iter().enumerate() {
+                        if let syntax_trees::types::TypeReferenceNode::Named(ident) =
+                            context.syntax.type_references.type_reference(arg_ref)
                         {
-                            if let Some(&raw_ty) = boundary_spec.type_args.get(trait_idx)
-                                && raw_ty != 0
-                            {
-                                mapped_types[conf_idx] = raw_ty;
-                            }
-                            if let Some(&(_, value)) = boundary_spec
-                                .const_overrides
+                            let arg_name = ident.as_str(context.syntax);
+                            if let Some(conf_idx) = conformance_type_params
                                 .iter()
-                                .find(|&&(idx, _)| idx == trait_idx)
-                                && !mapped_consts.iter().any(|&(idx, _)| idx == conf_idx)
+                                .position(|param| param.name.as_str(context.syntax) == arg_name)
                             {
-                                mapped_consts.push((conf_idx, value));
+                                if let Some(&raw_ty) = boundary_spec.type_args.get(trait_idx)
+                                    && raw_ty != 0
+                                {
+                                    mapped_types[conf_idx] = raw_ty;
+                                }
+                                if let Some(&(_, value)) = boundary_spec
+                                    .const_overrides
+                                    .iter()
+                                    .find(|&&(idx, _)| idx == trait_idx)
+                                    && !mapped_consts.iter().any(|&(idx, _)| idx == conf_idx)
+                                {
+                                    mapped_consts.push((conf_idx, value));
+                                }
                             }
                         }
                     }
-                }
-                for method_idx in 0..method_param_count {
-                    let src_idx = trait_param_count + method_idx;
-                    let dst_idx = conf_param_count + method_idx;
-                    if let Some(&raw_ty) = boundary_spec.type_args.get(src_idx) {
-                        mapped_types[dst_idx] = raw_ty;
+                    for method_idx in 0..method_param_count {
+                        let src_idx = trait_param_count + method_idx;
+                        let dst_idx = conf_param_count + method_idx;
+                        if let Some(&raw_ty) = boundary_spec.type_args.get(src_idx) {
+                            mapped_types[dst_idx] = raw_ty;
+                        }
+                        if let Some(&(_, value)) = boundary_spec
+                            .const_overrides
+                            .iter()
+                            .find(|&&(idx, _)| idx == src_idx)
+                            && !mapped_consts.iter().any(|&(idx, _)| idx == dst_idx)
+                        {
+                            mapped_consts.push((dst_idx, value));
+                        }
                     }
-                    if let Some(&(_, value)) = boundary_spec
-                        .const_overrides
-                        .iter()
-                        .find(|&&(idx, _)| idx == src_idx)
-                        && !mapped_consts.iter().any(|&(idx, _)| idx == dst_idx)
-                    {
-                        mapped_consts.push((dst_idx, value));
-                    }
-                }
-                (mapped_types, mapped_consts)
-            };
+                    (mapped_types, mapped_consts)
+                };
             let matching_spec_id = (0..context.prepared.specialization_count()).find_map(|index| {
                 let spec_id = SpecId::from_zero_based(index);
                 let header = context.prepared.specialization(spec_id)?;
@@ -247,6 +250,8 @@ pub(super) fn plan_specialized_provider_conformance_members(
             }) {
                 existing_plan.synthetic_spec = Some(synth_idx);
             } else {
+                // Temporarily install this specialization's const overrides so state planning
+                // evaluates dependent extents without leaking overrides into sibling plans.
                 let prev_overrides =
                     std::mem::replace(&mut context.active_const_overrides, mapped_const_overrides);
                 let plan_result = plan_machine_states(
@@ -275,6 +280,8 @@ pub(super) fn evaluate_calling_policy_const_argument(
             context.evaluate_const_u64_expression(*expr_handle, false, 0)
         }
         syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            // Stage 02 may not record a type symbol for a bare const name inside a policy
+            // type argument; fall back to matching a root `Item::Const` in the same source file.
             let symbol = context
                 .resolved
                 .type_symbol(context.dense_index, arg_ref)

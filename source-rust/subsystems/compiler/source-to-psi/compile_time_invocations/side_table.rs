@@ -1,9 +1,7 @@
-//! Additive side-table entry point for `compile_time_invocations/`.
-//!
-//! Coordinates `constants::side_table`, `fixed_layouts::side_table`,
-//! `domain_access_plans::side_table`, and `calls::side_table` over frozen
-//! `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable, &PreparedSideTable)`
-//! without touching legacy `TypedTrees`.
+// Side-table entry point and dependency-ordered demand settler for
+// `compile_time_invocations/`, coordinating constant evaluation, fixed-layout
+// reflection, domain access-plan decoding, and closed call planning over frozen
+// Stage 02-04 side-tables without touching legacy `TypedTrees`.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use layout_plans::LayoutTargetFacts;
@@ -46,7 +44,7 @@ pub struct SideTableContext<'a> {
     pub dense_index: &'a DenseSyntaxIndex,
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
-    pub prepared: &'a PreparedSideTable,
+    pub prepared: &'a PreparedSideTable, // Must be `is_ok()`; `evaluate_demanded_values_from_side_tables` fails closed otherwise.
 }
 
 /// Complete compile-time evaluation inventory produced directly from additive side-tables.
@@ -100,7 +98,7 @@ pub enum SideTableExecutionRequest {
     Initializer {
         symbol_id: u32,
         item_handle: syntax_trees::item::ItemHandle,
-        entry_specialization: Option<SpecId>,
+        entry_specialization: Option<SpecId>, // Present when lowered through a concrete specialization; None for direct expression execution.
     },
     /// Pure non-foldable constant initializer machine whose result is installed
     /// back into [`PreparedSideTable::symbol_consts`].
@@ -108,7 +106,7 @@ pub enum SideTableExecutionRequest {
         symbol_id: u32,
         entry_specialization: SpecId,
         scalar_arguments: Vec<TerminalScalarValue>,
-        prerequisites: Vec<u32>,
+        prerequisites: Vec<u32>, // Holder symbol IDs that must settle in an earlier round; symbols outside this batch are treated as already ready.
     },
     /// Fixed-layout policy machine receiving its reflected `Schema` argument and
     /// validated through [`validate_layout_from_side_tables`].
@@ -116,8 +114,8 @@ pub enum SideTableExecutionRequest {
         data_symbol_id: u32,
         policy_specialization: SpecId,
         schema: LayoutSchema,
-        field_names: Vec<String>,
-        prerequisites: Vec<u32>,
+        field_names: Vec<String>, // Parallel to `schema.fields`; maps validated field keys back to source field names.
+        prerequisites: Vec<u32>, // Holder symbol IDs that must settle before this layout policy runs.
     },
     /// Domain access-policy machine receiving its subject schema argument and
     /// decoded through [`decode_access_plan_from_side_tables`].
@@ -125,7 +123,7 @@ pub enum SideTableExecutionRequest {
         domain_symbol_id: u32,
         policy_specialization: SpecId,
         schema_argument: BuildTimeValue,
-        prerequisites: Vec<u32>,
+        prerequisites: Vec<u32>, // Holder symbol IDs that must settle before this access policy runs.
     },
 }
 
@@ -153,8 +151,8 @@ impl SideTableExecutionRequest {
 /// Results settled by [`settle_side_table_demands`] across demand-ordered rounds.
 #[derive(Debug, Default)]
 pub struct SideTableSettledValues {
-    pub evaluated_constants: Vec<(u32, ConstValueId, BuildTimeValue)>,
-    pub evaluated_layouts: Vec<(u32, SideTableEvaluatedLayout)>,
+    pub evaluated_constants: Vec<(u32, ConstValueId, BuildTimeValue)>, // (symbol_id, interned PreparedSideTable constant ID, materialized value).
+    pub evaluated_layouts: Vec<(u32, SideTableEvaluatedLayout)>, // (data_symbol_id, validated layout).
     pub evaluated_access_plans: Vec<SideTableDomainAccessPlan>,
 }
 
@@ -278,7 +276,9 @@ pub fn settle_side_table_demands(
             ]);
         }
 
-        // Execute all ready demands in this round against the current immutable `prepared`.
+        // Execute all ready demands in this round against the current immutable `prepared`;
+        // newly evaluated constants are buffered and installed once the round finishes so
+        // every demand in the round sees a consistent snapshot and `prepared` is only mutated between rounds.
         let mut round_const_results: Vec<(u32, BuildTimeValue)> = Vec::new();
         for &index in &ready_indices {
             let context = SideTableContext {

@@ -1,6 +1,6 @@
-//! A selected generic body takes its scalar static inputs after its ordinary arguments.
-//! Check the callback promise for every value of those inputs. Each gets a fresh name
-//! so an enclosing const cannot accidentally stand for an argument or the callback result.
+// Prepares the required `CallableHeader` for static conformance checking by
+// stripping boundary-established result domains and appending fresh `ValueId`s
+// for any captured scalar static inputs.
 
 use super::{
     CallableContractView, CallableHeader, Checked, Elaboration, RefusalSite, StaticImplementation,
@@ -112,6 +112,8 @@ pub(super) fn checking_header<'a>(
             "callback application differs from its scalar static formals",
         ));
     }
+    // Each captured static scalar gets a fresh `ValueId` past every existing
+    // formal/result id so an enclosing const cannot alias an argument or result.
     let mut last = declarations(&header)
         .iter()
         .map(|(id, _)| id.get())

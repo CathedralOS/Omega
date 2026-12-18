@@ -1,44 +1,7 @@
-/*
-Data indexed by values.
-
-`data Vector<Length: u64, Total: u64> requires .. { case Nil; case
-Cons(previous: u64, previous_total: u64, head: u64, tail [erased]:
-Vector<previous, previous_total>); }` contains itself, so it has no layout
-and no value of it is stored: a value is evidence that such a list exists.
-Its parameters are values, and the type a case holds of itself is the
-declaration at other values (`Vector<previous, previous_total>`), so the
-declaration is a family of types, one per choice of its parameters
-(wiki/spec/proofs/inductive_profile.md, "Derived indexed families").
-
-It is read here for the mathematical signature: the parameters as the
-family's indices, each case with its payload values and the index every
-child sits at, and the declaration's `requires`, which say what a value of
-each case needs of the indices and its payload. In the bodies the
-mathematical reader reads, every application of the declaration is one
-record type; which index a value is at is the signature's to track.
-
-A theorem over such data is a machine that returns nothing and takes one
-erased value of it:
-
-    machine vector_bound<Length: u64, Total: u64>(evidence [erased]: Vector<Length, Total>)
-    ensures embed(Total) <= 10 * embed(Length)
-    {
-        transition evidence {
-            Vector::Nil { .. } -> done(),
-            Vector::Cons { previous, previous_total, head, tail, .. } -> step(previous, previous_total, head, tail)
-        }
-        machine done() requires Length == 0 && Total == 0 {}
-        machine step(previous: u64, .., tail [erased]: Vector<previous, previous_total>)
-        requires .. { vector_bound::<previous, previous_total>(tail); }
-    }
-
-Its body is an induction over the evidence and is not lowered. It is read
-here as, for each case of the data, what the step that case calls requires
-and which children the step cites the theorem at. Only this shape is read:
-one dispatch on the evidence with one arm per case, each arm ending or
-calling a machine declared inside the theorem with the case's own payload,
-and that machine's body a list of calls of the theorem at a child.
-*/
+// Read-side representation of value-indexed data families, their inductive
+// theorems, and running-machine evidence constructions and index-equality
+// obligations for the mathematical signature builder
+// (wiki/spec/proofs/inductive_profile.md, "Derived indexed families").
 
 use semantic_vocabulary::{
     IntegerType, Proposition, StructuralCaseId, StructuralFieldId, StructuralTypeId,

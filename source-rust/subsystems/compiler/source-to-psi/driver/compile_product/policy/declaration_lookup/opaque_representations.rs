@@ -1,10 +1,9 @@
-//! A Build choice names the storage of an opaque value. Check each authored
-//! choice, then retain only the ones the authoritative Build actually executed.
+// Support validator that checks Build-authored opaque representation choices for inertness and copyability, then retains only executed selections.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpaqueRepresentationCopyDisposition {
-    CheckedSemanticCopy,
-    PlacementOnly,
+    CheckedSemanticCopy, // Both opaque type and carrier are `Unrestricted` and can be copied semantically.
+    PlacementOnly, // Opaque type is linear/affine; carrier storage is placed without semantic copy.
 }
 
 use super::authored_requests::{SideTableAuthoredRequests, has_operation, refusal};
@@ -22,14 +21,14 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`OpaqueRepresentationSelection`] keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableOpaqueRepresentationSelection {
-    pub opaque_symbol: SymbolId,
-    pub carrier_symbol: SymbolId,
-    pub conformance_symbol: Option<SymbolId>,
-    pub trait_symbol: Option<SymbolId>,
-    pub opaque_type_reference: Option<TypeReferenceHandle>,
-    pub carrier_type_reference: Option<TypeReferenceHandle>,
-    pub copy: OpaqueRepresentationCopyDisposition,
-    pub source_span: source_text::SourceSpan,
+    pub opaque_symbol: SymbolId, // Stage 02 symbol of the `BoundaryOpaque` data declaration.
+    pub carrier_symbol: SymbolId, // Stage 02 symbol of the inert underlying carrier data type.
+    pub conformance_symbol: Option<SymbolId>, // Named `OpaqueRepresentation` conformance witness, if used.
+    pub trait_symbol: Option<SymbolId>, // Bundled `OpaqueRepresentation` trait symbol when a witness was used.
+    pub opaque_type_reference: Option<TypeReferenceHandle>, // Witness's first trait argument, if present.
+    pub carrier_type_reference: Option<TypeReferenceHandle>, // Witness's second trait argument, if present.
+    pub copy: OpaqueRepresentationCopyDisposition, // Whether the opaque value permits semantic copy.
+    pub source_span: source_text::SourceSpan,      // Build selection call span.
 }
 
 pub(crate) fn is_representation_trait(
@@ -50,7 +49,7 @@ struct CarrierGraph<'syntax> {
     syntax: &'syntax SyntaxTrees,
     dense: &'syntax DenseSyntaxIndex,
     resolved: &'syntax ResolvedSideTable,
-    declarations: Vec<Option<&'syntax Item>>,
+    declarations: Vec<Option<&'syntax Item>>, // Dense lookup indexed by `SymbolId::zero_based_index()`.
 }
 
 impl<'syntax> CarrierGraph<'syntax> {
@@ -369,6 +368,8 @@ pub fn collect_opaque_representations_from_side_tables(
                 ),
             ));
         };
+        // Cap carrier inertness recursion at 128 levels so cyclic data graphs
+        // fail closed instead of overflowing the stack.
         let inert = match witness {
             Some((_, _, _, _, _, reference)) => graph.inert(reference, &[], 128),
             None => graph.inert_data(carrier_data, &[], &[], 128),

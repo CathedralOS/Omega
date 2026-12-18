@@ -1,3 +1,5 @@
+// Unit tests for static argument delimiters (`>>` closers vs. right shifts), parenthesized static names, long domain chains, and nested type-argument handles.
+
 use syntax_trees::expression::{BinaryOperator, ExpressionNode};
 use syntax_trees::item::{DataMember, Item};
 use syntax_trees::types::TypeReferenceNode;

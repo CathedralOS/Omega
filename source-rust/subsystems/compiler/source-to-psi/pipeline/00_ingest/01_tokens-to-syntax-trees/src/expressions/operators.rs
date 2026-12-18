@@ -1,3 +1,6 @@
+// Operator precedence tables, right-shift policy suffix parsing, and unary
+// prefix recognition/application for the expression parser.
+
 use crate::expressions::context::ExpressionContext;
 use crate::token_input::cursor::Input;
 use numeric_literals::IntegerLiteral;
@@ -328,6 +331,9 @@ pub(crate) fn apply_unary_prefix(
             Ok(expression)
         }
         UnaryPrefix::Negate(span) => {
+            // Literals absorb the sign directly so `-128i8` stays a single literal;
+            // general expressions desugar to `0 - expr` with `negation: true` so
+            // typing and diagnostics still distinguish unary negation from subtraction.
             let negated = match syntax_trees.expressions.expression(expression) {
                 ExpressionNode::Integer(literal) => ExpressionNode::Integer(literal.negated()),
                 ExpressionNode::Float(spelling) => {
@@ -371,6 +377,8 @@ pub(crate) fn apply_unary_prefix(
             }
             Ok(expression)
         }
+        // `move` is accepted syntactically before names and dereferences and
+        // leaves the underlying expression unchanged for ownership checking.
         UnaryPrefix::Move => Ok(expression),
     }
 }

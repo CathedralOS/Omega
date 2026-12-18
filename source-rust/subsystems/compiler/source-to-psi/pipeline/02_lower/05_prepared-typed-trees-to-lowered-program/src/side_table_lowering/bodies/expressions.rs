@@ -1,4 +1,5 @@
-//! Expression lowering dispatch for Stage 05 machine bodies.
+// Support for `bodies`: main expression lowering dispatch translating frozen
+// `ExpressionNode`s and Stage 02–04 side-tables into `crate::body::Expression`.
 
 use super::*;
 

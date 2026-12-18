@@ -19,7 +19,7 @@ use tokens::{TokenScratch, TokenStream};
 pub struct ParallelSourceUnit {
     pub source_id: SourceId,
     pub source: Arc<str>,
-    pub toolchain: Option<bool>,
+    pub toolchain: Option<bool>, // `Some(true)` for toolchain-shipped files; `None` when origin is unknown.
 }
 
 /// Zero-copy parallel ingest output retaining one pre-sized [`SyntaxTrees`] per source unit
@@ -27,7 +27,7 @@ pub struct ParallelSourceUnit {
 /// only when a downstream consumer specifically needs a single combined [`SyntaxTrees`].
 #[derive(Debug)]
 pub struct ParallelSyntaxBatch {
-    pub units: Vec<(SourceId, SyntaxTrees, ParsedRootItems)>,
+    pub units: Vec<(SourceId, SyntaxTrees, ParsedRootItems)>, // Always in caller input order, regardless of worker completion order.
 }
 
 impl ParallelSyntaxBatch {
@@ -121,6 +121,8 @@ pub fn parse_streams_parallel_lock_free(
         return Ok(ParallelSyntaxBatch { units: results });
     }
 
+    // Schedule largest units first (longest-processing-time heuristic) so a
+    // single huge file starts immediately instead of stalling the tail.
     let mut work_order: Vec<usize> = (0..count).collect();
     work_order.sort_unstable_by(|&left, &right| {
         units[right]
@@ -132,6 +134,8 @@ pub fn parse_streams_parallel_lock_free(
     });
 
     let next_work_index = AtomicUsize::new(0);
+    // Tracks the lowest input index that failed so workers skip units strictly
+    // after it while still finishing earlier units for deterministic first-error reporting.
     let earliest_error_unit = AtomicUsize::new(usize::MAX);
 
     let worker_outputs: Vec<(
@@ -224,6 +228,9 @@ where
         return Ok(ParallelSyntaxBatch { units: results });
     }
 
+    // Same longest-first schedule and earliest-error fence as
+    // `parse_streams_parallel_lock_free`, with a thread-local `TokenScratch`
+    // recycled across each worker's pull chunks.
     let mut work_order: Vec<usize> = (0..count).collect();
     work_order.sort_unstable_by(|&left, &right| {
         units[right]

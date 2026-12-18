@@ -1,3 +1,5 @@
+// Tests top-level `let` and `boundary let` mathematical definitions, universe/type binder telescopes, right-associative arrow types, and chained type applications.
+
 use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use syntax_trees::SyntaxTrees;

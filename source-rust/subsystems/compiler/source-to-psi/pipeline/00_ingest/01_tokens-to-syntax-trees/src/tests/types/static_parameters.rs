@@ -1,3 +1,5 @@
+// Tests retired `self` receiver and `mut`/`&` reference syntax alongside current explicit `@` borrow and `mutable` modifiers.
+
 #[test]
 fn retired_receiver_parameters_reject_in_every_signature_owner() {
     for parameter in [

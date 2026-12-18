@@ -1,3 +1,5 @@
+// Copyable, trivia-skipping token cursor (`Input`) and raw token iterator over a borrowed `TokenStream`.
+
 use crate::errors::expected as diagnostics;
 use crate::errors::parse_error::ParseError;
 use crate::literals::numbers::{parse_integer_literal, validate_float_literal};
@@ -21,9 +23,9 @@ pub(crate) const MAX_NESTING_DEPTH: u16 = 1024;
 /// Value view of a single token at `index` in a [`TokenStream`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenView {
-    pub(crate) index: u32,
+    pub(crate) index: u32, // Raw token index into `TokenStream`, including trivia.
     pub(crate) kind: TokenKind,
-    pub(crate) span: Span,
+    pub(crate) span: Span, // Byte range in `TokenStream::source_text()`.
 }
 
 impl TokenView {
@@ -41,12 +43,12 @@ impl TokenView {
 #[derive(Clone, Copy)]
 pub(crate) struct Input<'tokens, 'source> {
     pub(crate) source_id: SourceId,
-    start: u32,
-    end: u32,
+    start: u32, // Always points at a non-trivia token, or equals `end` when empty.
+    end: u32, // Exclusive upper bound in `stream`; tightened by `slice_before` to bound sub-parses without reallocating.
     stream: &'tokens TokenStream<'source>,
-    pub(crate) file: Option<&'tokens crate::FileContext<'tokens, 'source>>,
-    source_owner: Handle<syntax_trees::RetainedSource>,
-    depth: u16,
+    pub(crate) file: Option<&'tokens crate::FileContext<'tokens, 'source>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
+    source_owner: Handle<syntax_trees::RetainedSource>, // Retained `Arc<str>` handle so parsed identifiers and floats outlive `TokenStream`.
+    depth: u16, // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
     /// Set while parsing a constant initializer or a constant integer
     /// expression. Those are folded before any operand is typed, so
     /// a suffixed policy operator rejects there at its own token.
@@ -199,6 +201,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     fn raw_span_before(self, end: u32) -> Span {
         debug_assert!(end >= self.start && end <= self.end);
+        // `starts` carries a trailing sentinel at `stream.len()`, so `starts[end]`
+        // is always the exact byte end of token `end - 1`.
         let starts = self.stream.starts();
         let byte_start = starts[self.start as usize] as usize;
         let byte_end = starts[end as usize] as usize;
@@ -331,6 +335,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             first_token < rest.start,
             "a consumed source span requires one semantic token"
         );
+        // `advanced_range` skips trivia eagerly, so `rest.start` sits past any
+        // comments or whitespace after the last consumed token; walk back to trim them.
         let mut semantic_end = rest.start;
         while semantic_end - 1 > first_token
             && CompactTokenKind(kinds[semantic_end as usize - 1]).is_trivia()
@@ -385,6 +391,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    // Kept out-of-line so `take_keyword` and `take_punctuation` stay small on their hot paths.
     #[cold]
     #[inline(never)]
     fn expected_label(self, label: &str) -> ParseError {
@@ -690,6 +697,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let second_index = first_index + 1;
         let kinds = self.stream.kinds_raw();
         let starts = self.stream.starts();
+        // The lexer emits separate `>` tokens so nested generics (`Vec<Vec<u8>>`)
+        // do not collide with `>>`; zero bytes between the two tokens confirms a shift.
         if kinds[first_index] == GREATER
             && kinds[second_index] == GREATER
             && starts[first_index + 1] == starts[second_index]

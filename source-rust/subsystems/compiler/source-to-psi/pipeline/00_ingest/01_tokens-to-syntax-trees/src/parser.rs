@@ -5,6 +5,27 @@
 
 #![forbid(unsafe_code)]
 
+// We turn 5-byte/token SoA `TokenStream`s into unresolved `SyntaxTrees` while
+// preserving source order and byte spans. Callers enter through two paths:
+// whole-stream (`parse_into` / `parse_with_origin`) when the full file is
+// already lexed, or declaration-chunked pull (`parse_pull_declarations`) when
+// the lexer streams one declaration batch at a time into a recycled
+// `TokenScratch`. Both paths pre-size the target `SyntaxTrees` from
+// `source.len()` and funnel declarations through `parse_chunk_items`, then run
+// file-level import finalization (`reject_packed_contract_imports`,
+// `import_packed_contracts`, `check_file_aliases`, and
+// `mark_product_operand_imports`).
+//
+// Per-file scratch lives in `FileContext` behind `Cell`/`RefCell` so nested
+// grammar entries reuse heap allocations instead of allocating fresh stacks per
+// expression or type. Calling into a nested grammar rule takes an empty stack
+// while its caller holds the active one, except `pending_machines`, where each
+// nested body owns a suffix of the same vector.
+
+// This stage stops at unresolved syntax trees and file-local import/alias
+// checks. Multi-file page scheduling belongs to `driver/parse_source_batch`,
+// and name resolution, typing, and semantic validation belong to later stages.
+
 pub use diagnostics::ParseRefusalKind;
 pub use errors::parse_error::ParseError;
 
@@ -29,11 +50,11 @@ pub use parallel_ingest::{
 // where each nested body owns a suffix of the same stack.
 #[derive(Default)]
 pub(crate) struct FileContext<'tokens, 'source> {
-    qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>,
-    expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>,
-    transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>,
-    pending_machines: std::cell::RefCell<Vec<Machine>>,
-    types: std::cell::Cell<types::references::TypeParser<'tokens, 'source>>,
+    qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>, // Tracks file-qualified paths, packed instructions, and build/root operands for import finalization.
+    expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>, // Swapped out during active expression parses; debug-asserted empty on return.
+    transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>, // Scratch buffer for multi-subject transition headers.
+    pending_machines: std::cell::RefCell<Vec<Machine>>, // Shared across nested machine bodies by suffix; callers must drain only their own slice.
+    types: std::cell::Cell<types::references::TypeParser<'tokens, 'source>>, // Swapped out during active type-reference parses.
     /// Whether the toolchain ships this file, when the caller knows. A
     /// file known to be authored may not declare even a compiler-known
     /// formula-less `proposition` (`propositions.rs`).

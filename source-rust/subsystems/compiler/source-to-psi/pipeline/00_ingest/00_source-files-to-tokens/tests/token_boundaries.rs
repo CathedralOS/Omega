@@ -1,3 +1,6 @@
+// Integration tests for identifier stops across block lengths, longest-match punctuation,
+// touching `>` tokens for right shifts, keyword prefixes/suffixes, and UTF-8 comment spans.
+
 use crate::frontend_fixture::Lexer;
 use tokens::TokenKind;
 

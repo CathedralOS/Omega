@@ -1,4 +1,6 @@
-//! Call expression lowering (direct machines, boundaries, callables, and receivers).
+// Support for `bodies`: lowers call expressions across direct machines,
+// boundaries, dynamic callables, callable record fields, and trailing runtime
+// value-generic or theorem arguments.
 
 use super::*;
 

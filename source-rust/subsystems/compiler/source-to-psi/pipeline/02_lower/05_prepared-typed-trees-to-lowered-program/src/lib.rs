@@ -1,8 +1,30 @@
 #![forbid(unsafe_code)]
 
-//! Stage 05: lower frozen `SyntaxTrees` + additive side tables
-//! (`ResolvedSideTable`, `TypedSideTable`, `PreparedSideTable`) into an
-//! unsealed Terminal Psi `Elaboration` and check tables.
+// Stage 05 lowers frozen `SyntaxTrees` together with the additive side tables
+// (`ResolvedSideTable`, `TypedSideTable`, `PreparedSideTable`) into an unsealed
+// Terminal Psi `Elaboration` and its companion check tables (`MachineTables` and
+// `MachineSources`).
+//
+// Entry flows through `side_table_lowering` into `elaboration`, which orchestrates
+// four passes in order:
+// 1. `components` builds the call graph, finds strongly connected components, carries
+//    termination rankings through helper calls, and discovers forwarded scalar consts
+//    and folded frame types for cyclic components.
+// 2. `lower` translates each machine body into SSA blocks, operations, terminators,
+//    and obligations (`OperationSafety`, `CallRequirement`, `NormalGuarantee`,
+//    `ArrivalInvariant`, `CrashCoverage`) in lockstep with `MachineSources`.
+// 3. `declare` and `callables` publish bodyless boundary declarations, callable
+//    contracts, and domain-separated contract commitments.
+// 4. `elaboration::storage` and `sum_disposal` run the post-lowering storage loop:
+//    expanding unmatched sum disposals, installing reference-end markers, expanding
+//    displaced stores, planning affine cleanup rosters, and publishing claims, write
+//    frames, and suspension crossings.
+
+// Scope boundary: this stage creates proof obligations and records where each one
+// arises, but never discharges them and never seals a module. Verdict and proof
+// checking belong to Stage 06 (`06_lowered-program-to-checked-program`), which
+// independently reconstructs store dispositions, write frames, and disposal schedules
+// from the lowered Terminal Psi operations.
 
 use source_declarations::declaration_selection;
 #[cfg(test)]

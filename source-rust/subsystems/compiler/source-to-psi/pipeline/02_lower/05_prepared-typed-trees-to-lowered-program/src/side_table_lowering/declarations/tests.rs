@@ -1,3 +1,5 @@
+// Unit tests for declaration and signature lowering: lazy imported layouts, builtin atomics, multi-parameter generic borrows, trailing value parameters, overload call targets, and `ClosedCallEdges` CSR.
+
 use super::*;
 use crate::side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
 use arena::HandleSpan;

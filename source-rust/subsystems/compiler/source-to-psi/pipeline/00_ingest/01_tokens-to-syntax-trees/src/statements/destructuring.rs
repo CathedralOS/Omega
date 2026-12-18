@@ -1,3 +1,7 @@
+// Parses irrefutable `let` destructuring patterns (named, typed-named,
+// positional) and `let (value; out: local) = call();` proof-output bindings,
+// desugaring them into synthetic locals and member reads.
+
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::parse_expression_handle;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -68,6 +72,9 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     };
     let initializer_start = after_pattern.take_punctuation(PunctuationKind::Equal, "=")?;
     let (value, after_value) = parse_expression_handle(syntax_trees, initializer_start)?;
+    // If the initializer is already a name or member chain rooted at a name,
+    // project fields directly from it; otherwise bind a synthetic local so a
+    // computed expression is evaluated once before reading each field.
     let mut base = syntax_trees.expressions.expression(value);
     while let ExpressionNode::Member(member) = base {
         base = syntax_trees.expressions.expression(member.receiver);
@@ -100,12 +107,10 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     };
     let after_statement = after_value.take_punctuation(PunctuationKind::Semicolon, ";")?;
 
-    /*
-        The marker local carries the pattern itself: every row the author
-        wrote, bound or waived, in authored order. Its name says nothing, so
-        coverage is decided on this roster once the subject's type has given
-        each entry its field.
-    */
+    // The marker local carries the pattern itself: every row the author
+    // wrote, bound or waived, in authored order. Its name says nothing, so
+    // coverage is decided on this roster once the subject's type has given
+    // each entry its field.
     let marker = syntax_trees
         .statements
         .insert(StatementNode::LocalData(TableLocalData {

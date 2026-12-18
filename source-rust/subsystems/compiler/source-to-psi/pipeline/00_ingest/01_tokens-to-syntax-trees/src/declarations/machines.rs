@@ -1,3 +1,6 @@
+// Parses `machine` and `asm machine` declarations, splitting attached-data
+// paths, binding operator spellings and clauses, and building the entry state.
+
 use crate::declarations::machine_bodies::parse_body;
 use crate::declarations::operators::parse_operator_spelling;
 use crate::parameters::callable::{parse_optional_parameters, parse_optional_return_type};
@@ -17,8 +20,8 @@ use crate::parameters::requirements::validate_machine_parameter_contracts;
 
 #[derive(Clone, Copy)]
 pub(crate) enum BodyLanguage {
-    Omega,
-    Assembly,
+    Omega,    // Ordinary Omega statement body (or `;` for bodyless requirements).
+    Assembly, // Checked inline-assembly body parsed by `crate::assembly::parse`.
 }
 
 pub(crate) fn parse_machine<'tokens, 'source>(
@@ -27,6 +30,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     language: BodyLanguage,
 ) -> ParseResult<'tokens, 'source, Machine> {
     let declaration_start = input;
+    // Do not mistake a `|alias|::Name` file-qualified path for the `|` operator.
     let (spelling, input) = if !input.at_name_like()
         && !(input.at_punctuation(PunctuationKind::Pipe)
             && input.punctuation_at_raw(2) == Some(PunctuationKind::Pipe))
@@ -172,9 +176,9 @@ pub(crate) fn parse_machine<'tokens, 'source>(
 }
 
 struct MachinePath {
-    name: Identifier,
-    attached_data: Option<Identifier>,
-    entry_name: Option<Identifier>,
+    name: Identifier, // Full declaration name (`Owner::entry` when attached, or bare `name`).
+    attached_data: Option<Identifier>, // Everything before the final `::` for attached methods; `None` for free machines.
+    entry_name: Option<Identifier>, // Final segment used as the entry state's name; defaults to generated `"entry"`.
 }
 
 fn parse_machine_path<'tokens, 'source>(

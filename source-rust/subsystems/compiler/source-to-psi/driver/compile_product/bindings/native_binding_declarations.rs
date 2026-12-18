@@ -1,21 +1,4 @@
-//! Native bindings a Build made: `Build::bind_native::<Requirement>(builder, target,
-//! locator)` says where one boundary requirement is found on one target
-//! (`wiki/spec/build/foreign_bindings.md`). The Build names the requirement
-//! without running anything of the Product, so it is held to the Product
-//! here, when the Product is typed.
-//!
-//! Three steps share one reading of the request (`requirement`):
-//!
-//! - `collect` admits the bindings of the package being compiled.
-//! - `capture_package_intents` turns a package's bindings into rows it hands
-//!   to the packages that depend on it: the requirement as the source that
-//!   declares it, and each executed binding as a target and a locator.
-//! - `collect_captured` finds those requirements again in a consumer's own
-//!   typing of that source and states the bindings there.
-//!
-//! Applied requirements retain their prepared operand through each step.
-//! Package capture keeps its original declaration and complete argument graph;
-//! receiving it must reconstruct the same canonical closed header.
+// Resolves local `Build::bind_native` operands and rejoins captured dependency native-binding intents against frozen Product side-tables.
 
 use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::CapturedNativeIntent;
@@ -68,7 +51,7 @@ pub(in super::super) struct BoundaryServices<'syntax> {
     pub(in super::super) dense: &'syntax DenseSyntaxIndex,
     pub(in super::super) resolved: &'syntax ResolvedSideTable,
     pub(in super::super) files: &'syntax crate::source_inputs::SourceMap,
-    facts: Vec<Option<Arc<BoundaryServiceFact>>>,
+    facts: Vec<Option<Arc<BoundaryServiceFact>>>, // Indexed by `SymbolId::zero_based_index()`; cached once per trait so sibling methods share an `Arc`.
 }
 
 impl<'syntax> BoundaryServices<'syntax> {
@@ -314,8 +297,8 @@ impl<'syntax> BoundaryServices<'syntax> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRequirement {
-    arguments: Vec<SourceSpan>,
-    applied_identity: Option<String>,
+    arguments: Vec<SourceSpan>, // Canonical callback declaration spans; compared on duplicate-binding checks regardless of import alias.
+    applied_identity: Option<String>, // Populated only when static callback arguments were applied.
     pub requirement: BoundaryRequirement,
     pub member: symbol_resolved_trees::side_table::SymbolId,
     pub is_generic: bool,

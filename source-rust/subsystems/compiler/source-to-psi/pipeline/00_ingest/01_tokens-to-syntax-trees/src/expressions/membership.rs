@@ -1,3 +1,6 @@
+// Parses `value in Domain & Other` membership chains for both runtime
+// expressions and proof facts.
+
 use crate::expressions::context::ExpressionContext;
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
 use syntax_trees::SyntaxTrees;
@@ -35,8 +38,8 @@ pub(crate) fn extend_membership<'tokens, 'source>(
 
 #[derive(Clone, Copy)]
 pub(crate) enum MembershipForm {
-    Expression,
-    Proof,
+    Expression, // Runtime test: requires `::<>` for domain arguments and records per-test source spans.
+    Proof, // Proof fact: also accepts bare `<...>` domain arguments; span is set on the whole fact.
 }
 
 /// All tests in one connected chain share a subject. A second `in`

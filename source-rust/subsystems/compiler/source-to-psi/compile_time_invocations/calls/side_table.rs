@@ -1,13 +1,4 @@
-//! Side-table compile-time call planning, source-free lowering, and pure
-//! interpreter execution over frozen
-//! `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable, &PreparedSideTable)`.
-//!
-//! Plans compile-time invocations directly from [`prepared_source::side_table::PreparedSideTable`]
-//! (`specs`, `closed_calls`, `provider_bindings`), lowers any entry specialization
-//! through `prepared_typed_trees_to_lowered_program::lower_from_side_tables`,
-//! checks it in Stage 06 (`judge_publication`), publishes a sealed Terminal Psi
-//! artifact via Stage 07 (`publish_checked_program`), and executes it in
-//! `terminal_interpreter` without touching `TypedTrees`.
+// Plans closed compile-time calls and executes lowered entry specializations in `terminal_interpreter` over frozen side-tables.
 
 use artifacts::compile_timings::CompileTimings;
 use checked_program_to_psi::publish_checked_program;
@@ -237,6 +228,9 @@ fn execute_lowered(
     let entry = program
         .entry_installed(&supplies)
         .map_err(|error| invocation_err(format!("side-table invocation entry: {error:?}")))?;
+    // Layout policy entries take an extra trailing target parameter (either
+    // opaque or an empty `LayoutTarget` record) that callers omit from
+    // `structural_inputs`; we accept that one extra slot and synthesize it below.
     let trailing_empty_or_opaque = entry.structural_parameters.len() == structural_inputs.len() + 1
         && entry.structural_parameters.last().is_some_and(|parameter| {
             program
@@ -260,6 +254,8 @@ fn execute_lowered(
     let mut structural_handles = Vec::with_capacity(entry.structural_parameters.len());
     let mut structural_contents = Vec::with_capacity(entry.structural_parameters.len());
     for (position, parameter) in entry.structural_parameters.iter().enumerate() {
+        // Minted structural handles require non-zero identities, so we offset
+        // the 0-based parameter position by 1.
         let identity = u64::try_from(position)
             .ok()
             .and_then(|value| value.checked_add(1))

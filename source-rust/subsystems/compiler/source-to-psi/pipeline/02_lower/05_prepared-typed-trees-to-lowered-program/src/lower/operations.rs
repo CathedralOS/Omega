@@ -1,8 +1,6 @@
-/*
-The operation family of lowering: expressions as scalar operations emitted in
-evaluation order, and the `OperationSafety` obligation of each partial one.
-A record-typed expression is storage and goes to `places`.
-*/
+// Lowers scalar expressions into Terminal Psi operations in evaluation order,
+// minting `OperationSafety` and `CrashCoverage` obligations for partial and
+// trapping operations while delegating record-typed expressions to `places`.
 
 use crate::body::Qualification;
 use semantic_vocabulary::{ObligationId, OperationId, ScalarType, ValueId};

@@ -1,3 +1,5 @@
+// Unit tests for qualified type names, static paths, file-qualifier recording, and domain-entry cast syntax.
+
 use crate::frontend_fixture::Lexer;
 use source_text::SourceId;
 use syntax_trees::SyntaxTrees;

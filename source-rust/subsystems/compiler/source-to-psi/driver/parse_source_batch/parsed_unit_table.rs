@@ -1,4 +1,4 @@
-//! Retain independent syntax parses for the packages of one build invocation.
+// Open-addressed table retaining independent `RetainedSourceParse` units across package openings within one build invocation.
 
 use super::{RetainedSourceParse, SourceInput};
 use arena::{Arena, BuildIndexHasher};
@@ -32,6 +32,8 @@ struct RetainedUnitKey {
 
 #[inline]
 fn hash_unit_key(path: &std::path::Path, byte_length: usize, origin: Option<SourceOrigin>) -> u64 {
+    // Fibonacci multiply + xorshift spreads entropy into the low bits used by
+    // power-of-two bucket masking.
     let raw = BuildIndexHasher.hash_one((path, byte_length, origin));
     let mixed = raw.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     mixed ^ (mixed >> 32)
@@ -49,9 +51,9 @@ fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
 
 #[derive(Default)]
 pub(super) struct ParsedUnitTable {
-    entries: Vec<RetainedUnitEntry>,
+    entries: Vec<RetainedUnitEntry>, // Bounded to `MAX_RETAINED_UNITS`; cleared wholesale if a batch would exceed it.
     // One-based handles let a zeroed bucket directory represent an empty table.
-    buckets: Box<[Option<NonZeroU32>]>,
+    buckets: Box<[Option<NonZeroU32>]>, // Power-of-two open-addressed directory kept at <= 50% load.
 }
 
 fn entry_handle(index: usize) -> NonZeroU32 {

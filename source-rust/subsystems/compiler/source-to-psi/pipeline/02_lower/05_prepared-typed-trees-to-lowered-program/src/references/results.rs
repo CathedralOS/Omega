@@ -1,7 +1,6 @@
-//! A returned permission keeps the actual input storage its body returned.
-//! This publishes those existing canonical origin mappings from the shared
-//! descriptor analysis. It derives a contract, never its loan or authority;
-//! the checker reconstructs formation and completion itself.
+// Support for `references`: publishes returned-reference source mappings,
+// narrower retained call loans, edge-reborrow successor loans, and each loan's
+// immediate parent lender from the shared descriptor analysis.
 
 use super::identity;
 use crate::{Unserved, refuse};
@@ -210,9 +209,9 @@ pub(crate) fn moved_use_behind(
 
 struct UpgradedViewLoan {
     machine: MachineId,
-    obligation: semantic_vocabulary::ObligationId,
-    point: terminal_check_tables::ProgramPoint,
-    descriptor: terminal_semantics::descriptor_lifetimes::DescriptorLocation,
+    obligation: semantic_vocabulary::ObligationId, // Minted `Loan` row for the upgraded view.
+    point: terminal_check_tables::ProgramPoint,    // Call formation point where the loan is born.
+    descriptor: terminal_semantics::descriptor_lifetimes::DescriptorLocation, // Parent view descriptor.
 }
 
 /// A returned reference keeps only the storage its published origin names
@@ -502,9 +501,9 @@ fn publish_retained_call_loans(
 struct SuccessorLoan {
     machine: MachineId,
     obligation: semantic_vocabulary::ObligationId,
-    birth: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-    target: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-    parameter: semantic_vocabulary::PlaceId,
+    birth: terminal_semantics::descriptor_lifetimes::DescriptorPosition, // End of predecessor block (edge origin).
+    target: terminal_semantics::descriptor_lifetimes::DescriptorPosition, // Entry `(target_block, 0)` receiving the loan.
+    parameter: semantic_vocabulary::PlaceId, // Block parameter holding the reborrowed descriptor.
 }
 
 fn publish_successor_loans(
@@ -912,7 +911,7 @@ struct IndexedLoan {
 /// Loans of one machine grouped by creation point so parent publication finds
 /// a point's loans in O(log N) instead of rescanning the full obligation table.
 struct MachineLoanIndex {
-    rows: Vec<(terminal_check_tables::ProgramPoint, IndexedLoan)>,
+    rows: Vec<(terminal_check_tables::ProgramPoint, IndexedLoan)>, // Sorted by `ProgramPoint` for range lookup.
 }
 
 impl MachineLoanIndex {
@@ -1792,7 +1791,9 @@ fn captured_path(
 }
 
 struct OperationPositionTable {
+    // Indexed by `operation_id - 1` when `max_operation_id <= max(2 * count, 64)`.
     dense_positions: Vec<Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>>,
+    // Fallback for sparse IDs; sorted in `finish()` for binary search.
     sparse_positions: Vec<(
         semantic_vocabulary::OperationId,
         terminal_semantics::descriptor_lifetimes::DescriptorPosition,

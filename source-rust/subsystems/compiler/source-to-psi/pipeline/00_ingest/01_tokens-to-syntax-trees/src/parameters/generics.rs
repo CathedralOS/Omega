@@ -1,3 +1,6 @@
+// Parses `<...>` generic parameter lists across declaration contexts, enforcing
+// lifetime-first ordering and context-specific binder rules.
+
 use crate::contracts::conformance::parse_conformance_trait_application;
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::types::properties::parse_property_brackets;
@@ -12,9 +15,9 @@ use tokens::PunctuationKind;
 
 #[derive(Default)]
 pub(crate) struct ParsedGenericParameters {
-    pub(crate) lifetime_parameters: Vec<Identifier>,
+    pub(crate) lifetime_parameters: Vec<Identifier>, // Always precede type/const/value parameters.
     pub(crate) type_parameters: HandleSpan<TypeParameter>,
-    pub(crate) conformance_bounds: Vec<syntax_trees::item::GenericConformanceBound>,
+    pub(crate) conformance_bounds: Vec<syntax_trees::item::GenericConformanceBound>, // @Cleanup: always empty now that `<T satisfies Trait>` binders are retired.
 }
 
 #[derive(Clone, Copy)]

@@ -1,5 +1,7 @@
-//! Read the written assembly block, including its operands, contracts and labels.
-//! Instruction validity and target-specific effects are checked during declaration preparation.
+// Parses authored `asm machine` bodies, nested `asm machine` blocks, assembly contracts
+// (`requires`, `ensures`, `terminates by`, `registers`), and instructions into flat preorder
+// `AuthoredAssemblyBlock` tables; target instruction validity is checked during preparation.
+
 use crate::expressions::parse::{
     parse_expression_handle, parse_expression_handle_without_struct_literals,
 };
@@ -212,8 +214,8 @@ fn refuse_root_ranking(
 struct ParsedAsmContract {
     requires: Vec<ExpressionHandle>,
     ensures: Vec<ExpressionHandle>,
-    registers: Vec<(Identifier, ExpressionHandle)>,
-    ranking: Option<ExpressionHandle>,
+    registers: Vec<(Identifier, ExpressionHandle)>, // Only permitted on an independently entered root `asm machine`.
+    ranking: Option<ExpressionHandle>, // Only permitted on a cyclic nested `asm machine` block (`refuse_root_ranking` enforces this).
 }
 
 fn parse_asm_contract<'tokens, 'source>(

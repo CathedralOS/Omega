@@ -1,3 +1,5 @@
+// Tests machine body statement sequences, tail-expression completion edges, dispatch-arm block isolation, and nested machine boundaries.
+
 use syntax_trees::item::Item;
 use syntax_trees::statement::StatementNode;
 use syntax_trees::statement::TransitionGuardNode;

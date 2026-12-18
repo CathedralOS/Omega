@@ -1,23 +1,4 @@
-//! What the parser builds from the lexer's tokens.
-//!
-//! The lexer decides where each token starts and ends, which bytes are
-//! comments, and how long a number, a quoted literal or an operator is. The
-//! parser sees only those tokens, so each lexical rule owes it one fact: the
-//! tree holds one literal, one name or one operator where the rule says one
-//! token is, at that token's byte offsets. A lexer that splits `0x1_0`, ends
-//! a quoted literal at an escaped quote, or reads `+!` as `+` then `!` still
-//! produces tokens; only the tree shows the program changed.
-//!
-//! `wiki/spec/language/data_and_literals.md`, "Lexical profile": "non-ASCII
-//! bytes occur only in comments and literal bodies", and this profile "has
-//! no Unicode identifiers or raw-payload literal form". "Integer radix
-//! spellings": "Radix and grouping affect source notation, not numeric
-//! meaning". "Quoted bytes": "The lexer copies literal-body source bytes
-//! except these byte escapes". `wiki/spec/language/expressions.md`: "Lexing
-//! takes the longest operator, so `a +!b` is a trapping add".
-//!
-//! Every test lexes with the real lexer, parses through `source_parser::parse_into`
-//! and inspects the resulting `SyntaxTrees` directly.
+// Integration tests verifying the lexer-to-parser handoff: trivia invariance, UTF-8 byte offsets, radix/float/carrier-suffix literals, escape sequences, and longest-operator lexing against `SyntaxTrees`.
 
 use crate::frontend_fixture::Lexer;
 use crate::parsing_support::{parse, trees};

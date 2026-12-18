@@ -1,3 +1,6 @@
+// Defines `ParseError` and converts it into a `diagnostics::Diagnostic` with
+// optional file/line/column formatting.
+
 use diagnostics::ParseRefusalKind;
 use source_text::SourceSpan;
 
@@ -6,7 +9,7 @@ pub struct ParseError {
     pub kind: ParseRefusalKind,
     pub message: String,
     pub source_span: SourceSpan,
-    pub(crate) location: Option<(std::path::PathBuf, source_text::SourcePosition)>,
+    pub(crate) location: Option<(std::path::PathBuf, source_text::SourcePosition)>, // Attached by the driver once source text and path are available.
 }
 
 impl ParseError {

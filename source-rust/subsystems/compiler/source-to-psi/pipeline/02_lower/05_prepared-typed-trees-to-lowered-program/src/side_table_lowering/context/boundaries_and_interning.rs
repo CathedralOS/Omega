@@ -1,4 +1,4 @@
-//! Boundary registration, reflection schema emission, structural/callable interning, and call-target resolution.
+// Boundary registration, reflection schema emission, structural/callable interning, and call-target resolution for `SideTableContext`.
 
 use super::*;
 
@@ -205,8 +205,11 @@ impl<'a> SideTableContext<'a> {
     }
 
     #[inline]
-    /// Synthesizes the canonical `schema_reflection::SemanticSchemaGraph::runtime_image()`
-    /// bytes for a specialized `|reflect|::schema::<T>()` call.
+    // Synthesizes the canonical `schema_reflection::SemanticSchemaGraph::runtime_image()`
+    // bytes for a specialized `|reflect|::schema::<T>()` call.
+    // @Cleanup: The callee-validation and `DataDefinition` lookup prefix mirrors
+    // `check_reflect_schema_visibility` above; factoring a shared helper would keep
+    // visibility and schema emission from drifting.
     pub(crate) fn build_reflect_schema_bytes(
         &self,
         caller_source: MachineSource,
@@ -694,6 +697,8 @@ impl<'a> SideTableContext<'a> {
                         && int_ty.bits() == Some(8)
                 )
             });
+        // Shared `@[u8]` views and `str` share one canonical `BorrowedView` record so
+        // byte slices and strings unify structurally without duplicating storage types.
         if is_plain_u8 && access == StructuralAccess::SharedBorrow {
             if let Some(shared_id) = self.shared_byte_view_record {
                 return shared_id;
@@ -1052,6 +1057,11 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(feature))
     }
 
+    // Resolves a call expression to either a boundary or a lowered machine. We check
+    // fixed targets first (constant initializers, explicit build requests, and Stage 04
+    // closed per-specialization targets) before falling back to Stage 03's typed target,
+    // expression symbols, and call-site boundary lookup so overload/specialization
+    // selections cannot be overridden by a broader name lookup.
     pub(crate) fn resolve_call_target(
         &self,
         current_source: MachineSource,

@@ -1,6 +1,6 @@
-//! Every write must preserve the defaults of the actual lent storage, even
-//! when its current descriptor displays fewer domains. Plan these questions
-//! after reference origins and lifetime ends have been published.
+// Support for `references`: installs `DataDomain` obligations and resolved
+// backing storage contents so writes through borrowed descriptors preserve the
+// lent storage's default domains.
 
 use super::identity;
 use crate::{Unserved, refuse};
@@ -361,9 +361,9 @@ fn referent_read_path(
 
 /// Packed bitset over place indices with zero heap allocation for up to 64 places.
 struct ContentIndexBitset {
-    len: usize,
-    inline: u64,
-    overflow: Vec<u64>,
+    len: usize,         // Upper bound (exclusive) on valid 0-based place indices.
+    inline: u64,        // Bits for indices `0..64`; avoids a heap allocation on small machines.
+    overflow: Vec<u64>, // 64-bit words for indices `64..len`, empty when `len <= 64`.
 }
 
 impl ContentIndexBitset {

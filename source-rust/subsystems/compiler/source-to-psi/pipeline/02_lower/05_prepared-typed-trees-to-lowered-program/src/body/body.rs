@@ -1,18 +1,20 @@
-/*
-The closed body: what `read` resolves a machine's typed trees into and what
-`lower` consumes. Every name here is already an identity (a slot, a
-`MachineId`, a record type or a field position in it) and every type a
-`ValueType`, so lowering decides nothing from a typed tree and nothing from
-text. The variants are the subset: a construct the reader cannot express here
-is refused there, never approximated.
+// This module defines the closed body IR: what `read` resolves a machine's
+// prepared trees into and what `lower` consumes. Every name here is already an
+// identity (a slot index, a `MachineId`, a `StructuralTypeId`, or a field
+// position) and every type is a `ValueType`, so lowering decides nothing from
+// syntax trees and nothing from text.
+//
+// Values split into two disjoint namespaces: scalars and structural places
+// (`RecordType`, covering both records and sums). A structural expression names
+// storage — a slot is the root its local or formal holds, a member path is a
+// projection of it, and a literal or call produces a fresh root. Qualification
+// (`Policy` + inline sorted `DomainSet`) and erased `Regions` travel on
+// `ValueType` so typing compares them strictly while lowering erases regions
+// and preserves storage layout.
 
-A value is a scalar or a value of a known data type: a record, or a sum with
-cases. A data value lives in a structural place, so a data-typed expression
-names storage: a slot is the root its local or formal holds, a member path a
-projection of it, and a literal or call the fresh root its operation
-produces. `ValueType::Record` and `RecordType` name both shapes: a record has
-fields and no case, a sum has cases and no field.
-*/
+// Any construct the reader cannot express in these closed variants is refused
+// during reading rather than approximated here; lowering trusts that every
+// node in a `Body` is already semantically admitted.
 
 mod content_contracts;
 mod expressions;
@@ -95,8 +97,8 @@ impl Regions {
 /// only ever carried by a `ScalarType::Integer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Qualification {
-    pub policy: Option<Policy>,
-    pub domains: DomainSet,
+    pub policy: Option<Policy>, // At most one arithmetic overflow policy; only valid on `ScalarType::Integer`.
+    pub domains: DomainSet, // Sorted inline set of declared domains, compared by exact application.
 }
 
 impl Qualification {
@@ -127,8 +129,8 @@ pub use terminal_check_tables::program::DomainInstance;
 /// `DomainSet::CAPACITY` declared domains is refused by the reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DomainSet {
-    len: u8,
-    members: [(u32, u32, u32); Self::CAPACITY],
+    len: u8,                                    // Active prefix length in `0..=Self::CAPACITY`.
+    members: [(u32, u32, u32); Self::CAPACITY], // Sorted `(index, generation, identity)` coordinates; trailing entries are `(0, 0, 0)`.
 }
 
 /// Primitive byte domain used on a descriptor type. The reader checked the

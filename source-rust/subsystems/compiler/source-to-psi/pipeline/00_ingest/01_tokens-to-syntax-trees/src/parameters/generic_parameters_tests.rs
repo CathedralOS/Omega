@@ -1,3 +1,6 @@
+// Unit tests for generic parameter admission across declaration contexts,
+// `some` openings, relation families, and retired binder spellings.
+
 use crate::ParseError;
 use crate::frontend_fixture::Lexer;
 use crate::parameters::generics::{

@@ -1,53 +1,48 @@
-//! Run one requested source compilation through target-neutral stages 00–07.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We drive the target-neutral `source-to-psi` pipeline from settled source inputs
+// through checked Psi publication:
+//   - 00–01 (`parse_source_batch`): lex and parse source batches, reusing
+//     cached toolchain/discovery parses where bytes match.
+//   - 02–04 (`side_table_pipeline`, `prepare_typed_source`): resolve symbols,
+//     type-check, and prepare additive side-tables over frozen `SyntaxTrees`,
+//     settling compile-time constants and layout/access policies.
+//   - 05–06 (`judge_lowered_source`): lower to Terminal Psi, drop frontend
+//     tables at the translation cliff, and obtain the sole checker verdict.
+//   - 07 (`compile_product`, `side_table_pipeline`): seal and publish
+//     `PublishedPsi`, then project target-specific provider supply via
+//     `published_target`.
+//
+// Policy-free standalone compilations take the direct fast path in
+// `side_table_pipeline::publish_standalone_stage_via_side_tables`; full product
+// builds route through `compile_product::compile_product_via_side_tables_with_entry`.
+// Both pass through the same Stage 06 checker so there is no second verdict path.
+
+// Scope Boundary
+//
+// This module owns target-neutral source compilation only. It does not select
+// native ABI plans, allocate registers, emit object files, or execute Build
+// scripts (see `psi-to-code/driver/driver.rs` and `build/project_build.rs`).
+
+// Why advisories are collected after publication rather than during stage 06:
+//
+// The lowered-form checker computes optional advisories lazily on first read.
+// Pulling `advisories` only when the caller passed `Some(advisories)` avoids
+// paying advisory scan cost on quiet builds and keeps stage-06 timing rows
+// isolated to proof and semantic judgment.
+
+// Lifecycle (one deployment vs. shared multi-target judgment):
+//
+//   1. Call `publish_stage(source, entry, advisories, decl_usage, accounting, timings)`
+//      (or `publish_stage_with_typing_and_stats` when collecting frontend stats).
+//   2. For each deployment target sharing that checked judgment, call
+//      `published_target(psi.clone(), &checked, target_name, subject)` so
+//      deployments reuse the same `PublishedPsi` artifact and differ only in
+//      their provider supply.
 
 use crate::SourceTypingCheckpoint;
 #[cfg(test)]
 use artifacts::compile_timings::source as stages;
-/*
-Mechanism (Notes Last Updated: 2026-12-11)
-
-We drive the target-neutral `source-to-psi` pipeline from settled source inputs
-through checked Psi publication:
-  - 00–01 (`parse_source_batch`): lex and parse source batches.
-  - 02–03 (`resolve_and_type`): resolve symbols and type-check declarations;
-    Build callers can pause at a `SourceTypingCheckpoint` to query declarations
-    or extend the package scope, then resume via `publish_stage_with_typing`.
-  - 04–06 (`prepare_typed_source`, `judge_lowered_source`): prepare typed source,
-    run checked compile-time invocations (returning their values to preparation),
-    lower to Terminal Psi, and obtain the sole checker verdict in stage 06.
-  - 07 (`ProductSourceInputs::publish`): seal and publish `PublishedPsi`, then
-    project target-specific provider demand via `published_target`.
-
-Product builds and Build scripts both travel through this same 05–06 judgment
-before publication so there is no second checker path.
-*/
-
-/*
-Scope Boundary
-
-This module owns target-neutral source compilation only. It does not select
-native providers, allocate registers, emit object files, or execute Build scripts
-(see `psi-to-code/driver/driver.rs` and `build/project_build.rs`).
-*/
-
-/*
-Why advisories are collected after `publish` rather than during stage 06:
-
-The lowered-form checker computes optional advisories lazily when read. Pulling
-`checked.terminal_publication.advisories()` only when the caller passed
-`Some(advisories)` avoids paying advisory scan cost on quiet builds and keeps
-stage-06 timing measurements isolated to proof/semantic judgment.
-*/
-
-/*
-Lifecycle (one deployment vs. shared multi-target judgment):
-
-  // 1. Call `publish_stage(source, entry, advisories, decl_usage, accounting, timings)`
-  //    (or `publish_stage_with_typing` when resuming from a retained `SourceTypingCheckpoint`).
-  // 2. For each deployment target sharing that checked judgment, call
-  //    `published_target(psi.clone(), &checked, target_name, subject)` so deployments
-  //    reuse the same `PublishedPsi` artifact and differ only in provider demand.
-*/
 
 mod advisories;
 #[path = "compile_build/compile_build.rs"]
@@ -173,6 +168,8 @@ pub(crate) fn publish_stage_with_typing_and_stats(
         }
     }
     {
+        // @Cleanup: `retained` and `accounting` remain in the signature for callers
+        // that have not yet dropped checkpoint threading after the side-table cutover.
         let _ = (retained, accounting);
         let (entry_name, review_package) = match entry {
             ProductEntry::BuildBindings => (None, false),

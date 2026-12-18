@@ -1,3 +1,25 @@
+// Parses `data` declarations (records, sums, transparent type aliases,
+// quotients, and opaque `boundary data`) along with any nested `data`
+// declarations in their bodies. Nested declarations are hoisted to top-level
+// root items under `Owner::Name` (with the owner first in
+// `ParsedDeclaration::DataFamily`), inheriting enclosing static and lifetime
+// parameters via `owner.rs`. Once an owner's body finishes, `nested.rs`
+// rewrites unqualified references inside that owner's arena frontier to their
+// hoisted names; inner owners finish first so the innermost declaration wins
+// and an already-qualified handle is never rewritten by an enclosing owner.
+
+// This module stops at syntax-level shape construction and local structural
+// rules (forbidding mixed fields and cases, requiring nested `data` after
+// fields/cases, enforcing all-or-nothing `#N` stable identities and `retired
+// #N;` tombstones, and disambiguating ordinary vs. mathematical field types).
+// Name resolution, quotient equivalence checking, and memory layout happen in
+// downstream stages.
+
+// Follows `wiki/spec/language/data_and_literals.md` ("Records, sums and nested
+// declarations") and `wiki/spec/proofs/mathematical_bindings.md` (mathematical
+// evidence fields). `nested.rs` owns arena-frontier rewriting; `owner.rs` owns
+// lexical parameter inheritance and shadowed-binder disambiguation.
+
 use crate::contracts::conformance::parse_conformance_trait_application;
 use crate::contracts::facts::parse_required_logical_proof_facts_until;
 use crate::parameters::generics::GenericParameterSyntax;
@@ -20,23 +42,6 @@ use syntax_trees::item::{
 use syntax_trees::types::TypeReferenceHandle;
 use tokens::PunctuationKind;
 
-/*
-    A data declaration and the data declarations nested in its body.
-
-    `wiki/spec/language/data_and_literals.md`, "Records, sums and nested
-    declarations": a nested declaration "introduces a name and nothing else"
-    and is named `Owner::Name` elsewhere. The parser hoists each nested
-    declaration to its own root item under that whole name, the way
-    `domain Signal::Ready` is named, so every later stage sees an ordinary
-    declaration. The owner comes first in the returned items.
-
-    Inside the owner a nested name is visible on its own, "including before
-    its text". Once an owner's text is parsed, each type or case name in it whose
-    first segment names one of that owner's nested declarations is rewritten
-    to the qualified name. Inner owners finish first, so the innermost
-    declaration of a name wins, and a name an inner owner qualified is not
-    qualified again by an enclosing one.
-*/
 pub(crate) fn parse_data_family<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -499,11 +504,9 @@ fn parse_nested_data<'tokens, 'source>(
     Ok((name, rest))
 }
 
-/*
-    `name: data Type { ... }` in a field or case-payload position is the
-    member `name: Type` together with the nested declaration of `Type`.
-    The inline form introduces no parameters of its own.
-*/
+// `name: data Type { ... }` in a field or case-payload position is shorthand
+// for `name: Type` plus a hoisted nested declaration of `Type`. The inline
+// form cannot introduce generic parameters or be a quotient/alias.
 fn parse_inline_nested_data<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -604,11 +607,15 @@ fn validate_identity_scope(
     Ok(())
 }
 
+// Numbered fields and cases are almost always authored in ascending `#1, #2, ...`
+// order, so we keep `entries` sorted and check `identity > last` in O(1) without
+// allocating `buckets`. Out-of-order sets below this threshold binary-search
+// `entries`; larger out-of-order sets promote to a 2x-sized open-addressed table.
 const FLAT_IDENTITY_HASH_THRESHOLD: usize = 16;
 
 struct FlatU64Set {
-    entries: Vec<u64>,
-    buckets: Vec<usize>,
+    entries: Vec<u64>,   // Sorted while `buckets` is empty; append-only once hashed.
+    buckets: Vec<usize>, // Empty until promoted; power-of-two linear-probing table of `entries` indices (`usize::MAX` = empty).
 }
 
 impl FlatU64Set {

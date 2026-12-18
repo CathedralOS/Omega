@@ -1,7 +1,6 @@
-/*
-Lower a checked assembly machine CFG into ordinary Terminal Psi
-blocks, edges, block parameters, and `ScalarBlockInvariant` checks.
-*/
+// Lowers a checked `asm machine` CFG into ordinary Terminal Psi blocks, block
+// parameters computed from scratch-register must-initialization dataflow,
+// loop-rank transfers, and `ScalarBlockInvariant` entry/ensures checks.
 
 use std::collections::VecDeque;
 
@@ -1224,9 +1223,9 @@ impl Lowering<'_> {
     }
 }
 
-/// Flat 2-allocation per-block slice pool replacing `vec![Vec::<T>::new(); count]`.
+// Flat two-allocation per-block slice pool replacing `vec![Vec::<T>::new(); count]`.
 struct BlockSlicePool<T> {
-    ranges: Vec<(u32, u32)>,
+    ranges: Vec<(u32, u32)>, // [start, end) slice into `items` per block index.
     items: Vec<T>,
 }
 

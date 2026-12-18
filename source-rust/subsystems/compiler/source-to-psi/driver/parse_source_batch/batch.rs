@@ -1,4 +1,5 @@
-//! Run stages 00 and 01 for each fresh file and place retained files in the same input order.
+// Executes stages 00 (lex) and 01 (parse) across worker-budgeted pages, mixing fresh parses and relocated retained units in input order.
+
 use arena::Arena;
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use diagnostics::{Diagnostic, DiagnosticStage, DriverRefusalKind};
@@ -15,9 +16,9 @@ pub(super) enum ReusableUnit<'a> {
 }
 
 pub(super) enum Layout<'slice, 'unit> {
-    Shared,
-    Independent,
-    Reuse(&'slice mut [Option<ReusableUnit<'unit>>]),
+    Shared,      // Pack fresh files onto shared worker-sized pages.
+    Independent, // One page per file so each unit can be cached and relocated later.
+    Reuse(&'slice mut [Option<ReusableUnit<'unit>>]), // Mix relocated retained units (one page each) with shared fresh pages.
 }
 
 #[derive(Default)]
@@ -271,6 +272,8 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> PageEnds {
     };
     let retained = units.iter().filter(|unit| unit.is_some()).count();
     let fresh = count - retained;
+    // Aim for ~4 pages per worker so uneven file sizes balance across rayon
+    // without creating a separate page for every small file.
     let page_budget = worker_budget::current_workers().saturating_mul(4).max(1);
     let files_per_page = fresh.div_ceil(page_budget).max(1);
     if retained == 0 || files_per_page == 1 {

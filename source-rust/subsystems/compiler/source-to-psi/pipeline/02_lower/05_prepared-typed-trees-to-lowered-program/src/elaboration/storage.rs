@@ -1,5 +1,6 @@
-//! Ownership walks, store-disposition planning, sum disposal expansion, and
-//! final storage claim publication on a lowered Terminal Psi module.
+// Runs post-lowering ownership walks, sum disposal expansion, displaced-store
+// expansion, cleanup-roster convergence, and final claim, write-frame, and
+// suspension-crossing publication on a lowered Terminal Psi module.
 
 use crate::{
     Elaboration, MachineNames, MachineSources, lower, publication, references, sum_disposal,
@@ -114,6 +115,8 @@ fn finish_storage_inner(
     // descriptors whose last surviving child was carried by that edge.
     // Re-install any newly exposed dead stored references and refresh storage
     // plans until the cleanup rosters and reference-end dispositions converge.
+    // @Robustness: `MAX_STORAGE_CONVERGENCE_ROUNDS = 16` bounds the fixpoint
+    // loop so a pathological cleanup/reference-end cycle cannot spin forever.
     const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();

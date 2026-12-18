@@ -1,7 +1,5 @@
-//! Give references inside a data declaration the same lexical names as its
-//! hoisted declarations. Inner scopes finish first. Membership facts retain
-//! the same selection whether the parser stored a simple fact or a Boolean
-//! expression combining several facts.
+// Rewrites unqualified references inside a `data` declaration's arena frontier
+// to the hoisted `Owner::Name` spellings once each inner scope finishes.
 
 use super::owner::{DataOwner, HiddenParameters};
 use arena::PagedArenaFrontier;
@@ -13,10 +11,11 @@ use syntax_trees::types::{TypeReferenceFrontier, TypeReferenceHandle, TypeRefere
 
 #[derive(Default)]
 pub(super) struct NestedData {
-    pub(super) declarations: Vec<Item>,
-    pub(super) qualified_types: Vec<TypeReferenceHandle>,
-    qualified_constructors: Vec<ExpressionHandle>,
+    pub(super) declarations: Vec<Item>, // Hoisted nested `data` and type-alias items in parse order.
+    pub(super) qualified_types: Vec<TypeReferenceHandle>, // Handles already rewritten by an inner scope so enclosing scopes skip them.
+    qualified_constructors: Vec<ExpressionHandle>, // Struct-literal handles already qualified by an inner scope.
     hidden_scopes: Vec<(
+        // `(start, end, hidden)` type-reference ranges where an inner declaration shadowed an ancestor binder.
         TypeReferenceFrontier,
         TypeReferenceFrontier,
         HiddenParameters,
@@ -24,9 +23,9 @@ pub(super) struct NestedData {
 }
 
 pub(super) struct ScopeStart {
-    types: TypeReferenceFrontier,
-    expressions: ExpressionFrontier,
-    facts: PagedArenaFrontier<ProofFact>,
+    types: TypeReferenceFrontier, // Arena watermark before parsing this `data` scope's type references.
+    expressions: ExpressionFrontier, // Arena watermark before parsing this `data` scope's expressions.
+    facts: PagedArenaFrontier<ProofFact>, // Arena watermark before parsing this `data` scope's proof facts.
 }
 
 impl ScopeStart {

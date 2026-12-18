@@ -1,10 +1,10 @@
+// Unit tests for integer carrier suffix landing and retired float suffixes in `literals/numbers.rs`.
+
 use crate::literals::numbers::{FloatLiteralKind, validate_float_literal};
 
-/*
-    A literal suffix is a carrier's own spelling, read as a sign
-    and a width in every radix. A spelling that names no admitted
-    carrier is refused instead of being read as digits.
-*/
+// A literal suffix is a carrier's own spelling, read as a sign and a width in
+// every radix. A spelling that names no admitted carrier is refused instead of
+// being read as digits.
 #[test]
 fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
     use crate::literals::numbers::{
@@ -36,7 +36,7 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
             FixedInteger::unsigned(32),
         ),
         ("0b101i64", NumericBase::Binary, 5, FixedInteger::signed(64)),
-        /* Any width is a suffix; whether the value fits is typing's question. */
+        // Any width is a suffix; whether the value fits is typing's question.
         ("7u13", NumericBase::Decimal, 7, FixedInteger::unsigned(13)),
         ("7i1", NumericBase::Decimal, 7, FixedInteger::signed(1)),
         (
@@ -61,11 +61,8 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
             LandedIntegerType::Unbounded(sign)
         );
     }
-    /*
-        `usize`, `isize` and the proof sorts are not carrier
-        spellings, so their suffixes are refused rather than
-        read as an unsuffixed literal.
-    */
+    // `usize`, `isize` and the proof sorts are not carrier spellings, so their
+    // suffixes are refused rather than read as an unsuffixed literal.
     for literal_text in [
         "7u0", "7i0", "7q8", "7u08", "7usize", "7isize", "7nat", "7Nat",
     ] {

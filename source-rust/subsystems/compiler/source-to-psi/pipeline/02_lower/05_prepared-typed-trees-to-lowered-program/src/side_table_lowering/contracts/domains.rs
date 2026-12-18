@@ -1,4 +1,4 @@
-//! Domain entry clauses, data/generic-width requires, proof facts, and domain predicate expansion.
+// Domain entry clauses, `data ... requires` standing invariants, generic-width `requires`, proof-fact membership routing, and domain predicate expansion.
 
 use super::*;
 
@@ -350,6 +350,9 @@ pub(super) fn lower_data_field_domain_constraints(
                 if owed.is_empty() {
                     continue;
                 }
+                // Guard each variant's field invariants with a disjunction over all cases:
+                // `(in_case(this) && owed) || in_case(other_1) || ...` so payload constraints
+                // only apply when this variant is the active tag.
                 let in_case = |case_id| Proposition::StructuralCaseMembership {
                     subject: semantic_vocabulary::StructuralCaseSubject::new(
                         root_place,
@@ -888,6 +891,8 @@ pub(super) fn expand_domain_constraints_on_scope(
                         && Some(application.instance.declaration.arena_index()) == domain_symbol
                 })
             });
+            // A fact-free domain is only valid here if it is already enforced via an issued
+            // domain, a carrier-declared nominal application, or a domain-dispatched operator.
             if !declared_on_carrier && !has_domain_operator {
                 return Err(refuse(
                     base_scope.machine_id,

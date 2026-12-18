@@ -1,6 +1,4 @@
-//! Retain the restrictions the Build actually selected. Each evaluated enum
-//! case or boundary-service operand is authenticated against its original Build
-//! call and author before entering the canonical exclusion set.
+// Support admission pass that authenticates Build-selected service and enum behavior exclusions against their authors and retains only executed choices.
 use super::declaration_lookup::authored_requests::{
     SideTableAuthoredRequests, has_operation, refusal, resolve_build_author_in_syntax,
 };
@@ -20,11 +18,11 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`AuthoredBehaviorExclusionKind`] decoupled from `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableBehaviorExclusionKind {
-    CrashCause(CrashCause),
-    PhysicalAuthorityClass(TerminalAuthorityClass),
+    CrashCause(CrashCause), // Evaluated `CrashCause` enum discriminant.
+    PhysicalAuthorityClass(TerminalAuthorityClass), // Evaluated `PhysicalAuthorityClass` discriminant.
     Service {
-        symbol: SymbolId,
-        display_name: String,
+        symbol: SymbolId,     // Stage 02 symbol of the excluded non-generic boundary trait.
+        display_name: String, // Declared trait name for diagnostics.
     },
 }
 
@@ -32,8 +30,8 @@ pub enum SideTableBehaviorExclusionKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAuthoredBehaviorExclusion {
     pub kind: SideTableBehaviorExclusionKind,
-    pub selecting_machine: SymbolId,
-    pub source_span: source_text::SourceSpan,
+    pub selecting_machine: SymbolId, // Authoritative Build-scope machine that selected this exclusion.
+    pub source_span: source_text::SourceSpan, // Original Build call span for diagnostics.
 }
 
 fn resolve_excluded_service_in_syntax(
@@ -159,6 +157,8 @@ pub fn admit_from_side_tables(
             declared,
             BuildOperation::ServiceExclusion,
         )?;
+        // Validate every authored `ServiceExclusion` row up front so unexecuted
+        // Build branches still fail closed on invisible or malformed operands.
         for row in authored.rows() {
             resolve_excluded_service_in_syntax(
                 syntax,

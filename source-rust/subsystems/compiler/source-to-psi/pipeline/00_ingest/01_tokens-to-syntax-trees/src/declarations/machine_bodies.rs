@@ -1,3 +1,6 @@
+// Parses machine bodies (`{ statements; nested machines }`) and diagnoses
+// retired `state`, `entry`, and `invariant` member syntax.
+
 use crate::declarations::items::{ParsedDeclaration, parse_item, starts_machine_declaration};
 use crate::statements::sequence::parse_statements;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -40,6 +43,9 @@ fn parse_children<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<Item>> {
+    // Reuse the file-level scratch stack so multiple sibling nested machines
+    // can be buffered while each child's descendants publish, then drained in
+    // one contiguous `HandleSpan` at `}`.
     let standalone;
     let pending = match input.file {
         Some(file) => &file.pending_machines,

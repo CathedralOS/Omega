@@ -1,17 +1,4 @@
-//! Boundary retained-custody and escaping-local-borrow checks for Stage 03.
-//!
-//! 1. **Outbound custody (`wiki/spec/build/foreign_storage.md#outbound-custody`):**
-//!    A boundary trait requirement cannot turn a borrowed input (a reference or a
-//!    lifetime-carrying value) into owned content-bearing custody. Any content-bearing
-//!    domain on the result, on a result field, or in an `ensures result in D` fact must
-//!    either come from an owned input carrying `D`, or be carried by a reference / a
-//!    result type whose lifetime arguments name the borrowed input's lifetime.
-//! 2. **Escaping local borrows (`wiki/spec/language/lifetimes.md#returned-views`):**
-//!    When a machine's declared return type carries one of the machine's declared
-//!    lifetimes (either directly as `@'a T` or on a lifetime-parameterized data type
-//!    like `Pending<'a>`), returning a borrow of local non-parameter storage â€” directly
-//!    or through a call whose result lifetime is tied to that borrowed argument â€” is
-//!    refused with `Storage for `<name>` does not outlive the call`.
+// We enforce outbound boundary custody (borrowed inputs cannot yield owned content-bearing custody) and reject local non-parameter borrows escaping through a machine's declared return lifetime.
 
 use super::{
     CapabilityContractKind, DataDefinition, DataMember, ExpressionHandle, ExpressionNode, Item,
@@ -19,25 +6,20 @@ use super::{
     TypeReferenceNode, TypeRefusalKind,
 };
 
-/// One formal as the outbound custody rule reads it.
 struct CustodyInput {
-    name: String,
-    /// A reference, or a value whose type carries a lifetime argument: it
-    /// holds a loan rather than owned content.
-    borrowed: bool,
-    lifetimes: Vec<String>,
-    /// Content-bearing domains its type declares, at any field depth.
-    domains: Vec<SymbolId>,
+    name: String,           // Parameter spelling used in diagnostic messages.
+    borrowed: bool, // True for `@T` or any type carrying a lifetime argument (holds a loan, not owned content).
+    lifetimes: Vec<String>, // Lifetime names bound on this input; matched against result carriers.
+    domains: Vec<SymbolId>, // Content-bearing domains declared on this parameter at any field depth.
 }
 
-/// A content-bearing domain on part of a boundary requirement's result.
 struct CustodyOutput {
-    domain: SymbolId,
-    carrier: TypeReferenceHandle,
-    through_field: bool,
+    domain: SymbolId, // Content-bearing domain demanded by the result or an `ensures result in D` fact.
+    carrier: TypeReferenceHandle, // The type reference carrying `domain`, checked for reference/lifetime ties.
+    through_field: bool, // True when discovered inside a nested record field rather than directly on the return type.
 }
 
-/// Bounds the walk through nested field types.
+// Bounds recursive field-type walks so cyclic or deeply nested data definitions cannot diverge.
 const FIELD_DEPTH: usize = 8;
 
 impl SideTableTyper<'_> {

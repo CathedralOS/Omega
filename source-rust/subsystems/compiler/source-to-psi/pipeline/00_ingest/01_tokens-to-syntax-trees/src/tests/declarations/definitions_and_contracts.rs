@@ -1,3 +1,5 @@
+// Tests domain declarations and access policies, callable type aliases, static parameters, quotient types, local/record/proof-output bindings, and operational modality contracts.
+
 use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use language_core::DomainPredicatePresence;

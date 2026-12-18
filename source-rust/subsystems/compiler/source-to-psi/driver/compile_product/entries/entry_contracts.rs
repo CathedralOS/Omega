@@ -1,5 +1,4 @@
-//! Select the exact contract source that discovery chose for a target entry.
-//! This nominates source to check; package policy still admits its schema.
+// Selects and validates target entry contract boundary schemas and their physical arrival/calling-policy parents from side-tables.
 
 use crate::compile_product::source_targets::SourceTarget;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -19,8 +18,8 @@ pub struct SideTableEntryContractSchema {
 
 #[derive(Default)]
 pub(crate) struct EntryParents {
-    pub policy: Option<SymbolId>,
-    pub arrival: Option<String>,
+    pub policy: Option<SymbolId>, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
+    pub arrival: Option<String>,  // Target-prefixed physical arrival requirement name, if declared.
     pub parameters: Vec<String>,
     pub result: Option<String>,
 }
@@ -78,6 +77,9 @@ impl SideTableEntryContractSchema {
                     else {
                         return Err("unresolved entry calling contract");
                     };
+                    // Pin the calling-policy conformance to the entry contract's
+                    // own source file and `CallingPolicy` to `Calling`'s source
+                    // so unrelated user traits cannot spoof a target ABI.
                     if conformance.trait_name.source_span().source_id != self.source_id
                         || contract.name.source_span().source_id
                             != parent.name.source_span().source_id

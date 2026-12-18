@@ -1,5 +1,4 @@
-//! Carry a closed Product operand across package captures. Reopening checks the
-//! declaration spans against the receiving sources and requires the same identity.
+// Support serializer and re-anchor pass that carries closed `ProductStaticOperandGraph`s across assembly boundaries without ambient `SourceId` coupling.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::RetainedProductApplication;
@@ -109,6 +108,8 @@ pub fn rejoin_retained_application_graph_from_side_tables(
     receiving_sources: &crate::source_inputs::SourceMap,
     scope: source_provenance::DependencyScope,
 ) -> Result<crate::declaration_selection::product_operands::ProductStaticOperandGraph, Diagnostic> {
+    // Only `declaration` anchors need remapping into `receiving_files`; the
+    // original authored spans remain indexed against `retained.sources`.
     let mut graph = retained.graph.clone();
     let mut foreign = false;
     graph.remap_source_spans(|span| {
@@ -166,6 +167,8 @@ pub(in super::super) fn reanchor_retained_application_for_receiving_sources(
         let here = receiving_file(receiving_files, file, scope)?;
         Some(source_text::SourceSpan::new(here.source_id, span.span))
     };
+    // Only `declaration` anchors need remapping into `receiving_files`; the
+    // original authored spans remain indexed against `retained.sources`.
     let mut graph = retained.graph.clone();
     let mut foreign = false;
     let mut anchor = |declaration: &mut Option<source_text::SourceSpan>| {

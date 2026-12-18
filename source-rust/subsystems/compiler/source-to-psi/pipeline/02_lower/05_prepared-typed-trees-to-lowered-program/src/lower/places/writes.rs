@@ -1,3 +1,6 @@
+// Lowers local storage declarations, zeroed and vacant establishments,
+// structural and byte-sequence stores, home retirement, and destination captures.
+
 use super::*;
 
 impl<'a> Lowering<'a> {

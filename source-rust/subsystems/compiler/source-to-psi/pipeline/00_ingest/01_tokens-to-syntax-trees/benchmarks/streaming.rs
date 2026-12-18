@@ -1,4 +1,6 @@
-//! Measure the compiler's complete loaded-source to syntax operation.
+// Timing harness for the full loaded-source to `SourceSyntax` ingest path (`SourceInput::append`),
+// hashing encoded syntax record bytes outside the timed loop.
+
 use source_compiler::{CompileTimings, SourceInput};
 use source_files::{LoadedSource, LoadedSources};
 use source_text::SourceId;

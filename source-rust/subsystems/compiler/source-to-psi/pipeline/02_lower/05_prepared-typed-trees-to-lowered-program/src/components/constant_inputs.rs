@@ -1,4 +1,6 @@
-//! Scalar const inputs that keep their invocation value throughout a call cycle.
+// Discovers scalar const inputs that keep their invocation value across every
+// call edge in a strongly connected component so loop lowering can reuse the
+// entry SSA value instead of threading them through loop-head block parameters.
 use super::{CallGraph, Components, index};
 use crate::body::{ExpressionKind, Signature};
 use crate::read::ConstBinding;
@@ -6,8 +8,9 @@ use arena::IdTable;
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct};
 
-/// Each member's slots, in the same order as the corresponding inputs of
-/// every other member. Slot numbers themselves are local to a signature.
+/// Per-machine formal slot indices that remain invariant across a cyclic component,
+/// stored in matching order across all members of the component (slot numbers are
+/// local to each member's signature).
 #[derive(Default)]
 pub(crate) struct ForwardedConsts(IdTable<MachineId, Vec<usize>>);
 
@@ -129,12 +132,12 @@ impl ForwardedConsts {
     }
 }
 
-/// Flat CSR storage for per-machine sorted static formal slot indices,
-/// replacing `vec![Vec::new(); signatures.len()]`.
+// Flat CSR storage for per-machine sorted static formal slot indices, avoiding
+// one heap allocation per machine when most machines have no cyclic const inputs.
 struct StaticSlotTable {
-    ranges: Vec<(u32, u32)>,
-    pool: Vec<usize>,
-    has_any: bool,
+    ranges: Vec<(u32, u32)>, // [start, end) slice into `pool` per machine index.
+    pool: Vec<usize>,        // Sorted formal slot indices for `binary_search` in `contains`.
+    has_any: bool,           // Lets `discover` skip the SCC walk when no machine has static slots.
 }
 
 impl StaticSlotTable {

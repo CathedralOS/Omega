@@ -1,9 +1,27 @@
-/*
-The control family of lowering: blocks and the open block, edges and
-terminators, transition arms, short-circuit joins, crashes and returns.
-A record value returns through `ReturnStructural`, naming the root that
-holds it.
-*/
+// Lowers control flow for a single machine: basic-block lifecycle, edges and
+// terminators, statements, transition arms, value/tail matches, short-circuit
+// chains, domain-predicate establishments, crashes, and returns.
+//
+// Each open block tracks `self.current` and `self.point`; calling `terminate`
+// re-anchors any runtime-index bounds obligations on the terminator's storage
+// paths to the block's end point, seals the block, and clears `current`/`point`.
+// Normal returns emit `Return` / `ReturnStructural` / `ReturnUnit` and mint one
+// `NormalGuarantee` per `ensures` clause, while uninhabited record returns emit
+// `Destination::NoNormal` without normal-return guarantees. Tail-recursive calls
+// into the active call component lower through `arrive` as jumps to the target
+// loop head rather than call operations.
+//
+// Submodules handle two specialized control forms:
+// - `conditions` emits short-circuit `&&`/`||` guard chains on separate edges so
+//   each selected arm inherits the exact operands evaluated on its path.
+// - `assembly_graph` lowers checked `asm machine` CFGs into ordinary blocks,
+//   block parameters (via must-initialization dataflow), and `ScalarBlockInvariant`
+//   entry/exit checks.
+
+// Scope boundary: `control` builds CFG structure and records branch/path facts
+// (`self.path` and `self.sources.branches`) for diagnostics and crash guards; it
+// never evaluates scalar arithmetic (`operations`), call invocations (`calls`),
+// or storage projections (`places`), delegating those back to sibling modules.
 
 mod assembly_graph;
 mod conditions;
@@ -2120,13 +2138,12 @@ fn logical_operands(root: &Expression, conjunction: bool) -> impl Iterator<Item 
     })
 }
 
-/// Tracks lowered arms of a value-producing `match`: continuing arms and the
-/// last non-returning call, if any.
+// Tracks lowered arms of a value-producing `match`: continuing arms and the
+// last non-returning call, if any.
 #[derive(Default)]
 struct Arrivals {
-    outer_roots: usize,
-    /// Computed subjects whose selected arms are being evaluated.
-    temporaries: Vec<(PlaceId, SourceOrigin)>,
+    outer_roots: usize, // `self.roots.len()` before the match; only places > this are arm-local.
+    temporaries: Vec<(PlaceId, SourceOrigin)>, // Computed match-subject roots retired innermost-first before jumping.
     values: Vec<(BlockId, ProgramPoint, Value)>,
-    ended: Option<SourceOrigin>,
+    ended: Option<SourceOrigin>, // Source of the last non-returning arm, used if no arm continues.
 }

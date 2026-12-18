@@ -1,4 +1,4 @@
-//! Generic argument canonicalization, trait/service satisfaction, and symbol/machine binding tables.
+// Support file for `side_table_lowering::context`: canonicalizes generic arguments, evaluates const extents, resolves trait/service satisfaction, and maintains dense symbol-to-item/record/machine binding tables.
 
 use super::*;
 
@@ -21,6 +21,7 @@ impl<'a> SideTableContext<'a> {
         spec_type_args: &[u32],
         depth: u8,
     ) -> (CanonicalGenericArg, bool) {
+        // Bound recursion depth so malformed or cyclic generic arguments fall back to raw IDs.
         if depth > 8 {
             return (CanonicalGenericArg::Raw(raw_arg), false);
         }
@@ -31,6 +32,8 @@ impl<'a> SideTableContext<'a> {
             && let Some(arg_row) = self.typed.type_pool.row(arg_type)
         {
             match arg_row.kind {
+                // Enum-variant type arguments arrive as `TypeKind::Data` pointing at the variant
+                // symbol; re-encode them as spec symbols so they match Stage 04 specialization keys.
                 TypeKind::Data
                     if SymbolId::new(arg_row.data_first)
                         .and_then(|symbol| self.resolved.variant_owner(symbol))
@@ -122,6 +125,7 @@ impl<'a> SideTableContext<'a> {
         }
         let row = self.typed.type_pool.row(arg_ty)?;
         match row.kind {
+            // `TypePool` packs 64-bit const integers across `data_second` (low 32) and `data_third` (high 32).
             TypeKind::ConstInteger => {
                 Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
             }
@@ -574,6 +578,9 @@ impl<'a> SideTableContext<'a> {
         Some(entries)
     }
 
+    // Symbol tables are 1-based dense vectors (`symbol_id - 1`). Tagged conformance-method
+    // symbols use high bits and live in `conformance_method_symbol_to_machine` instead so
+    // they do not blow up the dense table lengths.
     #[inline]
     pub(super) fn ensure_symbol_slot(&mut self, symbol_id: u32) -> Option<usize> {
         if symbol_id == 0
@@ -822,6 +829,8 @@ impl<'a> SideTableContext<'a> {
         if candidates.len() == 1 {
             return Some(candidates[0].machine_id);
         }
+        // Strip high-bit-tagged callable/symbol arguments (`0x4000_0000`) so we match only
+        // the enclosing machine's concrete type/const arguments against the candidate plan.
         let enclosing_non_cb_args: Vec<u32> = spec_args
             .iter()
             .copied()

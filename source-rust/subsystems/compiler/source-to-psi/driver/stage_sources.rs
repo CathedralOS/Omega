@@ -1,4 +1,4 @@
-//! The parser output, capture and import bindings supplied to one Build or Product.
+// Bundles parsed stage syntax, admitted source maps, root IDs, and import bindings for one Build or Product compilation.
 
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 #[derive(Default, Clone)]
 pub struct ParsedStageSources {
-    pub syntax: SourceSyntax,
-    pub files: Arc<SourceMap>,
-    pub roots: Vec<SourceId>,
-    pub imports: Vec<SourceScopedTopLevelBinding>,
+    pub syntax: SourceSyntax, // May hold deferred units until `into_side_table_request` materializes them.
+    pub files: Arc<SourceMap>, // Admitted source files; every entry in `roots` must be selected here.
+    pub roots: Vec<SourceId>, // Non-empty for any `parse*` result; `roots[0]` seeds the initial primary source.
+    pub imports: Vec<SourceScopedTopLevelBinding>, // Pre-wired top-level import bindings for Stage 02 resolution.
 }
 
 impl ParsedStageSources {
@@ -171,7 +171,7 @@ mod tests {
 /// The admitted files and reusable frontend state for one invocation.
 #[derive(Clone, Default)]
 pub struct SourcePreparation {
-    catalogue: std::sync::Arc<std::sync::Mutex<crate::CompilationSources>>,
+    catalogue: std::sync::Arc<std::sync::Mutex<crate::CompilationSources>>, // Shared across forks only via explicit `fork_catalogue()` clones.
     pub frontends: SourceFrontends,
 }
 

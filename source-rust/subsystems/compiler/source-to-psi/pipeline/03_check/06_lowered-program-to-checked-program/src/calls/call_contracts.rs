@@ -1,5 +1,5 @@
-//! One public contract source for every lowered invocation. An evaluated
-//! callable contributes its catalog contract, never a predicted body.
+// Resolves the single public contract (`PublicContract`) for every lowered
+// invocation, tail call, and boundary call without inspecting callee bodies.
 
 use semantic_vocabulary::{
     CallableContractId, ContractId, InvocationSite, ObligationId, ProofTerm, Proposition,
@@ -243,9 +243,9 @@ pub(crate) struct TailCall<'a> {
 /// Header matching then visits neither the whole body nor an ID-sized table.
 pub(crate) struct TailCallSites<'a> {
     caller: &'a TerminalMachine,
-    blocks_dense: bool,
-    sorted_blocks: Option<Vec<&'a terminal_psi::Block>>,
-    jumps: Vec<(semantic_vocabulary::EdgeId, &'a terminal_psi::Block)>,
+    blocks_dense: bool, // True when `blocks[i].id == i + 1`, enabling O(1) direct indexing.
+    sorted_blocks: Option<Vec<&'a terminal_psi::Block>>, // Populated only when `caller.blocks` is not strictly ordered by id.
+    jumps: Vec<(semantic_vocabulary::EdgeId, &'a terminal_psi::Block)>, // Sorted by `EdgeId` for binary search.
 }
 
 impl<'a> TailCallSites<'a> {
@@ -499,7 +499,7 @@ fn lowered_calls(machine: &TerminalMachine) -> impl Iterator<Item = (InvocationS
 /// Join the canonical calls with their table identities once for a machine walk.
 /// A missing or repeated occurrence on either side cannot supply a contract.
 pub(crate) struct MachineCalls<'a> {
-    sites: Vec<(InvocationSite, InvocationId, Inputs<'a>)>,
+    sites: Vec<(InvocationSite, InvocationId, Inputs<'a>)>, // Sorted by `InvocationSite`; 1:1 with `tables.invocations`.
 }
 
 impl<'a> MachineCalls<'a> {

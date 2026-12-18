@@ -1,4 +1,5 @@
-//! Authenticate open nominal call correspondence before using call contracts.
+// Authenticates open nominal call-type correspondence (`nominal_types` and
+// `nominal_calls`) across direct and tail-call sites before call contracts are used.
 
 use crate::{Elaboration, refusal};
 use semantic_vocabulary::{
@@ -160,6 +161,8 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             )?;
         }
     }
+    // Every emitted `nominal_calls` row must match an actual call or tail-call
+    // site; any leftover row would be an unverified correspondence entry.
     if observed != rows.len() {
         let row = &rows[0];
         return Err(fault(

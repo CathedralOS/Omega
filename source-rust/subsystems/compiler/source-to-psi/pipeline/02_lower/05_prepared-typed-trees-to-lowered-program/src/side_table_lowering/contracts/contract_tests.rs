@@ -1,3 +1,5 @@
+// Unit tests for contract lowering: integer math `embed`, predicate helper inlining, fixed-byte predicates, exact/wrapping arithmetic, access-policy domain membership, and crash narrowing.
+
 use super::super::{SideTableLoweringInput, lower_from_side_tables};
 use super::lower_fixed_byte_predicate;
 use arena::HandleSpan;

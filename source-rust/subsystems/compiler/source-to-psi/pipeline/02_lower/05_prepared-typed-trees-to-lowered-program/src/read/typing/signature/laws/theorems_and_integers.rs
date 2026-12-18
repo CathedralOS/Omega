@@ -1,3 +1,7 @@
+// Declares the mathematical-kernel integer vocabulary and translates integer
+// scalar terms, arithmetic, and propositions over indexed data into kernel
+// terms.
+
 use super::*;
 
 impl<'p, Source> SignatureBuilder<'p, Source>

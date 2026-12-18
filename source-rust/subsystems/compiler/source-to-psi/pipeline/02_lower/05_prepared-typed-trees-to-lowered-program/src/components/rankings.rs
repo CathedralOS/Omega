@@ -1,6 +1,6 @@
-//! A declared measure can pass through helper calls without a second source
-//! declaration. Follow the actual argument bindings from that measure;
-//! the completed component still proves every preserving or decreasing edge.
+// Propagates declared termination measures through intra-component helper calls
+// by inverting forwarded formal arguments and substituting caller actuals, while
+// leaving the completed component to prove every preserving or decreasing edge.
 
 use super::{CallGraph, Components, index};
 use crate::body::{Expression, ExpressionKind, Ranking, Signature, Strict, ValueType};
@@ -204,6 +204,9 @@ fn forwarded_inputs_into(
     if !inputs.is_sorted_by_key(|(slot, _)| *slot) {
         inputs.sort_unstable_by_key(|(slot, _)| *slot);
     }
+    // Deduplicate by source slot in place: if two callee formals receive the
+    // same source formal, set the mapping to `None` so neither is treated as
+    // an unambiguous inverse.
     let mut write = 1usize;
     for read in 1..inputs.len() {
         if inputs[read].0 == inputs[write - 1].0 {

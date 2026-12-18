@@ -1,6 +1,5 @@
-//! Preserve source acknowledgements before calls become SSA operations or
-//! loop edges. Source position is a formation rule: lifting an argument into
-//! a temporary does not turn a nested `suspend` into a legal suspension point.
+// Attaches source call acknowledgements and validates that authored `suspend`
+// calls appear only in legal suspension positions before lowering lifts arguments.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;

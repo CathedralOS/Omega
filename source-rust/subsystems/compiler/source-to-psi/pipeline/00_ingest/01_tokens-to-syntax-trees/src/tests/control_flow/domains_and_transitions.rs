@@ -1,3 +1,5 @@
+// Tests domain refinement and predicate parsing, termination ranking clauses and measures, and transition dispatch patterns, guards, and outcome proof selectors.
+
 use language_core::ReferenceAccess;
 use syntax_trees::expression::BinaryOperator;
 use syntax_trees::expression::ExpressionNode;

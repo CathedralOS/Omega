@@ -1,6 +1,4 @@
-//! Lexing and parsing helpers shared by this stage's integration tests.
-//! A source that must parse panics with the parser's message and the text its
-//! span covers, so a failing case names what the parser refused.
+// Shared lexing and parsing helpers for this crate's integration tests; `trees()` panics with the refused source slice on error.
 #![allow(dead_code)]
 
 use crate::frontend_fixture::{Lexer, parse_syntax_trees};

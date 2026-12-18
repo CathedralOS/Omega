@@ -1,4 +1,4 @@
-//! Bind Build's authored and executed requests against a Product's typed declarations.
+// Support coordinator that admits Build declarations, opaque representations, native bindings, native exports, root grants, and behavior exclusions into one policy record.
 use super::super::ProductPolicyInputs;
 use super::behavior_exclusions::SideTableAuthoredBehaviorExclusion;
 use super::declaration_lookup::{
@@ -23,23 +23,23 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`AdmittedNativeExportMachine`] keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedNativeExportMachine {
-    pub symbol: SymbolId,
-    pub declaration_path: String,
-    pub target: semantic_vocabulary::source_selections::ProductTarget,
-    pub source_span: source_text::SourceSpan,
+    pub symbol: SymbolId, // Stage 02 symbol of the non-generic, non-boundary Product machine.
+    pub declaration_path: String, // Authored Build operand path kept for diagnostics and reporting.
+    pub target: semantic_vocabulary::source_selections::ProductTarget, // Target receiving the exported symbol.
+    pub source_span: source_text::SourceSpan,                          // Build export request span.
 }
 
 /// Side-table counterpart of [`AdmittedProductPolicy`] assembled directly from
 /// frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap` without `TypedTrees`.
 #[derive(Debug, Default, Clone)]
 pub struct SideTableAdmittedProductPolicy {
-    pub representations: Vec<SideTableOpaqueRepresentationSelection>,
-    pub native_bindings: Vec<SideTableNativeBindingSelection>,
-    pub native_export_machines: Vec<SideTableAdmittedNativeExportMachine>,
-    pub native_export_constants: Vec<SideTableAdmittedNativeExportConstant>,
-    pub grants: Vec<SideTableAuthoredRootGrant>,
-    pub declarations: SideTableAdmittedProductDeclarations,
-    pub exclusions: Vec<SideTableAuthoredBehaviorExclusion>,
+    pub representations: Vec<SideTableOpaqueRepresentationSelection>, // Admitted opaque-to-carrier mappings.
+    pub native_bindings: Vec<SideTableNativeBindingSelection>, // Admitted native binding selections.
+    pub native_export_machines: Vec<SideTableAdmittedNativeExportMachine>, // Admitted exported Product machines.
+    pub native_export_constants: Vec<SideTableAdmittedNativeExportConstant>, // Admitted exported data constants.
+    pub grants: Vec<SideTableAuthoredRootGrant>, // Admitted boundary acceptance root grants.
+    pub declarations: SideTableAdmittedProductDeclarations, // Admitted service audits and deferred descriptions.
+    pub exclusions: Vec<SideTableAuthoredBehaviorExclusion>, // Admitted service and enum behavior exclusions.
 }
 
 /// Side-table counterpart of [`admit_product_policy`]: admits declarations,
@@ -144,6 +144,9 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
             let file = sources.get(source)?;
             let same_package = file.package_identity == author.package_identity
                 && file.package_root == author.package_root;
+            // Cross-package native exports require both an explicit file-alias
+            // selection and a `public` declaration; unqualified names only
+            // match within the Build author's own package.
             if file.dependency_scope != source_provenance::DependencyScope::Product
                 || (!same_package && (selected.is_none() || !public))
             {

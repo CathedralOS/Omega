@@ -1,4 +1,6 @@
-//! Shared body-lowering helpers for rankings, call paths, contracts, literals, and spans.
+// Support for `bodies`: shared lowering helpers for user measures, ranking
+// distances, default collection contracts, literal conversions, borrowed-local
+// scanning, and binding-span recording.
 
 use super::*;
 

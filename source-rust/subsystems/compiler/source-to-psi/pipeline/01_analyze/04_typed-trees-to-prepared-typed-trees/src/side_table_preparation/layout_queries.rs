@@ -1,5 +1,4 @@
-//! Geometry of closed layout queries. Both observations use the same
-//! placement rules as storage. Target-dependent carriers stay deferred.
+// We compute closed `StorageGeometry` for `size_of` and `align_of` queries over primitives, fixed arrays, and non-generic records using the same placement rules as storage, leaving target-dependent carriers deferred.
 use super::{DeclarationIndex, unwrap_carrier_type_row};
 use layout_plans::{LayoutSummary, StorageGeometry};
 use numerics::integer_carrier::FixedInteger;

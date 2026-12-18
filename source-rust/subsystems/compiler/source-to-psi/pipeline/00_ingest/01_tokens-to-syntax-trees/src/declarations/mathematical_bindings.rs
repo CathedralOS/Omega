@@ -1,3 +1,6 @@
+// Parses top-level `let` and `boundary let` mathematical bindings, dependent-arrow
+// binders, and right-associative mathematical types.
+
 use crate::expressions::parse::{ListKind, parse_expression_handle, parse_expression_list};
 use crate::parameters::generics::{GenericParameterSyntax, parse_generic_parameters};
 use crate::parameters::relevance::parse_binding_relevance_brackets;
@@ -111,6 +114,8 @@ pub(crate) fn parse_let_definition<'tokens, 'source>(
     ))
 }
 
+// Speculatively parses a `(name: T) ->` prefix on a `let` body and rewinds the
+// arena checkpoint if no `->` follows, leaving parenthesized expressions intact.
 fn try_parse_dependent_arrow_binder<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,

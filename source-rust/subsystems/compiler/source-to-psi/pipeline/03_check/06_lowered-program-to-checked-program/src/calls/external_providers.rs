@@ -1,5 +1,5 @@
-//! Native provider intent becomes a checked conformance only after the same
-//! signature, permission and kernel refinement judgments as ordinary code.
+// Validates native external-provider candidates against their boundary headers,
+// operational envelopes, and kernel refinement goals before publishing `external_providers`.
 
 use semantic_vocabulary::ObligationId;
 use terminal_check_tables::{Checked, Refusal, RefusalReason, RefusalSite};
@@ -85,6 +85,9 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                 "native conformance changed its required public header",
             ));
         }
+        // @Incomplete: fail closed until `publish` verifies retained structural
+        // boundary contract fields (normal/scalar domain requirements, reference
+        // outputs, content guarantees, result regions, and local root introductions).
         if !required.normal_qualifications.is_empty()
             || !required.scalar_domain_requirements.is_empty()
             || !required.reference_outputs.is_empty()

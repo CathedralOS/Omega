@@ -1,12 +1,27 @@
-//! Additive zero-copy Stage 02 resolver populating [`ResolvedSideTable`] over
-//! frozen [`SyntaxTrees`] via [`DenseSyntaxIndex`].
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg`:
-//! - Moves [`SyntaxTrees`] zero-copy into [`ResolvedSyntaxProgram`].
-//! - Pre-sizes dense sentinel side-tables (`expr_syms`, `type_syms`, `item_syms`, `local_syms`)
-//!   in O(1) from [`DenseSyntaxIndex`].
-//! - Uses flat dense arrays and sorted sparse vectors with zero `HashMap`/`BTreeMap`.
-//! - Fails closed by recording structured [`ResolveRefusal`] entries in `side_table.resolve_refusals`.
+// Drives Stage 02's additive zero-copy resolver over frozen `SyntaxTrees`. We
+// move the syntax arena into a `ResolvedSyntaxProgram`, pre-size dense sentinel
+// side-tables (`expr_syms`, `type_syms`, `item_syms`, `local_syms`) in O(1)
+// from `DenseSyntaxIndex`, and run four sequential steps against a flat
+// `SideTableSymbolIndex` (zero `HashMap`/`BTreeMap`):
+//   1. `index_imported_interfaces` validates pre-verified `.psi` Section 6
+//      interface summaries (non-zero commitments, strictly increasing `decl_id`)
+//      and binds them directly under `SymbolId::ROOT` in O(interface size).
+//   2. `declarations::index_file_aliases` + `declarations::index_all_declarations`
+//      register module scopes, file aliases, nominal declarations, and overload
+//      groups.
+//   3. `bodies::resolve_all_bodies` (or `resolve_member_dependencies` for a
+//      member query) binds all references, statements, and call routes.
+//   4. `symbol_index.publish_intrinsics` exports recognized core symbols.
+// Every failure records a structured `ResolveRefusal` in
+// `side_table.resolve_refusals` so resolution fails closed.
+
+// `resolve_member_types` only walks the transitive type/domain/alias closure of
+// the requested `MemberTypes` handles via `ResolveSink::member_types` and never
+// resolves executable bodies; `index_product_declarations` stops right after
+// Pass 1. Neither partial result may be handed to executable compilation.
+
+// Mirrors the Omega-written Stage 02 resolver at
+// `source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg`.
 
 mod bodies;
 mod declarations;
@@ -30,8 +45,7 @@ use syntax_trees::types::TypeReferenceHandle;
 pub(super) struct ResolveSink<'a> {
     dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
-    /// Only a suspended member query needs a worklist of referenced type owners.
-    member_types: Option<Vec<SymbolId>>,
+    member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
 }
 
 impl ResolveSink<'_> {

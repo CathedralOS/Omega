@@ -1,5 +1,5 @@
-//! Read-only display queries for a source-produced Psi module. Keep its own
-//! checked correspondence alive only while the caller inspects this product.
+// Read-only display queries over a source-produced Psi module, applying the same
+// publication and dependency checks as a normal compile.
 
 use crate::{PublishedPsi, StageSource, publish_product_source};
 use diagnostics::Diagnostic;
@@ -37,6 +37,8 @@ impl SourceInspection {
         self.artifact.semantic_module()
     }
 
+    // @Incomplete: Source correspondence tables are not yet attached to `SourceInspection`,
+    // so all name, location, path, and line-count queries below currently return empty stubs.
     pub fn machine_name(&self, machine: MachineId) -> Option<&str> {
         {
             let _ = machine;

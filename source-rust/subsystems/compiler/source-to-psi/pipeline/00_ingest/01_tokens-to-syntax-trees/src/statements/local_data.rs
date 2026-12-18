@@ -1,3 +1,6 @@
+// Parses typed local declarations, `_ = call();` discard statements, retired
+// `if` rejections, and iterative postorder copying of compound-assignment places.
+
 use crate::expressions::parse::parse_expression_handle;
 use crate::statements::expressions::expression_handle_to_statement_call;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -44,14 +47,14 @@ pub(crate) fn parse_if_transition_statement_handle<'tokens, 'source>(
 #[derive(Clone, Copy, Default)]
 struct TargetCopyFrame {
     original: ExpressionHandle,
-    collection: ExpressionHandle,
+    collection: ExpressionHandle, // Invalid until an `Indexed` frame has copied its collection and descends into its index.
 }
 
 #[derive(Default)]
 struct TargetCopyStack {
-    inline: [TargetCopyFrame; 8],
+    inline: [TargetCopyFrame; 8], // Fast path for shallow member/index chains without heap allocation.
     depth: usize,
-    overflow: Vec<TargetCopyFrame>,
+    overflow: Vec<TargetCopyFrame>, // Holds frames beyond `inline.len()`.
 }
 
 impl TargetCopyStack {
@@ -89,7 +92,8 @@ pub(crate) fn copy_compound_assignment_target(
     let copies = expressions.frontier();
 
     'descend: loop {
-        // Reject cycles and dangling handles, including slots just filled by this copy.
+        // Reject cycles, dangling handles, and slots appended during this copy
+        // (since `expressions.insert` grows the same arena we are reading from).
         if pending.depth >= original_count
             || copies.contains(current)
             || !expressions.contains_expression(current)

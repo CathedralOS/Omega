@@ -1,4 +1,4 @@
-//! Source diagnostics around the shared canonical contract operations.
+// We wrap `terminal_codec::contract_forms` canonicalization and formal-substitution helpers to map wire-layer errors into machine-scoped Stage 05 refusals and validate lowered float-meaning sources.
 
 use semantic_vocabulary::{CrashCause, MachineId, Proposition, ScalarTerm, ValueId};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};

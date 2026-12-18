@@ -1,5 +1,4 @@
-//! Expression, atomic/packed/descriptor-control operation, call target, and
-//! match-selector IR types for Stage 05 machine bodies.
+// We define the closed expression, atomic/packed/descriptor-control operation, call-target, and match-selector IR types consumed by Stage 05 lowering.
 
 /// Opaque marker for a captured match subject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

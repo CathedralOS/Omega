@@ -1,4 +1,19 @@
-//! Preserve reference lifetimes, returned origins and borrowed defaults in the lowered program.
+// Publishes reference origins, lifetime dispositions, and borrowed-default
+// obligations on the lowered program across three ordered passes:
+// 1. `results`: derives returned-reference source mappings, mints narrower
+//    retained call loans and edge-reborrow successor loans, and fills each
+//    loan's immediate lender column from the shared descriptor closure.
+// 2. `ends`: turns the descriptor lifetime frontier into explicit
+//    `ReleaseReference` operations after last use and relocates any preceding
+//    obligations or collection contracts past the inserted releases.
+// 3. `default_obligations`: installs `DataDomain` obligations and resolved
+//    backing storage contents so every write through a borrow preserves the
+//    lent storage's default domains.
+//
+// Scope boundary: these passes publish contracts, source-coordinate mappings,
+// and explicit release sites only — they never grant loan authority or waive
+// proof obligations. Stage 06 reconstructs loan formation, completion, and
+// every domain obligation independently.
 
 pub(crate) mod default_obligations;
 pub(crate) mod ends;

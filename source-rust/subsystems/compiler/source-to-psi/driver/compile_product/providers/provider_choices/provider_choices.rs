@@ -1,6 +1,17 @@
-//! Normalize executed Build provider policy while its exact source is present.
-//! This chooses source records; their full contracts are still questions of the
-//! ordinary lowered judgment. No native/ABI ProviderPlan is fabricated here.
+// We normalize executed Build provider overrides, supplier exports, dependency
+// defaults, and authored source defaults (`authored_defaults`) directly over
+// Stage 02 `SymbolId`s while the exact source is still present. For each
+// target, explicit Build overrides take precedence over both authored source
+// defaults and dependency defaults; any two distinct providers bound to the
+// same slot on overlapping targets fail closed with `ConflictingProviders`.
+// `SeenTargetSet` scans linearly up to `SEEN_TARGET_INLINE_LIMIT` (16) targets
+// and promotes to an open-addressed power-of-two slot table at 50% load so
+// typical builds with a handful of targets avoid allocating a hash table.
+
+// Scope boundary: this module only chooses source-level provider records and
+// collects their declaration root `SymbolId`s. Full conformance contracts are
+// checked later by the lowered-form checker, and no native/ABI `ProviderPlan`
+// is fabricated here.
 
 mod authored_defaults;
 pub use authored_defaults::{
@@ -14,8 +25,8 @@ use symbol_resolved_trees::side_table::SymbolId;
 /// Side-table counterpart of [`PreparedProviderChoices`] keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SideTablePreparedProviderChoices {
-    pub selections: Vec<SideTableProviderSelection>,
-    pub declaration_roots: Vec<SymbolId>,
+    pub selections: Vec<SideTableProviderSelection>, // Normalized non-conflicting provider bindings.
+    pub declaration_roots: Vec<SymbolId>, // Deduplicated Stage 02 symbols of all selected subjects and providers.
 }
 
 /// Side-table provider-choice normalizer: selects target-matching explicit
@@ -343,8 +354,8 @@ fn target_name_hash(target_name: &str) -> u64 {
 
 #[derive(Default)]
 struct SeenTargetSet<'a> {
-    entries: Vec<&'a str>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<&'a str>,     // Inserted target names in insertion order.
+    slots: Option<Box<[u32]>>, // Open-addressed index into `entries` once `entries.len() > 16`; `EMPTY_TARGET_SLOT` marks empty.
 }
 
 impl<'a> SeenTargetSet<'a> {

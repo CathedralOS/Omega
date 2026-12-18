@@ -1,4 +1,5 @@
-//! Facts shared by every source judgment for a set of active targets.
+// Target-profile facts (address width, CPU feature policies, and selected
+// opaque representations) shared across side-table lowering judgments.
 
 use language_core::cpu_features::{
     Aarch64FeatureSet, CpuFeature, CpuFeaturePolicy, TargetCpuFeaturePolicies, X86FeatureSet,
@@ -19,7 +20,7 @@ pub struct SideTableOpaqueRepresentationInput {
 pub struct SideTableTarget<'a> {
     pub address_type: IntegerType,
     /// Each row describes a selected target. An absent row keeps portable obligations.
-    pub cpu_feature_policies: &'a [Option<TargetCpuFeaturePolicies>],
+    pub cpu_feature_policies: &'a [Option<TargetCpuFeaturePolicies>], // Empty or containing `None` keeps portable obligations.
     /// Build-selected opaque representations lowered alongside their opaque declarations.
     pub opaque_representations: &'a [SideTableOpaqueRepresentationInput],
 }
@@ -36,6 +37,8 @@ impl Default for SideTableTarget<'_> {
 
 impl SideTableTarget<'_> {
     /// A missing policy row is unknown. A known row rules out another ISA's features.
+    // We fold a feature query to `Some(bool)` only when every selected target
+    // agrees statically; any `Runtime` or missing row leaves the query dynamic.
     pub(super) fn cpu_support(self, feature: CpuFeature) -> Option<bool> {
         let mut values =
             self.cpu_feature_policies

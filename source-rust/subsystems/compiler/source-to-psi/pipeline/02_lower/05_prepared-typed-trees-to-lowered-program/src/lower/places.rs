@@ -1,65 +1,33 @@
-/*
-The place family of lowering: structural roots, projections interned on first
-use, the forward write log, record construction, field reads, stores, whole
-copies, affine transfers and local storage homes. This is where
-`MachineTables::places` and `roots` and lowering's own write log
-(`Lowering::writes`) are filled, in lockstep with the Terminal Psi operations
-that create or change the storage.
+// Lowers structural storage for a single machine: roots, interned projections,
+// the lowering-only forward write log, record/sum construction, field reads,
+// stores, whole copies, affine transfers, loans, and local storage homes.
+//
+// We populate `MachineTables::places`, `MachineTables::roots`, and `Lowering::writes`
+// in lockstep with the Terminal Psi operations that create or mutate storage:
+// - Roots: we mint one `PlaceId` and one `PlaceRow { origin: Root }` per record
+//   formal, storage-producing operation (literal, whole copy, record-returning
+//   call, uninitialized local home), and record machine result (`ownership.md`).
+//   An affine named local reserves its own home and receives its initializer via
+//   a checked whole store; a copy local can reuse its initializer's unrestricted root.
+// - Projections: `r.a` is the row `(r, Segment::Field(a))`, located by binary
+//   search in the parent's sorted `children` and pushed only when absent, so the
+//   same path always names one `ExactPlaceId`.
+// - Write log (`Lowering::writes`): each `WriteRow` records what one operation
+//   stored and where without asking what the place previously held:
+//   * Scalar stores and scalar literal fields write `Content::Value(operand)`.
+//   * Whole copies, moved record fields, case literals, and record call results
+//     write `Content::Overwritten` on the affected place; the checker resolves
+//     exact copied leaves or active cases from the operation at that program point.
+//   * Uninitialized locals write `Content::Overwritten` on the root plus zero
+//     constants on each scalar leaf.
+//   * Entry formals are not writes; their demanded scalar leaves get
+//     `ValueOrigin::StorageContent { place, after: None }`, while calls returning
+//     results or exclusive loans supply `after: Some(call)` snapshots.
 
-Roots. One Terminal `PlaceId` and one `PlaceRow { origin: Root }` per record
-formal, per operation that produces storage (a literal, a whole copy, a call
-with a record result, the home of a local declared without an initializer)
-and for a record machine's result place; `roots` maps the `PlaceId` to its
-row. An affine named local reserves a distinct home and receives its
-initializer through a checked whole store. A continuing transfer retains
-an explicit continuation even when whole transport consumed its source home.
-Projected moves leave a home whose residuals and retirement belong to its
-normal continuation. A copy local can
-retain its initializer's unrestricted root. ownership.md: "Parameter,
-named-local, and call-result roots retain distinct establishment identities."
-
-Projections. `r.a` is the row `(r, Segment::Field(a))`, found by binary
-search of the parent's sorted `children` and pushed only when absent, so a
-path names one `ExactPlaceId` however often it is used. ownership.md:
-"Resolve every segment against the type reached by the previous segment".
-
-The write log. Each row says what one operation stored and where, and
-nothing else: lowering never asks what a place holds. The log is lowering
-scratch: join reads and the naming of call-overwritten contents read it while
-this machine is lowered, and it ends with the machine. It is not part of
-`MachineTables`; the checker derives its own log from the operations.
-
-- A literal writes `Content::Value(operand)` on each scalar field of its
-  fresh root, and a scalar store writes it on the exact leaf it names.
-- A whole copy writes one `Content::Overwritten` on its fresh root, and a
-  record moved into a field (a record operand of a literal, a record stored
-  into a field) writes one on that field's place. `Content` has no way to
-  say "what that other place held", so the row states only that the place
-  has new contents; the operation at the row's point names the source, and
-  the checker resolves each leaf through it with the same walk it uses for
-  a read (`terminal-psi-to-terminal-psi`, `places`).
-- A case literal writes one `Content::Overwritten` on its fresh root, then
-  `Content::Value(operand)` on each scalar payload leaf and one
-  `Content::Overwritten` on each data payload field. No row can say which
-  case the root was established as: `Content` has no such form, so the
-  checker reads it from the establishing operation at the root's row, as it
-  reads a copy's source.
-- A call's record result is one `Content::Overwritten` on its root. Scalar
-  leaves receive initial logical identities, not computed values: only the
-  checked callee contract can state what those exact returned leaves hold.
-- A data local declared without an initializer writes one
-  `Content::Overwritten` on its fresh root and a constant zero on each
-  scalar leaf of the zero value. A scalar local declared that way writes
-  the zero constant its home is established with on that home
-  (`local-without-initializer`: a builtin scalar admits zero, so the zero is
-  an established value).
-- What a formal holds at entry is not a write. It is one value per scalar
-  leaf with `ValueOrigin::StorageContent { place, after: None }`. Clauses
-  and operations request the leaves; final lowering names them in place order.
-  A block formal binds a new snapshot on each arrival. A call that returns a
-  result or an exclusive argument supplies a distinct `after: Some(call)`
-  version. Later writes do not change a captured snapshot.
-*/
+// Scope boundary: `Lowering::writes` is strictly lowering scratch — `join_reads`
+// and call-overwritten content naming read it while lowering this machine, and it
+// is discarded when lowering finishes. It is never stored in `MachineTables`;
+// Stage 06 derives its own write log independently from the emitted operations.
 
 pub(crate) mod contents;
 
@@ -251,18 +219,14 @@ pub(super) struct Lent {
     pub temporary: Option<PlaceId>,
 }
 
-/// The storage a record-typed expression names, before anything is copied.
+// Storage a record-typed expression names before any copy is emitted.
 #[derive(Debug, Clone)]
 pub(super) struct Located {
     root: PlaceId,
     place: ExactPlaceId,
-    /// The steps from the root to the place.
-    path: Vec<Step>,
-    /// The record type of the place itself.
-    record: StructuralTypeId,
-    /// The root was produced by this expression's own operation, so no slot
-    /// names it and it can be used as the value without a copy.
-    fresh: bool,
+    path: Vec<Step>,          // Steps from `root` to `place`.
+    record: StructuralTypeId, // Record type of `place` itself.
+    fresh: bool, // True when produced by this expression alone (no slot names it, so no copy needed).
 }
 
 /// A captured storage location held by a `Statement::Observe` slot, covering

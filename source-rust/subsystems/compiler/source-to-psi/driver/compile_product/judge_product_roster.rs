@@ -1,5 +1,4 @@
-//! Prepare the exact entries, target contracts and provider declarations that
-//! one Product judgment needs. The Product driver owns any subsequent work.
+// Support assembly step that gathers layout scopes, external roots, entry shapes, and provider choices for one Product judgment.
 use super::bindings::native_bindings::SideTableNativeBuildSupply;
 use super::entries::entry_roots::SideTableRootBinding;
 use super::entries::entry_shapes::{
@@ -39,10 +38,10 @@ pub fn program_roots_from_side_tables(bindings: &[SideTableRootBinding]) -> Vec<
 /// Stage 02 `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
 #[derive(Debug, Clone)]
 pub struct SideTablePreparedProductRoster {
-    pub layout_scopes: Vec<SideTableFixedLayoutTargetScope>,
-    pub external_roots: Vec<SymbolId>,
-    pub entry_shapes: Vec<SideTableBoundCallableShape>,
-    pub provider_choices: SideTablePreparedProviderChoices,
+    pub layout_scopes: Vec<SideTableFixedLayoutTargetScope>, // Per-target layout facts and declaration roots.
+    pub external_roots: Vec<SymbolId>, // Deduplicated Stage 02 symbols of all direct root bindings.
+    pub entry_shapes: Vec<SideTableBoundCallableShape>, // Arrival trait shapes for each bound entry slot.
+    pub provider_choices: SideTablePreparedProviderChoices, // Normalized explicit + default provider records.
 }
 
 /// Side-table counterpart of [`prepare_roster`]: computes layout target scopes,
@@ -123,8 +122,8 @@ pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::Sym
 }
 
 pub(super) struct LoweringTargets {
-    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
-    pub cpu_feature_policies: Vec<Option<language_core::cpu_features::TargetCpuFeaturePolicies>>,
+    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>, // Shared address carrier; width must agree across all targets.
+    pub cpu_feature_policies: Vec<Option<language_core::cpu_features::TargetCpuFeaturePolicies>>, // Deduplicated policies across calling and realization targets.
 }
 
 /// One lowering pass shares a single address carrier across all bound entries and outputs.

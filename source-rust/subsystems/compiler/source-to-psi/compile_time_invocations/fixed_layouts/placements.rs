@@ -1,4 +1,4 @@
-//! Decode returned fixed-layout field placement values.
+// Decodes `FieldPlan` case values (`At` and `Bits`) returned by fixed-layout policies.
 
 use crate::compile_time_invocations::BuildTimeValue;
 use layout_plans::LayoutPlacementReport;
@@ -15,6 +15,8 @@ pub(super) fn field_plan(value: &BuildTimeValue) -> Result<LayoutPlacementReport
             .ok_or_else(|| format!("layout FieldPlan lacks {name}"))
             .and_then(|(_, value)| super::validation::count(value, name))
     };
+    // Match the canonical declared field order first to avoid linear scans on
+    // the common case, falling back to name lookup when fields arrive reordered.
     match (variant.as_str(), payload.as_slice()) {
         ("At", [(label, offset)]) if label == "offset" => Ok(LayoutPlacementReport::At {
             offset: super::validation::count(offset, "offset")?,

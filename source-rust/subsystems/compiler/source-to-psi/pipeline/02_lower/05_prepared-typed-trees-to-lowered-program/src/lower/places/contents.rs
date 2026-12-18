@@ -1,7 +1,6 @@
-//! Logical storage observations are sparse: a contract on element 4095 names
-//! that element, without creating identities for the other 4095 elements.
-//! Allocate them after lowering so exact-place order is independent of when a
-//! body or a callee's clause first demands the leaf.
+// Tracks sparse logical storage observations and emits canonical StorageContent
+// and StorageCase snapshot value rows after lowering so exact-place order is
+// independent of when a body or callee clause first demands a leaf.
 
 use std::hash::BuildHasher;
 
@@ -27,7 +26,7 @@ use super::Lowering;
 struct Observation {
     root: PlaceId,
     path: Vec<CanonicalStructuralPathSegment>,
-    extent: bool,
+    extent: bool, // True when the term observes a collection's extent rather than an element leaf.
     scalar_type: ScalarType,
 }
 
@@ -38,7 +37,7 @@ struct ElementDemands {
     /// Open-addressed index into `ordered`, keyed by `(record, segments, scalar_type)`.
     /// Empty while `ordered.len() <= INLINE_LIMIT` so small demand sets allocate no slot table.
     slots: Vec<u32>,
-    ordered: Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)>,
+    ordered: Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)>, // First-encounter order keeps exact-place IDs deterministic.
 }
 
 impl ElementDemands {
@@ -89,6 +88,7 @@ impl ElementDemands {
             }
             return;
         }
+        // Integer cross-multiplication checks the 70% load factor without division.
         if (self.ordered.len() + 1) * 10 >= self.slots.len() * 7 {
             self.rebuild_slots(self.slots.len() * 2);
         }
@@ -123,7 +123,7 @@ impl ElementDemands {
 
 #[derive(Default)]
 struct ClauseObservations {
-    spans: Vec<(usize, usize)>,
+    spans: Vec<(usize, usize)>, // (start, end) slice bounds into `items` per interned clause.
     items: Vec<Observation>,
 }
 
@@ -137,7 +137,7 @@ impl ClauseObservations {
 #[derive(Default)]
 struct ClauseIndex {
     keys: Vec<(StructuralTypeId, Proposition)>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Open-addressed indices into `keys`; EMPTY_SLOT marks an empty bucket.
 }
 
 impl ClauseIndex {
@@ -1269,7 +1269,7 @@ impl Lowering<'_> {
 }
 
 struct AliasEdge {
-    strip_referent: bool,
+    strip_referent: bool, // True for EstablishReference edges where target_prefix already names the referent.
     target_root: PlaceId,
     target_prefix: Vec<Segment>,
 }
@@ -1453,7 +1453,7 @@ pub(crate) fn structural_path_to_segments(
 
 #[derive(Default)]
 struct AliasEdgeTable {
-    edge_offsets: Vec<usize>,
+    edge_offsets: Vec<usize>, // CSR prefix sums indexed by `(root.get() - 1)`.
     edges: Vec<AliasEdge>,
 }
 

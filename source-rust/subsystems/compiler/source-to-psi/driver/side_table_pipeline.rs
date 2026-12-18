@@ -1,9 +1,36 @@
-//! End-to-end additive zero-copy frontend pipeline (`Stages 02 -> 03 -> 04 -> 05 -> 06`).
-//!
-//! Moves frozen [`syntax_trees::SyntaxTrees`] forward through additive side-tables
-//! (`ResolvedSideTable`, `TypedSideTable`, `PreparedSideTable`), lowers directly to
-//! canonical Terminal Psi (`Elaboration`), and drops all frontend tables at the Stage 05
-//! translation cliff before Stage 06 checking (`judge_publication`) runs.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We drive the additive zero-copy frontend pipeline (`Stages 02 -> 07`) over
+// frozen `SyntaxTrees`:
+//   - Stage 02 (`resolve_to_side_table_with_imported_interfaces`): resolves
+//     symbols into `ResolvedSideTable` and optionally injects pre-verified
+//     Section 6 upstream interface summaries without lexing upstream bodies.
+//   - Stage 03 (`type_resolved_syntax_program`): populates `TypedSideTable`.
+//   - Stage 04 (`prepare_syntax_side_table_with_options`): builds
+//     `PreparedSideTable`, settles compile-time constants via
+//     `settle_stage04_side_table_constants`, and evaluates any fixed-layout or
+//     domain-access policies.
+//   - Stage 05 (`lower_with_mathematics_and_sources`): lowers into canonical
+//     Terminal Psi (`Elaboration`, `MathematicalSignature`, `GenericForms`),
+//     records optional `DeclarationUsageAdvisories`, and drops all frontend
+//     AST/side-table allocations at `:TranslationCliff` before Stage 06 runs.
+//   - Stage 06 (`judge_publication`): checks `SideTableLoweredCompilation`
+//     (whose `Source = ()` enforces that no frontend state survives lowering).
+//   - Stage 07 (`publish_checked_program` / `emit_modular_psi_from_checked_program`):
+//     seals portable `PSITERM\0` or modular `PSIMOD\0\0` + 64-byte-aligned
+//     `PSIALN\0\0` Section 6 summaries.
+
+// Scope Boundary
+//
+// This module owns target-neutral side-table lowering, checking, and
+// standalone/modular Psi publication. Full Build-policy product orchestration
+// lives in `compile_product/`, bundled-core snapshot caching lives in
+// `side_table_core_store.rs`, and native lowering lives in `psi-to-code/`.
+
+// Provenance
+//
+// Manifest-driven multi-file loading lives in `side_table_pipeline/manifest.rs`
+// and end-to-end integration tests live in `side_table_pipeline/tests.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -981,7 +1008,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         );
     }
 
-    // Explicitly drop all frontend AST and side-table memory at the translation cliff.
+    // :TranslationCliff
     drop(prepared);
     drop(typed_program);
 
@@ -1170,6 +1197,7 @@ pub(crate) fn is_standalone_side_table_eligible(
 /// to execute through `compile_product_via_side_tables` without legacy
 /// `TypedTrees`, failing closed to legacy only if any unsupported feature
 /// declines during side-table preparation or checking.
+// @Cleanup: returns `true` unconditionally after the legacy product-driver cutover.
 pub(crate) fn is_product_side_table_eligible(
     _product: &crate::compile_product::ProductSourceInputs<'_>,
 ) -> bool {

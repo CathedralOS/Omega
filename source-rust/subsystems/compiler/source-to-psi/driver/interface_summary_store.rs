@@ -1,15 +1,4 @@
-//! Fail-closed in-process and disk-backed cache for modular `.psi` Section 6
-//! interface summaries (`PSISUM\0\0` + naturally 64-byte-aligned `PSIALN\0\0`).
-//!
-//! Unchanged upstream packages load their verified Section 6 interface summaries
-//! in O(interface size) instead of re-lexing, re-parsing, and re-checking
-//! upstream machine bodies. Every cache read verifies container magic, version,
-//! integrity digest, `PSISUM\0\0` canonical structure + `abi_hash` +
-//! `content_sha256` under explicit [`terminal_codec::InterfaceSummaryTrustPolicy`],
-//! and `PSIALN\0\0` 64-byte alignment + `aligned_abi_hash` + `MachineSummary`
-//! parity. Any mismatch fails closed and returns a typed
-//! [`InterfaceStoreMissReason`] so callers fall back to full source compilation
-//! or refuse cleanly.
+// Fail-closed in-process and disk-backed cache for verified modular `.psi` Section 6 interface summaries (`PSISUM\0\0` and 64-byte-aligned `PSIALN\0\0`).
 
 #![forbid(unsafe_code)]
 
@@ -29,6 +18,8 @@ use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
 use crate::driver::core_store;
 
+// @Volatile: header layout and byte offsets must stay in sync between
+// `encode_store_envelope` and `decode_and_verify_store_envelope`.
 pub const SECTION6_STORE_SUBLANE: &str = "psi-section6";
 const STORE_CONTAINER_MAGIC: &[u8; 8] = b"OMGS6C01";
 const STORE_CONTAINER_VERSION: u16 = 1;
@@ -98,11 +89,11 @@ impl UpstreamInterfaceLoadOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedUpstreamInterface {
     pub package_name: String,
-    pub package_key: [u8; 32],
+    pub package_key: [u8; 32], // Domain-hashed over compiler identity, package name, and sorted upstream sources.
     pub admitted: AdmittedInterfaceSummary,
-    pub section6_bytes: Vec<u8>,
-    pub aligned_summaries: AlignedMachineSummaryBuffer,
-    stage02_summary: ImportedInterfaceSummary,
+    pub section6_bytes: Vec<u8>, // Verified `PSISUM\0\0` wire bytes.
+    pub aligned_summaries: AlignedMachineSummaryBuffer, // 64-byte-aligned `PSIALN\0\0` table for zero-copy views.
+    stage02_summary: ImportedInterfaceSummary, // Pre-projected Stage 02 view so hits skip re-walking `admitted`.
 }
 
 impl RetainedUpstreamInterface {
@@ -193,6 +184,8 @@ fn insert_in_process_sorted(key: [u8; 32], interface: &Arc<RetainedUpstreamInter
                 interface: Arc::clone(interface),
             };
             if entries.len() == MAX_IN_PROCESS_INTERFACES {
+                // Evict the lowest key and rotate only the prefix below `insert_index`
+                // so the sorted table stays bounded without reallocating.
                 entries[0] = slot;
                 if insert_index > 1 {
                     entries[..insert_index].rotate_left(1);

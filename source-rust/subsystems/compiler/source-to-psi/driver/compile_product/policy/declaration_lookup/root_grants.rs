@@ -1,5 +1,4 @@
-//! Build acceptance records intent for one exact subject. Selected-plan and
-//! package trust settlement decide whether that subject can be admitted.
+// Support collector that resolves Build boundary-acceptance root grants to visible providers, boundary requirements, or accepted machines.
 
 use super::authored_requests::{SideTableAuthoredRequests, has_operation, refusal};
 use crate::declaration_selection::{
@@ -14,17 +13,17 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`RootGrantSubject`] keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableRootGrantSubject {
-    Provider { symbol: SymbolId, path: String },
-    BoundaryRequirement { symbol: SymbolId, path: String },
-    AcceptedMachine { symbol: SymbolId, path: String },
+    Provider { symbol: SymbolId, path: String }, // Named conformance alias in Product scope.
+    BoundaryRequirement { symbol: SymbolId, path: String }, // Non-bodyless machine or `BoundaryTrait::method` requirement.
+    AcceptedMachine { symbol: SymbolId, path: String }, // Bodyless `boundary machine` declaration.
 }
 
 /// Side-table counterpart of [`AuthoredRootGrant`] keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAuthoredRootGrant {
     pub subject: SideTableRootGrantSubject,
-    pub selecting_machine: SymbolId,
-    pub source_span: source_text::SourceSpan,
+    pub selecting_machine: SymbolId, // Authenticated Build-scope machine that issued the grant.
+    pub source_span: source_text::SourceSpan, // Original Build grant call span.
 }
 
 fn resolve_root_grant_subject_in_syntax(
@@ -165,6 +164,8 @@ pub fn collect_product_root_grants_from_side_tables(
         declared,
         BuildOperation::BoundaryAcceptance,
     )?;
+    // Validate every authored `BoundaryAcceptance` row up front so unexecuted
+    // Build branches still fail closed on invisible or ambiguous grant subjects.
     for row in authored.rows() {
         resolve_root_grant_subject_in_syntax(syntax, dense_index, resolved, sources, row.request)?;
     }

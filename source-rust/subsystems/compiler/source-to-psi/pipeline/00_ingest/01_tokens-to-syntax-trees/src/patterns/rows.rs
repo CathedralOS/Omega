@@ -1,3 +1,6 @@
+// Parses dispatch subjects, single and tuple pattern rows, row guards, and
+// duplicate-binding checks using an inline-first flat lookup set.
+
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::parse_expression_handle_without_struct_literals;
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
@@ -262,12 +265,12 @@ const INLINE_BINDING_CAPACITY: usize = 8;
 #[derive(Clone, Copy, Default)]
 struct BindingSubjectSlot<'a> {
     name: &'a str,
-    subject: ExpressionHandle,
+    subject: ExpressionHandle, // Invalid handle marks an unoccupied slot.
 }
 
 enum FlatBindingSubjectSet<'a> {
-    Inline([BindingSubjectSlot<'a>; INLINE_BINDING_CAPACITY]),
-    Hashed(Box<[BindingSubjectSlot<'a>]>),
+    Inline([BindingSubjectSlot<'a>; INLINE_BINDING_CAPACITY]), // Linear scan for <= 8 bindings; zero heap allocation.
+    Hashed(Box<[BindingSubjectSlot<'a>]>), // Open-addressed power-of-two table sized for <= 2/3 occupancy.
 }
 
 impl<'a> FlatBindingSubjectSet<'a> {
@@ -281,6 +284,7 @@ impl<'a> FlatBindingSubjectSet<'a> {
         }
     }
 
+    // 64-bit FNV-1a folded into the low bits so `& (slots.len() - 1)` mixes upper entropy.
     fn hash_name(name: &str) -> usize {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for &byte in name.as_bytes() {

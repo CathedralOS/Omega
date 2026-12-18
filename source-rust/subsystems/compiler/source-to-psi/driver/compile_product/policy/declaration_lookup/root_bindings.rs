@@ -1,5 +1,4 @@
-//! Resolve each executed root binding to its exact visible machine. Entry checking
-//! later decides whether that machine satisfies its selected slot.
+// Support resolver that maps each executed Build root binding to its unique visible Product entry machine and refuses duplicate slots.
 
 use crate::compile_product::entries::entry_roots::SideTableRootBinding;
 use crate::declaration_selection::ProductEntryBinding;
@@ -39,6 +38,9 @@ pub fn collect_root_bindings_from_side_tables(
     for binding in executed {
         let slot = binding.slot.as_str();
         let (implementation, implementation_symbol) = match &binding.implementation {
+            // Described bindings already carry a retained source file and span;
+            // rejoin that exact file in Product scope rather than re-resolving
+            // by authored package visibility.
             RootBindingSelection::Described(described) => {
                 if slot != described.slot {
                     let message = format!(
@@ -101,6 +103,8 @@ pub fn collect_root_bindings_from_side_tables(
                 }
                 (expected_name, selected)
             }
+            // Authored paths resolve from the Build call's rejoined source
+            // context; cross-package machines must be `public`.
             RootBindingSelection::AuthoredPath(implementation) => {
                 let implementation = implementation.as_str();
                 let occurrence = rejoin_product_occurrence(sources, binding.source_span);

@@ -1,5 +1,5 @@
-//! Invocation-local syntax retained by source settlement. Package discovery
-//! receives authored import/name summaries and opaque reusable parses.
+// Holds invocation-local `SourceSyntax` forests, deferred retained parses, canonical file/root ordering, and authored import summaries.
+
 use arena::{Arena, HandleSpan};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{DependencyScope, SourceOrigin};
@@ -9,6 +9,7 @@ use syntax_trees::{SyntaxTrees, item::Item};
 
 use std::sync::OnceLock;
 
+// @Volatile: bump when `SourceSyntax`, `SyntaxTrees`, or `ParsedFile` wire layout changes.
 const SOURCE_SYNTAX_FORMAT: &[u8] = b"OmegaSourceSyntax5";
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -40,9 +41,9 @@ pub(crate) struct DeferredParsedUnit {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourceSyntax {
-    pub(crate) trees: Arc<SyntaxTrees>,
-    files: Vec<ParsedFile>,
-    pub(crate) deferred: Vec<DeferredParsedUnit>,
+    pub(crate) trees: Arc<SyntaxTrees>, // Materialized syntax forest shared across stages until mutated via `Arc::make_mut`.
+    files: Vec<ParsedFile>, // Admitted file metadata paired with root handles (empty handles while deferred).
+    pub(crate) deferred: Vec<DeferredParsedUnit>, // Retained units whose relocation into `trees` is postponed until needed.
 }
 
 impl record_storage::Record for SourceSyntax {
@@ -728,9 +729,9 @@ impl ParsedSourceBatch {
 #[derive(Debug)]
 pub struct RetainedSourceParse {
     source: Arc<str>,
-    summary: OnceLock<RetainedParseSummary>,
-    decoded: OnceLock<syntax_trees::ParsedUnit>,
-    encoded_syntax: Option<EncodedSyntaxPayload>,
+    summary: OnceLock<RetainedParseSummary>, // Populated eagerly on disk hits or lazily on first summary query.
+    decoded: OnceLock<syntax_trees::ParsedUnit>, // Populated eagerly on fresh parses or lazily from `encoded_syntax` on materialization.
+    encoded_syntax: Option<EncodedSyntaxPayload>, // Digest-verified disk payload kept until `decoded` is demanded.
 }
 
 impl Clone for RetainedSourceParse {

@@ -1,3 +1,5 @@
+// Single-pass balanced-delimiter scanners over raw compact token kinds for lookahead without parsing.
+
 use crate::token_input::cursor::Input;
 use tokens::{CompactTokenKind, PunctuationKind};
 
@@ -55,9 +57,9 @@ pub(crate) fn starts_fixed_array_type(kinds: &[u8]) -> bool {
 }
 
 enum ScanScope {
-    Input,
-    LeadingGroup,
-    LeadingArray,
+    Input,        // Scan to the end of the cursor slice; unmatched closers saturate at zero depth.
+    LeadingGroup, // Stop at the unmatched `)` that closes a leading `(...)` group.
+    LeadingArray, // Stop at an unmatched `]`, `)`, or `}` that closes a leading `[...]` bracket.
 }
 
 fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) -> Option<usize> {
@@ -66,6 +68,7 @@ fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) ->
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
     for (offset, &code) in kinds.iter().enumerate() {
+        // Bitwise OR collapses the three zero-checks into one branch on every token.
         if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
             return Some(offset);
         }

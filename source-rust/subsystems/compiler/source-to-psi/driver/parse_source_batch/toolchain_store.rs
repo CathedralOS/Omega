@@ -1,6 +1,4 @@
-//! Persistent and in-process store of parsed `SourceOrigin::Toolchain` units.
-//! `RetainedSourceParse` is `SourceId`-independent and keyed on compiler binary
-//! identity, toolchain library identity, and exact source bytes.
+// In-process and disk-backed store of `SourceId`-independent `SourceOrigin::Toolchain` parses keyed on compiler, toolchain, and source bytes.
 
 use super::RetainedSourceParse;
 use super::parsed_files::{EncodedSyntaxPayload, RetainedParseSummary};
@@ -10,6 +8,7 @@ use record_storage::RecordLimits;
 use source_files::SourceOrigin;
 use std::sync::{Arc, Mutex};
 
+// @Volatile: bump when `RetainedParseSummary` or `ParsedUnit` wire layout changes.
 const PARSE_MAGIC: &[u8; 8] = b"OMGPSE04";
 const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v2";
 const SUMMARY_DOMAIN: &[u8] = b"omega-toolchain-parse-summary-v1";
@@ -70,9 +69,9 @@ fn insert_retained_parse_sorted(
 // Retain both digests across misses. The summary authenticates the exact
 // source digest, and the v2 cache key binds it to the compiler and library.
 pub(super) struct ParseRequest<'source> {
-    pub slot: usize,
-    key: Option<[u8; 32]>,
-    digest: [u8; 32],
+    pub slot: usize, // Caller's batch index where the loaded unit should be written.
+    key: Option<[u8; 32]>, // Bound to `(compiler_binary_identity, toolchain_identity, digest)`; populated on load.
+    digest: [u8; 32], // Domain-hashed over exact source bytes to authenticate the stored summary.
     source: &'source Arc<str>,
 }
 
@@ -207,6 +206,8 @@ fn parse_record_limits() -> RecordLimits {
     }
 }
 
+// Summary and full syntax carry separate digests so deferred cache hits that
+// only read imports/summaries never hash or decode the `ParsedUnit` payload.
 fn encode_parse_entry(unit: &RetainedSourceParse, source_digest: [u8; 32]) -> Option<Vec<u8>> {
     let summary = unit.compute_summary()?;
     let summary_bytes =

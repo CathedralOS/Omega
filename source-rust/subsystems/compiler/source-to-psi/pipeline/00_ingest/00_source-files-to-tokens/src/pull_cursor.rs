@@ -1,10 +1,5 @@
-//! Pull-stream token cursor driving Stage 01 parsing directly from UTF-8 source bytes
-//! without allocating a whole-file `Vec<Token>`.
-//!
-//! Uses a fixed 16-entry inline lookahead ring (`[PullToken; 16]`) on the stack for
-//! token-at-a-time pull consumption, plus [`PullTokenCursor::next_declaration_stream`]
-//! to stream one top-level declaration at a time into a tiny reused [`TokenScratch`]
-//! so the working token window stays L1-hot across arbitrarily large source files.
+// Stack-buffered pull-stream token cursor and declaration-batch streamer that feeds Stage 01
+// parsing directly from UTF-8 bytes without allocating a whole-file token vector.
 
 use crate::{ByteScanner, LexError};
 use source_text::Span;
@@ -38,10 +33,10 @@ impl PullToken {
 /// Zero-allocation pull-stream token cursor over an admitted UTF-8 source slice.
 pub struct PullTokenCursor<'source> {
     source: &'source str,
-    scanner: ByteScanner<'source>,
+    scanner: ByteScanner<'source>, // Positioned immediately after the last token buffered in `ring`.
     ring: [PullToken; LOOKAHEAD_RING_CAPACITY],
-    ring_head: usize,
-    ring_len: usize,
+    ring_head: usize, // Masked by `LOOKAHEAD_RING_MASK`; points to the next unconsumed token when `ring_len > 0`.
+    ring_len: usize,  // Always `<= LOOKAHEAD_RING_CAPACITY`.
     /// Scratch buffer reused solely for validating quoted string literals during pull scanning.
     quoted_scratch: Vec<u8>,
 }

@@ -1,3 +1,5 @@
+// Duplicate-binding validation and entry wrapper for brace-delimited destructure field lists.
+
 use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
@@ -25,8 +27,8 @@ pub(crate) fn check_pattern_binding(
 
 pub(crate) struct DestructureFields {
     pub(crate) fields: HandleSpan<TableMatchField>,
-    pub(crate) has_rest: bool,
-    pub(crate) proof_selectors: HandleSpan<TableOutcomeProofSelector>,
+    pub(crate) has_rest: bool, // True when `..` appeared inside `{ ... }`.
+    pub(crate) proof_selectors: HandleSpan<TableOutcomeProofSelector>, // Parsed after `;`, empty when no proof lane was written.
 }
 
 /// A destructure pattern's `{ fields; proof selectors }`. The field

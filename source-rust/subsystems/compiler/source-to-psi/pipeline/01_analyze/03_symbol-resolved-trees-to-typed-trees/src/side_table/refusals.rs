@@ -1,16 +1,16 @@
-//! Describe type errors while the declaring names and destination are still available.
+// We format type and domain refusal diagnostics while the declaring names, destination context, and enclosing machine/local scope are still live.
 use super::{
     FixedArrayExtent, Item, REFERENCE_ACCESS_SHARED, SideTableTyper, TypeId, TypeKind,
     TypeReferenceHandle, TypeReferenceNode, TypeRefusalKind,
 };
 
-// Keep borrowed names only while checking the state and initializer.
-// The rendered diagnostic owns the text after the syntax page is released.
+// We borrow names from the syntax arena only while checking the current state and initializer;
+// the formatted diagnostic string owns its text before the syntax page can be released.
 #[derive(Default)]
 pub(super) struct ReceivingContext<'a> {
-    pub machine: &'a str,
-    pub state: &'a str,
-    pub local: Option<&'a str>,
+    pub machine: &'a str, // Empty outside machine bodies; guards whether "while reading the body of ..." is appended.
+    pub state: &'a str,   // Empty means the implicit "entry" state.
+    pub local: Option<&'a str>, // Active `let`/`mutable` binding name while typing its initializer.
 }
 
 impl ReceivingContext<'_> {

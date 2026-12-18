@@ -1,6 +1,22 @@
-//! Value-indexed recursive sums are mathematical families. Only the scalar
-//! indices travel at runtime. Stage 06 checks each construction and induction
-//! step using the same kernel signature builder as the tree reader.
+// Value-indexed recursive sums (`data Family<ValueParams..., TypeParams...>`)
+// are mathematical families whose runtime representation carries only the
+// scalar indices, never the inductive tree itself.
+//
+// `declare` validates a family declaration, extracts its integer index
+// parameters and recursive child projections (`FamilyChild`), temporarily
+// pushes a synthetic `RecordType` onto `context.records` so
+// `contracts::indexed_clauses` can resolve case/field identities (then pops it
+// immediately so it never enters the executable record graph), and registers a
+// `FamilyRecord` in `context.indexed.records`. Its submodules complete the
+// lowering side: `evidence::EvidenceScope` tracks erased evidence applications
+// across formals, locals, constructors, and identity transfers; `induction`
+// validates structural induction theorems and records `FamilyTheorem` case and
+// unsigned-rank obligations.
+
+// Scope boundary: this module only declares families and records construction
+// and induction obligations. Stage 06 proves the resulting kernel laws, case
+// obligations, and rank inequalities using the same kernel signature builder as
+// the tree reader.
 
 mod evidence;
 mod induction;

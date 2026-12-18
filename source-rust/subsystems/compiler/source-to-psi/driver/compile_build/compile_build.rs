@@ -1,5 +1,17 @@
-//! Check the complete Build program before its activation. The host may
-//! inspect the checked program to admit filesystem access before publishing it.
+// Compiles Build-stage programs (`BuildStageSource`) and suspended-Build
+// Product declaration queries (`ProductDeclarationSource`) over frozen
+// `SyntaxTrees` and Stage 02–03 side-tables (`SideTableBuildInterval`).
+// `prepare_side_table` resolves and types the stage (routing unavailable Build
+// imports through `imports::DeferredBuildImports`), `selected_machine_at` and
+// `rejoin_build_activation` pin the exact entry machine declaration, and
+// `judge_and_publish_with_timings` runs Stages 04–07 — dropping
+// `PreparedSideTable` and `TypedSyntaxProgram` at the Stage 05 translation
+// cliff before Stage 06 checking and Stage 07 publication.
+
+// This module handles Build-stage compilation, whole-subject Build checking
+// (`check_whole_subject_with_timings`), and Product declaration frontier
+// queries. Full Product compilation, target deployment, and native binding
+// materialization live in `compile_product/`.
 use crate::{CompileTimings, ParsedStageSources};
 use checked_program_to_psi as production;
 use checked_program_to_psi::ProducedTerminalProgram;
@@ -23,8 +35,8 @@ pub struct PendingBuildImport {
 #[derive(Clone)]
 pub struct BuildStageSource {
     pub parsed: ParsedStageSources,
-    pub build_sources: Vec<SourceId>,
-    pub pending_imports: Vec<PendingBuildImport>,
+    pub build_sources: Vec<SourceId>, // Sorted by `SourceId` when passed to `requires_provisional_subject_check`.
+    pub pending_imports: Vec<PendingBuildImport>, // Unavailable imports deferred until a declaration actually references them.
     pub entry: source_text::SourceSpan,
 }
 
@@ -404,6 +416,8 @@ impl SideTableBuildInterval {
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
         stats.record_lowered_elaboration(&elaboration);
 
+        // Drop all frontend AST and side-table memory at the Stage 05 cliff so
+        // Stage 06 checking and Stage 07 publication stay source-free and bounded.
         drop(prepared);
         drop(program);
 
@@ -527,6 +541,8 @@ impl SideTableBuildInterval {
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
 
+        // Drop all frontend AST and side-table memory at the Stage 05 cliff so
+        // Stage 06 checking and Stage 07 publication stay source-free and bounded.
         drop(prepared);
         drop(program);
 

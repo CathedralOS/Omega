@@ -1,11 +1,11 @@
-//! Bind each unavailable Build import to the declarations that require it.
+// Maps unavailable Build imports to their requiring declarations so resolution reports missing-import diagnostics only where actually referenced.
 use super::PendingBuildImport;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_text::SourceSpan;
 
 #[derive(Clone, Default)]
 pub(in crate::driver) struct DeferredBuildImports {
-    by_declaration: Vec<((usize, usize, usize), usize)>,
+    by_declaration: Vec<((usize, usize, usize), usize)>, // Sorted, deduped `(source_id, start, end) -> imports index`.
     imports: Vec<PendingBuildImport>,
 }
 
@@ -89,6 +89,9 @@ impl DeferredBuildImports {
             missing_sites.sort_unstable();
         }
 
+        // Only rewrite undeclared-identifier/type refusals whose start offset
+        // matches a code-position qualifier for a pending import, and report
+        // each missing import at most once so cascading uses do not spam errors.
         let mut reported = vec![false; self.imports.len()];
         let mut errors = Vec::new();
         for refusal in program.side_table.refusals() {

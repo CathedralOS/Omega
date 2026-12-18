@@ -1,6 +1,4 @@
-//! Bodyless calls keep their own declaration and completion contract.
-//! Provider selection settles that requirement later; it does not replace this
-//! identity with a named body or an implicit service receiver.
+// Support file for `declare`: stores bodyless boundary machine declarations and publishes them into `TerminalModule` with resolved lifetimes, reference outputs, and service ceilings.
 
 use arena::IdTable;
 use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, MachineId};
@@ -17,20 +15,20 @@ use crate::{Outcome, Signature};
 
 #[derive(Debug, Clone)]
 pub(crate) struct GeneratedAccessorBoundary {
-    pub identity: String,
-    pub owner_identity: String,
+    pub identity: String, // Interned callable identity for the generated accessor boundary.
+    pub owner_identity: String, // Interned nominal identity of the owning data type.
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct BoundarySource {
-    pub source: SymbolHandle,
-    pub kind: semantic_vocabulary::BoundaryRequirementKind,
-    pub signature: Signature,
-    pub envelope: crate::publication::reach::SourceEnvelope,
-    pub completion: BoundaryCompletion,
-    pub owning_service: Option<semantic_vocabulary::ServiceId>,
-    pub declaration: crate::declare::BoundaryDeclarationSource,
-    pub accessor: Option<GeneratedAccessorBoundary>,
+    pub source: SymbolHandle, // Invalid handle marks an anonymous provider-backed boundary; valid handle requires `execution`.
+    pub kind: semantic_vocabulary::BoundaryRequirementKind, // Distinguishes standalone boundary machines from trait requirement slots.
+    pub signature: Signature, // Authored parameter/result types, contracts, and effect ceilings.
+    pub envelope: crate::publication::reach::SourceEnvelope, // Operational envelope (suspension, blocking, termination) before service resolution.
+    pub completion: BoundaryCompletion, // Normal return vs. external completion (e.g., process exit).
+    pub owning_service: Option<semantic_vocabulary::ServiceId>, // Present only when this boundary is a method on a declared service trait.
+    pub declaration: crate::declare::BoundaryDeclarationSource, // Source-level nominal and callable metadata for provider declaration emission.
+    pub accessor: Option<GeneratedAccessorBoundary>, // When `Some`, publishes a lightweight compiler-generated accessor without provider metadata.
     /// Source formal positions whose declared types carry a lifetime the
     /// result type names (lifetimes.md, "Returned views"). `None` when the
     /// declaration names no result lifetime; `Some(empty)` when the result's
@@ -44,7 +42,7 @@ pub(crate) struct BoundarySource {
 }
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
-    pub rows: IdTable<BoundaryMachineId, BoundarySource>,
+    pub rows: IdTable<BoundaryMachineId, BoundarySource>, // Indexed 1:1 by `BoundaryMachineId`; published in table order into `TerminalModule`.
 }
 impl BoundaryNamespace {
     pub fn row(&self, boundary: BoundaryMachineId) -> Option<&BoundarySource> {
@@ -283,6 +281,8 @@ impl BoundaryNamespace {
                                 "boundary result lifetime names a formal without storage",
                             ));
                         }
+                        // `result_lifetime_inputs` stores source formal positions across all
+                        // parameters, so count preceding place formals to index `structural_parameters`.
                         let lane = (0..position)
                             .filter(|&earlier| source.signature.is_place(earlier))
                             .count();
@@ -466,6 +466,8 @@ fn side_table_declared_reference_outputs(
                     types, parameter, &path,
                 )
                 .ok_or("writable descriptor has no declared access")?;
+                // A mutable-borrow parameter can be overwritten in place, so its output
+                // depends on the stored descriptor slot; other accesses depend on the referent.
                 let dependency = if parameter.access == StructuralAccess::MutableBorrow {
                     BoundaryLifetimeDependency::Stored {
                         argument_index: parameter.position,
@@ -546,6 +548,8 @@ fn elided_boundary_result_lifetimes(
                     4096,
                 )?;
                 for leaf in leaves {
+                    // Non-owned parameters already contributed a `Referent` candidate above;
+                    // skip the root leaf so we do not duplicate it as a `Stored` candidate.
                     if parameter.access != terminal_psi::StructuralAccess::Owned
                         && leaf.path.is_empty()
                     {

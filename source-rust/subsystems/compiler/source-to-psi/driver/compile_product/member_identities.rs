@@ -1,6 +1,19 @@
-//! Encode closed Product declarations in the same vocabulary as the package
-//! and native binding consumers. The application identifies an overload,
-//! while the declaration additionally binds that overload to its source.
+// We encode closed Product declarations (boundary trait parameters, data fields,
+// review types, and opaque representation applications) in the canonical byte
+// and string vocabulary shared with package handoff and native binding
+// consumers. Every declaration gets two distinct encodings: a declaration
+// identity anchored to its source file's package digest (or toolchain origin
+// prefix) plus logical path, and an application identity that captures the
+// overload's nominal path, parameter mutability/constness/types, and result
+// dispatch. The `member_types` submodule handles recursive closed-type encoding
+// so occurrence-level qualifiers, elided regions, and domain memberships survive
+// past Stage 03 carrier erasure.
+
+// Scope boundary: we only encode closed declarations whose result dispatch set
+// is empty (refusing constrained returns even behind a type alias) and whose
+// opaque carrier types stay within the recursion limit. Open generic
+// declarations and normalized result dispatch sets are refused fail-closed here.
+
 mod member_types;
 
 use crate::source_inputs::SourceMap;
@@ -84,10 +97,10 @@ fn declaration_identity(source: &SourceFile, path: &str) -> Result<String, Strin
 }
 
 pub(super) struct ParameterIdentities {
-    pub requirement_identity: Vec<u8>,
-    pub requirement_application: Vec<u8>,
-    pub parameter_identity: Vec<u8>,
-    pub qualified_type: Vec<u8>,
+    pub requirement_identity: Vec<u8>, // Source-anchored declaration identity of the owning requirement.
+    pub requirement_application: Vec<u8>, // Overload-identifying callable coordinate (path, params, result dispatch).
+    pub parameter_identity: Vec<u8>, // Source-anchored declaration identity of the selected formal.
+    pub qualified_type: Vec<u8>, // Package-qualified closed type encoding of the selected formal.
 }
 
 pub(super) fn parameter_identities(
@@ -176,10 +189,10 @@ pub(super) fn parameter_identities(
 }
 
 pub(super) struct FieldIdentities {
-    pub owner_identity: Vec<u8>,
-    pub owner_application: Vec<u8>,
-    pub member_identity: Vec<u8>,
-    pub qualified_type: Vec<u8>,
+    pub owner_identity: Vec<u8>, // Source-anchored declaration identity of the owning data record.
+    pub owner_application: Vec<u8>, // Nominal type form of the owning data record.
+    pub member_identity: Vec<u8>, // Source-anchored declaration identity of the selected field.
+    pub qualified_type: Vec<u8>, // Package-qualified closed type encoding of the selected field.
 }
 
 pub(super) fn field_identities(
@@ -222,6 +235,9 @@ pub(super) fn review_type(
     )
 }
 
+// Unlike `declaration_identity`, opaque representation commitments can also
+// describe unnamed user-package declarations, so we fall back to `"user::..."`
+// instead of refusing when `package_identity` is `None`.
 fn opaque_declaration_identity(
     files: &SourceMap,
     declared_at: SourceSpan,
@@ -259,6 +275,8 @@ fn canonical_opaque_type_identity(
     reference: syntax_trees::types::TypeReferenceHandle,
     depth: usize,
 ) -> Result<String, String> {
+    // Cap carrier recursion so cyclic or pathological nested generic/array
+    // references fail closed instead of blowing the stack.
     if depth > 64 {
         return Err("opaque carrier type exceeds maximum nesting depth".into());
     }

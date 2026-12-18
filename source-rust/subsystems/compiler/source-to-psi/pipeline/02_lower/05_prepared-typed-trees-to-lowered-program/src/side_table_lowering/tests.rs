@@ -1,6 +1,5 @@
-//! End-to-end tests for Stage 05 additive side-table lowering directly from frozen
-//! `SyntaxTrees` + `DenseSyntaxIndex` + `ResolvedSideTable` + `TypedSideTable` +
-//! `PreparedSideTable` -> canonical Terminal Psi (`Elaboration`).
+// End-to-end unit tests for Stage 05 additive side-table lowering from frozen
+// `SyntaxTrees` and Stage 02-04 side-tables into canonical Terminal Psi.
 
 use arena::HandleSpan;
 use numeric_literals::IntegerLiteral;

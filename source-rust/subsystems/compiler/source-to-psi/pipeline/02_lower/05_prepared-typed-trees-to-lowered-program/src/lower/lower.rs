@@ -1,49 +1,42 @@
-/*
-Lowering of one closed body to a Terminal Psi machine and its check tables.
-Every identity is minted by pushing its row, so a `ValueId`, `EdgeId`,
-`ObligationId`, `InvocationId` or root `PlaceId` is the same integer in the
-module and in `MachineTables`, and each block, operation, edge and obligation
-also gets a `MachineSources` row in lockstep. Records, their places and the
-write log are in `places`.
+// Lowers one closed machine body (or a folded tail-recursive call component) into
+// a Terminal Psi `TerminalMachine`, its `MachineTables`, and `MachineSources`.
+//
+// We mint every identity (`ValueId`, `EdgeId`, `ObligationId`, `InvocationId`,
+// and root `PlaceId`) by pushing its row, so the same integer addresses the
+// construct in both the module and `MachineTables`, and each block, operation,
+// edge, and obligation gets a `MachineSources` row in lockstep. Records, their
+// places, and the lowering-only write log live in `places`.
+//
+// Evaluation order follows `wiki/spec/language/expressions.md` ("Evaluation
+// schedule"): strict operands left then right, call arguments left to right,
+// `&&`/`||` evaluate the right operand only when the left does not decide, and
+// only the selected transition arm runs. Because each operation is emitted after
+// its operands, block order is evaluation order.
+//
+// Obligations we create (each anchored at the program point immediately before
+// the construct it guards — after the preceding operation, or block entry):
+// - `OperationSafety` for each partial operation (for `Exact` integers: add,
+//   subtract, multiply, divide, remainder, and shift).
+// - `CallRequirement` per callee `requires` clause per call (`fact_validity.md`).
+// - `NormalGuarantee` per `ensures` clause per normal exit (`control_flow.md`).
+// - `ArrivalInvariant` per edge passing scalar or structural arguments to a block
+//   or targeting a block with an invariant (such as loop heads and joins).
+// - `CrashCoverage` per crash site and cause (`calls_and_outcomes.md`), on both
+//   no-successor `Crash`/`InvokeNoNormal` terminators and returning calls that
+//   publish crash routes.
+//
+// A `Crash` terminator carries its cause and `site_guard` (the exact incoming
+// conjunction of `branch_value == bool` path decisions). A call with no normal
+// completion lowers to `InvokeNoNormal` (or `ExternalCompletion` for external
+// boundaries) with `Destination::NoNormal`, publishing no fictional result or
+// normal-return guarantee.
 
-Evaluation order is `wiki/spec/language/expressions.md`, "Evaluation
-schedule": strict operands left then right, call arguments left to right,
-`&&`/`||` evaluate the right operand only when the left does not decide, and
-only the selected transition arm runs. Each operation is emitted after its
-operands, so block order is evaluation order.
-
-Obligations are created, never discharged:
-
-- `OperationSafety` for each partial operation (control_flow.md: "Each
-  partial operation still proves its own safety"). Partial means the
-  operation's `integer_policy_bridge` has formation conditions; for `Exact`
-  integers that is every add, subtract, multiply, divide, remainder and shift.
-- `CallRequirement` per callee `requires` clause per call (fact_validity.md:
-  "one exact obligation for every callee `requires` clause").
-- `NormalGuarantee` per `ensures` clause per normal exit (control_flow.md:
-  "All normal returns ... must establish the published guarantees.").
-- `ArrivalInvariant` per edge that passes scalar or structural arguments to a block
-  (control_flow.md: a block invariant has "one obligation for every actual
-  incoming edge"). Short-circuit joins are the blocks that take them.
-- `CrashCoverage` per crash site and cause (calls_and_outcomes.md: "The
-  verifier proves every site guard from independent entry/CFG facts and
-  checks same-cause coverage"). A site is a block whose terminator leaves
-  without a successor (a `Crash` with its one cause, or an `InvokeNoNormal`
-  with one obligation per cause among the callee's substituted routes), or a
-  call operation whose callee may return and also publishes crash routes,
-  again with one obligation per cause among the substituted routes.
-
-Each is created at the point before the construct it guards: the program point
-after the preceding operation, or the block entry when none precedes it.
-
-A crash is a `Crash` terminator carrying its cause and its site guard: the
-exact incoming conjunction of branch decisions on the path to it ("The guard
-retains the exact incoming conjunction"), each stated as the branch value
-equal to the Boolean its edge took. A call of a machine with no normal
-completion is an `InvokeNoNormal` terminator: there is no normal successor to
-return through ("A no-normal-result terminal transfer publishes no fictional
-result or normal-return guarantee"). Both edges go to `Destination::NoNormal`.
-*/
+// Scope boundary: `lower` creates obligations and emits canonical Terminal Psi
+// operations, but never discharges obligations and never runs post-lowering
+// ownership/cleanup convergence (that belongs to `elaboration::storage`).
+// Lowering takes `&Qualifications` read-only so machines can lower in parallel;
+// `apply_machine_qualifications` merges per-machine coercions and structural
+// changes back into the shared catalog afterwards in deterministic machine order.
 
 mod boundaries;
 // Propagate a non-returning path without treating it as an error.
@@ -1895,10 +1888,12 @@ fn mix_lower_key_u64(raw_value: u64) -> usize {
 
 const EMPTY_SLOT: u32 = u32::MAX;
 
+// Small inline-then-open-addressed set of `ValueId`s (switches to a power-of-two
+// slot table past 16 entries, rehashing at 70% load via integer `len * 10 >= cap * 7`).
 #[derive(Default)]
 struct SeenLoopValues {
     entries: Vec<ValueId>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty while inline; power-of-two linear-probing index after spill.
 }
 
 impl SeenLoopValues {
@@ -1966,13 +1961,15 @@ impl SeenLoopValues {
     }
 }
 
+// Small inline-then-open-addressed map from `(PlaceId, StructuralFieldId)` to
+// its original erased `ScalarTerm` (same 16-entry inline spill and 70% load factor).
 #[derive(Default)]
 struct ErasedFieldIndexTable {
     entries: Vec<(
         (PlaceId, semantic_vocabulary::StructuralFieldId),
         semantic_vocabulary::ScalarTerm,
     )>,
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty while inline; power-of-two linear-probing index after spill.
 }
 
 impl ErasedFieldIndexTable {

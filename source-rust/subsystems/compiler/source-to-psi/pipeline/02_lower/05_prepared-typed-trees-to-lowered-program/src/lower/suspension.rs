@@ -1,17 +1,7 @@
-//! Suspension crossings of the lowered module.
-//!
-//! A call whose callee may suspend can park its caller. calls_and_outcomes.md,
-//! "Suspension": "A suspension site binds the exact call, checked crossing,
-//! callee, and commitment to the complete ordered live frontier." So every
-//! such call operation is given a crossing, and the module states one site
-//! and one plan for it. The frontier is read back from the finished module
-//! (`terminal_semantics::suspension_frontier`), after every operation has
-//! been emitted, so a plan describes the operations that exist and nothing
-//! this lowering only intended.
-//!
-//! A terminator that calls is given none: the checker refuses a possibly
-//! suspending call there by name, since a crossing is a property of an
-//! operation.
+// Assigns suspension crossings, sites, and live-frontier plans to every
+// possibly suspending call operation in the finished Terminal Psi module.
+// Frontiers are read back after emission so plans reflect only emitted
+// operations; calling terminators get no crossing so the checker refuses them.
 
 use semantic_vocabulary::SuspensionCrossingId;
 use terminal_psi::TerminalModule;

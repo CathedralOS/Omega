@@ -1,12 +1,12 @@
-//! Pure canonical layout schema types and ordering shared by side-table and legacy paths.
+// Canonical layout schema types and stable-identity ordering/retirement checks for fixed-layout reflection.
 
 use crate::source_state::PlanLaidSchemaField;
 
 #[derive(Default)]
 pub struct LayoutSchema {
-    pub fields: Vec<PlanLaidSchemaField>,
-    pub cases: Vec<LayoutCase>,
-    pub retired: Vec<u64>,
+    pub fields: Vec<PlanLaidSchemaField>, // Sorted by stable identity when numbered; otherwise declaration order.
+    pub cases: Vec<LayoutCase>,           // Same ordering invariant as `fields`.
+    pub retired: Vec<u64>, // Strictly ascending, duplicate-free, and disjoint from active member identities.
 }
 
 pub struct LayoutCase {
@@ -14,8 +14,8 @@ pub struct LayoutCase {
     pub key: u64,
     pub identity: Option<u64>,
     pub ordinal: u32,
-    pub fields: Vec<PlanLaidSchemaField>,
-    pub retired: Vec<u64>,
+    pub fields: Vec<PlanLaidSchemaField>, // Payload fields after `canonical_order`.
+    pub retired: Vec<u64>, // Strictly ascending retired payload identities for this variant.
 }
 
 pub(super) fn retirements(identities: &[u64]) -> Result<Vec<u64>, String> {
@@ -62,6 +62,9 @@ pub(super) fn canonical_order<T>(
     if !already_sorted {
         members.sort_unstable_by_key(&identity);
     }
+    // Both `members` and `retired` are sorted ascending here, so a single
+    // advancing cursor checks for duplicate active IDs and retired collisions
+    // in O(members + retired).
     let mut retired_cursor = 0usize;
     let mut last_id: Option<u64> = None;
     for member in members.iter() {

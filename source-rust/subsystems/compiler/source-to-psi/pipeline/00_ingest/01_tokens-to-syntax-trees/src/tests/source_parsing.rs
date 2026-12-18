@@ -1,3 +1,5 @@
+// Tests multi-file `SyntaxTrees` page adoption, source-text custody, import and package path parsing, and `|alias|::` file-qualifier role classification.
+
 use crate::frontend_fixture::Lexer;
 use crate::{parse_into as parse, parse_with_origin};
 use source_text::{SourceId, SourcePosition};

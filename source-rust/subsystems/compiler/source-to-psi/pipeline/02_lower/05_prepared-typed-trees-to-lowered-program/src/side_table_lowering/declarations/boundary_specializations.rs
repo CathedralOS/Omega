@@ -1,7 +1,10 @@
-//! Generic boundary type inference, boundary machine specialization, and static callback reach checks.
+// Structural type-argument inference for generic boundaries, generic boundary machine specialization (including `Run` custody checks), and static callback reach-bound verification.
 
 use super::*;
 
+// Structurally matches `param_ty` against `actual_ty` (capped at depth 16) to fill
+// omitted generic boundary arguments. We match `GenericParam` by symbol ID before
+// falling back to `data_second` so multi-parameter boundaries do not alias onto slot 0.
 pub(super) fn infer_generic_boundary_type_args(
     typed: &typed_trees::side_table::TypedSideTable,
     param_symbols: &[u32],
@@ -980,6 +983,9 @@ pub(super) fn service_display_name_in_context(
         .unwrap_or_else(|| format!("service#{}", service_id.get()))
 }
 
+// Verifies that each tagged static callback (`raw_arg & 0x4000_0000 != 0`) does
+// not exceed its parameter's authored `reaches` bound; violations are recorded on
+// `context.callback_bound_violations` so Stage 06 refuses them with full context.
 pub(super) fn check_static_callback_reach_bounds(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,

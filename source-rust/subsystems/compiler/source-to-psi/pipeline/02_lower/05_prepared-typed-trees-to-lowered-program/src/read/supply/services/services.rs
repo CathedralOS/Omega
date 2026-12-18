@@ -1,4 +1,13 @@
-//! Projected callable invocation collection over lowered bodies.
+// Entry point for projected callable-invocation collection over lowered bodies.
+// `projected_invocations` runs `call_collector::CallCollector` across a body
+// and records every `ProjectedParameter` path where a private body invokes a
+// callable stored inside a formal record (including an opened package field).
+// `union_services` deduplicates `ServiceReachId` lists during collection.
+
+// Scope boundary: this module only extracts static projected-parameter call
+// paths and direct service references from lowered `Body` trees; resolving
+// dynamic callable values and enforcing service-reach ceilings belong to
+// Stage 06.
 
 use crate::publication::identity as foreign;
 use crate::publication::reach::SourceInvocation as Invocation;

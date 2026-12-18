@@ -1,3 +1,5 @@
+// Parses contiguous statement sequences for machine entry bodies and `{ ... }` dispatch-arm block values.
+
 use crate::statements::parse::parse_statement_handles;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
@@ -14,6 +16,9 @@ pub(crate) fn parse_statements<'tokens, 'source>(
     requires_result: bool,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
     let mut statements = arena::HandleSpan::empty();
+    // When a body requires a result, an identifier immediately followed by `machine`
+    // (e.g. `42 machine helper() {}` or `x machine helper() {}`) is a bare tail
+    // value before a nested machine declaration, not a machine member header.
     while (requires_result && input.at_identifier_then_contextual("machine"))
         || !crate::declarations::machine_bodies::starts_machine_member(input)
     {
@@ -63,6 +68,8 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     let mut input = input
         .take_punctuation(PunctuationKind::LeftBrace, "{")?
         .deepen()?;
+    // `parse_statement_handles` appends into `items.statements`, so we record the
+    // frontier here and drain those handles into the block's own table at `}`.
     let statement_handle_frontier = syntax_trees.items.statement_handle_frontier();
     let mut tail_expression = ExpressionHandle::invalid();
     while !input.at_punctuation(PunctuationKind::RightBrace) {

@@ -1,4 +1,5 @@
-//! Lowering refusal vocabulary and deferred polymorphic callback witnesses.
+// Closed refusal vocabulary (`Unserved`) and `refuse`/`reject` constructors
+// distinguishing unsupported constructs from language-rule violations in Stage 05.
 
 use crate::publication::SourceOrigin;
 use semantic_vocabulary::MachineId;

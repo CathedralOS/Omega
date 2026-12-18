@@ -1,3 +1,6 @@
+// Parses named conformance blocks (`Name satisfies Trait<...> { ... }`)
+// containing inline machine implementations and `Trait::member = Target;` rows.
+
 use crate::contracts::conformance::parse_conformance_trait_application;
 use crate::declarations::items::{ParsedDeclaration, parse_item};
 use crate::parameters::generics::GenericParameterSyntax;
@@ -138,6 +141,9 @@ fn parse_conformance_members<'tokens, 'source>(
     Ok((members, input))
 }
 
+// An inline conformance machine names its requirement slot directly, so we
+// rename any compiler-generated `"entry"` state (or synthesize one when the
+// machine is bodyless) to match `machine.name` before resolution binds slots.
 fn normalize_conformance_machine_entry(syntax_trees: &mut SyntaxTrees, machine: &mut Machine) {
     if let Some(first) = syntax_trees
         .items
