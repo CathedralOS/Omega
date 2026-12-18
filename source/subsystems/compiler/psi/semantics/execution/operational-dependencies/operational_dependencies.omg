@@ -834,6 +834,9 @@ machine find_type_by_id_loop(
     }
 }
 
+public const MAX_UNBOUNDED_AGGREGATE_STACK: u64 = 65536u64;
+public const MAX_UNBOUNDED_AGGREGATE_PAIRS: u64 = 65536u64;
+
 machine push_array_elements_loop(
     elem_terms: @[u64],
     start: u64,
@@ -841,9 +844,11 @@ machine push_array_elements_loop(
     elem_type_idx: u64,
     off: u64,
     stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
     stack_len: @mutable [u64]
 ) -> bool
     requires off <= len
+    requires stack.length <= finish_flags.length
     terminates by len - off
 {
     match off < len {
@@ -852,11 +857,15 @@ machine push_array_elements_loop(
             match start <= elem_terms.length && off < elem_terms.length - start && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
                 false -> false,
                 true -> {
-                    let idx: u64 = start + off;
-                    let sp: u64 = stack_len[0u64];
-                    stack[sp] = AggregateWorkItem { type_index: elem_type_idx, term_index: elem_terms[idx] };
-                    stack_len[0u64] = sp + 1u64;
-                    push_array_elements_loop(elem_terms, start, len, elem_type_idx, off + 1u64, stack, stack_len)
+                    let elem_cursor: u64 = start + off;
+                    let stack_pointer: u64 = stack_len[0u64];
+                    stack[stack_pointer] = AggregateWorkItem {
+                        type_index: elem_type_idx,
+                        term_index: elem_terms[elem_cursor]
+                    };
+                    finish_flags[stack_pointer] = 0u8;
+                    stack_len[0u64] = stack_pointer + 1u64;
+                    push_array_elements_loop(elem_terms, start, len, elem_type_idx, off + 1u64, stack, finish_flags, stack_len)
                 }
             }
     }
@@ -872,9 +881,11 @@ machine check_record_fields_loop(
     terms: @[ProofTermNode],
     offset: u64,
     stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
     stack_len: @mutable [u64]
 ) -> bool
     requires offset <= field_len
+    requires stack.length <= finish_flags.length
     terminates by field_len - offset
 {
     match offset >= field_len {
@@ -883,10 +894,10 @@ machine check_record_fields_loop(
             match field_start <= fields.length && offset < fields.length - field_start && supplied_start <= supplied_fields.length && offset < supplied_fields.length - supplied_start {
                 false -> false,
                 true -> {
-                    let fi: u64 = field_start + offset;
-                    let si: u64 = supplied_start + offset;
-                    let field: AggregateFieldRow = fields[fi];
-                    let sup: ProofFieldTerm = supplied_fields[si];
+                    let field_cursor: u64 = field_start + offset;
+                    let supplied_cursor: u64 = supplied_start + offset;
+                    let field: AggregateFieldRow = fields[field_cursor];
+                    let sup: ProofFieldTerm = supplied_fields[supplied_cursor];
                     match field.field_quals != 0u64 || field.identity != sup.field_identity {
                         true -> false,
                         false ->
@@ -895,8 +906,8 @@ machine check_record_fields_loop(
                                     match sup.term_index < terms.length {
                                         false -> false,
                                         true -> {
-                                            let t: ProofTermNode = terms[sup.term_index];
-                                            match t.kind == TERM_SCALAR_LITERAL && t.scalar_type == field.type_or_scalar && t.scalar_valid {
+                                            let term_node: ProofTermNode = terms[sup.term_index];
+                                            match term_node.kind == TERM_SCALAR_LITERAL && term_node.scalar_type == field.type_or_scalar && term_node.scalar_valid {
                                                 false -> false,
                                                 true ->
                                                     check_record_fields_loop(
@@ -909,6 +920,7 @@ machine check_record_fields_loop(
                                                         terms,
                                                         offset + 1u64,
                                                         stack,
+                                                        finish_flags,
                                                         stack_len
                                                     )
                                             }
@@ -922,9 +934,10 @@ machine check_record_fields_loop(
                                             match child.found && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
                                                 false -> false,
                                                 true -> {
-                                                    let sp: u64 = stack_len[0u64];
-                                                    stack[sp] = AggregateWorkItem { type_index: child.value, term_index: sup.term_index };
-                                                    stack_len[0u64] = sp + 1u64;
+                                                    let stack_pointer: u64 = stack_len[0u64];
+                                                    stack[stack_pointer] = AggregateWorkItem { type_index: child.value, term_index: sup.term_index };
+                                                    finish_flags[stack_pointer] = 0u8;
+                                                    stack_len[0u64] = stack_pointer + 1u64;
                                                     check_record_fields_loop(
                                                         types,
                                                         fields,
@@ -935,6 +948,7 @@ machine check_record_fields_loop(
                                                         terms,
                                                         offset + 1u64,
                                                         stack,
+                                                        finish_flags,
                                                         stack_len
                                                     )
                                                 }
@@ -949,21 +963,21 @@ machine check_record_fields_loop(
 }
 
 machine work_pair_contains_loop(
-    arr: @[AggregateWorkItem],
-    len: u64,
-    item: AggregateWorkItem,
-    idx: u64
+    items: @[AggregateWorkItem],
+    item_count: u64,
+    target_item: AggregateWorkItem,
+    item_cursor: u64
 ) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires item_count <= items.length
+    requires item_cursor <= item_count
+    terminates by item_count - item_cursor
 {
-    match idx < len {
+    match item_cursor < item_count {
         false -> false,
         true ->
-            match arr[idx].type_index == item.type_index && arr[idx].term_index == item.term_index {
+            match items[item_cursor].type_index == target_item.type_index && items[item_cursor].term_index == target_item.term_index {
                 true -> true,
-                false -> work_pair_contains_loop(arr, len, item, idx + 1u64)
+                false -> work_pair_contains_loop(items, item_count, target_item, item_cursor + 1u64)
             }
     }
 }
@@ -976,40 +990,42 @@ machine aggregate_proof_dfs(
     array_elem_terms: @[u64],
     record_field_terms: @[ProofFieldTerm],
     stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
+    stack_stride: u64,
     stack_len: @mutable [u64],
-    q_len: u64,
-    finish_mask: u64,
+    queue_length: u64,
     active_pairs: @mutable [AggregateWorkItem],
     active_len: u64,
     done_pairs: @mutable [AggregateWorkItem],
     done_len: u64,
-    rem_pairs: u64,
+    remaining_pairs: u64,
     steps: u64,
     max_steps: u64
 ) -> bool
-    requires stack.length <= 64u64
-    requires q_len <= stack.length
+    requires stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK
+    requires stack.length <= finish_flags.length
+    requires stack_stride == stack.length + 1u64
+    requires queue_length <= stack.length
     requires active_len <= active_pairs.length
     requires done_len <= done_pairs.length
-    requires rem_pairs <= 64u64
-    terminates by 65u64 * rem_pairs + q_len
+    requires remaining_pairs <= MAX_UNBOUNDED_AGGREGATE_PAIRS
+    terminates by stack_stride * remaining_pairs + queue_length
 {
     match stack_len.length == 0u64 {
         true -> false,
         false ->
-            match q_len == 0u64 {
+            match queue_length == 0u64 {
                 true -> true,
                 false ->
                     match steps >= max_steps {
                         true -> false,
                         false -> {
-                            let top_idx: u64 = q_len - 1u64;
-                            stack_len[0u64] = top_idx;
-                            let item: AggregateWorkItem = stack[top_idx];
-                            let fbit: u64 = 1u64 << top_idx;
-                            let is_fin: bool = (finish_mask & fbit) != 0u64;
-                            let cleared_mask: u64 = finish_mask & (0xFFFF_FFFF_FFFF_FFFFu64 ^ fbit);
-                            match is_fin {
+                            let top_slot: u64 = queue_length - 1u64;
+                            stack_len[0u64] = top_slot;
+                            let item: AggregateWorkItem = stack[top_slot];
+                            let is_finish: bool = finish_flags[top_slot] != 0u8;
+                            finish_flags[top_slot] = 0u8;
+                            match is_finish {
                                 true ->
                                     match active_len > 0u64 && done_len < done_pairs.length {
                                         false -> false,
@@ -1023,14 +1039,15 @@ machine aggregate_proof_dfs(
                                                 array_elem_terms,
                                                 record_field_terms,
                                                 stack,
+                                                finish_flags,
+                                                stack_stride,
                                                 stack_len,
-                                                top_idx,
-                                                cleared_mask,
+                                                top_slot,
                                                 active_pairs,
                                                 active_len - 1u64,
                                                 done_pairs,
                                                 done_len + 1u64,
-                                                rem_pairs,
+                                                remaining_pairs,
                                                 steps + 1u64,
                                                 max_steps
                                             )
@@ -1053,14 +1070,15 @@ machine aggregate_proof_dfs(
                                                                 array_elem_terms,
                                                                 record_field_terms,
                                                                 stack,
+                                                                finish_flags,
+                                                                stack_stride,
                                                                 stack_len,
-                                                                top_idx,
-                                                                cleared_mask,
+                                                                top_slot,
                                                                 active_pairs,
                                                                 active_len,
                                                                 done_pairs,
                                                                 done_len,
-                                                                rem_pairs,
+                                                                remaining_pairs,
                                                                 steps + 1u64,
                                                                 max_steps
                                                             ),
@@ -1084,14 +1102,15 @@ machine aggregate_proof_dfs(
                                                                                         array_elem_terms,
                                                                                         record_field_terms,
                                                                                         stack,
+                                                                                        finish_flags,
+                                                                                        stack_stride,
                                                                                         stack_len,
-                                                                                        top_idx,
-                                                                                        cleared_mask,
+                                                                                        top_slot,
                                                                                         active_pairs,
                                                                                         active_len,
                                                                                         done_pairs,
                                                                                         done_len,
-                                                                                        rem_pairs,
+                                                                                        remaining_pairs,
                                                                                         steps + 1u64,
                                                                                         max_steps
                                                                                     )
@@ -1107,7 +1126,7 @@ machine aggregate_proof_dfs(
                                                                             match ty.shape == SHAPE_FIXED_ARRAY && term.kind == TERM_ARRAY {
                                                                                 true ->
                                                                                     match ty.has_literal_length && term.type_identity == ty.identity
-                                                                                            && ty.array_length == term.child_len && rem_pairs > 0u64
+                                                                                            && ty.array_length == term.child_len && remaining_pairs > 0u64
                                                                                             && active_len < active_pairs.length {
                                                                                         false -> false,
                                                                                         true -> {
@@ -1120,8 +1139,9 @@ machine aggregate_proof_dfs(
                                                                                                 false -> false,
                                                                                                 true -> {
                                                                                                     active_pairs[active_len] = item;
-                                                                                                    stack[top_idx] = item;
-                                                                                                    stack_len[0u64] = top_idx + 1u64;
+                                                                                                    stack[top_slot] = item;
+                                                                                                    finish_flags[top_slot] = 1u8;
+                                                                                                    stack_len[0u64] = top_slot + 1u64;
                                                                                                     let pushed_ok: bool = push_array_elements_loop(
                                                                                                         array_elem_terms,
                                                                                                         term.child_start,
@@ -1129,11 +1149,12 @@ machine aggregate_proof_dfs(
                                                                                                         child.value,
                                                                                                         0u64,
                                                                                                         stack,
+                                                                                                        finish_flags,
                                                                                                         stack_len
                                                                                                     );
-                                                                                                    let next_q: u64 = stack_len[0u64];
-                                                                                                    match pushed_ok && next_q <= stack.length
-                                                                                                            && 65u64 * (rem_pairs - 1u64) + next_q < 65u64 * rem_pairs + q_len {
+                                                                                                    let next_queue: u64 = stack_len[0u64];
+                                                                                                    match pushed_ok && next_queue <= stack.length
+                                                                                                            && stack_stride * (remaining_pairs - 1u64) + next_queue < stack_stride * remaining_pairs + queue_length {
                                                                                                         false -> false,
                                                                                                         true ->
                                                                                                             aggregate_proof_dfs(
@@ -1144,14 +1165,15 @@ machine aggregate_proof_dfs(
                                                                                                                 array_elem_terms,
                                                                                                                 record_field_terms,
                                                                                                                 stack,
+                                                                                                                finish_flags,
+                                                                                                                stack_stride,
                                                                                                                 stack_len,
-                                                                                                                next_q,
-                                                                                                                cleared_mask | fbit,
+                                                                                                                next_queue,
                                                                                                                 active_pairs,
                                                                                                                 active_len + 1u64,
                                                                                                                 done_pairs,
                                                                                                                 done_len,
-                                                                                                                rem_pairs - 1u64,
+                                                                                                                remaining_pairs - 1u64,
                                                                                                                 steps + 1u64,
                                                                                                                 max_steps
                                                                                                             )
@@ -1165,12 +1187,13 @@ machine aggregate_proof_dfs(
                                                                                             && !term.has_case_identity {
                                                                                         true ->
                                                                                             match term.type_identity == ty.identity && ty.field_len == term.child_len
-                                                                                                    && rem_pairs > 0u64 && active_len < active_pairs.length {
+                                                                                                    && remaining_pairs > 0u64 && active_len < active_pairs.length {
                                                                                                 false -> false,
                                                                                                 true -> {
                                                                                                     active_pairs[active_len] = item;
-                                                                                                    stack[top_idx] = item;
-                                                                                                    stack_len[0u64] = top_idx + 1u64;
+                                                                                                    stack[top_slot] = item;
+                                                                                                    finish_flags[top_slot] = 1u8;
+                                                                                                    stack_len[0u64] = top_slot + 1u64;
                                                                                                     let pushed_ok: bool = check_record_fields_loop(
                                                                                                         types,
                                                                                                         fields,
@@ -1181,11 +1204,12 @@ machine aggregate_proof_dfs(
                                                                                                         terms,
                                                                                                         0u64,
                                                                                                         stack,
+                                                                                                        finish_flags,
                                                                                                         stack_len
                                                                                                     );
-                                                                                                    let next_q: u64 = stack_len[0u64];
-                                                                                                    match pushed_ok && next_q <= stack.length
-                                                                                                            && 65u64 * (rem_pairs - 1u64) + next_q < 65u64 * rem_pairs + q_len {
+                                                                                                    let next_queue: u64 = stack_len[0u64];
+                                                                                                    match pushed_ok && next_queue <= stack.length
+                                                                                                            && stack_stride * (remaining_pairs - 1u64) + next_queue < stack_stride * remaining_pairs + queue_length {
                                                                                                         false -> false,
                                                                                                         true ->
                                                                                                             aggregate_proof_dfs(
@@ -1196,14 +1220,15 @@ machine aggregate_proof_dfs(
                                                                                                                 array_elem_terms,
                                                                                                                 record_field_terms,
                                                                                                                 stack,
+                                                                                                                finish_flags,
+                                                                                                                stack_stride,
                                                                                                                 stack_len,
-                                                                                                                next_q,
-                                                                                                                cleared_mask | fbit,
+                                                                                                                next_queue,
                                                                                                                 active_pairs,
                                                                                                                 active_len + 1u64,
                                                                                                                 done_pairs,
                                                                                                                 done_len,
-                                                                                                                rem_pairs - 1u64,
+                                                                                                                remaining_pairs - 1u64,
                                                                                                                 steps + 1u64,
                                                                                                                 max_steps
                                                                                                             )
@@ -1223,14 +1248,15 @@ machine aggregate_proof_dfs(
                                                                                                         array_elem_terms,
                                                                                                         record_field_terms,
                                                                                                         stack,
+                                                                                                        finish_flags,
+                                                                                                        stack_stride,
                                                                                                         stack_len,
-                                                                                                        top_idx,
-                                                                                                        cleared_mask,
+                                                                                                        top_slot,
                                                                                                         active_pairs,
                                                                                                         active_len,
                                                                                                         done_pairs,
                                                                                                         done_len,
-                                                                                                        rem_pairs,
+                                                                                                        remaining_pairs,
                                                                                                         steps + 1u64,
                                                                                                         max_steps
                                                                                                     )
@@ -1251,6 +1277,56 @@ machine aggregate_proof_dfs(
     }
 }
 
+public machine aggregate_proof_matches_with_scratch(
+    types: @[AggregateTypeRow],
+    fields: @[AggregateFieldRow],
+    caller_formals: @[ProofFormalRow],
+    formal_type_identity: u64,
+    terms: @[ProofTermNode],
+    array_elem_terms: @[u64],
+    record_field_terms: @[ProofFieldTerm],
+    root_term: u64,
+    stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
+    active_pairs: @mutable [AggregateWorkItem],
+    done_pairs: @mutable [AggregateWorkItem],
+    fuel: u64
+) -> bool {
+    let root: LookupU64 = find_unique_type_by_identity_loop(types, formal_type_identity, 0u64, false, 0u64);
+    match root.found && stack.length > 0u64 && stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK && stack.length <= finish_flags.length {
+        false -> false,
+        true -> {
+            let pair_budget: u64 = match done_pairs.length <= MAX_UNBOUNDED_AGGREGATE_PAIRS {
+                true -> done_pairs.length,
+                false -> MAX_UNBOUNDED_AGGREGATE_PAIRS
+            };
+            stack[0u64] = AggregateWorkItem { type_index: root.value, term_index: root_term };
+            finish_flags[0u64] = 0u8;
+            mutable stack_len: [u64; 1] = [1u64];
+            aggregate_proof_dfs(
+                types,
+                fields,
+                caller_formals,
+                terms,
+                array_elem_terms,
+                record_field_terms,
+                stack,
+                finish_flags,
+                stack.length + 1u64,
+                @mutable stack_len[..],
+                1u64,
+                active_pairs,
+                0u64,
+                done_pairs,
+                0u64,
+                pair_budget,
+                0u64,
+                fuel
+            )
+        }
+    }
+}
+
 public machine aggregate_proof_matches(
     types: @[AggregateTypeRow],
     fields: @[AggregateFieldRow],
@@ -1263,33 +1339,22 @@ public machine aggregate_proof_matches(
     stack: @mutable [AggregateWorkItem],
     fuel: u64
 ) -> bool {
-    let root: LookupU64 = find_unique_type_by_identity_loop(types, formal_type_identity, 0u64, false, 0u64);
-    match root.found && stack.length > 0u64 && stack.length <= 64u64 {
-        false -> false,
-        true -> {
-            stack[0u64] = AggregateWorkItem { type_index: root.value, term_index: root_term };
-            mutable stack_len: [u64; 1] = [1u64];
-            mutable active_pairs: [AggregateWorkItem; 64];
-            mutable done_pairs: [AggregateWorkItem; 64];
-            aggregate_proof_dfs(
-                types,
-                fields,
-                caller_formals,
-                terms,
-                array_elem_terms,
-                record_field_terms,
-                stack,
-                @mutable stack_len[..],
-                1u64,
-                0u64,
-                @mutable active_pairs[..],
-                0u64,
-                @mutable done_pairs[..],
-                0u64,
-                64u64,
-                0u64,
-                fuel
-            )
-        }
-    }
+    mutable finish_flags: [u8; 64];
+    mutable active_pairs: [AggregateWorkItem; 64];
+    mutable done_pairs: [AggregateWorkItem; 64];
+    aggregate_proof_matches_with_scratch(
+        types,
+        fields,
+        caller_formals,
+        formal_type_identity,
+        terms,
+        array_elem_terms,
+        record_field_terms,
+        root_term,
+        stack,
+        @mutable finish_flags[..],
+        @mutable active_pairs[..],
+        @mutable done_pairs[..],
+        fuel
+    )
 }
