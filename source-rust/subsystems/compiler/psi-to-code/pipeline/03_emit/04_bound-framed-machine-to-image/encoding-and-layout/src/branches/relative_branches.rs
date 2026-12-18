@@ -23,29 +23,171 @@ pub(super) struct FrameBranchOrigin {
 
 use published_object::placed_body::issuer::PLACER;
 pub use published_object::placed_body::{
-    CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError,
+    CheckedBranchSpan, CheckedFunctionBranches, InstalledFunctionBranches, RelativeBranchError,
 };
 
+enum UniqueMatch<T> {
+    One(T),
+    Missing,
+    Duplicate,
+}
+
+enum UniqueMachineLookup<'a, T> {
+    DirectStrictlySorted(&'a [T]),
+    SortedIndex {
+        items: &'a [T],
+        entries: Vec<(MachineId, usize)>,
+    },
+}
+
+impl<'a, T> UniqueMachineLookup<'a, T> {
+    fn build(items: &'a [T], key: impl Fn(&T) -> MachineId) -> Self {
+        if items.windows(2).all(|pair| key(&pair[0]) < key(&pair[1])) {
+            return Self::DirectStrictlySorted(items);
+        }
+        let mut entries: Vec<(MachineId, usize)> = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (key(item), index))
+            .collect();
+        entries.sort_unstable_by_key(|&(machine, index)| (machine, index));
+        Self::SortedIndex { items, entries }
+    }
+
+    fn find_unique(
+        &self,
+        hint_index: usize,
+        machine: MachineId,
+        key: impl Fn(&T) -> MachineId,
+    ) -> UniqueMatch<&'a T> {
+        match self {
+            Self::DirectStrictlySorted(items) => {
+                if let Some(row) = items.get(hint_index)
+                    && key(row) == machine
+                {
+                    return UniqueMatch::One(row);
+                }
+                match items.binary_search_by_key(&machine, &key) {
+                    Ok(pos) => UniqueMatch::One(&items[pos]),
+                    Err(_) => UniqueMatch::Missing,
+                }
+            }
+            Self::SortedIndex { items, entries } => {
+                let start = entries.partition_point(|&(candidate, _)| candidate < machine);
+                let Some(&(found_machine, item_index)) = entries.get(start) else {
+                    return UniqueMatch::Missing;
+                };
+                if found_machine != machine {
+                    return UniqueMatch::Missing;
+                }
+                if entries
+                    .get(start + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == machine)
+                {
+                    return UniqueMatch::Duplicate;
+                }
+                UniqueMatch::One(&items[item_index])
+            }
+        }
+    }
+}
+
+/// Validate every placed function's relative branches in O(F) when fragments and
+/// branch origins are strictly sorted and aligned (O(F log F) worst case), avoiding
+/// repeated O(F) linear scans per function.
+pub(super) fn validate_all_published_relative_branches(
+    fragments: &FunctionFragmentEmissionPlan,
+    origins: &[FunctionFrameBranchOrigins],
+) -> Box<[InstalledFunctionBranches]> {
+    let fragment_lookup = UniqueMachineLookup::build(&fragments.functions, |f| f.machine);
+    let origin_lookup = UniqueMachineLookup::build(origins, |o| o.machine);
+    let mut functions: Vec<InstalledFunctionBranches> = fragments
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(index, function)| {
+            let checked = match (
+                fragment_lookup.find_unique(index, function.machine, |f| f.machine),
+                origin_lookup.find_unique(index, function.machine, |o| o.machine),
+            ) {
+                (UniqueMatch::Duplicate, _) | (_, UniqueMatch::Duplicate) => {
+                    Err(RelativeBranchError::SourceShapeMismatch(function.machine))
+                }
+                (UniqueMatch::Missing, _) | (_, UniqueMatch::Missing) => {
+                    Err(RelativeBranchError::MissingFunction(function.machine))
+                }
+                (UniqueMatch::One(current), UniqueMatch::One(source_function)) => {
+                    validate_resolved_function_branches(
+                        fragments.target.architecture,
+                        current,
+                        source_function,
+                        &function.bytes,
+                    )
+                }
+            };
+            InstalledFunctionBranches {
+                machine: function.machine,
+                checked,
+            }
+        })
+        .collect();
+    if functions.len() > 1 && !functions.is_sorted_by_key(|row| row.machine) {
+        functions.sort_unstable_by_key(|row| row.machine);
+    }
+    functions.into_boxed_slice()
+}
+
 /// Read each placed branch using the instruction form and target block that belong to it.
+#[cfg(test)]
 pub(super) fn validate_published_relative_branches(
     fragments: &FunctionFragmentEmissionPlan,
     origins: &[FunctionFrameBranchOrigins],
     machine: MachineId,
     bytes: &[u8],
 ) -> Result<CheckedFunctionBranches, RelativeBranchError> {
-    let function = fragments
-        .function(machine)
+    let mut source = origins
+        .iter()
+        .filter(|function| function.machine == machine);
+    let source_function = source
+        .next()
         .ok_or(RelativeBranchError::MissingFunction(machine))?;
-    if u64::try_from(bytes.len()) != Ok(function.byte_count) {
+    if source.next().is_some() {
+        return Err(RelativeBranchError::SourceShapeMismatch(machine));
+    }
+    let mut functions = fragments
+        .functions
+        .iter()
+        .filter(|function| function.machine == machine);
+    let current = functions
+        .next()
+        .ok_or(RelativeBranchError::MissingFunction(machine))?;
+    if functions.next().is_some() {
+        return Err(RelativeBranchError::SourceShapeMismatch(machine));
+    }
+    validate_resolved_function_branches(
+        fragments.target.architecture,
+        current,
+        source_function,
+        bytes,
+    )
+}
+
+fn validate_resolved_function_branches(
+    architecture: Architecture,
+    current: &machine_code::FunctionFragment,
+    source_function: &FunctionFrameBranchOrigins,
+    bytes: &[u8],
+) -> Result<CheckedFunctionBranches, RelativeBranchError> {
+    if u64::try_from(bytes.len()) != Ok(current.byte_count) {
         return Err(RelativeBranchError::ArtifactMismatch);
     }
     let mut rows = Vec::new();
     let mut checked_bytes = Vec::new();
     validate_rows(
-        fragments,
-        origins,
-        machine,
-        function.instructions().filter(|row| row.branch.is_some()),
+        architecture,
+        current,
+        source_function,
+        current.instructions().filter(|row| row.branch.is_some()),
         |row| {
             let start = usize::try_from(row.offset).ok()?;
             bytes.get(start..start.checked_add(row.bytes.len())?)
@@ -66,12 +208,10 @@ pub(super) fn validate_published_relative_branches(
     // Branches target the framed body. The installed symbol also covers the
     // alignment bytes that text placement appends after the last instruction.
     let padding_start = checked_bytes.len();
-    let placed_length = crate::text_placement::padded_function_byte_count(
-        fragments.target.architecture,
-        function.byte_count,
-    )
-    .map_err(|_| RelativeBranchError::ArtifactMismatch)?;
-    let padding = usize::try_from(placed_length - function.byte_count)
+    let placed_length =
+        crate::text_placement::padded_function_byte_count(architecture, current.byte_count)
+            .map_err(|_| RelativeBranchError::ArtifactMismatch)?;
+    let padding = usize::try_from(placed_length - current.byte_count)
         .map_err(|_| RelativeBranchError::OffsetOverflow)?;
     if padding != 0 {
         crate::text_placement::append_x86_64_nop_padding(&mut checked_bytes, padding);
@@ -86,29 +226,15 @@ pub(super) fn validate_published_relative_branches(
 }
 
 fn validate_rows<'a, 'bytes>(
-    fragments: &FunctionFragmentEmissionPlan,
-    origins: &[FunctionFrameBranchOrigins],
-    machine: MachineId,
+    architecture: Architecture,
+    current: &'a machine_code::FunctionFragment,
+    source_function: &FunctionFrameBranchOrigins,
     candidates: impl IntoIterator<Item = &'a FunctionFragmentInstructionSpan>,
     bytes_for: impl Fn(&'a FunctionFragmentInstructionSpan) -> Option<&'bytes [u8]>,
     mut record: impl FnMut(&FunctionFragmentInstructionSpan, &[u8]) -> Result<(), RelativeBranchError>,
 ) -> Result<(), RelativeBranchError> {
     use RelativeBranchError as Error;
-    let mut source = origins
-        .iter()
-        .filter(|function| function.machine == machine);
-    let source_function = source.next().ok_or(Error::MissingFunction(machine))?;
-    if source.next().is_some() {
-        return Err(Error::SourceShapeMismatch(machine));
-    }
-    let mut functions = fragments
-        .functions
-        .iter()
-        .filter(|function| function.machine == machine);
-    let current = functions.next().ok_or(Error::MissingFunction(machine))?;
-    if functions.next().is_some() {
-        return Err(Error::SourceShapeMismatch(machine));
-    }
+    let machine = current.machine;
     let blocks_strictly_sorted = current
         .blocks
         .windows(2)
@@ -207,7 +333,7 @@ fn validate_rows<'a, 'bytes>(
             source_row.elided,
             candidate,
             bytes,
-            fragments.target.architecture,
+            architecture,
             &source_function.controls,
             lookup_block_offset,
         )?;
@@ -431,4 +557,58 @@ pub(super) fn validate_branch_row(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_machine_lookup_handles_strictly_sorted_unsorted_missing_and_duplicate() {
+        let mk = |n: u64| MachineId::new(n).unwrap();
+
+        // 1. Strictly sorted uses zero-alloc DirectStrictlySorted with O(1) hint and O(log F) fallback.
+        let sorted = vec![(mk(2), 20), (mk(5), 50), (mk(9), 90), (mk(14), 140)];
+        let sorted_lookup = UniqueMachineLookup::build(&sorted, |row| row.0);
+        assert!(matches!(
+            sorted_lookup,
+            UniqueMachineLookup::DirectStrictlySorted(_)
+        ));
+        assert!(matches!(
+            sorted_lookup.find_unique(1, mk(5), |row| row.0),
+            UniqueMatch::One(&(_, 50))
+        ));
+        assert!(matches!(
+            sorted_lookup.find_unique(0, mk(14), |row| row.0),
+            UniqueMatch::One(&(_, 140))
+        ));
+        assert!(matches!(
+            sorted_lookup.find_unique(0, mk(7), |row| row.0),
+            UniqueMatch::Missing
+        ));
+
+        // 2. Unsorted with a duplicate uses SortedIndex, returning One/Missing/Duplicate per machine.
+        let unsorted = vec![(mk(9), 90), (mk(2), 20), (mk(5), 50), (mk(2), 21)];
+        let unsorted_lookup = UniqueMachineLookup::build(&unsorted, |row| row.0);
+        assert!(matches!(
+            unsorted_lookup,
+            UniqueMachineLookup::SortedIndex { .. }
+        ));
+        assert!(matches!(
+            unsorted_lookup.find_unique(0, mk(9), |row| row.0),
+            UniqueMatch::One(&(_, 90))
+        ));
+        assert!(matches!(
+            unsorted_lookup.find_unique(0, mk(5), |row| row.0),
+            UniqueMatch::One(&(_, 50))
+        ));
+        assert!(matches!(
+            unsorted_lookup.find_unique(0, mk(2), |row| row.0),
+            UniqueMatch::Duplicate
+        ));
+        assert!(matches!(
+            unsorted_lookup.find_unique(0, mk(7), |row| row.0),
+            UniqueMatch::Missing
+        ));
+    }
 }

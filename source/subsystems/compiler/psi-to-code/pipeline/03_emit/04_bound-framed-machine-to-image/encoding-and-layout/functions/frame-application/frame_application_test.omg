@@ -5,6 +5,14 @@ public trait FrameApplicationTests {
         crashes? Trap;
 }
 
+public data FrameApplicationTestFn = machine() crashes? Trap;
+
+public machine run_frame_application_test<const Test: FrameApplicationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_eq_u64(
     actual: u64,
     expected: u64
@@ -663,4 +671,41 @@ public machine test_fail_closed_unknown_controls_negative_fixups_and_foreign_sta
     assert_true(!|fa|::build_sorted_import_symbols(@bad_sites[..], 1u64, 0u64, @mutable imports[..], @mutable bound[..]).ok);
     let ok_sites: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@good_sites[..], 1u64, 0u64, @mutable imports[..], @mutable bound[..]);
     assert_true(ok_sites.ok && ok_sites.fixed_activation_count == 1u64);
+}
+
+public machine test_block_offset_soa_dense_sorted_and_unsorted_lookup()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+{
+    // 1. Dense 0..N hits O(1) direct index probe.
+    let dense_ids: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let dense_offs: [u64; 4] = [0u64, 16u64, 48u64, 96u64];
+    assert_true(|fa|::block_ids_strictly_sorted(@dense_ids[..]));
+    let d2: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@dense_ids[..], @dense_offs[..], 2u32, true);
+    assert_true(d2.found && d2.offset == 48u64);
+    let d_miss: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@dense_ids[..], @dense_offs[..], 9u32, true);
+    assert_true(!d_miss.found);
+
+    // 2. Sparse strictly sorted hits O(log B) binary search.
+    let sparse_ids: [u32; 5] = [2u32, 7u32, 15u32, 30u32, 64u32];
+    let sparse_offs: [u64; 5] = [8u64, 24u64, 56u64, 120u64, 240u64];
+    assert_true(|fa|::block_ids_strictly_sorted(@sparse_ids[..]));
+    let s0: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offs[..], 2u32, true);
+    assert_true(s0.found && s0.offset == 8u64);
+    let s3: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offs[..], 30u32, true);
+    assert_true(s3.found && s3.offset == 120u64);
+    let s_miss: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offs[..], 16u32, true);
+    assert_true(!s_miss.found);
+
+    // 3. Unsorted & duplicate non-strictly-sorted fall back to linear scan.
+    let uns_ids: [u32; 4] = [30u32, 5u32, 20u32, 10u32];
+    let uns_offs: [u64; 4] = [300u64, 50u64, 200u64, 100u64];
+    assert_true(!|fa|::block_ids_strictly_sorted(@uns_ids[..]));
+    let u2: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@uns_ids[..], @uns_offs[..], 20u32, false);
+    assert_true(u2.found && u2.offset == 200u64);
+    let u_miss: |fa|::BlockOffsetLookup = |fa|::lookup_block_offset_soa(@uns_ids[..], @uns_offs[..], 99u32, false);
+    assert_true(!u_miss.found);
+
+    let dup_ids: [u32; 3] = [1u32, 5u32, 5u32];
+    assert_true(!|fa|::block_ids_strictly_sorted(@dup_ids[..]));
 }

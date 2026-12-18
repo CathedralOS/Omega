@@ -19,9 +19,7 @@ use machine_code::{
 };
 use machine_code::{FunctionTargetFrameProtocolEncoding, TargetFrameProtocolEncodingPlan};
 use published_object::placed_body::issuer::PLACER;
-use published_object::placed_body::{
-    InstalledFunctionBranches, PlacedBodyEvidence, RetainedFrameApplication,
-};
+use published_object::placed_body::{PlacedBodyEvidence, RetainedFrameApplication};
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
@@ -88,25 +86,10 @@ pub(super) fn capture_placed_body_evidence(
     check_installed_branches: bool,
 ) -> PlacedBodyEvidence {
     let installed_branches = check_installed_branches.then(|| {
-        let mut functions: Vec<_> = application
-            .fragments
-            .functions
-            .iter()
-            .map(|function| {
-                let checked = relative_branches::validate_published_relative_branches(
-                    &application.fragments,
-                    branches,
-                    function.machine,
-                    &function.bytes,
-                );
-                InstalledFunctionBranches {
-                    machine: function.machine,
-                    checked,
-                }
-            })
-            .collect();
-        functions.sort_unstable_by_key(|row| row.machine);
-        functions.into_boxed_slice()
+        relative_branches::validate_all_published_relative_branches(
+            &application.fragments,
+            branches,
+        )
     });
     PlacedBodyEvidence::from_placement(
         PLACER,
