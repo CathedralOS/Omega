@@ -151,6 +151,8 @@ public machine validate_returned_loan_family(
     }
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 // Sort and deduplicate runtime-selected element loans in place (1:1 port of
 // `DescriptorLoanChoice::elements`).
 public machine normalize_element_loans(
@@ -158,64 +160,118 @@ public machine normalize_element_loans(
 ) -> u64
     ensures result <= loans.length
 {
-    match loans.length <= 1u64 {
-        true -> loans.length,
-        _ -> {
-            sort_insert(loans, 1u64);
-            let first_loan: u64 = loans[0u64];
-            dedup_sorted(loans, 1u64, 1u64, first_loan)
+    let n: u64 = loans.length;
+    match n <= 1u64 {
+        true -> n,
+        _ ->
+            match is_strictly_sorted_loans(loans, n, 1u64) {
+                true -> n,
+                false -> {
+                    heapify_loans(loans, n, n / 2u64);
+                    extract_loans(loans, n);
+                    let first_loan: u64 = loans[0u64];
+                    dedup_sorted(loans, 1u64, 1u64, first_loan)
+                }
+            }
+    }
+
+    machine is_strictly_sorted_loans(
+        loans: @[u64],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= loans.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match idx > 0u64 {
+                    false -> is_strictly_sorted_loans(loans, count, idx + 1u64),
+                    true ->
+                        match loans[idx - 1u64] < loans[idx] {
+                            true -> is_strictly_sorted_loans(loans, count, idx + 1u64),
+                            false -> false
+                        }
+                }
         }
     }
 
-    machine shift_down(
+    machine sift_down_loans(
         loans: @mutable [u64],
-        cursor_index: u64,
-        candidate_loan: u64
+        root: u64,
+        heap_len: u64,
+        fuel: u64
     )
-        requires cursor_index < loans.length
-        terminates by cursor_index
+        requires heap_len <= loans.length && root < heap_len
+        terminates by fuel
     {
-        transition cursor_index > 0u64 {
-            false -> {
-                loans[0u64] = candidate_loan;
-            },
+        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+            false -> {},
             true -> {
-                let previous_index: u64 = cursor_index - 1u64;
-                let previous_loan: u64 = loans[previous_index];
-                match previous_loan > candidate_loan {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
+                    false -> {},
                     true -> {
-                        loans[cursor_index] = previous_loan;
-                        shift_down(loans, previous_index, candidate_loan)
-                    },
-                    _ -> {
-                        loans[cursor_index] = candidate_loan;
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len {
+                            true ->
+                                match loans[right] > loans[left] {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        match loans[largest] > loans[root] {
+                            true -> {
+                                let tmp: u64 = loans[root];
+                                loans[root] = loans[largest];
+                                loans[largest] = tmp;
+                                sift_down_loans(loans, largest, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
             }
         }
     }
 
-    machine sort_insert(
+    machine heapify_loans(
         loans: @mutable [u64],
-        item_index: u64
+        count: u64,
+        remaining: u64
     )
-        requires item_index >= 1u64
-        requires item_index <= loans.length
-        terminates by loans.length - item_index
+        requires count <= loans.length && remaining <= count
+        terminates by remaining
     {
-        transition item_index < loans.length {
+        transition remaining > 0u64 {
             false -> {},
             true -> {
-                let candidate_loan: u64 = loans[item_index];
-                let previous_loan: u64 = loans[item_index - 1u64];
-                match previous_loan > candidate_loan {
-                    true -> {
-                        loans[item_index] = previous_loan;
-                        shift_down(loans, item_index - 1u64, candidate_loan);
-                    },
-                    _ -> {}
-                };
-                sort_insert(loans, item_index + 1u64)
+                let idx: u64 = remaining - 1u64;
+                sift_down_loans(loans, idx, count, 64u64);
+                heapify_loans(loans, count, idx)
+            }
+        }
+    }
+
+    machine extract_loans(
+        loans: @mutable [u64],
+        end: u64
+    )
+        requires end <= loans.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let max_loan: u64 = loans[0u64];
+                loans[0u64] = loans[last];
+                loans[last] = max_loan;
+                sift_down_loans(loans, 0u64, last, 64u64);
+                extract_loans(loans, last)
             }
         }
     }
