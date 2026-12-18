@@ -3881,12 +3881,22 @@ fn register_specialized_generic_boundary_methods(
                 let Some(id) = lowered else {
                     continue;
                 };
+                let requirement = super::BoundaryRequirement {
+                    owner,
+                    signature: sig_handle,
+                };
+                let service =
+                    context.intern_service_key(super::context::ServiceKey::Declaration(owner));
+                context
+                    .lowered_requirements
+                    .push(super::LoweredRequirement {
+                        service,
+                        requirement,
+                        boundary: id,
+                    });
                 context.specialized_boundary_methods.push(
                     super::context::SpecializedBoundaryMethod {
-                        requirement: super::BoundaryRequirement {
-                            owner,
-                            signature: sig_handle,
-                        },
+                        requirement,
                         boundary_id: id,
                         type_args: type_args.clone(),
                         const_overrides: const_overrides.clone(),
