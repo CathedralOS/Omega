@@ -13,6 +13,8 @@ use {system}/time_host.omg as time_host;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "bench_runtime_omega_lexer" };
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
         feature: |x86|::Feature::Avx2,
         policy: CpuFeaturePolicy::Guaranteed
