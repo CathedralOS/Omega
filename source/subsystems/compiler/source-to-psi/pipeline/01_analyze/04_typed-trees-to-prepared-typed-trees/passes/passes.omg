@@ -1,6 +1,15 @@
-// Stage 04 preparation passes entrypoints wiring all 17 nested applications/
-// and specialization/ subpackages plus all 11 sibling pass modules into
-// `stage04_preparation_passes`.
+// Canonical entry point and facade for `stage04_preparation_passes`.
+//
+// Directory map:
+// - `applications/`: 9 application-preparation sub-packages
+// - `conformances/`: `conformance_specialization`, `conformances_and_binders`,
+//   `default_arguments`
+// - `domains/`: `domain_applications`, `domains_and_math_defs`,
+//   `integer_families`, `quotients_and_propositions`
+// - `rewrites/`: `active_cases`, `headers_sites_and_reflected_fields`,
+//   `installed_interrupts`, `reflected_fields_rewrite`
+// - `specialization/`: 8 specialization sub-packages
+
 use {stage04_applied_conformances}/applied_conformances.omg;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as applied_impl_args;
 use {stage04_call_sites}/call_sites.omg;
@@ -18,17 +27,17 @@ use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg 
 use {stage04_reflection_targets}/reflection_targets.omg as refl_targets;
 use {stage04_specialization_index}/specialization_index.omg as spec_index;
 use {stage04_template_copy_validation}/template_copy_validation.omg as tpl_copy;
-use active_cases.omg as ac;
-use conformance_specialization.omg as cspec;
-use conformances_and_binders.omg as cb;
-use default_arguments.omg as darg;
-use domain_applications.omg as dom;
-use domains_and_math_defs.omg as dmd;
-use headers_sites_and_reflected_fields.omg as hsrf;
-use installed_interrupts.omg as irq;
-use integer_families.omg as ifam;
-use quotients_and_propositions.omg as qp;
-use reflected_fields_rewrite.omg as rfr;
+use conformances/conformance_specialization.omg as cspec;
+use conformances/conformances_and_binders.omg as cb;
+use conformances/default_arguments.omg as darg;
+use domains/domain_applications.omg as dom;
+use domains/domains_and_math_defs.omg as dmd;
+use domains/integer_families.omg as ifam;
+use domains/quotients_and_propositions.omg as qp;
+use rewrites/active_cases.omg as ac;
+use rewrites/headers_sites_and_reflected_fields.omg as hsrf;
+use rewrites/installed_interrupts.omg as irq;
+use rewrites/reflected_fields_rewrite.omg as rfr;
 
 public machine applied_conformance_is_eligible(
     argument_lifetime_count: u64,

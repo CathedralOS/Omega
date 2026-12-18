@@ -8,8 +8,8 @@
 
 use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as selection;
 use {compiler_checked_output}/counts.omg as output;
-use integer_families.omg as ifam;
-use quotients_and_propositions.omg as contracts;
+use domains/integer_families.omg as ifam;
+use domains/quotients_and_propositions.omg as contracts;
 
 public const SYM_KIND_OTHER: u8 = 0u8;
 public const SYM_KIND_MACHINE: u8 = 1u8;

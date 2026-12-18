@@ -45,7 +45,7 @@ use {stage04_applied_implementation_args}/applied_implementation_args.omg as app
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_callable_binder}/callable_binder.omg;
 use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
-use {stage04_preparation_passes}/conformance_specialization.omg as conf_pass;
+use {stage04_preparation_passes}/conformances/conformance_specialization.omg as conf_pass;
 use {stage04_requirement_applications}/requirement_applications.omg as req_app;
 use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
 use {stage04_specialization_index}/specialization_index.omg as spec_idx;
@@ -5194,7 +5194,7 @@ public machine prepare_conformance_declaration(
 }
 
 // Wires `{stage04_applied_conformances}`, `{stage04_applied_implementation_args}`,
-// and `{stage04_preparation_passes}/conformance_specialization.omg` to validate
+// and `{stage04_preparation_passes}/conformances/conformance_specialization.omg` to validate
 // applied generic conformances, capture-group uniqueness, and named conformance routing.
 public machine prepare_conformance_application(
     conformance_sym: u32,

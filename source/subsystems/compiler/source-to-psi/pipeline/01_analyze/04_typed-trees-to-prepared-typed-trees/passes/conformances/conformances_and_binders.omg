@@ -4,8 +4,8 @@
 // 04_typed-trees-to-prepared-typed-trees/src/passes/specialization/conformances/
 // {applied_conformances.rs, callable_binder.rs, requirements.rs, provider_methods.rs}` 1:1.
 
-use integer_families.omg as ifam;
-use quotients_and_propositions.omg as qp;
+use domains/integer_families.omg as ifam;
+use domains/quotients_and_propositions.omg as qp;
 
 public const BINDER_OK: u8 = 0u8;
 public const BINDER_UNSERVED_FULL_INTERFACE: u8 = 1u8;

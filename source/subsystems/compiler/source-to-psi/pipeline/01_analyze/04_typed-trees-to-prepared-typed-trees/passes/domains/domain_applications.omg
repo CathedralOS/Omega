@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
 // 04_typed-trees-to-prepared-typed-trees/src/passes/domain_applications.rs` 1:1.
 
-use integer_families.omg as ifam;
+use domains/integer_families.omg as ifam;
 use {typed_trees_native_locators_and_expression_spans}/expression_span_storage.omg as spans;
 
 public const DOMAIN_STATE_PENDING: u8 = 0u8;
