@@ -4035,6 +4035,8 @@ fn lower_from_side_tables_internal(
                         }
                     }
                 }
+                parents.sort_unstable();
+                parents.dedup();
                 elaboration
                     .module
                     .interfaces
@@ -4123,6 +4125,8 @@ fn lower_from_side_tables_internal(
                         }
                     }
                 }
+                parents.sort_unstable();
+                parents.dedup();
                 elaboration
                     .module
                     .interfaces

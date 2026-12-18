@@ -1016,6 +1016,11 @@ pub(super) fn data_references_any_symbol(
         }
         false
     };
+    if let Some(quotient) = &definition.quotient
+        && type_ref_hits(quotient.carrier)
+    {
+        return true;
+    }
     for member in context.syntax.items.data_members(definition.members) {
         match member {
             syntax_trees::item::DataMember::Field(field) => {

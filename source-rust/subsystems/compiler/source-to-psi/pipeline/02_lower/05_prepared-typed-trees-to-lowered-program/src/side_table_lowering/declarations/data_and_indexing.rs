@@ -416,10 +416,127 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
     Ok(())
 }
 
+fn type_is_mathematical_only(
+    context: &SideTableContext<'_>,
+    type_id: typed_trees::side_table::TypeId,
+    visiting: &mut Vec<u32>,
+    depth: usize,
+) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let pool = &context.typed.type_pool;
+    let Some(row) = pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::GenericInstance => {
+            if matches!(
+                context.resolved.intrinsic(row.data_first),
+                Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness)
+            ) {
+                return true;
+            }
+            if visiting.contains(&row.data_first) {
+                return true;
+            }
+            let Some(item_handle) = context.item_for_symbol(row.data_first) else {
+                return false;
+            };
+            visiting.push(row.data_first);
+            let found = data_item_is_mathematical_only(context, item_handle, visiting, depth + 1);
+            visiting.pop();
+            found
+        }
+        typed_trees::side_table::TypeKind::Data => {
+            if visiting.contains(&row.data_first) {
+                return true;
+            }
+            let Some(item_handle) = context.item_for_symbol(row.data_first) else {
+                return false;
+            };
+            visiting.push(row.data_first);
+            let found = data_item_is_mathematical_only(context, item_handle, visiting, depth + 1);
+            visiting.pop();
+            found
+        }
+        _ => false,
+    }
+}
+
+fn data_item_is_mathematical_only(
+    context: &SideTableContext<'_>,
+    item_handle: syntax_trees::item::ItemHandle,
+    visiting: &mut Vec<u32>,
+    depth: usize,
+) -> bool {
+    let syntax_trees::item::Item::Data(definition) = context.syntax.items.item(item_handle) else {
+        return false;
+    };
+    if let Some(quotient) = &definition.quotient
+        && context
+            .type_reference_type(quotient.carrier)
+            .is_some_and(|carrier| type_is_mathematical_only(context, carrier, visiting, depth + 1))
+    {
+        return true;
+    }
+    context
+        .syntax
+        .items
+        .data_members(definition.members)
+        .iter()
+        .any(|member| match member {
+            syntax_trees::item::DataMember::Field(field) => context
+                .type_reference_type(field.type_reference)
+                .is_some_and(|field_ty| {
+                    type_is_mathematical_only(context, field_ty, visiting, depth + 1)
+                }),
+            syntax_trees::item::DataMember::Variant(variant) => context
+                .syntax
+                .items
+                .data_payload_fields(variant.payload)
+                .iter()
+                .any(|field| {
+                    context
+                        .type_reference_type(field.type_reference)
+                        .is_some_and(|field_ty| {
+                            type_is_mathematical_only(context, field_ty, visiting, depth + 1)
+                        })
+                }),
+            _ => false,
+        })
+}
+
 pub(super) fn is_mathematical_proof_only_machine(
     context: &SideTableContext<'_>,
     machine_decl: &syntax_trees::item::Machine,
 ) -> bool {
+    let syntax = context.syntax;
+    if let &[state_handle] = syntax.items.state_handles(machine_decl.states) {
+        let state = syntax.items.state(state_handle);
+        let mut visiting = Vec::new();
+        let carries_mathematical_type = (state.return_type.is_valid()
+            && context
+                .type_reference_type(state.return_type)
+                .is_some_and(|ty| type_is_mathematical_only(context, ty, &mut visiting, 0)))
+            || syntax
+                .items
+                .state_parameters(state.parameters)
+                .iter()
+                .any(|&handle| {
+                    let formal = syntax.items.state_parameter(handle);
+                    visiting.clear();
+                    context
+                        .type_reference_type(formal.type_reference)
+                        .is_some_and(|ty| type_is_mathematical_only(context, ty, &mut visiting, 0))
+                });
+        if carries_mathematical_type
+            && machine_decl.type_parameters.is_empty()
+            && context.indexed.records.is_empty()
+        {
+            return true;
+        }
+    }
     if machine_decl.is_public
         || !machine_decl.type_parameters.is_empty()
         || !machine_decl.nested_machines.is_empty()

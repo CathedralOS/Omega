@@ -12,10 +12,28 @@ impl BodyLowerer<'_, '_> {
         loop {
             match &place.kind {
                 ExpressionKind::Slot(slot) => {
-                    return match self.scope.borrowed_access(*slot) {
-                        Some(access) => access == ReferenceAccess::Mutable,
-                        None => self.scope.is_mutable(*slot),
-                    };
+                    if let Some(access) = self.scope.borrowed_access(*slot) {
+                        return access == ReferenceAccess::Mutable;
+                    }
+                    if self.scope.is_mutable(*slot) {
+                        return true;
+                    }
+                    return matches!(
+                        place.result,
+                        Some(ValueType::Record(record, ..))
+                            if matches!(
+                                self.context.records.get(record).map(|row| &row.shape),
+                                Some(
+                                    StorageShape::ElementView {
+                                        access: Some(StructuralAccess::MutableBorrow),
+                                        ..
+                                    } | StorageShape::Reference {
+                                        access: StructuralAccess::MutableBorrow,
+                                        ..
+                                    }
+                                )
+                            )
+                    );
                 }
                 ExpressionKind::Field { base, .. }
                 | ExpressionKind::Payload { base, .. }

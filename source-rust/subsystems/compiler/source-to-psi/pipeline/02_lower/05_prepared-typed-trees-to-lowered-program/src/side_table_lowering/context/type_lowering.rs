@@ -1821,6 +1821,17 @@ impl<'a> SideTableContext<'a> {
                     };
                     return Ok(Some(ValueType::plain(ScalarType::Integer(int_ty))));
                 }
+                if matches!(
+                    self.resolved.intrinsic(owner_symbol),
+                    Some(
+                        symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness
+                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Proposition
+                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Identity
+                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Strict
+                    )
+                ) {
+                    return Ok(None);
+                }
                 let Some(item_handle) = self.item_for_symbol(owner_symbol) else {
                     return Err(refuse(
                         machine_id,

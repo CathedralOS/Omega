@@ -8198,3 +8198,126 @@ blocks? {
     );
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn nonpkgrev_local_mutable_slice_service_parents_and_plain_scalar_carrier_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("omega_nonpkgrev_part1_twins_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let publish_inline = |name: &str,
+                          source_text: &str|
+     -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+        let entry = temp_dir.join(format!("{name}.omg"));
+        std::fs::write(&entry, source_text).expect("write test case");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library);
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        let produced = publish_syntax_via_side_tables(request)?;
+        produced.into_portable_publication().map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "additive portable publication seal failed: {error:?}"
+            ))]
+        })
+    };
+
+    // 1. C4 twin: disjoint mutable subslices from a local `@mutable [i32]` view pass,
+    //    while a mutable subslice from a shared local `@[i32]` view fails closed.
+    let disjoint_valid = r#"
+public machine exercise() -> i32 crashes? Trap {
+    mutable entries: [i32; 4] = [10, 20, 30, 40];
+    let items: @mutable [i32] = @mutable entries[..];
+    let left: @mutable [i32] = @mutable items[0..2];
+    let right: @mutable [i32] = @mutable items[2..4];
+    left[0] = 11;
+    right[1] = 41;
+    entries[0] + entries[3]
+}
+"#;
+    let disjoint_artifact = publish_inline("disjoint_local_view_pos", disjoint_valid)
+        .unwrap_or_else(|errors| {
+            panic!(
+                "disjoint mutable subslices from local `@mutable [i32]` must publish: {errors:?}"
+            )
+        });
+    assert_sealed_psi_artifact(&disjoint_artifact);
+
+    let disjoint_invalid = disjoint_valid.replace(
+        "let items: @mutable [i32] = @mutable entries[..];",
+        "let items: @[i32] = @entries[..];",
+    );
+    assert!(
+        publish_inline("disjoint_local_view_neg", &disjoint_invalid).is_err(),
+        "a mutable subslice from a shared local `@[i32]` view must fail closed"
+    );
+
+    // 2. C5: multiple service parents declared in reverse ServiceId order publish canonically.
+    let service_parents_source = r#"
+public boundary trait FirstParent {
+    machine first() -> u64 reaches none;
+}
+
+public boundary trait SecondParent {
+    machine second() -> u64 reaches none;
+}
+
+public boundary trait ChildService: SecondParent + FirstParent {
+    machine child() -> u64 reaches none;
+}
+
+public machine main() -> u64
+reaches ChildService + FirstParent + SecondParent {
+    _ = FirstParent::first();
+    _ = SecondParent::second();
+    ChildService::child()
+}
+"#;
+    let service_parents_artifact = publish_inline("service_parents_order", service_parents_source)
+        .unwrap_or_else(|errors| {
+            panic!("multiple service parents must publish in canonical ServiceId order: {errors:?}")
+        });
+    assert_sealed_psi_artifact(&service_parents_artifact);
+
+    // 3. C1: a policy-qualified `i64 in Wrapping` must not capture the canonical plain `i64`
+    //    field carrier passed `@mutable cursor.position` to a boundary taking `@mutable i64`.
+    let plain_carrier_source = r#"
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+data Cursor {
+    wrapped: i64 in |numeric_policy|::Wrapping;
+    position: i64;
+}
+
+public boundary trait PositionHost {
+    machine advance(position: @mutable i64) -> i64 reaches none;
+}
+
+public machine main() -> i64
+reaches PositionHost {
+    mutable cursor: Cursor = Cursor {
+        wrapped: (1i64) as + |numeric_policy|::Wrapping,
+        position: 0i64,
+    };
+    PositionHost::advance(@mutable cursor.position)
+}
+"#;
+    let plain_carrier_artifact = publish_inline("plain_scalar_carrier", plain_carrier_source)
+        .unwrap_or_else(|errors| {
+            panic!("plain `i64` field alongside `i64 in Wrapping` must publish: {errors:?}")
+        });
+    assert_sealed_psi_artifact(&plain_carrier_artifact);
+    let analyses = terminal_semantics::module_analyses::ModuleAnalyses::new(
+        plain_carrier_artifact.semantic_module(),
+    )
+    .expect("prepare body service analyses");
+    terminal_semantics::body_services::body_service_reaches_in(&analyses, &[])
+        .expect("plain scalar field actual must match formal boundary telescope");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

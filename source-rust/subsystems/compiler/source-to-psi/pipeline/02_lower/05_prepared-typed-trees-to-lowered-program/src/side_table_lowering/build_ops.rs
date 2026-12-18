@@ -954,7 +954,8 @@ fn declaration_operand(
     } else {
         None
     };
-    let path = path_slice?.iter().map(name_pair).collect();
+    let path: Box<[(String, source_text::SourceSpan)]> =
+        path_slice?.iter().map(name_pair).collect();
     let application = if let Some(application) = &argument.application {
         let arguments = application
             .arguments
@@ -981,10 +982,50 @@ fn declaration_operand(
     } else {
         None
     };
+    let structural_type = if !path.is_empty() {
+        let combined_name = path
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        let mut combined_span = path[0].1;
+        if let Some((_, last_span)) = path.last() {
+            combined_span.span.end = last_span.span.end;
+        }
+        match &application {
+            None => Some(Box::new(LoweredBuildType::Named(
+                combined_name,
+                combined_span,
+            ))),
+            Some(app) if app.member.is_none() => app
+                .arguments
+                .iter()
+                .map(|arg| {
+                    if let Some(ty) = &arg.structural_type {
+                        Some((**ty).clone())
+                    } else if let Some((value, _)) = arg.const_unsigned {
+                        Some(LoweredBuildType::ConstUnsigned(value))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Option<Box<[_]>>>()
+                .map(|arguments| {
+                    Box::new(LoweredBuildType::Generic {
+                        name: (combined_name, combined_span),
+                        lifetimes: app.lifetimes.clone(),
+                        arguments,
+                    })
+                }),
+            Some(_) => None,
+        }
+    } else {
+        None
+    };
     Some(LoweredBuildOperand {
         path,
         application,
-        structural_type: None,
+        structural_type,
         const_unsigned: None,
     })
 }
