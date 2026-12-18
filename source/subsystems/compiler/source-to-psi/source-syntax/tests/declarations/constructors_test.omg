@@ -218,12 +218,12 @@ public machine test_applied_constructor_keeps_each_owner()
         true -> {
             match file.roots.tables.type_references.nodes[carrier - 1] {
                 |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
-                    let envelope: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, selection, 13);
-                    let body: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.member, 30);
-                    let selected: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.member, 44);
+                    let envelope: |values|::StaticSymbolApplication = constructor_segment(@file.roots.tables.expressions, selection, 13);
+                    let body: |values|::StaticSymbolApplication = constructor_segment(@file.roots.tables.expressions, envelope.member, 30);
+                    let selected: |values|::StaticSymbolApplication = constructor_segment(@file.roots.tables.expressions, body.member, 44);
                     check(envelope.arguments.count == 1 && body.arguments.count == 1);
-                    let outer: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.arguments.start, 24);
-                    let inner: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.arguments.start, 37);
+                    let outer: |values|::StaticSymbolApplication = constructor_segment(@file.roots.tables.expressions, envelope.arguments.start, 24);
+                    let inner: |values|::StaticSymbolApplication = constructor_segment(@file.roots.tables.expressions, body.arguments.start, 37);
                     check(!|values|::has_application(outer) && !|values|::has_application(inner));
                     check(!|values|::has_application(selected) && selected.member.arena_index == 0);
                 },
@@ -235,7 +235,7 @@ public machine test_applied_constructor_keeps_each_owner()
     }
 }
 
-machine segment(
+machine constructor_segment(
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle,
     start: u64
@@ -251,12 +251,13 @@ machine segment(
             transition table.static_arguments[index - 1] {
                 |values|::StaticMachineArgument::Name { path, application } -> {
                     let member: u64 = path.start.arena_index as u64;
-                    transition member > 0 && member <= table.path_members.length {
+                    transition member > 0 && member - 1 < table.path_members.length {
                         false -> {
                             crash Trap;
                         },
                         true -> {
-                            check(path.count == 1 && table.path_members[member - 1].source_span.span.start == start);
+                            let member_start: u64 = table.path_members[member - 1].source_span.span.start;
+                            check(path.count == 1 && member_start == start);
                             application
                         }
                     }
