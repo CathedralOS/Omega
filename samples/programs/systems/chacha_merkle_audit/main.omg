@@ -1,0 +1,95 @@
+use chacha.omg;
+use merkle.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+
+// Expected exit: 0.
+machine entry_start()
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let plaintext: [u8; 64] = "Ladies and Gentlemen of the class of '99: If I could offer you o";
+    let expected: [u8; 64] = [
+        110,
+        46,
+        53,
+        154,
+        37,
+        104,
+        249,
+        128,
+        65,
+        186,
+        7,
+        40,
+        221,
+        13,
+        105,
+        129,
+        233,
+        126,
+        122,
+        236,
+        29,
+        67,
+        96,
+        194,
+        10,
+        39,
+        175,
+        204,
+        253,
+        159,
+        174,
+        11,
+        249,
+        27,
+        101,
+        197,
+        82,
+        71,
+        51,
+        171,
+        143,
+        89,
+        61,
+        171,
+        205,
+        98,
+        179,
+        87,
+        22,
+        57,
+        214,
+        36,
+        230,
+        81,
+        82,
+        171,
+        143,
+        83,
+        12,
+        53,
+        159,
+        8,
+        97,
+        216
+    ];
+    mutable block: [u8; 64] = plaintext;
+    |chacha|::apply(@mutable block);
+    let encrypted: bool = |merkle|::equal(@block[..], @expected[..]);
+    let audited: bool = |merkle|::audit(@block);
+    |chacha|::apply(@mutable block);
+    let decrypted: bool = |merkle|::equal(@block[..], @plaintext[..]);
+    transition encrypted && audited && decrypted {
+        true -> {
+            |console|::Console::write_line("ChaCha20 verified 64 bytes and recovered the plaintext");
+            |console|::Console::write_line("SHA-256 verified two proofs and rejected record, position and path changes");
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        _ -> {
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    }
+}
