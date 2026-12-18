@@ -4,7 +4,7 @@
 use byte_record.omg as br;
 use byte_region_projection.omg as brp;
 use leaf_copy.omg as lc;
-use structural_copy_observe_entrypoints.omg as entry;
+use structural_copy_observe.omg as entry;
 use structural_observations.omg as obs;
 
 public trait StructuralCopyObserveTests {

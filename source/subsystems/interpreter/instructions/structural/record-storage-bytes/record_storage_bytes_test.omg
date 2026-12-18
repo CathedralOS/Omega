@@ -1,7 +1,7 @@
 use byte_carrier_and_membership_presentation.omg as bcmp;
 use byte_fields.omg as bf;
 use constructor_storage.omg as cs;
-use record_storage_bytes_entrypoints.omg as entry;
+use record_storage_bytes.omg as entry;
 
 public trait RecordStorageBytesTests {
     machine run()

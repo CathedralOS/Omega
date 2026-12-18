@@ -7,7 +7,7 @@ use original_allocation.omg as oa;
 use scalar_array_bindings.omg as sab;
 use retained_regions.omg as rr;
 use storage_contents.omg as sc;
-use structural_storage_entrypoints.omg as ss_ep;
+use structural_storage.omg as ss_ep;
 
 public trait InterpreterStructuralStorageTests {
     machine run()

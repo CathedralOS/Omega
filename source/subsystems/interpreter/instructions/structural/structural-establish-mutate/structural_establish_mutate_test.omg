@@ -5,7 +5,7 @@
 use establishment_contracts.omg as ec;
 use field_mutations.omg as fm;
 use store_validation.omg as sv;
-use structural_establish_mutate_entrypoints.omg as entry;
+use structural_establish_mutate.omg as entry;
 use structural_establishment.omg as est;
 
 public trait StructuralEstablishMutateTests {

@@ -1,7 +1,12 @@
-// Canonical entrypoint facade for `interpreter_structural_storage`, wiring all
-// 6 direct modules (`aggregate_view_regions`, `original_allocation`,
-// `retained_regions`, `runtime_structural_storage`, `scalar_array_bindings`,
-// and `storage_contents`).
+// Package entry point for `interpreter_structural_storage`.
+//
+// Directory map:
+// - `aggregate_view_regions.omg`: aggregate view region bounds and coverage.
+// - `original_allocation.omg`: original allocation resolution.
+// - `retained_regions.omg`: retained storage regions across calls.
+// - `runtime_structural_storage.omg`: runtime structural storage backing.
+// - `scalar_array_bindings.omg`: scalar array binding retirement and GC.
+// - `storage_contents.omg`: structural storage content reads and writes.
 
 use aggregate_view_regions.omg as ss_avr;
 use original_allocation.omg as ss_oa;

@@ -3,7 +3,7 @@
 // and structural-array establishment with lazy projected-case checks.
 
 use owned_value_staging.omg as ov;
-use record_constructors_entrypoints.omg as entry;
+use record_constructors.omg as entry;
 use record_establish.omg as rec;
 use structural_array_establish.omg as arr;
 
