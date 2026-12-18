@@ -48,39 +48,42 @@ public const STEP_COMPUTE: u8 = 0u8;
 public const STEP_REUSE: u8 = 1u8;
 public const STEP_BROADCAST: u8 = 2u8;
 
-public data VectorArray {
+public data VectorArray [copy] {
     base: u32;
     offset: u64;
     count: u64;
     stride: u64;
 }
 
-public data VectorUniform {
+public data VectorUniform [copy] {
     kind: u8;
     bits: u32;
     local: u32;
     val_type: u8;
 }
 
-public data VectorNode {
+public data VectorNode [copy] {
     kind: u8;
     array: VectorArray;
     has_offset: bool;
+    offset: VectorUniform;
     widening: u8;
     uniform: VectorUniform;
     opcode: u32;
     left: u64;
     right: u64;
     pairwise_kind: u8;
+    lane_bytes: u64;
+    signed: bool;
 }
 
-public data VectorLoopTarget {
+public data VectorLoopTarget [copy] {
     kind: u8;
     output: VectorArray;
     acc_local: u32;
 }
 
-public data VectorScheduleStep {
+public data VectorScheduleStep [copy] {
     kind: u8;
     index: u64;
 }
@@ -93,7 +96,18 @@ public data VectorScheduleResult {
     capacity: u64;
     lanes: u32;
     width: u32;
+    needs_s2: bool;
+    needs_s4: bool;
+    has_abs_diff: bool;
+    has_widening_load: bool;
     demand: |sc|::WasmSimd128;
+}
+
+data ScheduleFlags [copy] {
+    needs_s2: bool;
+    needs_s4: bool;
+    has_abs_diff: bool;
+    has_widening_load: bool;
 }
 
 data PendingFrame {
@@ -161,12 +175,36 @@ public machine vector_node_load(
         kind: NODE_LOAD,
         array: array,
         has_offset: has_offset,
+        offset: vector_uniform_const(0u32),
         widening: widening,
         uniform: vector_uniform_const(0u32),
         opcode: 0u32,
         left: 0u64,
         right: 0u64,
-        pairwise_kind: 0u8
+        pairwise_kind: 0u8,
+        lane_bytes: 0u64,
+        signed: false
+    }
+}
+
+public machine vector_node_load_offset(
+    array: VectorArray,
+    offset: VectorUniform,
+    widening: u8
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_LOAD,
+        array: array,
+        has_offset: true,
+        offset: offset,
+        widening: widening,
+        uniform: vector_uniform_const(0u32),
+        opcode: 0u32,
+        left: 0u64,
+        right: 0u64,
+        pairwise_kind: 0u8,
+        lane_bytes: 0u64,
+        signed: false
     }
 }
 
@@ -177,12 +215,15 @@ public machine vector_node_broadcast(
         kind: NODE_BROADCAST,
         array: empty_vector_array(),
         has_offset: false,
+        offset: vector_uniform_const(0u32),
         widening: WIDENING_NONE,
         uniform: source,
         opcode: 0u32,
         left: 0u64,
         right: 0u64,
-        pairwise_kind: 0u8
+        pairwise_kind: 0u8,
+        lane_bytes: 0u64,
+        signed: false
     }
 }
 
@@ -195,12 +236,15 @@ public machine vector_node_binary(
         kind: NODE_BINARY,
         array: empty_vector_array(),
         has_offset: false,
+        offset: vector_uniform_const(0u32),
         widening: WIDENING_NONE,
         uniform: vector_uniform_const(0u32),
         opcode: opcode,
         left: left,
         right: right,
-        pairwise_kind: 0u8
+        pairwise_kind: 0u8,
+        lane_bytes: 0u64,
+        signed: false
     }
 }
 
@@ -214,12 +258,56 @@ public machine vector_node_unary(
         kind: kind,
         array: empty_vector_array(),
         has_offset: false,
+        offset: vector_uniform_const(0u32),
         widening: WIDENING_NONE,
         uniform: vector_uniform_const(0u32),
         opcode: opcode,
         left: operand,
         right: 0u64,
-        pairwise_kind: pairwise_kind
+        pairwise_kind: pairwise_kind,
+        lane_bytes: 4u64,
+        signed: false
+    }
+}
+
+public machine vector_node_shift(
+    opcode: u32,
+    operand: u64,
+    count: VectorUniform
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_SHIFT,
+        array: empty_vector_array(),
+        has_offset: false,
+        offset: vector_uniform_const(0u32),
+        widening: WIDENING_NONE,
+        uniform: count,
+        opcode: opcode,
+        left: operand,
+        right: 0u64,
+        pairwise_kind: 0u8,
+        lane_bytes: 0u64,
+        signed: false
+    }
+}
+
+public machine vector_node_abs(
+    lane_bytes: u64,
+    operand: u64
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_ABS,
+        array: empty_vector_array(),
+        has_offset: false,
+        offset: vector_uniform_const(0u32),
+        widening: WIDENING_NONE,
+        uniform: vector_uniform_const(0u32),
+        opcode: 0u32,
+        left: operand,
+        right: 0u64,
+        pairwise_kind: 0u8,
+        lane_bytes: lane_bytes,
+        signed: true
     }
 }
 
@@ -231,12 +319,37 @@ public machine vector_node_abs_diff(
         kind: NODE_ABS_DIFF,
         array: empty_vector_array(),
         has_offset: false,
+        offset: vector_uniform_const(0u32),
         widening: WIDENING_NONE,
         uniform: vector_uniform_const(0u32),
         opcode: 0u32,
         left: left,
         right: right,
-        pairwise_kind: 0u8
+        pairwise_kind: 0u8,
+        lane_bytes: 1u64,
+        signed: false
+    }
+}
+
+public machine vector_node_abs_diff_typed(
+    lane_bytes: u64,
+    signed: bool,
+    left: u64,
+    right: u64
+) -> VectorNode {
+    VectorNode {
+        kind: NODE_ABS_DIFF,
+        array: empty_vector_array(),
+        has_offset: false,
+        offset: vector_uniform_const(0u32),
+        widening: WIDENING_NONE,
+        uniform: vector_uniform_const(0u32),
+        opcode: 0u32,
+        left: left,
+        right: right,
+        pairwise_kind: 0u8,
+        lane_bytes: lane_bytes,
+        signed: signed
     }
 }
 
@@ -269,6 +382,10 @@ machine invalid_schedule(
         capacity: 0u64,
         lanes: 0u32,
         width: 0u32,
+        needs_s2: false,
+        needs_s4: false,
+        has_abs_diff: false,
+        has_widening_load: false,
         demand: empty_demand()
     }
 }
@@ -471,7 +588,7 @@ machine finish_schedule(
     reused_count: u16,
     capacity_in: u64,
     demand_in: |sc|::WasmSimd128,
-    has_abs_diff: bool
+    flags: ScheduleFlags
 ) -> VectorScheduleResult
     ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count
 {
@@ -479,7 +596,7 @@ machine finish_schedule(
         false -> invalid_schedule(),
         true -> {
             let peak_with_reuse: u16 = sat_add_u16(demand_in.peak_vectors, reused_count);
-            let peak_final: u16 = match has_abs_diff {
+            let peak_final: u16 = match flags.has_abs_diff {
                 true -> sat_add_u16(peak_with_reuse, 1u16),
                 false -> peak_with_reuse
             };
@@ -532,6 +649,10 @@ machine finish_schedule(
                                                 capacity: capacity_final,
                                                 lanes: lanes,
                                                 width: width,
+                                                needs_s2: flags.needs_s2,
+                                                needs_s4: flags.needs_s4,
+                                                has_abs_diff: flags.has_abs_diff,
+                                                has_widening_load: flags.has_widening_load,
                                                 demand: demand_final
                                             }
                                         }
@@ -571,7 +692,7 @@ machine schedule_dfs_step(
     capacity: u64,
     demand: |sc|::WasmSimd128,
     depth: u16,
-    has_abs_diff: bool,
+    flags: ScheduleFlags,
     out_steps: @mutable [VectorScheduleStep],
     out_reused: @mutable [bool],
     out_broadcasts: @mutable [VectorUniform],
@@ -585,8 +706,7 @@ machine schedule_dfs_step(
     terminates by rem_steps
 {
     transition pending_len == 0u64 {
-        true ->
-            finish_schedule(target, bound, lane_bytes, node_count, scheduled_count, step_count, broadcast_count, reused_count, capacity, demand, has_abs_diff),
+        true -> finish_schedule(target, bound, lane_bytes, node_count, scheduled_count, step_count, broadcast_count, reused_count, capacity, demand, flags),
         false -> {
             transition rem_steps == 0u64 {
                 true -> invalid_schedule(),
@@ -616,7 +736,7 @@ machine schedule_dfs_step(
                                         capacity,
                                         demand,
                                         depth,
-                                        has_abs_diff,
+                                        flags,
                                         out_steps,
                                         out_reused,
                                         out_broadcasts,
@@ -640,7 +760,7 @@ machine schedule_dfs_step(
                                         capacity,
                                         demand,
                                         depth,
-                                        has_abs_diff,
+                                        flags,
                                         out_steps,
                                         out_reused,
                                         out_broadcasts,
@@ -672,7 +792,7 @@ machine schedule_visit_unready(
     capacity: u64,
     demand: |sc|::WasmSimd128,
     depth: u16,
-    has_abs_diff: bool,
+    flags: ScheduleFlags,
     out_steps: @mutable [VectorScheduleStep],
     out_reused: @mutable [bool],
     out_broadcasts: @mutable [VectorUniform],
@@ -735,7 +855,7 @@ machine schedule_visit_unready(
                                 capacity,
                                 next_demand,
                                 next_depth,
-                                has_abs_diff,
+                                flags,
                                 out_steps,
                                 out_reused,
                                 out_broadcasts,
@@ -782,7 +902,7 @@ machine schedule_visit_unready(
                                         capacity,
                                         next_demand,
                                         next_depth,
-                                        has_abs_diff,
+                                        flags,
                                         out_steps,
                                         out_reused,
                                         out_broadcasts,
@@ -824,7 +944,7 @@ machine schedule_visit_unready(
                                                 capacity,
                                                 demand,
                                                 depth,
-                                                has_abs_diff,
+                                                flags,
                                                 out_steps,
                                                 out_reused,
                                                 out_broadcasts,
@@ -858,7 +978,7 @@ machine schedule_visit_unready(
                                                         capacity,
                                                         demand,
                                                         depth,
-                                                        has_abs_diff,
+                                                        flags,
                                                         out_steps,
                                                         out_reused,
                                                         out_broadcasts,
@@ -884,7 +1004,7 @@ machine schedule_visit_unready(
                                                 capacity,
                                                 demand,
                                                 depth,
-                                                has_abs_diff,
+                                                flags,
                                                 out_steps,
                                                 out_reused,
                                                 out_broadcasts,
@@ -918,7 +1038,7 @@ machine schedule_visit_ready(
     capacity: u64,
     demand: |sc|::WasmSimd128,
     depth: u16,
-    has_abs_diff: bool,
+    flags: ScheduleFlags,
     out_steps: @mutable [VectorScheduleStep],
     out_reused: @mutable [bool],
     out_broadcasts: @mutable [VectorUniform],
@@ -954,6 +1074,12 @@ machine schedule_visit_ready(
                                 peak_vectors: max_u16(demand.peak_vectors, next_depth),
                                 reduction: demand.reduction
                             };
+                            let next_flags: ScheduleFlags = ScheduleFlags {
+                                needs_s2: flags.needs_s2 || nodes[idx].array.stride == 2u64,
+                                needs_s4: flags.needs_s4 || nodes[idx].array.stride == 4u64,
+                                has_abs_diff: flags.has_abs_diff,
+                                has_widening_load: flags.has_widening_load || nodes[idx].widening != WIDENING_NONE
+                            };
                             schedule_dfs_step(
                                 target,
                                 bound,
@@ -970,7 +1096,7 @@ machine schedule_visit_ready(
                                 min_u64(capacity, nodes[idx].array.count),
                                 next_demand,
                                 next_depth,
-                                has_abs_diff,
+                                next_flags,
                                 out_steps,
                                 out_reused,
                                 out_broadcasts,
@@ -1024,7 +1150,12 @@ machine schedule_visit_ready(
                                         capacity,
                                         next_demand,
                                         next_depth,
-                                        has_abs_diff || is_abs_diff,
+                                        ScheduleFlags {
+                                            needs_s2: flags.needs_s2,
+                                            needs_s4: flags.needs_s4,
+                                            has_abs_diff: flags.has_abs_diff || is_abs_diff,
+                                            has_widening_load: flags.has_widening_load
+                                        },
                                         out_steps,
                                         out_reused,
                                         out_broadcasts,
@@ -1066,7 +1197,7 @@ machine schedule_visit_ready(
                                 capacity,
                                 next_demand,
                                 depth,
-                                has_abs_diff,
+                                flags,
                                 out_steps,
                                 out_reused,
                                 out_broadcasts,
@@ -1107,6 +1238,12 @@ public machine schedule_counted_loop(
                 false -> 0xFFFFFFFFFFFFFFFFu64
             };
             let max_steps: u64 = node_count * 8u64 + 16u64;
+            let init_flags: ScheduleFlags = ScheduleFlags {
+                needs_s2: target.kind == TARGET_MAP && target.output.stride == 2u64,
+                needs_s4: target.kind == TARGET_MAP && target.output.stride == 4u64,
+                has_abs_diff: false,
+                has_widening_load: false
+            };
             schedule_dfs_step(
                 target,
                 bound,
@@ -1123,7 +1260,7 @@ public machine schedule_counted_loop(
                 init_capacity,
                 empty_demand(),
                 0u16,
-                false,
+                init_flags,
                 out_steps,
                 out_reused,
                 out_broadcasts,

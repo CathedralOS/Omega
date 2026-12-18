@@ -186,6 +186,7 @@ public const OP_I64_ROTR: u8 = 79u8;
 public const OP_I64_LOAD: u8 = 80u8;
 public const OP_I64_GE_U: u8 = 81u8;
 public const OP_I32_GE_U: u8 = 82u8;
+public const OP_F32_CONST: u8 = 83u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;
@@ -412,6 +413,32 @@ public machine wasm_op_simd_mem(
         imm_u64: 0u64,
         imm_len: 0u8,
         imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_simd_mem_lane(
+    subopcode: u32,
+    mem_align: u32,
+    mem_offset: u64,
+    lane: u8
+) -> WasmOp {
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_SIMD_FD,
+        block_type: 0u8,
+        has_memarg: true,
+        mem_align: mem_align,
+        mem_offset: mem_offset,
+        subopcode: subopcode,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 1u8,
+        imm0: lane,
         imm1: 0u8,
         imm2: 0u8,
         imm3: 0u8,

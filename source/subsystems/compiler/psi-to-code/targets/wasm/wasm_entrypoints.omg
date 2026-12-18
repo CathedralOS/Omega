@@ -26,6 +26,7 @@ use lowering/peephole.omg as peep;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_emit.omg as vemit;
 use lowering/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
@@ -580,4 +581,25 @@ public machine wasm_wraps_word_to_halfword(
     requires fn_count <= functions.length && op_count <= ops.length
 {
     |vnarrow|::wraps_word_to_halfword(functions, fn_count, ops, op_count, callee)
+}
+
+public machine wasm_emit_counted_loop(
+    cfg: |vemit|::VectorEmitConfig,
+    sched: @|vsched|::VectorScheduleResult,
+    nodes: @[|vsched|::VectorNode],
+    node_count: u64,
+    steps: @[|vsched|::VectorScheduleStep],
+    reused: @[bool],
+    broadcasts: @[|vsched|::VectorUniform],
+    start_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_op_cursor: u64,
+    out_local_types: @mutable [u8]
+) -> |vemit|::VectorEmitResult
+    requires node_count <= nodes.length && node_count <= reused.length
+    requires sched.step_count <= steps.length && sched.broadcast_count <= broadcasts.length
+    requires start_op_cursor <= out_ops.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    |vemit|::emit_counted_loop(cfg, sched, nodes, node_count, steps, reused, broadcasts, start_local, out_ops, start_op_cursor, out_local_types)
 }

@@ -16,6 +16,7 @@ use lowering/memory_layout.omg as mlay;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_emit.omg as vemit;
 use lowering/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
@@ -3753,4 +3754,226 @@ public machine test_wasm_vectorize_narrow(
     ops[9u64].storage_has_window_end = true;
     require_ok(!|entry|::wasm_wraps_word_to_halfword(@functions[..], 3u64, @ops[..], 19u64, 1u64));
     bufs.bytes_buf[0u64] = 0u8;
+}
+
+machine count_op_kind(
+    ops: @[|am|::WasmOp],
+    count: u64,
+    kind: u8,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires count <= ops.length && cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> acc,
+        true -> {
+            let hit: u64 = match ops[cursor].kind == kind {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let next_acc: u64 = match acc < count {
+                true -> acc + hit,
+                false -> acc
+            };
+            count_op_kind(ops, count, kind, cursor + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_simd_subop(
+    ops: @[|am|::WasmOp],
+    count: u64,
+    subop: u32,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires count <= ops.length && cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        false -> acc,
+        true -> {
+            let hit: u64 = match ops[cursor].kind == |am|::OP_PREFIXED && ops[cursor].subopcode == subop {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let next_acc: u64 = match acc < count {
+                true -> acc + hit,
+                false -> acc
+            };
+            count_simd_subop(ops, count, subop, cursor + 1u64, next_acc)
+        }
+    }
+}
+
+public machine test_wasm_vectorize_emit(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Verify OP_F32_CONST encodes canonically as 0x43 + 4 LE bytes (1.0f32 = 0x3F800000).
+    let enc_f32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_u32(|am|::OP_F32_CONST, 0x3F800000u32));
+    require_ok(enc_f32.status == |leb|::CODEC_OK && enc_f32.next_cursor == 5u64);
+    require_ok(bufs.bytes_buf[0u64] == 0x43u8 && bufs.bytes_buf[1u64] == 0x00u8 && bufs.bytes_buf[4u64] == 0x3Fu8);
+
+    mutable nodes: [|vsched|::VectorNode; 8] = zero_value::<[|vsched|::VectorNode; 8]>();
+    mutable steps: [|vsched|::VectorScheduleStep; 16] = zero_value::<[|vsched|::VectorScheduleStep; 16]>();
+    mutable reused: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable broadcasts: [|vsched|::VectorUniform; 8] = zero_value::<[|vsched|::VectorUniform; 8]>();
+    mutable out_ops: [|am|::WasmOp; 384] = zero_value::<[|am|::WasmOp; 384]>();
+    mutable local_types: [u8; 32] = zero_value::<[u8; 32]>();
+
+    // 1. Shared load map with narrowing i32 -> i16 packed store: (x * 3) + x, bound=7 (width=1).
+    let src_arr: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 20u64, stride: 4u64 };
+    let out_arr: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 80u64, count: 20u64, stride: 2u64 };
+    let target_map: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget { kind: |vsched|::TARGET_MAP, output: out_arr, acc_local: 0u32 };
+    let b7: |vsched|::VectorUniform = |vsched|::vector_uniform_const(7u32);
+    nodes[0u64] = |vsched|::vector_node_load(src_arr, false, |vsched|::WIDENING_NONE);
+    nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(3u32));
+    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[3u64] = |vsched|::vector_node_binary(|simd|::SUBOP_I32X4_ADD, 2u64, 0u64);
+
+    let sched1: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_map,
+        @b7,
+        4u64,
+        3u64,
+        @nodes[..],
+        4u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(sched1.valid && sched1.needs_s2 && sched1.needs_s4 && !sched1.has_abs_diff && !sched1.has_widening_load);
+
+    let cfg1: |vemit|::VectorEmitConfig = |vemit|::VectorEmitConfig {
+        index_local: 0u32,
+        index_val_type: |vemit|::VALTYPE_I64,
+        bound: b7,
+        target: target_map,
+        lane_bytes: 4u64,
+        is_float: false
+    };
+    let res1: |vemit|::VectorEmitResult = |entry|::wasm_emit_counted_loop(
+        cfg1,
+        @sched1,
+        @nodes[..],
+        4u64,
+        @steps[..],
+        @reused[..],
+        @broadcasts[..],
+        3u32,
+        @mutable out_ops[..],
+        0u64,
+        @mutable local_types[..]
+    );
+    require_ok(res1.ok && res1.op_count > 40u64 && res1.allocated_locals == 8u64);
+    require_ok(count_simd_subop(@out_ops[..], res1.op_count, |simd|::SUBOP_V128_LOAD, 0u64, 0u64) == 1u64);
+    require_ok(count_simd_subop(@out_ops[..], res1.op_count, |simd|::SUBOP_I32X4_SPLAT, 0u64, 0u64) == 1u64);
+    require_ok(count_simd_subop(@out_ops[..], res1.op_count, |simd|::SUBOP_V128_STORE64_LANE, 0u64, 0u64) == 1u64);
+    require_ok(count_op_kind(@out_ops[..], res1.op_count, |am|::OP_LOCAL_TEE, 0u64, 0u64) >= 3u64);
+
+    // 2. u8 SAD reduction with width=4: emits 4 accumulators, fold_accumulators, cleanup, and horizontal sum.
+    let arr_a: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 64u64, stride: 1u64 };
+    let arr_b: |vsched|::VectorArray = |vsched|::VectorArray { base: 2u32, offset: 0u64, count: 64u64, stride: 1u64 };
+    let target_red: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget {
+        kind: |vsched|::TARGET_REDUCTION,
+        output: |vsched|::empty_vector_array(),
+        acc_local: 3u32
+    };
+    let b_dyn: |vsched|::VectorUniform = |vsched|::vector_uniform_local(4u32, |vemit|::VALTYPE_I64);
+    nodes[0u64] = |vsched|::vector_node_load(arr_a, false, |vsched|::WIDENING_NONE);
+    nodes[1u64] = |vsched|::vector_node_load(arr_b, false, |vsched|::WIDENING_NONE);
+    nodes[2u64] = |vsched|::vector_node_abs_diff_typed(1u64, false, 0u64, 1u64);
+    nodes[3u64] = |vsched|::vector_node_unary(|vsched|::NODE_PAIRWISE_SUM, 0u32, 2u64, |vsched|::PAIRWISE_U8_TO_I32);
+
+    let sched2: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_red,
+        @b_dyn,
+        1u64,
+        3u64,
+        @nodes[..],
+        4u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(sched2.valid && sched2.width == 4u32 && sched2.has_abs_diff && !sched2.needs_s2 && !sched2.needs_s4);
+
+    let cfg2: |vemit|::VectorEmitConfig = |vemit|::VectorEmitConfig {
+        index_local: 0u32,
+        index_val_type: |vemit|::VALTYPE_I64,
+        bound: b_dyn,
+        target: target_red,
+        lane_bytes: 1u64,
+        is_float: false
+    };
+    let res2: |vemit|::VectorEmitResult = |entry|::wasm_emit_counted_loop(
+        cfg2,
+        @sched2,
+        @nodes[..],
+        4u64,
+        @steps[..],
+        @reused[..],
+        @broadcasts[..],
+        5u32,
+        @mutable out_ops[..],
+        0u64,
+        @mutable local_types[..]
+    );
+    require_ok(res2.ok && res2.op_count > 120u64);
+    require_ok(count_simd_subop(@out_ops[..], res2.op_count, |simd|::SUBOP_V128_CONST, 0u64, 0u64) == 4u64);
+    require_ok(count_simd_subop(@out_ops[..], res2.op_count, |vemit|::SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U, 0u64, 0u64) == 5u64);
+    require_ok(count_simd_subop(@out_ops[..], res2.op_count, |simd|::SUBOP_I32X4_EXTRACT_LANE, 0u64, 0u64) == 2u64);
+
+    // 3. Widening i16 -> i32 map with width=4 uses paired v128.load + extend_{low,high} in main and load16x4_s in cleanup.
+    let src_i16: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 0u64, count: 40u64, stride: 2u64 };
+    let dst_i32: |vsched|::VectorArray = |vsched|::VectorArray { base: 2u32, offset: 0u64, count: 40u64, stride: 4u64 };
+    let target_w: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget { kind: |vsched|::TARGET_MAP, output: dst_i32, acc_local: 0u32 };
+    let b32: |vsched|::VectorUniform = |vsched|::vector_uniform_const(32u32);
+    nodes[0u64] = |vsched|::vector_node_load(src_i16, false, |vsched|::WIDENING_I16_TO_I32_S);
+    nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(2u32));
+    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+
+    let sched3: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
+        @target_w,
+        @b32,
+        4u64,
+        2u64,
+        @nodes[..],
+        3u64,
+        @mutable steps[..],
+        @mutable reused[..],
+        @mutable broadcasts[..]
+    );
+    require_ok(sched3.valid && sched3.width == 4u32 && sched3.has_widening_load);
+
+    let cfg3: |vemit|::VectorEmitConfig = |vemit|::VectorEmitConfig {
+        index_local: 0u32,
+        index_val_type: |vemit|::VALTYPE_I64,
+        bound: b32,
+        target: target_w,
+        lane_bytes: 4u64,
+        is_float: false
+    };
+    let res3: |vemit|::VectorEmitResult = |entry|::wasm_emit_counted_loop(
+        cfg3,
+        @sched3,
+        @nodes[..],
+        3u64,
+        @steps[..],
+        @reused[..],
+        @broadcasts[..],
+        3u32,
+        @mutable out_ops[..],
+        0u64,
+        @mutable local_types[..]
+    );
+    require_ok(res3.ok);
+    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S, 0u64, 0u64) == 2u64);
+    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S, 0u64, 0u64) == 2u64);
+    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |simd|::SUBOP_V128_LOAD16X4_S, 0u64, 0u64) == 1u64);
 }

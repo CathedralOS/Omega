@@ -17,10 +17,15 @@ enum Step {
 pub(super) struct Schedule {
     order: Vec<Step>,
     reused: Vec<bool>,
+    reused_count: u16,
     broadcasts: Vec<Uniform>,
     capacity: u64,
     lanes: u32,
     width: u32,
+    needs_s2: bool,
+    needs_s4: bool,
+    has_abs_diff: bool,
+    has_widening_load: bool,
 }
 
 impl CountedLoop {
@@ -44,6 +49,16 @@ impl CountedLoop {
         let mut demand = WasmSimd128::default();
         let mut depth = 0u16;
         let mut has_abs_diff = false;
+        let mut has_widening_load = false;
+        let mut needs_s2 = false;
+        let mut needs_s4 = false;
+        if let LoopTarget::Map { output } = self.target {
+            match output.stride {
+                2 => needs_s2 = true,
+                4 => needs_s4 = true,
+                _ => {}
+            }
+        }
         while let Some((index, ready)) = pending.pop() {
             let node = nodes[index];
             if !ready {
@@ -109,8 +124,14 @@ impl CountedLoop {
                             return None;
                         }
                     }
+                    match array.stride {
+                        2 => needs_s2 = true,
+                        4 => needs_s4 = true,
+                        _ => {}
+                    }
                     demand.loads += 1;
                     if widening != Widening::None {
+                        has_widening_load = true;
                         demand.other_arithmetic += 1;
                     }
                     capacity = capacity.min(array.count);
@@ -176,10 +197,15 @@ impl CountedLoop {
         (vectors > 0).then(|| Schedule {
             order,
             reused,
+            reused_count,
             broadcasts,
             capacity,
             lanes,
             width: demand.group_width(vectors),
+            needs_s2,
+            needs_s4,
+            has_abs_diff,
+            has_widening_load,
         })
     }
 
@@ -285,39 +311,23 @@ impl CountedLoop {
             out.extend([simd_op(splat), LocalSet(local)]);
         }
 
-        // Determine which scaled stride locals are needed across loads and store.
-        let mut needs_s2 = false;
-        let mut needs_s4 = false;
-        if let LoopTarget::Map { output } = self.target {
-            match output.stride {
-                2 => needs_s2 = true,
-                4 => needs_s4 = true,
-                _ => {}
-            }
-        }
-        let mut needs_abs_scratch = false;
-        let mut pair_locals: Vec<Option<u32>> = vec![None; self.expression.nodes.len()];
-        for (idx, node) in self.expression.nodes.iter().enumerate() {
-            match *node {
-                Node::Load {
-                    array, widening, ..
-                } => {
-                    match array.stride {
-                        2 => needs_s2 = true,
-                        4 => needs_s4 = true,
-                        _ => {}
+        let pair_locals: Vec<Option<u32>> = if schedule.width > 1 && schedule.has_widening_load {
+            self.expression
+                .nodes
+                .iter()
+                .map(|node| match *node {
+                    Node::Load { widening, .. } if widening != Widening::None => {
+                        Some(context.alloc_local(ValType::V128))
                     }
-                    if widening != Widening::None && schedule.width > 1 {
-                        pair_locals[idx] = Some(context.alloc_local(ValType::V128));
-                    }
-                }
-                Node::AbsDiff(..) => needs_abs_scratch = true,
-                _ => {}
-            }
-        }
-        let off_s2 = needs_s2.then(|| context.alloc_local(ValType::I32));
-        let off_s4 = needs_s4.then(|| context.alloc_local(ValType::I32));
-        let abs_scratch = needs_abs_scratch.then(|| {
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let off_s2 = schedule.needs_s2.then(|| context.alloc_local(ValType::I32));
+        let off_s4 = schedule.needs_s4.then(|| context.alloc_local(ValType::I32));
+        let abs_scratch = schedule.has_abs_diff.then(|| {
             (
                 context.alloc_local(ValType::V128),
                 context.alloc_local(ValType::V128),
@@ -336,13 +346,18 @@ impl CountedLoop {
             Vec::new()
         };
 
-        let group = Group {
-            candidate: &self,
-            saved: schedule
+        let saved = if schedule.reused_count > 0 {
+            schedule
                 .reused
                 .iter()
                 .map(|&reuse| reuse.then(|| context.alloc_local(ValType::V128)))
-                .collect(),
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let group = Group {
+            candidate: &self,
+            saved,
             pair_locals,
             schedule,
             elem_index,
@@ -511,7 +526,7 @@ impl Group<'_> {
             }
             Widening::I16ToI32 { signed } => {
                 if width > 1
-                    && let Some(pair_local) = self.pair_locals[node_idx]
+                    && let Some(pair_local) = self.pair_locals.get(node_idx).copied().flatten()
                 {
                     if copy.is_multiple_of(2) {
                         let offset = array.offset + (copy / 2) * 16;
@@ -553,7 +568,7 @@ impl Group<'_> {
             }
             Widening::I8ToI16 { signed } => {
                 if width > 1
-                    && let Some(pair_local) = self.pair_locals[node_idx]
+                    && let Some(pair_local) = self.pair_locals.get(node_idx).copied().flatten()
                 {
                     if copy.is_multiple_of(2) {
                         let offset = array.offset + (copy / 2) * 16;
@@ -595,7 +610,7 @@ impl Group<'_> {
             }
             Widening::I8ToI32 { signed } => {
                 if width > 1
-                    && let Some(pair_local) = self.pair_locals[node_idx]
+                    && let Some(pair_local) = self.pair_locals.get(node_idx).copied().flatten()
                 {
                     if copy.is_multiple_of(2) {
                         let offset = array.offset + (copy / 2) * 8;
@@ -737,7 +752,7 @@ impl Group<'_> {
                     }
                 },
             }
-            if let Some(local) = self.saved[index] {
+            if let Some(local) = self.saved.get(index).copied().flatten() {
                 out.push(LocalTee(local));
             }
         }

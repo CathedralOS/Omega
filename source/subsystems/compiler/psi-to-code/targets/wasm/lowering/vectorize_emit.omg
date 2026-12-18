@@ -1,0 +1,1717 @@
+// WebAssembly SIMD128 counted-loop instruction emitter (`CountedLoop::emit` & `Group::emit`).
+//
+// Mirrors `targets/wasm/src/lower/vectorize/emit.rs` 1:1 with zero heap allocation
+// and proved totality: emits unsigned trip-count & memory-bounds guards, runtime
+// alias checks, dynamic load-offset rebasing, loop-invariant broadcast splats,
+// unrolled main loop + paired widening loads + single-vector cleanup loop,
+// reduction accumulator folding, horizontal `i32x4` sum, and induction writeback.
+
+use lowering/atomics_and_memory64.omg as am;
+use lowering/vectorize_schedule.omg as vs;
+use simd/simd_emit.omg as semit;
+use simd/simd_v128.omg as simd;
+
+public const VALTYPE_I32: u8 = 0x7Fu8;
+public const VALTYPE_I64: u8 = 0x7Eu8;
+public const VALTYPE_F32: u8 = 0x7Du8;
+public const VALTYPE_V128: u8 = 0x7Bu8;
+
+// `0xFD` pairwise extending add subopcodes (Wasm Fixed-Width SIMD spec).
+public const SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_S: u32 = 0x7Cu32;
+public const SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U: u32 = 0x7Du32;
+public const SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S: u32 = 0x7Eu32;
+public const SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U: u32 = 0x7Fu32;
+
+// Shuffle pattern tags carried in `imm0` on `SUBOP_I8X16_SHUFFLE`.
+public const SHUFFLE_TAG_PACK_I32_TO_I16: u8 = 1u8;
+public const SHUFFLE_TAG_SWAP_HALVES_I32X4: u8 = 2u8;
+
+public data VectorEmitConfig [copy] {
+    index_local: u32;
+    index_val_type: u8;
+    bound: |vs|::VectorUniform;
+    target: |vs|::VectorLoopTarget;
+    lane_bytes: u64;
+    is_float: bool;
+}
+
+public data VectorEmitResult [copy] {
+    ok: bool;
+    op_count: u64;
+    next_local: u32;
+    allocated_locals: u64;
+}
+
+data LocalAlloc [copy] {
+    ok: bool;
+    next_local: u32;
+    allocated: u64;
+}
+
+data AllocOne [copy] {
+    alloc: LocalAlloc;
+    local: u32;
+}
+
+data StreamAndAlloc [copy] {
+    stream: |am|::EmitStreamResult;
+    alloc: LocalAlloc;
+}
+
+data GroupLocals [copy] {
+    elem_index: u32;
+    elem_limit: u32;
+    has_off_s2: bool;
+    off_s2: u32;
+    has_off_s4: bool;
+    off_s4: u32;
+    has_packed: bool;
+    packed: u32;
+    has_abs_scratch: bool;
+    abs_left: u32;
+    abs_right: u32;
+    acc0: u32;
+    acc1: u32;
+    acc2: u32;
+    acc3: u32;
+}
+
+data SetupOutcome [copy] {
+    stream: |am|::EmitStreamResult;
+    alloc: LocalAlloc;
+    gl: GroupLocals;
+}
+
+machine fail_stream(
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    ensures !result.ok && result.count == s.count
+{
+    |am|::EmitStreamResult { ok: false, count: s.count }
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !s.ok {
+        true -> s,
+        false -> {
+            transition s.count < out_ops.length {
+                false -> fail_stream(s),
+                true -> {
+                    out_ops[s.count] = op;
+                    |am|::EmitStreamResult { ok: true, count: s.count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine alloc_local(
+    out_local_types: @mutable [u8],
+    al: LocalAlloc,
+    val_type: u8
+) -> AllocOne
+    requires al.allocated <= out_local_types.length
+    ensures result.alloc.allocated <= out_local_types.length
+{
+    transition !al.ok {
+        true -> AllocOne { alloc: al, local: 0u32 },
+        false -> {
+            transition al.allocated < out_local_types.length && al.next_local < 0xFFFFFFFFu32 {
+                false -> AllocOne {
+                        alloc: LocalAlloc {
+                            ok: false,
+                            next_local: al.next_local,
+                            allocated: al.allocated
+                        },
+                        local: 0u32
+                    },
+                true -> {
+                    out_local_types[al.allocated] = val_type;
+                    AllocOne {
+                        alloc: LocalAlloc {
+                            ok: true,
+                            next_local: al.next_local + 1u32,
+                            allocated: al.allocated + 1u64
+                        },
+                        local: al.next_local
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_uniform_u64(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    u: |vs|::VectorUniform
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition u.kind == |vs|::UNIFORM_CONSTANT {
+        true -> push_op(out_ops, s, |am|::wasm_op_i64(|am|::OP_I64_CONST, u.bits as u64)),
+        false -> {
+            transition u.kind == |vs|::UNIFORM_LOCAL {
+                false -> fail_stream(s),
+                true -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, u.local));
+                    transition u.val_type == VALTYPE_I32 {
+                        true -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
+                        false -> s1
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_uniform_i32(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    u: |vs|::VectorUniform
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition u.kind == |vs|::UNIFORM_CONSTANT {
+        true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_I32_CONST, u.bits)),
+        false -> {
+            transition u.kind == |vs|::UNIFORM_LOCAL {
+                false -> fail_stream(s),
+                true -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, u.local));
+                    transition u.val_type == VALTYPE_I64 {
+                        true -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64)),
+                        false -> s1
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_uniform_f32(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    u: |vs|::VectorUniform
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition u.kind == |vs|::UNIFORM_F32_CONSTANT {
+        true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_F32_CONST, u.bits)),
+        false -> {
+            transition u.kind == |vs|::UNIFORM_LOCAL && u.val_type == VALTYPE_F32 {
+                true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, u.local)),
+                false -> fail_stream(s)
+            }
+        }
+    }
+}
+
+machine array_end_safe(
+    arr: |vs|::VectorArray
+) -> u64 {
+    transition arr.stride <= 8u64 && arr.count <= 0x0FFFFFFFFFFFFFFFu64 && arr.offset <= 0x0FFFFFFFFFFFFFFFu64 {
+        true -> arr.offset + arr.count * arr.stride,
+        false -> 0xFFFFFFFFFFFFFFFFu64
+    }
+}
+
+machine emit_address64(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    base: u32,
+    offset: u64
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U));
+    transition offset == 0u64 {
+        true -> s2,
+        false -> {
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_i64(|am|::OP_I64_CONST, offset));
+            push_op(out_ops, s3, |am|::wasm_op_simple(|am|::OP_I64_ADD))
+        }
+    }
+}
+
+machine emit_guard_memory(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    arr: |vs|::VectorArray,
+    memory_bytes: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = emit_address64(out_ops, s, arr.base, array_end_safe(arr));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, memory_bytes));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+    push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_BR_IF, 0u32))
+}
+
+machine emit_alias_guard(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    arr: |vs|::VectorArray,
+    output: |vs|::VectorArray
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let a1: |am|::EmitStreamResult = emit_address64(out_ops, s, arr.base, array_end_safe(arr));
+    let a2: |am|::EmitStreamResult = emit_address64(out_ops, a1, output.base, output.offset);
+    let a3: |am|::EmitStreamResult = push_op(out_ops, a2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+    let a4: |am|::EmitStreamResult = emit_address64(out_ops, a3, output.base, array_end_safe(output));
+    let a5: |am|::EmitStreamResult = emit_address64(out_ops, a4, arr.base, arr.offset);
+    let a6: |am|::EmitStreamResult = push_op(out_ops, a5, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+    let a7: |am|::EmitStreamResult = push_op(out_ops, a6, |am|::wasm_op_simple(|am|::OP_I32_AND));
+    push_op(out_ops, a7, |am|::wasm_op_u32(|am|::OP_BR_IF, 0u32))
+}
+
+machine stride_shift_amount(
+    stride: u64
+) -> u32 {
+    transition stride == 4u64 {
+        true -> 2u32,
+        false ->
+            match stride == 2u64 {
+                true -> 1u32,
+                false -> 0u32
+            }
+    }
+}
+
+machine emit_rebase_offset(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    arr: |vs|::VectorArray,
+    offset: |vs|::VectorUniform,
+    bound: |vs|::VectorUniform,
+    rebased_local: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let o1: |am|::EmitStreamResult = emit_uniform_u64(out_ops, s, offset);
+    let o2: |am|::EmitStreamResult = push_op(out_ops, o1, |am|::wasm_op_i64(|am|::OP_I64_CONST, arr.count));
+    let o3: |am|::EmitStreamResult = emit_uniform_u64(out_ops, o2, bound);
+    let o4: |am|::EmitStreamResult = push_op(out_ops, o3, |am|::wasm_op_simple(|am|::OP_I64_SUB));
+    let o5: |am|::EmitStreamResult = push_op(out_ops, o4, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+    let o6: |am|::EmitStreamResult = push_op(out_ops, o5, |am|::wasm_op_u32(|am|::OP_BR_IF, 0u32));
+    let o7: |am|::EmitStreamResult = push_op(out_ops, o6, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, arr.base));
+    let o8: |am|::EmitStreamResult = emit_uniform_i32(out_ops, o7, offset);
+    let shift_amt: u32 = stride_shift_amount(arr.stride);
+    let o9: |am|::EmitStreamResult = match shift_amt > 0u32 {
+        true -> {
+            let sh1: |am|::EmitStreamResult = push_op(out_ops, o8, |am|::wasm_op_u32(|am|::OP_I32_CONST, shift_amt));
+            push_op(out_ops, sh1, |am|::wasm_op_simple(|am|::OP_I32_SHL))
+        },
+        false -> o8
+    };
+    let o10: |am|::EmitStreamResult = push_op(out_ops, o9, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+    push_op(out_ops, o10, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, rebased_local))
+}
+
+machine emit_load_guards_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    cfg: VectorEmitConfig,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    memory_bytes: u32,
+    load_bases: @mutable [u32],
+    cursor: u64,
+    s: |am|::EmitStreamResult,
+    al: LocalAlloc
+) -> StreamAndAlloc
+    requires node_count <= nodes.length && node_count <= load_bases.length && cursor <= node_count
+    requires s.count <= out_ops.length && al.allocated <= out_local_types.length
+    ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length
+    terminates by node_count - cursor
+{
+    transition cursor < node_count {
+        false -> StreamAndAlloc { stream: s, alloc: al },
+        true -> {
+            let node: |vs|::VectorNode = nodes[cursor];
+            load_bases[cursor] = node.array.base;
+            transition node.kind != |vs|::NODE_LOAD {
+                true -> emit_load_guards_loop(out_ops, out_local_types, cfg, nodes, node_count, memory_bytes, load_bases, cursor + 1u64, s, al),
+                false -> {
+                    let s1: |am|::EmitStreamResult = emit_guard_memory(out_ops, s, node.array, memory_bytes);
+                    let s2: |am|::EmitStreamResult = match cfg.target.kind == |vs|::TARGET_MAP && node.array.base != cfg.target.output.base {
+                        true -> emit_alias_guard(out_ops, s1, node.array, cfg.target.output),
+                        false -> s1
+                    };
+                    transition !node.has_offset {
+                        true -> emit_load_guards_loop(out_ops, out_local_types, cfg, nodes, node_count, memory_bytes, load_bases, cursor + 1u64, s2, al),
+                        false -> {
+                            let rebased: AllocOne = alloc_local(out_local_types, al, VALTYPE_I32);
+                            load_bases[cursor] = rebased.local;
+                            let s3: |am|::EmitStreamResult = emit_rebase_offset(out_ops, s2, node.array, node.offset, cfg.bound, rebased.local);
+                            emit_load_guards_loop(out_ops, out_local_types, cfg, nodes, node_count, memory_bytes, load_bases, cursor + 1u64, s3, rebased.alloc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine splat_subop_for_config(
+    cfg: VectorEmitConfig
+) -> u32 {
+    transition cfg.is_float {
+        true -> |simd|::SUBOP_F32X4_SPLAT,
+        false ->
+            match cfg.lane_bytes == 4u64 {
+                true -> |simd|::SUBOP_I32X4_SPLAT,
+                false ->
+                    match cfg.lane_bytes == 2u64 {
+                        true -> |simd|::SUBOP_I16X8_SPLAT,
+                        false -> |simd|::SUBOP_I8X16_SPLAT
+                    }
+            }
+    }
+}
+
+machine emit_splats_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    cfg: VectorEmitConfig,
+    broadcasts: @[|vs|::VectorUniform],
+    broadcast_count: u64,
+    splat_locals: @mutable [u32],
+    cursor: u64,
+    s: |am|::EmitStreamResult,
+    al: LocalAlloc
+) -> StreamAndAlloc
+    requires broadcast_count <= broadcasts.length && broadcast_count <= splat_locals.length && cursor <= broadcast_count
+    requires s.count <= out_ops.length && al.allocated <= out_local_types.length
+    ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length
+    terminates by broadcast_count - cursor
+{
+    transition cursor < broadcast_count {
+        false -> StreamAndAlloc { stream: s, alloc: al },
+        true -> {
+            let s1: |am|::EmitStreamResult = match cfg.is_float {
+                true -> emit_uniform_f32(out_ops, s, broadcasts[cursor]),
+                false -> emit_uniform_i32(out_ops, s, broadcasts[cursor])
+            };
+            let loc: AllocOne = alloc_local(out_local_types, al, VALTYPE_V128);
+            splat_locals[cursor] = loc.local;
+            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simd_simple(splat_subop_for_config(cfg)));
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, loc.local));
+            emit_splats_loop(out_ops, out_local_types, cfg, broadcasts, broadcast_count, splat_locals, cursor + 1u64, s3, loc.alloc)
+        }
+    }
+}
+
+machine alloc_pair_locals_loop(
+    out_local_types: @mutable [u8],
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    pair_has: @mutable [bool],
+    pair_locals: @mutable [u32],
+    cursor: u64,
+    al: LocalAlloc
+) -> LocalAlloc
+    requires node_count <= nodes.length && node_count <= pair_has.length && node_count <= pair_locals.length && cursor <= node_count
+    requires al.allocated <= out_local_types.length
+    ensures result.allocated <= out_local_types.length
+    terminates by node_count - cursor
+{
+    transition cursor < node_count {
+        false -> al,
+        true -> {
+            let node: |vs|::VectorNode = nodes[cursor];
+            transition node.kind == |vs|::NODE_LOAD && node.widening != |vs|::WIDENING_NONE {
+                false -> alloc_pair_locals_loop(out_local_types, nodes, node_count, pair_has, pair_locals, cursor + 1u64, al),
+                true -> {
+                    let loc: AllocOne = alloc_local(out_local_types, al, VALTYPE_V128);
+                    pair_has[cursor] = true;
+                    pair_locals[cursor] = loc.local;
+                    alloc_pair_locals_loop(out_local_types, nodes, node_count, pair_has, pair_locals, cursor + 1u64, loc.alloc)
+                }
+            }
+        }
+    }
+}
+
+machine alloc_saved_locals_loop(
+    out_local_types: @mutable [u8],
+    reused: @[bool],
+    node_count: u64,
+    saved_has: @mutable [bool],
+    saved_locals: @mutable [u32],
+    cursor: u64,
+    al: LocalAlloc
+) -> LocalAlloc
+    requires node_count <= reused.length && node_count <= saved_has.length && node_count <= saved_locals.length && cursor <= node_count
+    requires al.allocated <= out_local_types.length
+    ensures result.allocated <= out_local_types.length
+    terminates by node_count - cursor
+{
+    transition cursor < node_count {
+        false -> al,
+        true -> {
+            transition reused[cursor] {
+                false -> alloc_saved_locals_loop(out_local_types, reused, node_count, saved_has, saved_locals, cursor + 1u64, al),
+                true -> {
+                    let loc: AllocOne = alloc_local(out_local_types, al, VALTYPE_V128);
+                    saved_has[cursor] = true;
+                    saved_locals[cursor] = loc.local;
+                    alloc_saved_locals_loop(out_local_types, reused, node_count, saved_has, saved_locals, cursor + 1u64, loc.alloc)
+                }
+            }
+        }
+    }
+}
+
+machine emit_byte_offset(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    stride: u64
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition stride == 1u64 {
+        true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.elem_index)),
+        false -> {
+            transition stride == 2u64 && gl.has_off_s2 {
+                true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.off_s2)),
+                false -> {
+                    transition stride == 4u64 && gl.has_off_s4 {
+                        true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.off_s4)),
+                        false -> fail_stream(s)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine safe_offset_add(
+    base_off: u64,
+    delta: u64
+) -> u64 {
+    transition base_off <= 0xFFFFFFFFFFFFFFFFu64 - delta {
+        true -> base_off + delta,
+        false -> 0xFFFFFFFFFFFFFFFFu64
+    }
+}
+
+machine emit_load_widening_i16_to_i32(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    base_local: u32,
+    arr_offset: u64,
+    signed: bool,
+    has_pair: bool,
+    pair_local: u32,
+    copy: u64,
+    width: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length && copy <= 4u64
+    ensures result.count <= out_ops.length
+{
+    transition width > 1u32 && has_pair {
+        true -> {
+            transition (copy & 1u64) == 0u64 {
+                true -> {
+                    let off: u64 = safe_offset_add(arr_offset, (copy / 2u64) * 16u64);
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+                    let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, 2u64);
+                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, off));
+                    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, pair_local));
+                    let ext_op: u32 = match signed {
+                        true -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
+                        false -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                    };
+                    push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext_op))
+                },
+                false -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair_local));
+                    let ext_op: u32 = match signed {
+                        true -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S,
+                        false -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U
+                    };
+                    push_op(out_ops, s1, |am|::wasm_op_simd_simple(ext_op))
+                }
+            }
+        },
+        false -> {
+            let off: u64 = safe_offset_add(arr_offset, copy * 8u64);
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+            let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, 2u64);
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+            let load_op: u32 = match signed {
+                true -> |simd|::SUBOP_V128_LOAD16X4_S,
+                false -> |simd|::SUBOP_V128_LOAD16X4_U
+            };
+            push_op(out_ops, s3, |am|::wasm_op_simd_mem(load_op, 0u32, off))
+        }
+    }
+}
+
+machine emit_load_widening_i8_to_i16(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    base_local: u32,
+    arr_offset: u64,
+    signed: bool,
+    has_pair: bool,
+    pair_local: u32,
+    copy: u64,
+    width: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length && copy <= 4u64
+    ensures result.count <= out_ops.length
+{
+    transition width > 1u32 && has_pair {
+        true -> {
+            transition (copy & 1u64) == 0u64 {
+                true -> {
+                    let off: u64 = safe_offset_add(arr_offset, (copy / 2u64) * 16u64);
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+                    let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, 1u64);
+                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, off));
+                    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, pair_local));
+                    let ext_op: u32 = match signed {
+                        true -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_S,
+                        false -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_U
+                    };
+                    push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext_op))
+                },
+                false -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair_local));
+                    let ext_op: u32 = match signed {
+                        true -> |semit|::SUBOP_I16X8_EXTEND_HIGH_I8X16_S,
+                        false -> |semit|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U
+                    };
+                    push_op(out_ops, s1, |am|::wasm_op_simd_simple(ext_op))
+                }
+            }
+        },
+        false -> {
+            let off: u64 = safe_offset_add(arr_offset, copy * 8u64);
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+            let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, 1u64);
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+            let load_op: u32 = match signed {
+                true -> |simd|::SUBOP_V128_LOAD8X8_S,
+                false -> |simd|::SUBOP_V128_LOAD8X8_U
+            };
+            push_op(out_ops, s3, |am|::wasm_op_simd_mem(load_op, 0u32, off))
+        }
+    }
+}
+
+machine emit_load_widening_i8_to_i32(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    base_local: u32,
+    arr_offset: u64,
+    signed: bool,
+    has_pair: bool,
+    pair_local: u32,
+    copy: u64,
+    width: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length && copy <= 4u64
+    ensures result.count <= out_ops.length
+{
+    transition width > 1u32 && has_pair {
+        true -> {
+            transition (copy & 1u64) == 0u64 {
+                true -> {
+                    let off: u64 = safe_offset_add(arr_offset, (copy / 2u64) * 8u64);
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+                    let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, 1u64);
+                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+                    let load_op: u32 = match signed {
+                        true -> |simd|::SUBOP_V128_LOAD8X8_S,
+                        false -> |simd|::SUBOP_V128_LOAD8X8_U
+                    };
+                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(load_op, 0u32, off));
+                    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, pair_local));
+                    let ext_op: u32 = match signed {
+                        true -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
+                        false -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                    };
+                    push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext_op))
+                },
+                false -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair_local));
+                    let ext_op: u32 = match signed {
+                        true -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S,
+                        false -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U
+                    };
+                    push_op(out_ops, s1, |am|::wasm_op_simd_simple(ext_op))
+                }
+            }
+        },
+        false -> {
+            let off: u64 = safe_offset_add(arr_offset, copy * 4u64);
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+            let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, 1u64);
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+            let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD32_ZERO, 0u32, off));
+            let ext8: u32 = match signed {
+                true -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_S,
+                false -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_U
+            };
+            let ext16: u32 = match signed {
+                true -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
+                false -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
+            };
+            let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simd_simple(ext8));
+            push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext16))
+        }
+    }
+}
+
+machine emit_load_node(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    node: |vs|::VectorNode,
+    base_local: u32,
+    has_pair: bool,
+    pair_local: u32,
+    lanes: u32,
+    copy: u64,
+    width: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length && copy <= 4u64 && lanes <= 16u32
+    ensures result.count <= out_ops.length
+{
+    let w: u8 = node.widening;
+    transition w == |vs|::WIDENING_NONE {
+        true -> {
+            let stride_ok: u64 = match node.array.stride <= 8u64 {
+                true -> node.array.stride,
+                false -> 0u64
+            };
+            let off: u64 = safe_offset_add(node.array.offset, copy * (lanes as u64) * stride_ok);
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base_local));
+            let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, node.array.stride);
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+            push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, off))
+        },
+        false -> {
+            transition w == |vs|::WIDENING_I16_TO_I32_S || w == |vs|::WIDENING_I16_TO_I32_U {
+                true ->
+                    emit_load_widening_i16_to_i32(
+                        out_ops,
+                        s,
+                        gl,
+                        base_local,
+                        node.array.offset,
+                        w == |vs|::WIDENING_I16_TO_I32_S,
+                        has_pair,
+                        pair_local,
+                        copy,
+                        width
+                    ),
+                false -> {
+                    transition w == |vs|::WIDENING_I8_TO_I16_S || w == |vs|::WIDENING_I8_TO_I16_U {
+                        true ->
+                            emit_load_widening_i8_to_i16(
+                                out_ops,
+                                s,
+                                gl,
+                                base_local,
+                                node.array.offset,
+                                w == |vs|::WIDENING_I8_TO_I16_S,
+                                has_pair,
+                                pair_local,
+                                copy,
+                                width
+                            ),
+                        false ->
+                            emit_load_widening_i8_to_i32(
+                                out_ops,
+                                s,
+                                gl,
+                                base_local,
+                                node.array.offset,
+                                w == |vs|::WIDENING_I8_TO_I32_S,
+                                has_pair,
+                                pair_local,
+                                copy,
+                                width
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_abs_diff_node(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    lane_bytes: u64,
+    signed: bool
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !gl.has_abs_scratch {
+        true -> fail_stream(s),
+        false -> {
+            let max_op: u32 = match lane_bytes == 1u64 {
+                true ->
+                    match signed {
+                        true -> |semit|::SUBOP_I8X16_MAX_S,
+                        false -> |semit|::SUBOP_I8X16_MAX_U
+                    },
+                false ->
+                    match lane_bytes == 2u64 {
+                        true ->
+                            match signed {
+                                true -> |semit|::SUBOP_I16X8_MAX_S,
+                                false -> |semit|::SUBOP_I16X8_MAX_U
+                            },
+                        false ->
+                            match signed {
+                                true -> |semit|::SUBOP_I32X4_MAX_S,
+                                false -> |semit|::SUBOP_I32X4_MAX_U
+                            }
+                    }
+            };
+            let min_op: u32 = match lane_bytes == 1u64 {
+                true ->
+                    match signed {
+                        true -> |semit|::SUBOP_I8X16_MIN_S,
+                        false -> |semit|::SUBOP_I8X16_MIN_U
+                    },
+                false ->
+                    match lane_bytes == 2u64 {
+                        true ->
+                            match signed {
+                                true -> |semit|::SUBOP_I16X8_MIN_S,
+                                false -> |semit|::SUBOP_I16X8_MIN_U
+                            },
+                        false ->
+                            match signed {
+                                true -> |semit|::SUBOP_I32X4_MIN_S,
+                                false -> |semit|::SUBOP_I32X4_MIN_U
+                            }
+                    }
+            };
+            let sub_op: u32 = match lane_bytes == 1u64 {
+                true -> |semit|::SUBOP_I8X16_SUB,
+                false ->
+                    match lane_bytes == 2u64 {
+                        true -> |semit|::SUBOP_I16X8_SUB,
+                        false -> |semit|::SUBOP_I32X4_SUB
+                    }
+            };
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, gl.abs_right));
+            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, gl.abs_left));
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.abs_right));
+            let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_simple(max_op));
+            let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.abs_left));
+            let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.abs_right));
+            let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simd_simple(min_op));
+            push_op(out_ops, s7, |am|::wasm_op_simd_simple(sub_op))
+        }
+    }
+}
+
+machine emit_pairwise_node(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    pk: u8
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition pk == |vs|::PAIRWISE_U8_TO_I32 {
+        true -> {
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_simd_simple(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U));
+            push_op(out_ops, s1, |am|::wasm_op_simd_simple(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U))
+        },
+        false -> {
+            transition pk == |vs|::PAIRWISE_I8_TO_I32 {
+                true -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_simd_simple(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_S));
+                    push_op(out_ops, s1, |am|::wasm_op_simd_simple(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S))
+                },
+                false -> {
+                    let pw_op: u32 = match pk == |vs|::PAIRWISE_U16_TO_I32 {
+                        true -> SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U,
+                        false -> SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S
+                    };
+                    push_op(out_ops, s, |am|::wasm_op_simd_simple(pw_op))
+                }
+            }
+        }
+    }
+}
+
+machine emit_compute_node(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    node: |vs|::VectorNode,
+    base_local: u32,
+    has_pair: bool,
+    pair_local: u32,
+    lanes: u32,
+    copy: u64,
+    width: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length && copy <= 4u64 && lanes <= 16u32
+    ensures result.count <= out_ops.length
+{
+    let k: u8 = node.kind;
+    transition k == |vs|::NODE_LOAD {
+        true -> emit_load_node(out_ops, s, gl, node, base_local, has_pair, pair_local, lanes, copy, width),
+        false -> {
+            transition k == |vs|::NODE_BINARY {
+                true -> push_op(out_ops, s, |am|::wasm_op_simd_simple(node.opcode)),
+                false -> {
+                    transition k == |vs|::NODE_SHIFT {
+                        true -> {
+                            let s1: |am|::EmitStreamResult = emit_uniform_i32(out_ops, s, node.uniform);
+                            push_op(out_ops, s1, |am|::wasm_op_simd_simple(node.opcode))
+                        },
+                        false -> {
+                            transition k == |vs|::NODE_SIGN_EXTEND_HALF {
+                                true -> {
+                                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_I32_CONST, 16u32));
+                                    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simd_simple(|semit|::SUBOP_I32X4_SHL));
+                                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_I32_CONST, 16u32));
+                                    push_op(out_ops, s3, |am|::wasm_op_simd_simple(|semit|::SUBOP_I32X4_SHR_S))
+                                },
+                                false -> {
+                                    transition k == |vs|::NODE_ABS {
+                                        true -> {
+                                            let abs_op: u32 = match node.lane_bytes == 1u64 {
+                                                true -> |semit|::SUBOP_I8X16_ABS,
+                                                false ->
+                                                    match node.lane_bytes == 2u64 {
+                                                        true -> |semit|::SUBOP_I16X8_ABS,
+                                                        false -> |semit|::SUBOP_I32X4_ABS
+                                                    }
+                                            };
+                                            push_op(out_ops, s, |am|::wasm_op_simd_simple(abs_op))
+                                        },
+                                        false -> {
+                                            transition k == |vs|::NODE_ABS_DIFF {
+                                                true -> emit_abs_diff_node(out_ops, s, gl, node.lane_bytes, node.signed),
+                                                false -> {
+                                                    transition k == |vs|::NODE_PAIRWISE_SUM {
+                                                        true -> emit_pairwise_node(out_ops, s, node.pairwise_kind),
+                                                        false -> fail_stream(s)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_expression_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    gl: GroupLocals,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    steps: @[|vs|::VectorScheduleStep],
+    step_count: u64,
+    load_bases: @[u32],
+    pair_has: @[bool],
+    pair_locals: @[u32],
+    saved_has: @[bool],
+    saved_locals: @[u32],
+    splat_locals: @[u32],
+    broadcast_count: u64,
+    lanes: u32,
+    copy: u64,
+    width: u32,
+    cursor: u64,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires node_count <= nodes.length && node_count <= load_bases.length && node_count <= pair_has.length
+    requires node_count <= pair_locals.length && node_count <= saved_has.length && node_count <= saved_locals.length
+    requires step_count <= steps.length && cursor <= step_count && broadcast_count <= splat_locals.length
+    requires s.count <= out_ops.length && copy <= 4u64 && lanes <= 16u32
+    ensures result.count <= out_ops.length
+    terminates by step_count - cursor
+{
+    transition cursor < step_count {
+        false -> s,
+        true -> {
+            let step: |vs|::VectorScheduleStep = steps[cursor];
+            transition step.kind == |vs|::STEP_BROADCAST {
+                true -> {
+                    transition step.index < broadcast_count {
+                        false -> fail_stream(s),
+                        true -> {
+                            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, splat_locals[step.index]));
+                            emit_expression_loop(
+                                out_ops,
+                                gl,
+                                nodes,
+                                node_count,
+                                steps,
+                                step_count,
+                                load_bases,
+                                pair_has,
+                                pair_locals,
+                                saved_has,
+                                saved_locals,
+                                splat_locals,
+                                broadcast_count,
+                                lanes,
+                                copy,
+                                width,
+                                cursor + 1u64,
+                                s1
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition step.index < node_count {
+                        false -> fail_stream(s),
+                        true -> {
+                            transition step.kind == |vs|::STEP_REUSE {
+                                true -> {
+                                    transition saved_has[step.index] {
+                                        false -> fail_stream(s),
+                                        true -> {
+                                            let s1: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                s,
+                                                |am|::wasm_op_u32(|am|::OP_LOCAL_GET, saved_locals[step.index])
+                                            );
+                                            emit_expression_loop(
+                                                out_ops,
+                                                gl,
+                                                nodes,
+                                                node_count,
+                                                steps,
+                                                step_count,
+                                                load_bases,
+                                                pair_has,
+                                                pair_locals,
+                                                saved_has,
+                                                saved_locals,
+                                                splat_locals,
+                                                broadcast_count,
+                                                lanes,
+                                                copy,
+                                                width,
+                                                cursor + 1u64,
+                                                s1
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let s1: |am|::EmitStreamResult = emit_compute_node(
+                                        out_ops,
+                                        s,
+                                        gl,
+                                        nodes[step.index],
+                                        load_bases[step.index],
+                                        pair_has[step.index],
+                                        pair_locals[step.index],
+                                        lanes,
+                                        copy,
+                                        width
+                                    );
+                                    let s2: |am|::EmitStreamResult = match saved_has[step.index] {
+                                        true -> push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, saved_locals[step.index])),
+                                        false -> s1
+                                    };
+                                    emit_expression_loop(
+                                        out_ops,
+                                        gl,
+                                        nodes,
+                                        node_count,
+                                        steps,
+                                        step_count,
+                                        load_bases,
+                                        pair_has,
+                                        pair_locals,
+                                        saved_has,
+                                        saved_locals,
+                                        splat_locals,
+                                        broadcast_count,
+                                        lanes,
+                                        copy,
+                                        width,
+                                        cursor + 1u64,
+                                        s2
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine acc_local_for_copy(
+    gl: GroupLocals,
+    copy: u64
+) -> u32 {
+    transition copy == 0u64 {
+        true -> gl.acc0,
+        false ->
+            match copy == 1u64 {
+                true -> gl.acc1,
+                false ->
+                    match copy == 2u64 {
+                        true -> gl.acc2,
+                        false -> gl.acc3
+                    }
+            }
+    }
+}
+
+machine emit_map_store(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    gl: GroupLocals,
+    output: |vs|::VectorArray,
+    copy: u64
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length && copy <= 4u64
+    ensures result.count <= out_ops.length
+{
+    transition gl.has_packed {
+        true -> {
+            let p1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, gl.packed));
+            let p2: |am|::EmitStreamResult = push_op(out_ops, p1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.packed));
+            let p3: |am|::EmitStreamResult = push_op(out_ops, p2, |am|::wasm_op_simd_lane(|simd|::SUBOP_I8X16_SHUFFLE, SHUFFLE_TAG_PACK_I32_TO_I16));
+            let off8: u64 = safe_offset_add(output.offset, copy * 8u64);
+            push_op(out_ops, p3, |am|::wasm_op_simd_mem_lane(|simd|::SUBOP_V128_STORE64_LANE, 0u32, off8, 0u8))
+        },
+        false -> {
+            let off16: u64 = safe_offset_add(output.offset, copy * 16u64);
+            push_op(out_ops, s, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_STORE, 0u32, off16))
+        }
+    }
+}
+
+machine emit_group_copies_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    cfg: VectorEmitConfig,
+    gl: GroupLocals,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    steps: @[|vs|::VectorScheduleStep],
+    step_count: u64,
+    load_bases: @[u32],
+    pair_has: @[bool],
+    pair_locals: @[u32],
+    saved_has: @[bool],
+    saved_locals: @[u32],
+    splat_locals: @[u32],
+    broadcast_count: u64,
+    lanes: u32,
+    width: u32,
+    width_u64: u64,
+    copy: u64,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires node_count <= nodes.length && node_count <= load_bases.length && node_count <= pair_has.length
+    requires node_count <= pair_locals.length && node_count <= saved_has.length && node_count <= saved_locals.length
+    requires step_count <= steps.length && broadcast_count <= splat_locals.length
+    requires s.count <= out_ops.length && width <= 4u32 && width_u64 == (width as u64) && copy <= width_u64 && lanes <= 16u32
+    ensures result.count <= out_ops.length
+    terminates by width_u64 - copy
+{
+    transition copy < width_u64 {
+        false -> s,
+        true -> {
+            transition cfg.target.kind == |vs|::TARGET_MAP {
+                true -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, cfg.target.output.base));
+                    let s2: |am|::EmitStreamResult = emit_byte_offset(out_ops, s1, gl, cfg.target.output.stride);
+                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+                    let s4: |am|::EmitStreamResult = emit_expression_loop(
+                        out_ops,
+                        gl,
+                        nodes,
+                        node_count,
+                        steps,
+                        step_count,
+                        load_bases,
+                        pair_has,
+                        pair_locals,
+                        saved_has,
+                        saved_locals,
+                        splat_locals,
+                        broadcast_count,
+                        lanes,
+                        copy,
+                        width,
+                        0u64,
+                        s3
+                    );
+                    let s5: |am|::EmitStreamResult = emit_map_store(out_ops, s4, gl, cfg.target.output, copy);
+                    emit_group_copies_loop(
+                        out_ops,
+                        cfg,
+                        gl,
+                        nodes,
+                        node_count,
+                        steps,
+                        step_count,
+                        load_bases,
+                        pair_has,
+                        pair_locals,
+                        saved_has,
+                        saved_locals,
+                        splat_locals,
+                        broadcast_count,
+                        lanes,
+                        width,
+                        width_u64,
+                        copy + 1u64,
+                        s5
+                    )
+                },
+                false -> {
+                    let acc_v: u32 = acc_local_for_copy(gl, copy);
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
+                    let s2: |am|::EmitStreamResult = emit_expression_loop(
+                        out_ops,
+                        gl,
+                        nodes,
+                        node_count,
+                        steps,
+                        step_count,
+                        load_bases,
+                        pair_has,
+                        pair_locals,
+                        saved_has,
+                        saved_locals,
+                        splat_locals,
+                        broadcast_count,
+                        lanes,
+                        copy,
+                        width,
+                        0u64,
+                        s1
+                    );
+                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simd_simple(|simd|::SUBOP_I32X4_ADD));
+                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, acc_v));
+                    emit_group_copies_loop(
+                        out_ops,
+                        cfg,
+                        gl,
+                        nodes,
+                        node_count,
+                        steps,
+                        step_count,
+                        load_bases,
+                        pair_has,
+                        pair_locals,
+                        saved_has,
+                        saved_locals,
+                        splat_locals,
+                        broadcast_count,
+                        lanes,
+                        width,
+                        width_u64,
+                        copy + 1u64,
+                        s4
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine emit_stride_shift_setup(
+    out_ops: @mutable [|am|::WasmOp],
+    s: |am|::EmitStreamResult,
+    elem_index: u32,
+    shift_amt: u32,
+    dst_local: u32
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let a1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, elem_index));
+    let a2: |am|::EmitStreamResult = push_op(out_ops, a1, |am|::wasm_op_u32(|am|::OP_I32_CONST, shift_amt));
+    let a3: |am|::EmitStreamResult = push_op(out_ops, a2, |am|::wasm_op_simple(|am|::OP_I32_SHL));
+    push_op(out_ops, a3, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, dst_local))
+}
+
+machine emit_group(
+    out_ops: @mutable [|am|::WasmOp],
+    cfg: VectorEmitConfig,
+    gl: GroupLocals,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    steps: @[|vs|::VectorScheduleStep],
+    step_count: u64,
+    load_bases: @[u32],
+    pair_has: @[bool],
+    pair_locals: @[u32],
+    saved_has: @[bool],
+    saved_locals: @[u32],
+    splat_locals: @[u32],
+    broadcast_count: u64,
+    lanes: u32,
+    width: u32,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires node_count <= nodes.length && node_count <= load_bases.length && node_count <= pair_has.length
+    requires node_count <= pair_locals.length && node_count <= saved_has.length && node_count <= saved_locals.length
+    requires step_count <= steps.length && broadcast_count <= splat_locals.length
+    requires s.count <= out_ops.length && width <= 4u32 && lanes <= 16u32
+    ensures result.count <= out_ops.length
+{
+    let step_elems: u32 = width * lanes;
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_block(|am|::OP_BLOCK, |am|::BLOCK_EMPTY));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_block(|am|::OP_LOOP, |am|::BLOCK_EMPTY));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.elem_limit));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.elem_index));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I32_SUB));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_I32_CONST, step_elems));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simple(|am|::OP_I32_LT_U));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_u32(|am|::OP_BR_IF, 1u32));
+    let s9: |am|::EmitStreamResult = match gl.has_off_s4 {
+        true -> emit_stride_shift_setup(out_ops, s8, gl.elem_index, 2u32, gl.off_s4),
+        false -> s8
+    };
+    let s10: |am|::EmitStreamResult = match gl.has_off_s2 {
+        true -> emit_stride_shift_setup(out_ops, s9, gl.elem_index, 1u32, gl.off_s2),
+        false -> s9
+    };
+    let s11: |am|::EmitStreamResult = emit_group_copies_loop(
+        out_ops,
+        cfg,
+        gl,
+        nodes,
+        node_count,
+        steps,
+        step_count,
+        load_bases,
+        pair_has,
+        pair_locals,
+        saved_has,
+        saved_locals,
+        splat_locals,
+        broadcast_count,
+        lanes,
+        width,
+        width as u64,
+        0u64,
+        s10
+    );
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.elem_index));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_u32(|am|::OP_I32_CONST, step_elems));
+    let s14: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, gl.elem_index));
+    let s16: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_u32(|am|::OP_BR, 0u32));
+    let s17: |am|::EmitStreamResult = push_op(out_ops, s16, |am|::wasm_op_simple(|am|::OP_END));
+    push_op(out_ops, s17, |am|::wasm_op_simple(|am|::OP_END))
+}
+
+machine emit_fold_accumulators(
+    out_ops: @mutable [|am|::WasmOp],
+    gl: GroupLocals,
+    width: u32,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition width == 2u32 {
+        true -> {
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc0));
+            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc1));
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simd_simple(|simd|::SUBOP_I32X4_ADD));
+            push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, gl.acc0))
+        },
+        false -> {
+            transition width == 4u32 {
+                true -> {
+                    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc0));
+                    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc1));
+                    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simd_simple(|simd|::SUBOP_I32X4_ADD));
+                    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc2));
+                    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc3));
+                    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_simd_simple(|simd|::SUBOP_I32X4_ADD));
+                    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simd_simple(|simd|::SUBOP_I32X4_ADD));
+                    push_op(out_ops, s7, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, gl.acc0))
+                },
+                false -> s
+            }
+        }
+    }
+}
+
+machine emit_horizontal_sum(
+    out_ops: @mutable [|am|::WasmOp],
+    acc_v: u32,
+    acc_local: u32,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
+    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
+    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
+    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_lane(|simd|::SUBOP_I8X16_SHUFFLE, SHUFFLE_TAG_SWAP_HALVES_I32X4));
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simd_simple(|simd|::SUBOP_I32X4_ADD));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, acc_v));
+    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simd_lane(|simd|::SUBOP_I32X4_EXTRACT_LANE, 0u8));
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
+    let s9: |am|::EmitStreamResult = push_op(out_ops, s8, |am|::wasm_op_simd_lane(|simd|::SUBOP_I32X4_EXTRACT_LANE, 1u8));
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_local));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_simple(|am|::OP_I32_ADD));
+    push_op(out_ops, s12, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, acc_local))
+}
+
+machine emit_acc_zero_if(
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    enabled: bool,
+    s: |am|::EmitStreamResult,
+    al: LocalAlloc
+) -> AllocOne
+    requires s.count <= out_ops.length && al.allocated <= out_local_types.length
+    ensures result.alloc.allocated <= out_local_types.length
+{
+    transition enabled {
+        false -> AllocOne { alloc: al, local: 0u32 },
+        true -> alloc_local(out_local_types, al, VALTYPE_V128)
+    }
+}
+
+machine emit_acc_zero_op(
+    out_ops: @mutable [|am|::WasmOp],
+    enabled: bool,
+    local: u32,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition enabled {
+        false -> s,
+        true -> {
+            let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_simd_simple(|simd|::SUBOP_V128_CONST));
+            push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, local))
+        }
+    }
+}
+
+machine emit_entry_guards(
+    out_ops: @mutable [|am|::WasmOp],
+    cfg: VectorEmitConfig,
+    capacity: u64,
+    lanes: u32,
+    elem_index: u32,
+    elem_limit: u32,
+    memory_bytes: u32,
+    s: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires s.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_block(|am|::OP_BLOCK, |am|::BLOCK_EMPTY));
+    let s2: |am|::EmitStreamResult = match cfg.bound.kind == |vs|::UNIFORM_LOCAL {
+        true -> {
+            let b1: |am|::EmitStreamResult = emit_uniform_u64(out_ops, s1, cfg.bound);
+            let b2: |am|::EmitStreamResult = push_op(out_ops, b1, |am|::wasm_op_i64(|am|::OP_I64_CONST, capacity));
+            let b3: |am|::EmitStreamResult = push_op(out_ops, b2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
+            push_op(out_ops, b3, |am|::wasm_op_u32(|am|::OP_BR_IF, 0u32))
+        },
+        false -> s1
+    };
+    let induction: |vs|::VectorUniform = |vs|::vector_uniform_local(cfg.index_local, cfg.index_val_type);
+    let s3: |am|::EmitStreamResult = emit_uniform_u64(out_ops, s2, induction);
+    let s4: |am|::EmitStreamResult = emit_uniform_u64(out_ops, s3, cfg.bound);
+    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simple(|am|::OP_I64_GE_U));
+    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_BR_IF, 0u32));
+    let s7: |am|::EmitStreamResult = emit_uniform_i32(out_ops, s6, induction);
+    let s8: |am|::EmitStreamResult = push_op(out_ops, s7, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, elem_index));
+    let s9: |am|::EmitStreamResult = emit_uniform_i32(out_ops, s8, cfg.bound);
+    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, elem_limit));
+    let s11: |am|::EmitStreamResult = push_op(out_ops, s10, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, elem_index));
+    let s12: |am|::EmitStreamResult = push_op(out_ops, s11, |am|::wasm_op_simple(|am|::OP_I32_SUB));
+    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_u32(|am|::OP_I32_CONST, lanes));
+    let s14: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_simple(|am|::OP_I32_LT_U));
+    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_u32(|am|::OP_BR_IF, 0u32));
+    let m1: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_u32(|am|::OP_MEMORY_SIZE, 0u32));
+    let m2: |am|::EmitStreamResult = push_op(out_ops, m1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U));
+    let m3: |am|::EmitStreamResult = push_op(out_ops, m2, |am|::wasm_op_i64(|am|::OP_I64_CONST, 16u64));
+    let m4: |am|::EmitStreamResult = push_op(out_ops, m3, |am|::wasm_op_simple(|am|::OP_I64_SHL));
+    let m5: |am|::EmitStreamResult = push_op(out_ops, m4, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, memory_bytes));
+    match cfg.target.kind == |vs|::TARGET_MAP {
+        true -> emit_guard_memory(out_ops, m5, cfg.target.output, memory_bytes),
+        false -> m5
+    }
+}
+
+machine setup_prologue_and_locals(
+    cfg: VectorEmitConfig,
+    sched: @|vs|::VectorScheduleResult,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    reused: @[bool],
+    broadcasts: @[|vs|::VectorUniform],
+    load_bases: @mutable [u32],
+    splat_locals: @mutable [u32],
+    pair_has: @mutable [bool],
+    pair_locals: @mutable [u32],
+    saved_has: @mutable [bool],
+    saved_locals: @mutable [u32],
+    out_ops: @mutable [|am|::WasmOp],
+    out_local_types: @mutable [u8],
+    s0: |am|::EmitStreamResult,
+    al0: LocalAlloc
+) -> SetupOutcome
+    requires node_count <= nodes.length && node_count <= reused.length && node_count <= load_bases.length
+    requires node_count <= pair_has.length && node_count <= pair_locals.length
+    requires node_count <= saved_has.length && node_count <= saved_locals.length
+    requires sched.broadcast_count <= broadcasts.length && sched.broadcast_count <= splat_locals.length
+    requires s0.count <= out_ops.length && al0.allocated <= out_local_types.length
+    ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length
+{
+    let a_idx: AllocOne = alloc_local(out_local_types, al0, VALTYPE_I32);
+    let a_lim: AllocOne = alloc_local(out_local_types, a_idx.alloc, VALTYPE_I32);
+    let narrow: bool = cfg.target.kind == |vs|::TARGET_MAP && cfg.target.output.stride != cfg.lane_bytes;
+    let a_pack: AllocOne = match narrow {
+        true -> alloc_local(out_local_types, a_lim.alloc, VALTYPE_V128),
+        false -> AllocOne { alloc: a_lim.alloc, local: 0u32 }
+    };
+    let a_mem: AllocOne = alloc_local(out_local_types, a_pack.alloc, VALTYPE_I64);
+    let s_entry: |am|::EmitStreamResult = emit_entry_guards(out_ops, cfg, sched.capacity, sched.lanes, a_idx.local, a_lim.local, a_mem.local, s0);
+    let sa_guards: StreamAndAlloc = emit_load_guards_loop(out_ops, out_local_types, cfg, nodes, node_count, a_mem.local, load_bases, 0u64, s_entry, a_mem.alloc);
+    let sa_splats: StreamAndAlloc = emit_splats_loop(
+        out_ops,
+        out_local_types,
+        cfg,
+        broadcasts,
+        sched.broadcast_count,
+        splat_locals,
+        0u64,
+        sa_guards.stream,
+        sa_guards.alloc
+    );
+    let al_pairs: LocalAlloc = match sched.width > 1u32 && sched.has_widening_load {
+        true -> alloc_pair_locals_loop(out_local_types, nodes, node_count, pair_has, pair_locals, 0u64, sa_splats.alloc),
+        false -> sa_splats.alloc
+    };
+    let a_s2: AllocOne = match sched.needs_s2 {
+        true -> alloc_local(out_local_types, al_pairs, VALTYPE_I32),
+        false -> AllocOne { alloc: al_pairs, local: 0u32 }
+    };
+    let a_s4: AllocOne = match sched.needs_s4 {
+        true -> alloc_local(out_local_types, a_s2.alloc, VALTYPE_I32),
+        false -> AllocOne { alloc: a_s2.alloc, local: 0u32 }
+    };
+    let a_absl: AllocOne = match sched.has_abs_diff {
+        true -> alloc_local(out_local_types, a_s4.alloc, VALTYPE_V128),
+        false -> AllocOne { alloc: a_s4.alloc, local: 0u32 }
+    };
+    let a_absr: AllocOne = match sched.has_abs_diff {
+        true -> alloc_local(out_local_types, a_absl.alloc, VALTYPE_V128),
+        false -> AllocOne { alloc: a_absl.alloc, local: 0u32 }
+    };
+    let is_red: bool = cfg.target.kind == |vs|::TARGET_REDUCTION;
+    let a_acc0: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red, sa_splats.stream, a_absr.alloc);
+    let a_acc1: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red && sched.width >= 2u32, sa_splats.stream, a_acc0.alloc);
+    let a_acc2: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red && sched.width >= 3u32, sa_splats.stream, a_acc1.alloc);
+    let a_acc3: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red && sched.width >= 4u32, sa_splats.stream, a_acc2.alloc);
+    let s_acc0: |am|::EmitStreamResult = emit_acc_zero_op(out_ops, is_red, a_acc0.local, sa_splats.stream);
+    let s_acc1: |am|::EmitStreamResult = emit_acc_zero_op(out_ops, is_red && sched.width >= 2u32, a_acc1.local, s_acc0);
+    let s_acc2: |am|::EmitStreamResult = emit_acc_zero_op(out_ops, is_red && sched.width >= 3u32, a_acc2.local, s_acc1);
+    let s_acc3: |am|::EmitStreamResult = emit_acc_zero_op(out_ops, is_red && sched.width >= 4u32, a_acc3.local, s_acc2);
+    let al_saved: LocalAlloc = match sched.reused_count > 0u16 {
+        true -> alloc_saved_locals_loop(out_local_types, reused, node_count, saved_has, saved_locals, 0u64, a_acc3.alloc),
+        false -> a_acc3.alloc
+    };
+    SetupOutcome {
+        stream: s_acc3,
+        alloc: al_saved,
+        gl: GroupLocals {
+            elem_index: a_idx.local,
+            elem_limit: a_lim.local,
+            has_off_s2: sched.needs_s2,
+            off_s2: a_s2.local,
+            has_off_s4: sched.needs_s4,
+            off_s4: a_s4.local,
+            has_packed: narrow,
+            packed: a_pack.local,
+            has_abs_scratch: sched.has_abs_diff,
+            abs_left: a_absl.local,
+            abs_right: a_absr.local,
+            acc0: a_acc0.local,
+            acc1: a_acc1.local,
+            acc2: a_acc2.local,
+            acc3: a_acc3.local
+        }
+    }
+}
+
+public machine emit_counted_loop(
+    cfg: VectorEmitConfig,
+    sched: @|vs|::VectorScheduleResult,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    steps: @[|vs|::VectorScheduleStep],
+    reused: @[bool],
+    broadcasts: @[|vs|::VectorUniform],
+    start_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_op_cursor: u64,
+    out_local_types: @mutable [u8]
+) -> VectorEmitResult
+    requires node_count <= nodes.length && node_count <= reused.length
+    requires sched.step_count <= steps.length && sched.broadcast_count <= broadcasts.length
+    requires start_op_cursor <= out_ops.length
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    let invalid: VectorEmitResult = VectorEmitResult {
+        ok: false,
+        op_count: start_op_cursor,
+        next_local: start_local,
+        allocated_locals: 0u64
+    };
+    transition !sched.valid || node_count > |vs|::MAX_VECTOR_NODES || sched.broadcast_count > |vs|::MAX_VECTOR_NODES {
+        true -> invalid,
+        false -> {
+            transition sched.width == 0u32 || sched.width > 4u32 || sched.lanes == 0u32 || sched.lanes > 16u32 {
+                true -> invalid,
+                false -> {
+                    mutable load_bases: [u32; 64] = zero_value::<[u32; 64]>();
+                    mutable splat_locals: [u32; 64] = zero_value::<[u32; 64]>();
+                    mutable pair_has: [bool; 64] = zero_value::<[bool; 64]>();
+                    mutable pair_locals: [u32; 64] = zero_value::<[u32; 64]>();
+                    mutable saved_has: [bool; 64] = zero_value::<[bool; 64]>();
+                    mutable saved_locals: [u32; 64] = zero_value::<[u32; 64]>();
+                    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
+                    let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
+                    let setup: SetupOutcome = setup_prologue_and_locals(
+                        cfg,
+                        sched,
+                        nodes,
+                        node_count,
+                        reused,
+                        broadcasts,
+                        @mutable load_bases[..],
+                        @mutable splat_locals[..],
+                        @mutable pair_has[..],
+                        @mutable pair_locals[..],
+                        @mutable saved_has[..],
+                        @mutable saved_locals[..],
+                        out_ops,
+                        out_local_types,
+                        s0,
+                        al0
+                    );
+                    let is_red: bool = cfg.target.kind == |vs|::TARGET_REDUCTION;
+                    let s_main: |am|::EmitStreamResult = match sched.width > 1u32 {
+                        true -> {
+                            let g1: |am|::EmitStreamResult = emit_group(
+                                out_ops,
+                                cfg,
+                                setup.gl,
+                                nodes,
+                                node_count,
+                                steps,
+                                sched.step_count,
+                                @load_bases[..],
+                                @pair_has[..],
+                                @pair_locals[..],
+                                @saved_has[..],
+                                @saved_locals[..],
+                                @splat_locals[..],
+                                sched.broadcast_count,
+                                sched.lanes,
+                                sched.width,
+                                setup.stream
+                            );
+                            match is_red {
+                                true -> emit_fold_accumulators(out_ops, setup.gl, sched.width, g1),
+                                false -> g1
+                            }
+                        },
+                        false -> setup.stream
+                    };
+                    let s_clean: |am|::EmitStreamResult = emit_group(
+                        out_ops,
+                        cfg,
+                        setup.gl,
+                        nodes,
+                        node_count,
+                        steps,
+                        sched.step_count,
+                        @load_bases[..],
+                        @pair_has[..],
+                        @pair_locals[..],
+                        @saved_has[..],
+                        @saved_locals[..],
+                        @splat_locals[..],
+                        sched.broadcast_count,
+                        sched.lanes,
+                        1u32,
+                        s_main
+                    );
+                    let s_hsum: |am|::EmitStreamResult = match is_red {
+                        true -> emit_horizontal_sum(out_ops, setup.gl.acc0, cfg.target.acc_local, s_clean),
+                        false -> s_clean
+                    };
+                    let s_wb1: |am|::EmitStreamResult = push_op(out_ops, s_hsum, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, setup.gl.elem_index));
+                    let s_wb2: |am|::EmitStreamResult = match cfg.index_val_type == VALTYPE_I64 {
+                        true -> push_op(out_ops, s_wb1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
+                        false -> s_wb1
+                    };
+                    let s_wb3: |am|::EmitStreamResult = push_op(out_ops, s_wb2, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, cfg.index_local));
+                    let s_end: |am|::EmitStreamResult = push_op(out_ops, s_wb3, |am|::wasm_op_simple(|am|::OP_END));
+                    VectorEmitResult {
+                        ok: s_end.ok && setup.alloc.ok,
+                        op_count: s_end.count,
+                        next_local: setup.alloc.next_local,
+                        allocated_locals: setup.alloc.allocated
+                    }
+                }
+            }
+        }
+    }
+}
