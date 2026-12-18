@@ -3230,7 +3230,7 @@ public machine prepare_application(
             // checking. The source reader still has only its original grants.
             let planned: |local|::PlanResult = match closure_status in |packages|::Status::Closed && !child.scopes.packages.requires_admission
                     && execution.dependencies.query_serial == 0 && child.library_count == 0 {
-                true -> |local|::PlanResult::Planned,
+                true -> |local|::after_packages(@child.scopes.packages, @execution.dependencies.host, @product.planning.providers, target),
                 false -> manifest
             };
             // Keep the diagnostic borrow tied to a single source. The root

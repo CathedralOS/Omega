@@ -26,18 +26,28 @@ public machine bind(
         pages.entry_binding.headers_only || pages.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
             false,
         program.boundary_provider_selection_count != 0 || count > policy.requests.rows.length || policy.requests.owner.invocation == 0 -> false,
-        _ -> visit(build, roots, policy, pages, resolved, typed, program, 0)
+        _ -> {
+            mutable choices: |declarations|::Choices;
+            transition {
+                !collect(build, roots, policy, pages, resolved, @mutable choices, 0) || choices.count > choices.rows.length -> false,
+                !bind_choices(@choices.rows[..choices.count], resolved, typed, program, 0) -> {
+                    // A failed later provider must leave no earlier edges.
+                    program.boundary_provider_selection_count = 0;
+                    false
+                },
+                _ -> true
+            }
+        }
     }
 }
 
-machine visit(
+machine collect(
     build: @|sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     pages: @|sources|::Workspace,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    choices: @mutable |declarations|::Choices,
     index: u64
 ) -> bool
     requires index <= policy.requests.count
@@ -49,16 +59,28 @@ machine visit(
         _ -> {
             let row: |providers|::Selection = policy.requests.rows[index];
             let selected: |declarations|::Resolution = lookup(build, roots, policy, row, pages, resolved);
-            transition selected {
-                |declarations|::Resolution::Selected { subject, provider } -> {
-                    transition {
-                        |providers|::applies(row, policy.target) && !|members|::bind(resolved, typed, program, subject, provider) -> false,
-                        _ -> visit(build, roots, policy, pages, resolved, typed, program, index + 1)
-                    }
-                },
-                _ -> false
+            transition |declarations|::include(choices, policy.target, row, selected) {
+                true -> collect(build, roots, policy, pages, resolved, choices, index + 1),
+                false -> false
             }
         }
+    }
+}
+
+machine bind_choices(
+    rows: @[|declarations|::Choice],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        !|members|::bind(resolved, typed, program, rows[index].subject, rows[index].provider) -> false,
+        _ -> bind_choices(rows, resolved, typed, program, index + 1)
     }
 }
 

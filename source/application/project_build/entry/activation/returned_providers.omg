@@ -22,10 +22,12 @@ public data Selection [copy] {
     mode: u8;
 }
 
+public const MAX_SELECTIONS: u64 = 512;
+
 public data Executed {
     owner: |tickets|::Owner;
     names: |symbols|::NamePool;
-    rows: [Selection; 512];
+    rows: [Selection; MAX_SELECTIONS];
     count: u64;
 }
 

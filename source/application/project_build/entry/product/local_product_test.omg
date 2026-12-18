@@ -23,6 +23,10 @@ use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {build_host_requests}/registrations.omg;
 use host/staged_children_test.omg as staged;
+use host/staged_children.omg as children;
+use host/package_closure.omg as packages;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
 use host/binding_requests_test.omg as binding;
 use host/dependency_requests.omg as adapter;
 use {omega_interpreter}/engine.omg;
@@ -143,9 +147,83 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     |fixture|::check(|symbols|::name_equals(@policy.requests.names, policy.requests.rows[0].request.provider.name, "|app|::Actual"));
     |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected));
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && !|providers|::applies(policy.requests.rows[0], policy.target));
+    check_provider_package(@mutable storage.session.host, @mutable policy);
     storage.session.providers.rows[0].request.provider.written.end = 72;
     |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected));
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
+}
+
+// Feed the actual returned provider ticket through a checked path graph.
+// The Linux selection is inactive on this target, but still needs lookup.
+machine check_provider_package(
+    host: @mutable |adapter|::Host,
+    policy: @mutable |providers|::Targeted
+)
+    crashes? Trap
+{
+    let target: u8 = |targets|::PROFILE_MACOS_X64;
+    mutable graph: |packages|::Closure;
+    mutable work: |children|::Workspace;
+    |packages|::reset(@mutable graph);
+    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
+    |fixture|::check(host.registrations.count == 1);
+    |fixture|::check(|codec|::patch_bytes(@mutable host.text[..], 0, "lib"));
+    host.used = 3;
+    host.dependencies[0] = |adapter|::Dependency {
+        source: |adapter|::Source::Path,
+        locator: |views|::FieldSpan { offset: 0, length: 3 },
+        ..
+    };
+    let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    |fixture|::check(|children|::retain_external(
+        host,
+        0,
+        host.issued[0].marker,
+        host.dependencies[0].alias,
+        "/project",
+        "/project/lib",
+        child,
+        0,
+        "timing",
+        @mutable work
+    ) in |children|::Result::Retained);
+    |fixture|::check(|children|::check(host, @mutable work) in |children|::Result::Checked);
+    mutable plan: |planner|::ValidatedBuildPlan;
+    plan.status = |planner|::PLAN_OK;
+    plan.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    plan.dependency_count = 1;
+    plan.product_name = |planner|::ManifestTextSpan { offset: 0, length: 4 };
+    |fixture|::check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "demo"));
+    plan.normalized_pool_len = 4;
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsPackages);
+    |fixture|::check(|packages|::finish_application(@mutable graph, "/project", host, @work, @mutable plan) in |packages|::Status::Closed);
+    |fixture|::check(graph.pending_providers == 1 && !graph.requires_admission);
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsProviders);
+    |fixture|::check(|local|::after_packages(@graph, host, policy, |targets|::PROFILE_LINUX_X64) in |local|::PlanResult::Refused);
+    let row: |providers|::Selection = policy.requests.rows[0];
+    policy.requests.rows[0].target = |catalog|::TARGET_NONE;
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    policy.requests.rows[0] = row;
+    policy.requests.count = 0;
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    policy.requests.count = 1;
+    policy.requests.owner.fingerprint[0] = 1;
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    policy.requests.owner.fingerprint[0] = 0;
+    |packages|::reset(@mutable graph);
+    |fixture|::check(graph.pending_providers == 0);
+    |packages|::retain_requests(@mutable graph, host, false);
+    |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
+    |packages|::reset(@mutable graph);
+    host.dependencies[0].deferred_count = 1;
+    |packages|::retain_requests(@mutable graph, host, true);
+    |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
 }
 
 public trait LocalProductTests {

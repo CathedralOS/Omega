@@ -14,6 +14,7 @@ use host/installed_requests.omg as installed;
 use host/dependency_requests.omg as requests;
 use host/staged_children.omg as children;
 use host/planned_children.omg as planned;
+use host/package_closure.omg as packages;
 use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {checked_program_to_psi}/production/build_requests.omg as sites;
@@ -414,6 +415,48 @@ public data PlanResult [copy] {
     case InvalidCount;
     case Invalid(status: u8);
     case Refused;
+}
+
+// A closed path graph supplies source pages. It cannot discharge the
+// Application's provider obligations. Rejoin the retained Product rows to
+// their returning receiver before passing them on to declaration checking.
+public machine after_packages(
+    graph: @|packages|::Closure,
+    host: @|requests|::Host,
+    policy: @|providers|::Targeted,
+    target: u8
+) -> PlanResult {
+    let count: u64 = graph.pending_providers;
+    transition {
+        !(graph.status in |packages|::Status::Closed) || graph.requires_admission -> PlanResult::NeedsPackages,
+        count != host.roots.provider_count || count != policy.requests.count -> PlanResult::Refused,
+        count == 0 -> PlanResult::Planned,
+        count > policy.requests.rows.length || count > host.roots.providers.length -> PlanResult::Refused,
+        policy.target >= |catalog|::TARGET_COUNT || policy.target != |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)) ->
+            PlanResult::Refused,
+        policy.original.root == 0 || policy.original.root != host.roots.original.root || policy.original.record_type != host.roots.original.record_type ->
+            PlanResult::Refused,
+        !|tickets|::returned_to(@host.roots, policy.requests.owner) -> PlanResult::Refused,
+        !matches(@host.roots.providers[..count], @policy.requests.rows[..count], 0) -> PlanResult::Refused,
+        _ -> PlanResult::NeedsProviders
+    }
+
+    machine matches(
+        events: @[|tickets|::Provider],
+        rows: @[|providers|::Selection],
+        index: u64
+    ) -> bool
+        requires index <= events.length
+        terminates by events.length - index
+    {
+        transition {
+            index == events.length -> true,
+            index >= rows.length || rows[index].execution != index || rows[index].site != events[index].index -> false,
+            !(events[index].scope in |tickets|::ProviderScope::Product) || !(rows[index].scope in |tickets|::ProviderScope::Product) -> false,
+            rows[index].target != events[index].target || rows[index].mode != events[index].mode -> false,
+            _ -> matches(events, rows, index + 1)
+        }
+    }
 }
 
 public machine plan(
