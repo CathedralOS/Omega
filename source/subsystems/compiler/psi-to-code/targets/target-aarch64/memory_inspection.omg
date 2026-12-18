@@ -260,6 +260,8 @@ machine classify_transfer(
     }
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 machine range_less_than(
     left: StoreByteRange,
     right: StoreByteRange
@@ -267,7 +269,14 @@ machine range_less_than(
     left.start_offset < right.start_offset || (left.start_offset == right.start_offset && left.end_offset < right.end_offset)
 }
 
-machine insert_sorted_range(
+machine range_greater_than(
+    left: StoreByteRange,
+    right: StoreByteRange
+) -> bool {
+    range_less_than(right, left)
+}
+
+machine append_store_range(
     ranges: @mutable [StoreByteRange],
     count: u64,
     entry: StoreByteRange
@@ -279,33 +288,132 @@ machine insert_sorted_range(
         true -> RangeInsertResult { ok: false, count: count },
         _ -> {
             ranges[count] = entry;
-            sift_left(ranges, count);
             RangeInsertResult { ok: true, count: count + 1u64 }
         }
     }
+}
 
-    machine sift_left(
-        ranges: @mutable [StoreByteRange],
-        cursor: u64
-    )
-        requires cursor < ranges.length
-        terminates by cursor
+// Sort recorded store byte ranges with an O(N) already-sorted fast path and
+// O(N log N) in-place max-heapsort.
+machine sort_store_byte_ranges(
+    ranges: @mutable [StoreByteRange],
+    count: u64
+)
+    requires count <= ranges.length
+{
+    transition count > 1u64 {
+        true -> {
+            transition ranges_are_sorted(@ranges[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_ranges(ranges, count, count / 2u64);
+                    extract_ranges(ranges, count)
+                }
+            }
+        },
+        false -> {}
+    }
+
+    machine ranges_are_sorted(
+        entries: @[StoreByteRange],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= entries.length && index <= count
+        terminates by count - index
     {
-        transition cursor > 0u64 {
+        transition index < count {
             true -> {
-                let previous_index: u64 = cursor - 1u64;
-                let current_entry: StoreByteRange = ranges[cursor];
-                let previous_entry: StoreByteRange = ranges[previous_index];
-                transition range_less_than(current_entry, previous_entry) {
+                transition index > 0u64 {
                     true -> {
-                        ranges[previous_index] = current_entry;
-                        ranges[cursor] = previous_entry;
-                        sift_left(ranges, previous_index)
+                        transition !range_less_than(entries[index], entries[index - 1u64]) {
+                            true -> ranges_are_sorted(entries, count, index + 1u64),
+                            false -> false
+                        }
                     },
-                    _ -> {}
+                    false -> ranges_are_sorted(entries, count, index + 1u64)
                 }
             },
-            _ -> {}
+            false -> true
+        }
+    }
+
+    machine sift_down_ranges(
+        entries: @mutable [StoreByteRange],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= entries.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                transition left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len {
+                            true ->
+                                match range_greater_than(entries[right], entries[left]) {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        transition range_greater_than(entries[largest], entries[root]) {
+                            true -> {
+                                let saved: StoreByteRange = entries[root];
+                                entries[root] = entries[largest];
+                                entries[largest] = saved;
+                                sift_down_ranges(entries, largest, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify_ranges(
+        entries: @mutable [StoreByteRange],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= entries.length && remaining <= count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down_ranges(entries, idx, count, 64u64);
+                heapify_ranges(entries, count, idx)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_ranges(
+        entries: @mutable [StoreByteRange],
+        end: u64
+    )
+        requires end <= entries.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let max_entry: StoreByteRange = entries[0u64];
+                entries[0u64] = entries[last];
+                entries[last] = max_entry;
+                sift_down_ranges(entries, 0u64, last, 64u64);
+                extract_ranges(entries, last)
+            },
+            false -> {}
         }
     }
 }
@@ -322,7 +430,7 @@ machine record_store_range(
     transition {
         (instruction_word & 0x3b000000u32) == 0x39000000u32 -> {
             let byte_offset: i64 = (((instruction_word >> 10u32) & 4095u32) as i64) * width_bytes;
-            insert_sorted_range(range_scratch, range_count, StoreByteRange { start_offset: byte_offset, end_offset: byte_offset + width_bytes })
+            append_store_range(range_scratch, range_count, StoreByteRange { start_offset: byte_offset, end_offset: byte_offset + width_bytes })
         },
         (instruction_word & 0x3b800000u32) == 0x29000000u32 -> {
             let imm7_unsigned: u32 = (instruction_word >> 15u32) & 127u32;
@@ -331,7 +439,7 @@ machine record_store_range(
                 _ -> imm7_unsigned as i64
             };
             let byte_offset: i64 = imm7_signed * (width_bytes / 2i64);
-            insert_sorted_range(range_scratch, range_count, StoreByteRange { start_offset: byte_offset, end_offset: byte_offset + width_bytes })
+            append_store_range(range_scratch, range_count, StoreByteRange { start_offset: byte_offset, end_offset: byte_offset + width_bytes })
         },
         _ -> RangeInsertResult { ok: false, count: range_count }
     }
@@ -488,7 +596,10 @@ public machine inspect_aarch64_memory_transfers(
                                         let contiguous_same_base: bool = !has_last_store || (last_store_next_index == word_index && last_store_base == base_register);
                                         let still_one_base: bool = one_base && contiguous_same_base;
 
-                                        let range_step: RangeInsertResult = record_store_range(instruction_word, width_bytes, range_scratch, range_count);
+                                        let range_step: RangeInsertResult = match still_one_base && totals.unclassified == 0u64 {
+                                            true -> record_store_range(instruction_word, width_bytes, range_scratch, range_count),
+                                            false -> RangeInsertResult { ok: false, count: range_count }
+                                        };
                                         let next_one_base: bool = still_one_base && range_step.ok;
 
                                         match has_previous && is_repeat_candidate(previous_word, instruction_word) {
@@ -535,6 +646,7 @@ public machine inspect_aarch64_memory_transfers(
             _ -> {
                 match one_base && totals.unclassified == 0u64 && range_count > 0u64 {
                     true -> {
+                        sort_store_byte_ranges(range_scratch, range_count);
                         totals.has_distinct_bytes = true;
                         totals.distinct_bytes = sum_distinct_sorted_ranges(@range_scratch[..], range_count, 0u64, false, 0i64, 0u64);
                     },

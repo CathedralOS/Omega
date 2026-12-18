@@ -1192,3 +1192,83 @@ public machine test_wired_all_target_aarch64_entrypoints(
     assert_true(|a64_ep|::a64_carrier_is_signed(|sat|::SAT_CARRIER_I64));
     assert_true(!|a64_ep|::a64_carrier_is_signed(|sat|::SAT_CARRIER_U64));
 }
+
+machine write_le_u32_word(
+    out: @mutable [u8],
+    byte_off: u64,
+    word: u32
+)
+    requires out.length >= 4u64 && byte_off <= out.length - 4u64
+{
+    out[byte_off] = (word & 255u32) as u8;
+    out[byte_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
+    out[byte_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
+    out[byte_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
+}
+
+machine fill_ascending_stores_bytes(
+    out: @mutable [u8],
+    idx: u64
+)
+    requires out.length == 64u64 && idx <= 16u64
+    terminates by 16u64 - idx
+{
+    transition idx < 16u64 {
+        true -> {
+            let word: u32 = 0xf900_0020u32 | ((idx as u32) << 10u32);
+            write_le_u32_word(out, idx * 4u64, word);
+            fill_ascending_stores_bytes(out, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_descending_dup_stores_bytes(
+    out: @mutable [u8],
+    idx: u64
+)
+    requires out.length == 192u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        true -> {
+            let slot: u32 = (23u64 - idx) as u32;
+            let word: u32 = 0xf900_0020u32 | (slot << 10u32);
+            write_le_u32_word(out, idx * 8u64, word);
+            write_le_u32_word(out, idx * 8u64 + 4u64, word);
+            fill_descending_dup_stores_bytes(out, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_memory_inspection_heapsort_and_fast_paths(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+{
+    assert_true(bufs.name_pool.length == 4096u64);
+    mutable range_scratch: [|mem_insp|::StoreByteRange; 64];
+
+    // 1. 16 ascending 8-byte stores: O(N) already-sorted fast path.
+    mutable asc_bytes: [u8; 64];
+    fill_ascending_stores_bytes(@mutable asc_bytes[..], 0u64);
+    let asc: |mem_insp|::MemoryTransfers = |a64_ep|::a64_inspect_memory_transfers(@asc_bytes[..], @mutable range_scratch[..]);
+    assert_true(asc.valid && asc.stores[3u64] == 16u64 && asc.has_distinct_bytes && asc.distinct_bytes == 128u64);
+
+    // 2. 48 descending duplicated 8-byte stores (24 unique slots -> 192 distinct bytes):
+    // exercises O(N log N) deferred heapsort + duplicate interval coalescing.
+    mutable desc_bytes: [u8; 192];
+    fill_descending_dup_stores_bytes(@mutable desc_bytes[..], 0u64);
+    let desc: |mem_insp|::MemoryTransfers = |a64_ep|::a64_inspect_memory_transfers(@desc_bytes[..], @mutable range_scratch[..]);
+    assert_true(desc.valid && desc.stores[3u64] == 48u64 && desc.repeat_candidates == 24u64 && desc.has_distinct_bytes && desc.distinct_bytes == 192u64);
+
+    // 3. Multi-base stream with empty range_scratch still succeeds cleanly with has_distinct_bytes == false.
+    mutable mixed_bytes: [u8; 8];
+    write_le_u32_word(@mutable mixed_bytes[..], 0u64, 0xb900_0020u32);
+    write_le_u32_word(@mutable mixed_bytes[..], 4u64, 0xb900_0040u32);
+    mutable empty_scratch: [|mem_insp|::StoreByteRange; 0];
+    let mixed: |mem_insp|::MemoryTransfers = |a64_ep|::a64_inspect_memory_transfers(@mixed_bytes[..], @mutable empty_scratch[..]);
+    assert_true(mixed.valid && mixed.stores[2u64] == 2u64 && !mixed.has_distinct_bytes);
+}
