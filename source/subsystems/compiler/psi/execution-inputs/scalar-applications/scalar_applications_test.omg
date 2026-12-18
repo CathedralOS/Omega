@@ -1,13 +1,13 @@
 // Unit tests for `source/subsystems/compiler/psi/execution-inputs/scalar-applications/`.
 
-use conditions.omg as cond;
-use identity_bytes.omg as idb;
-use abi_storage.omg as abi;
-use scalar_applications.omg as sa;
-use entry_checks.omg as ec;
-use observations.omg as obs;
-use completion.omg as comp;
-use scalar_applications_entrypoints.omg as sa_ep;
+use model/conditions.omg as cond;
+use model/identity_bytes.omg as idb;
+use model/abi_storage.omg as abi;
+use model/application_model.omg as sa;
+use checks/entry_checks.omg as ec;
+use checks/observations.omg as obs;
+use checks/completion.omg as comp;
+use scalar_applications.omg as sa_ep;
 
 public trait PsiScalarApplicationsTests {
     machine run()

@@ -2,8 +2,8 @@
 // and completion verification for published Psi scalar applications.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/entry_checks.rs` 1:1.
 
-use conditions.omg as cond;
-use scalar_applications.omg as sa;
+use model/conditions.omg as cond;
+use model/application_model.omg as sa;
 
 public const MAX_PREREQ_ROWS: u64 = 32u64;
 public const MAX_CHECK_INPUTS: u64 = 4u64;

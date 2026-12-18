@@ -1,8 +1,8 @@
 // Scalar application observation recording, layout observation checks, and condition discharge.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/observations.rs` 1:1.
 
-use conditions.omg as cond;
-use scalar_applications.omg as sa;
+use model/conditions.omg as cond;
+use model/application_model.omg as sa;
 
 public const MAX_APPLICATIONS: u64 = 16u64;
 public const MAX_ROOTS: u64 = 16u64;

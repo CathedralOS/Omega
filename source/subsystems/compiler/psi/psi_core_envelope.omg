@@ -58,7 +58,7 @@ use {psi_wire_unoptimized_behavior}/unoptimized_behavior.omg as pc_55;
 use {psi_wire_value_foundations}/value_foundations.omg as pc_56;
 use {psi_entry_memory}/entry_memory.omg as pc_57;
 use {psi_provider_selections}/logical_reach.omg as pc_58;
-use {psi_scalar_applications}/conditions.omg as pc_59;
+use {psi_scalar_applications}/model/conditions.omg as pc_59;
 use {psi_execution}/callable_reach.omg as pc_60;
 use {psi_application_identity_const_and_framing}/const_value_framing.omg as pc_61;
 use {psi_application_identity_display_and_package_apps}/callable_display_parser.omg as pc_62;

@@ -1,0 +1,289 @@
+// Core scalar application observation records and sorted completed condition sets.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/scalar_applications.rs` 1:1.
+
+public const MAX_COMPLETED_POSITIONS: u64 = 32u64;
+public const MAX_ENTRY_RESULTS: u64 = 8u64;
+
+public const SCALAR_TYPE_BOOL: u8 = 0u8;
+public const SCALAR_TYPE_SIGNED_INT: u8 = 1u8;
+public const SCALAR_TYPE_UNSIGNED_INT: u8 = 2u8;
+public const SCALAR_TYPE_FLOAT: u8 = 3u8;
+
+public data EntryResult [copy] {
+    observed: bool;
+    result_value_id: u64;
+    scalar_type_tag: u8;
+    int_value: i64;
+}
+
+public data ApplicationObservationsHeader [copy] {
+    has_value: bool;
+    scalar_type_tag: u8;
+    int_value: i64;
+    result_start: u64;
+    result_cap: u64;
+    result_count: u64;
+}
+
+public data ApplicationObservationsRow [copy] {
+    has_value: bool;
+    scalar_type_tag: u8;
+    int_value: i64;
+    result_count: u64;
+    results: [EntryResult; 8];
+}
+
+public data CompletedScalarConditionsHeader [copy] {
+    range_count: u64;
+    predicate_count: u64;
+    completion_count: u64;
+}
+
+public data CompletedScalarConditions [copy] {
+    range_count: u64;
+    ranges: [u64; 32];
+    predicate_count: u64;
+    predicates: [u64; 32];
+    completion_count: u64;
+    completions: [u64; 32];
+}
+
+// Mirrors `CompletedScalarConditions::new` over caller-owned unbounded output slices: copies
+// selected range, predicate, and completion positions and sorts any unsorted slice in place.
+public machine build_completed_scalar_conditions_slices(
+    ranges: @[u64],
+    predicates: @[u64],
+    completions: @[u64],
+    out_ranges: @mutable [u64],
+    out_predicates: @mutable [u64],
+    out_completions: @mutable [u64],
+    out_header: @mutable CompletedScalarConditionsHeader
+) -> bool {
+    match ranges.length > out_ranges.length || predicates.length > out_predicates.length || completions.length > out_completions.length {
+        true -> false,
+        _ -> {
+            copy_and_sort(ranges, out_ranges);
+            copy_and_sort(predicates, out_predicates);
+            copy_and_sort(completions, out_completions);
+            out_header.range_count = ranges.length;
+            out_header.predicate_count = predicates.length;
+            out_header.completion_count = completions.length;
+            true
+        }
+    }
+
+    machine copy_and_sort(
+        src: @[u64],
+        dst: @mutable [u64]
+    )
+        requires src.length <= dst.length
+    {
+        copy_slice(src, dst, 0u64);
+        match src.length > 1u64 && !is_sorted_u64(@dst[0u64..src.length], 1u64) {
+            true -> sort_u64_heapsort(dst, src.length),
+            _ -> {}
+        };
+    }
+
+    machine copy_slice(
+        src: @[u64],
+        dst: @mutable [u64],
+        element_index: u64
+    )
+        requires src.length <= dst.length && element_index <= src.length
+        terminates by src.length - element_index
+    {
+        transition element_index < src.length {
+            true -> {
+                dst[element_index] = src[element_index];
+                copy_slice(src, dst, element_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine is_sorted_u64(
+        items: @[u64],
+        element_index: u64
+    ) -> bool
+        requires element_index <= items.length
+        terminates by items.length - element_index
+    {
+        transition element_index < items.length {
+            true ->
+                match element_index > 0u64 && items[element_index - 1u64] > items[element_index] {
+                    true -> false,
+                    _ -> is_sorted_u64(items, element_index + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_u64(
+        items: @mutable [u64],
+        heap_count: u64,
+        root_index: u64
+    )
+        requires heap_count <= items.length
+        requires root_index < heap_count
+        terminates by heap_count - root_index
+    {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
+            false -> {},
+            true -> {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match items[left_child] < items[right_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && items[root_index] < items[best_child] {
+                    true -> {
+                        let saved: u64 = items[root_index];
+                        items[root_index] = items[best_child];
+                        items[best_child] = saved;
+                        sift_down_u64(items, heap_count, best_child)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine heapify_u64(
+        items: @mutable [u64],
+        count: u64,
+        next_cursor: u64
+    )
+        requires count <= items.length
+        requires next_cursor <= count
+        terminates by next_cursor
+    {
+        match next_cursor == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_u64(items, count, root_index);
+                heapify_u64(items, count, root_index)
+            }
+        }
+    }
+
+    machine extract_u64(
+        items: @mutable [u64],
+        heap_count: u64
+    )
+        requires heap_count <= items.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved: u64 = items[0u64];
+                items[0u64] = items[last_index];
+                items[last_index] = saved;
+                sift_down_u64(items, last_index, 0u64);
+                extract_u64(items, last_index)
+            }
+        }
+    }
+
+    machine sort_u64_heapsort(
+        items: @mutable [u64],
+        count: u64
+    )
+        requires count <= items.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_u64(items, count, count / 2u64);
+                extract_u64(items, count)
+            }
+        }
+    }
+}
+
+// Fixed-capacity compatibility wrapper over `build_completed_scalar_conditions_slices`.
+public machine build_completed_scalar_conditions(
+    ranges: @[u64],
+    predicates: @[u64],
+    completions: @[u64],
+    out: @mutable CompletedScalarConditions
+) -> bool {
+    mutable header: CompletedScalarConditionsHeader = CompletedScalarConditionsHeader {
+        range_count: 0u64,
+        predicate_count: 0u64,
+        completion_count: 0u64
+    };
+    let ok: bool = build_completed_scalar_conditions_slices(
+        ranges,
+        predicates,
+        completions,
+        @mutable out.ranges[..],
+        @mutable out.predicates[..],
+        @mutable out.completions[..],
+        @mutable header
+    );
+    match ok {
+        true -> {
+            out.range_count = header.range_count;
+            out.predicate_count = header.predicate_count;
+            out.completion_count = header.completion_count;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine find_entry_result_slice(
+    results: @[EntryResult],
+    result_value_id: u64
+) -> EntryResult {
+    scan(results, result_value_id, 0u64)
+
+    machine scan(
+        results: @[EntryResult],
+        result_value_id: u64,
+        result_index: u64
+    ) -> EntryResult
+        requires result_index <= results.length
+        terminates by results.length - result_index
+    {
+        transition result_index < results.length {
+            true -> {
+                let entry_result: EntryResult = results[result_index];
+                match entry_result.observed && entry_result.result_value_id == result_value_id {
+                    true -> entry_result,
+                    _ -> scan(results, result_value_id, result_index + 1u64)
+                }
+            },
+            _ -> EntryResult {
+                    observed: false,
+                    result_value_id: 0u64,
+                    scalar_type_tag: 0u8,
+                    int_value: 0i64
+                }
+        }
+    }
+}
+
+// Fixed-capacity compatibility wrapper over `find_entry_result_slice`.
+public machine find_entry_result(
+    row: @ApplicationObservationsRow,
+    result_value_id: u64
+) -> EntryResult {
+    let count: u64 = match row.result_count <= MAX_ENTRY_RESULTS {
+        true -> row.result_count,
+        _ -> MAX_ENTRY_RESULTS
+    };
+    find_entry_result_slice(@row.results[0u64..count], result_value_id)
+}
