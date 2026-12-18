@@ -25,3 +25,57 @@ public machine find_covering_slot_vector_qword(
 {
     |vp|::find_covering_slot_vector_qword(entries, entry_count, slot_id, total_offset, vector_bytes)
 }
+
+public machine analyze_vec256_slots_with_scratch(
+    slots: @[|vp|::SlotSpec],
+    blocks: @[|vp|::BlockSpan],
+    insts: @[|vp|::InstOp],
+    vreg_slot_scratch: @mutable [u32],
+    vreg_offset_scratch: @mutable [u32],
+    worklist: @mutable [u64],
+    edge_counts: @mutable [u64],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    edge_dsts: @mutable [u64],
+    edge_deltas: @mutable [u32]
+) -> |vp|::EscapeResult {
+    |vp|::analyze_vec256_slots_with_scratch(
+        slots,
+        blocks,
+        insts,
+        vreg_slot_scratch,
+        vreg_offset_scratch,
+        worklist,
+        edge_counts,
+        edge_offsets,
+        write_cursors,
+        edge_dsts,
+        edge_deltas
+    )
+}
+
+public machine solve_vec256_chunk_liveness_worklist_with_scratch(
+    blocks: @[|vp|::BlockSpan],
+    use_masks: @[u64],
+    kill_masks: @[u64],
+    live_in: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> bool {
+    |vp|::solve_vec256_chunk_liveness_worklist_with_scratch(
+        blocks,
+        use_masks,
+        kill_masks,
+        live_in,
+        pred_counts,
+        pred_offsets,
+        write_cursors,
+        pred_targets,
+        worklist,
+        in_worklist
+    )
+}
