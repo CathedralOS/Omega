@@ -17,6 +17,7 @@ public const TARGET_MACOS_ARM64: u64 = 3;
 public const TARGET_MACOS_X64: u64 = 4;
 public const TARGET_WINDOWS_X64: u64 = 5;
 public const TARGET_WASM32: u64 = 6;
+public const TARGET_LINUX_RISCV64: u64 = 7;
 
 // Host authority class bitmask flags.
 public const AUTH_NONE: u64 = 0;
@@ -253,7 +254,7 @@ machine validate_explicit_row(
                         _ ->
                             match m.kind == MECH_SYSCALL {
                                 true ->
-                                    match m.target != TARGET_LINUX_X64 && m.target != TARGET_LINUX_ARM64 {
+                                    match m.target != TARGET_LINUX_X64 && m.target != TARGET_LINUX_ARM64 && m.target != TARGET_LINUX_RISCV64 {
                                         true -> ERR_UNSUPPORTED_SYSCALL_TARGET,
                                         _ ->
                                             match m.arg_contract_nonzero != 1 {

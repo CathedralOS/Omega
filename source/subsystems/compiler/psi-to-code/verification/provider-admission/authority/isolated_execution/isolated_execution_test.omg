@@ -404,6 +404,18 @@ public machine test_full_linux_private_syscalls_and_unsorted_import_prep()
     require_true(|ie|::check_isolated_execution_grant(arm_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::IE_OK);
     require_true(|ie|::check_isolated_execution_grant(arm_in, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
 
+    // Linux RISC-V 64 uses generic Linux descriptor read/write (63/64) matching runtime_abi.
+    let q_rv_read: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_RISCV64, |ie|::SYS_ARM64_READ);
+    require_true(q_rv_read.found == 1u64 && q_rv_read.classes_mask == (|ie|::CLASS_FS_CONTENT_READ | |ie|::CLASS_PROCESS_INPUT));
+    let q_rv_write: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_RISCV64, |ie|::SYS_ARM64_WRITE);
+    require_true(q_rv_write.found == 1u64 && q_rv_write.classes_mask == (|ie|::CLASS_FS_CONTENT_WRITE | |ie|::CLASS_PROCESS_OUTPUT));
+    let rv_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_RISCV64, 0u64, 1u64);
+    sys_leaves[0].target = |ie|::TARGET_LINUX_RISCV64;
+    sys_leaves[0].syscall_number = |ie|::SYS_ARM64_READ;
+    sys_leaves[1].target = |ie|::TARGET_LINUX_RISCV64;
+    sys_leaves[1].syscall_number = |ie|::SYS_ARM64_WRITE;
+    require_true(|ie|::check_isolated_execution_grant(rv_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::IE_OK);
+
     // 2. Prepare 48 reverse-ordered multi-target scoped imports via O(M log M) heapsort.
     mutable raw_imports: [|ie|::ScopedImportEntry; 48];
     mutable sorted_imports: [|ie|::ScopedImportEntry; 48];

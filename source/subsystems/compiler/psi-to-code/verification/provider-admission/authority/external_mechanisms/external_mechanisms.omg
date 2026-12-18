@@ -17,6 +17,7 @@ public const U32_MAX: u64 = 4294967295;
 public const TARGET_LINUX_X64: u64 = 1;
 public const TARGET_LINUX_ARM64: u64 = 2;
 public const TARGET_MACOS_ARM64: u64 = 3;
+public const TARGET_LINUX_RISCV64: u64 = 4;
 
 // Parameter order lane tags.
 public const LANE_SCALAR: u64 = 0;
@@ -560,7 +561,7 @@ public machine conservative_syscall_terminal_mechanism(
             fail
         },
         _ ->
-            match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 {
+            match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 && target != TARGET_LINUX_RISCV64 {
                 true -> {
                     fail.status = ERR_UNSUPPORTED_TARGET;
                     fail
@@ -708,7 +709,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
             fail
         },
         _ ->
-            match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 {
+            match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 && target != TARGET_LINUX_RISCV64 {
                 true -> {
                     fail.status = ERR_UNSUPPORTED_TARGET;
                     fail

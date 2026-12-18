@@ -1,7 +1,7 @@
 //! Reconcile the selected entry's physical operations with the resources that
 //! the receiving executor will establish before invoking it.
 use crate::AdmittedNativeProviders;
-use crate::terminal_authority_policy::private_linux_syscall_authority;
+use crate::terminal_authority_policy::private_linux_syscall_classes;
 use diagnostics::Diagnostic;
 use runtime_abi::{
     DescriptorOperation, descriptor_import_by_digest, descriptor_mode_import_by_digest,
@@ -114,8 +114,7 @@ impl IsolatedExecutionGrant {
                 if call.target() == self.target && !call.checked_argument_contract().is_zero() =>
             {
                 if self.private_filesystem {
-                    private_linux_syscall_authority(call)
-                        .map(|disposition| class_mask(disposition.classes()))
+                    private_linux_syscall_classes(call).map(class_mask)
                 } else {
                     // The bounded child inherits only fd 0, 1 and 2. Its admitted closure
                     // has no means to open another descriptor. Psi installs that same table.
