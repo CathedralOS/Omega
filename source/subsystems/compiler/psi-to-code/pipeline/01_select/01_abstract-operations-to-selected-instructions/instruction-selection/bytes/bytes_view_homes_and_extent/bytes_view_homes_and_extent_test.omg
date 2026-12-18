@@ -1,5 +1,5 @@
 use bytes_view_homes_and_extent.omg as bve;
-use {legalized_operations}/structural_inputs.omg as inputs;
+use {legalized_operations}/structural/structural_inputs.omg as inputs;
 
 public trait BytesViewHomesAndExtentTests {
     machine run()

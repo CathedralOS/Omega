@@ -7,7 +7,7 @@
 //   - `field_bytes.rs`: structural byte-field access coverage, multiplicity,
 //     descriptor vs inline length+8 offset resolution.
 
-use {legalized_operations}/structural_inputs.omg as inputs;
+use {legalized_operations}/structural/structural_inputs.omg as inputs;
 
 public const INLINE_MAX_BYTES: u64 = 64u64;
 public const VECTOR128_MIN_BYTES: u64 = 32u64;

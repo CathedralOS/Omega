@@ -4,7 +4,7 @@
 // `collection_views.rs`, `field_access.rs`, and `scalar_codecs.rs` 1:1.
 
 use {target_vocabulary}/operations.omg as ops;
-use structural_inputs.omg as si;
+use structural/structural_inputs.omg as si;
 
 // StructuralMultiplicity tags (matching `terminal_psi::StructuralMultiplicity`).
 public const MULT_UNRESTRICTED: u8 = 0u8;

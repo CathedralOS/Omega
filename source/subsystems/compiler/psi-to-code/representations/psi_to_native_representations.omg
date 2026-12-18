@@ -55,7 +55,7 @@ use {target_bound_program_native_execution_scope}/native_execution_scope.omg as 
 use {target_bound_proposal}/callback_settlement.omg as rep_51;
 use {backend_native_body_plan}/body_plan.omg as rep_52;
 use {target_operations}/target_operations.omg as rep_53;
-use {legalized_operations}/reference_geometry.omg as rep_54;
+use {legalized_operations}/geometry/reference_geometry.omg as rep_54;
 use {target_vocabulary}/arithmetic.omg as rep_55;
 use {native_encoding_admission}/frame_address.omg as rep_56;
 use {frame_admission}/frame_layout.omg as rep_57;
