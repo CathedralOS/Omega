@@ -69,3 +69,72 @@ public machine ss_include_atomic_leaf(
 ) -> bool {
     |ss_sc|::include_atomic_leaf(lend_atomic_cells, access)
 }
+
+public machine ss_region_may_retain_field_parent_slice(
+    region_kind: u64,
+    root_identity: u64,
+    root_segments: @[|ss_rr|::PathSegment],
+    window_start: u64,
+    window_end: u64,
+    proj: @[|ss_rr|::OriginProjection],
+    parent_identity: u64,
+    parent_segments: @[|ss_rr|::PathSegment]
+) -> bool {
+    |ss_rr|::region_may_retain_field_parent_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, parent_identity, parent_segments)
+}
+
+public machine ss_retained_index_csr_insert(
+    regions: @mutable [|ss_rr|::RetainedRegionHeader],
+    root_segments: @mutable [|ss_rr|::PathSegment],
+    projections: @mutable [|ss_rr|::OriginProjection],
+    next_in_bucket: @mutable [u64],
+    buckets: @mutable [|ss_rr|::IdentityBucket],
+    state: |ss_rr|::RetainedIndexCsrState,
+    kind: u64,
+    opaque_identity: u64,
+    new_root: @[|ss_rr|::PathSegment],
+    window_start: u64,
+    window_end: u64,
+    new_proj: @[|ss_rr|::OriginProjection]
+) -> |ss_rr|::RetainedInsertCsrResult {
+    |ss_rr|::retained_index_csr_insert(
+        regions,
+        root_segments,
+        projections,
+        next_in_bucket,
+        buckets,
+        state,
+        kind,
+        opaque_identity,
+        new_root,
+        window_start,
+        window_end,
+        new_proj
+    )
+}
+
+public machine ss_retained_index_csr_reference_is_retained(
+    regions: @[|ss_rr|::RetainedRegionHeader],
+    root_segments: @[|ss_rr|::PathSegment],
+    projections: @[|ss_rr|::OriginProjection],
+    next_in_bucket: @[u64],
+    buckets: @[|ss_rr|::IdentityBucket],
+    state: |ss_rr|::RetainedIndexCsrState,
+    place_identity: u64,
+    place_segments: @[|ss_rr|::PathSegment]
+) -> bool {
+    |ss_rr|::retained_index_csr_reference_is_retained(regions, root_segments, projections, next_in_bucket, buckets, state, place_identity, place_segments)
+}
+
+public machine ss_retained_index_csr_view_is_retained(
+    regions: @[|ss_rr|::RetainedRegionHeader],
+    root_segments: @[|ss_rr|::PathSegment],
+    projections: @[|ss_rr|::OriginProjection],
+    next_in_bucket: @[u64],
+    buckets: @[|ss_rr|::IdentityBucket],
+    state: |ss_rr|::RetainedIndexCsrState,
+    place_identity: u64,
+    place_segments: @[|ss_rr|::PathSegment]
+) -> bool {
+    |ss_rr|::retained_index_csr_view_is_retained(regions, root_segments, projections, next_in_bucket, buckets, state, place_identity, place_segments)
+}
