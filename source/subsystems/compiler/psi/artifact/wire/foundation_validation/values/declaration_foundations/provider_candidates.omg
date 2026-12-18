@@ -2,6 +2,7 @@
 // reference pass of declaration_foundations::validate_provider_candidate.
 // It grants no installation and makes no claim about scalar contracts.
 use codecs/sections/structure/module_catalog.omg as catalog;
+use foundation_validation/values/declaration_foundations/provider_signatures.omg as signatures;
 use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -43,11 +44,13 @@ machine candidates(
         machines > tables.machines.length || boundaries > tables.boundary_machines.length -> false,
         _ -> {
             let row: |providers|::ProviderCandidateRow = rows[index];
+            let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], row.candidate);
+            let slot: u64 = boundary_index(@tables.boundary_machines[..boundaries], row, 0);
             transition {
                 row.end > bytes.length || row.start >= row.end -> false,
                 !identities(bytes, names, row) -> false,
-                !callable(@tables.boundary_machines[..boundaries], row, 0) -> false,
-                |catalog|::retained_machine_index(@tables.machines[..machines], row.candidate) >= machines -> false,
+                slot >= boundaries || machine_slot >= machines -> false,
+                !|signatures|::matches(bytes, @tables.boundary_machines[slot], @tables.machines[machine_slot].contract) -> false,
                 !signature(@bytes[..row.end], counts, tables, row) -> false,
                 _ -> candidates(bytes, names, counts, tables, rows, index + 1)
             }
@@ -55,19 +58,20 @@ machine candidates(
     }
 }
 
-machine callable(
+machine boundary_index(
     boundaries: @[|calling|::BoundaryMachineRow],
     row: |providers|::ProviderCandidateRow,
     index: u64
-) -> bool
+) -> u64
     requires index <= boundaries.length
     terminates by boundaries.length - index
 {
     transition {
-        index == boundaries.length || boundaries[index].boundary_id > row.boundary -> false,
-        boundaries[index].boundary_id == row.boundary ->
-            boundaries[index].role == |calling|::BOUNDARY_ROLE_CALLABLE && (row.receiving_application == 0 || boundaries[index].requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT),
-        _ -> callable(boundaries, row, index + 1)
+        index == boundaries.length || boundaries[index].boundary_id > row.boundary -> boundaries.length,
+        boundaries[index].boundary_id < row.boundary -> boundary_index(boundaries, row, index + 1),
+        boundaries[index].role != |calling|::BOUNDARY_ROLE_CALLABLE -> boundaries.length,
+        row.receiving_application != 0 && boundaries[index].requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> boundaries.length,
+        _ -> index
     }
 }
 

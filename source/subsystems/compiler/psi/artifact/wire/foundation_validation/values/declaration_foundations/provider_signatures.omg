@@ -1,0 +1,140 @@
+// Signature checks from declaration_foundations::validate_provider_scalar_contract.
+// The catalog has already decoded both records. Match parameter types in
+// declaration order, independent of the body's value IDs and place IDs.
+// Structural result membership routes and propositions are separate obligations.
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+
+public machine matches(
+    bytes: @[u8],
+    boundary: @|calling|::BoundaryMachineRow,
+    body: @|contracts|::MachineContractSummary
+) -> bool {
+    transition {
+        boundary.scalar_parameter_count != body.scalar_parameter_count || boundary.structural_parameter_count != body.structural_parameter_count -> false,
+        body.erased_scalar_formal_count != 0 || body.erased_proof_formal_count != 0 -> false,
+        boundary.result_tag != body.result_tag || boundary.end > bytes.length || body.end > bytes.length -> false,
+        _ -> {
+            let required: @[u8] = @bytes[..boundary.end];
+            let actual: @[u8] = @bytes[..body.end];
+            parameters(required, boundary.scalar_parameters_start, actual, body.parameters_start, body.scalar_parameter_count, false) && parameters(
+                required,
+                boundary.structural_parameters_start,
+                actual,
+                body.structural_parameters_start,
+                body.structural_parameter_count,
+                true
+            ) && result(required, boundary.result_start, actual, body.result_start, body.result_tag)
+        }
+    }
+}
+
+machine same_type(
+    a: |places|::ScalarTypeWire,
+    b: |places|::ScalarTypeWire
+) -> bool {
+    a.tag == b.tag && a.sub_tag == b.sub_tag && a.width_bits == b.width_bits && a.contract_id == b.contract_id
+}
+
+machine parameters(
+    required: @[u8],
+    left: u64,
+    actual: @[u8],
+    right: u64,
+    count: u64,
+    structural: bool
+) -> bool {
+    mutable a: |wire|::WireReader = |wire|::WireReader { offset: left };
+    mutable b: |wire|::WireReader = |wire|::WireReader { offset: right };
+    transition count == 0 {
+        true -> true,
+        false -> {
+            let n: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable a, required, 1);
+            let m: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable b, actual, 1);
+            n.status == |codec|::CODEC_OK && m.status == |codec|::CODEC_OK && n.value == count && m.value == count && pairs(
+                required,
+                @mutable a,
+                actual,
+                @mutable b,
+                count,
+                structural,
+                0
+            )
+        }
+    }
+
+    machine pairs(
+        required: @[u8],
+        a: @mutable |wire|::WireReader,
+        actual: @[u8],
+        b: @mutable |wire|::WireReader,
+        count: u64,
+        structural: bool,
+        index: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        transition index == count {
+            true -> true,
+            false -> {
+                let ok: bool = match structural {
+                    true -> {
+                        let x: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(a, required, index, true);
+                        let y: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(b, actual, index, true);
+                        x.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && x.storage == y.storage && x.position == y.position
+                    },
+                    false -> {
+                        let x: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(a, required);
+                        let y: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(b, actual);
+                        x.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && same_type(x.value, y.scalar_type)
+                    }
+                };
+                transition ok {
+                    false -> false,
+                    true -> pairs(required, a, actual, b, count, structural, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine result(
+    required: @[u8],
+    left: u64,
+    actual: @[u8],
+    right: u64,
+    tag: u8
+) -> bool {
+    mutable a: |wire|::WireReader = |wire|::WireReader { offset: left };
+    mutable b: |wire|::WireReader = |wire|::WireReader { offset: right };
+    transition {
+        tag == |tags|::CALL_RESULT_UNIT -> true,
+        left >= required.length || right >= actual.length || required[left] != tag || actual[right] != tag -> false,
+        _ -> {
+            a.offset = left + 1;
+            b.offset = right + 1;
+            transition {
+                tag == |tags|::CALL_RESULT_SCALAR -> {
+                    let x: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable a, required);
+                    let quals: |wire|::ReadU64Result = |wire|::read_u64(@mutable a, required);
+                    let y: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable b, actual);
+                    x.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && same_type(x.value, y.scalar_type)
+                        && quals.value == y.qualifications
+                },
+                tag == |tags|::CALL_RESULT_STRUCTURAL -> {
+                    let place: |wire|::ReadU64Result = |wire|::read_id(@mutable b, actual);
+                    let x: |wire|::ReadU64Result = |wire|::read_id(@mutable a, required);
+                    let y: |wire|::ReadU64Result = |wire|::read_id(@mutable b, actual);
+                    place.status == |codec|::CODEC_OK && x.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && x.value == y.value
+                        && a.offset < required.length && b.offset < actual.length && required[a.offset] == actual[b.offset]
+                },
+                _ -> false
+            }
+        }
+    }
+}
