@@ -1,9 +1,9 @@
 // Candidate review set coverage, target/profile agreement, and source-custody validation.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/projection.rs` 1:1.
 
-use limits.omg as lim;
-use merge.omg as mrg;
-use replacements.omg as rep;
+use diff/limits.omg as lim;
+use diff/merge.omg as mrg;
+use diff/replacements.omg as rep;
 
 public const MAX_CANDIDATE_REVIEWS: u64 = 128u64;
 public const MAX_CANDIDATE_CUSTODIES: u64 = 64u64;

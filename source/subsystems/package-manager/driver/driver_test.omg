@@ -22,10 +22,10 @@ use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_p
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {package_manager_lockfile_primitives}/lockfile_wire.omg as lfw;
 use {package_manager_lockfile_primitives}/policy_membership.omg;
-use {package_manager_review_compare}/assembly.omg as compare_assembly;
-use {package_manager_review_compare}/limits.omg as compare_limits;
-use {package_manager_review_compare}/merge.omg as compare_merge;
-use {package_manager_review_compare}/replacements.omg as compare_replacements;
+use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
+use {package_manager_review_compare}/diff/limits.omg as compare_limits;
+use {package_manager_review_compare}/diff/merge.omg as compare_merge;
+use {package_manager_review_compare}/diff/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_review_inspect}/source_request.omg as source_inspect;
 use {package_manager_source_acquisition_identity}/git_locator_and_lineage.omg as git_identity;

@@ -1,13 +1,12 @@
 use {wire}/hashes/digest_encoder.omg as dde;
-use limits.omg as lim;
-use merge.omg as mrg;
-use fingerprints.omg as fp;
-use replacements.omg as rep;
-use paths.omg as pth;
-use projection.omg as prj;
-use assembly.omg as asm;
+use diff/limits.omg as lim;
+use diff/merge.omg as mrg;
+use diff/fingerprints.omg as fp;
+use diff/replacements.omg as rep;
+use graph/paths.omg as pth;
+use graph/projection.omg as prj;
+use graph/assembly.omg as asm;
 use compare.omg as cmp;
-use compare_entrypoints.omg as ce;
 
 public data ReviewCompareBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -596,22 +595,22 @@ public machine test_wired_review_compare_subpackages(
     bufs.rev_order[0u64] = 0u64;
 
     // 1. assembly (`pm_review_compare_assembly`)
-    let ok_u: |ce|::SharedUnionSummary = |ce|::rc_count_shared_pair(1u64, 3u64, 2u64, 3u64);
+    let ok_u: |cmp|::SharedUnionSummary = |cmp|::rc_count_shared_pair(1u64, 3u64, 2u64, 3u64);
     assert_true(ok_u.shared_count == 1u64 && ok_u.union_count == 3u64);
     // Unsorted keys fail closed with zero counts.
-    let bad_u: |ce|::SharedUnionSummary = |ce|::rc_count_shared_pair(3u64, 1u64, 2u64, 3u64);
+    let bad_u: |cmp|::SharedUnionSummary = |cmp|::rc_count_shared_pair(3u64, 1u64, 2u64, 3u64);
     assert_true(bad_u.shared_count == 0u64 && bad_u.union_count == 0u64);
 
     // 2. paths (`pm_review_compare_paths`)
-    let same_fp: |ce|::RootDiffSummary = |ce|::rc_evaluate_root_and_source_diff(true, 1u64, 1u64, 0u64, 0u64, 99u64, 99u64, false);
+    let same_fp: |cmp|::RootDiffSummary = |cmp|::rc_evaluate_root_and_source_diff(true, 1u64, 1u64, 0u64, 0u64, 99u64, 99u64, false);
     assert_true(!same_fp.root_changed && !same_fp.source_subject_changed && same_fp.deep_graph_checks == 0u64);
-    let diff_fp: |ce|::RootDiffSummary = |ce|::rc_evaluate_root_and_source_diff(true, 1u64, 2u64, 0u64, 0u64, 99u64, 100u64, false);
+    let diff_fp: |cmp|::RootDiffSummary = |cmp|::rc_evaluate_root_and_source_diff(true, 1u64, 2u64, 0u64, 0u64, 99u64, 100u64, false);
     assert_true(diff_fp.root_changed && diff_fp.source_subject_changed && diff_fp.deep_graph_checks == 1u64);
 
     // 3. review-fingerprints-and-rendering (`package_manager_review_fingerprints_and_rendering`)
-    let r_ok: |ce|::RenderPushSummary = |ce|::rc_render_push_byte(0u64, 65u8);
+    let r_ok: |cmp|::RenderPushSummary = |cmp|::rc_render_push_byte(0u64, 65u8);
     assert_true(r_ok.len == 1u64 && r_ok.first_byte == 65u8 && !r_ok.overflow);
-    let r_ov: |ce|::RenderPushSummary = |ce|::rc_render_push_byte(160u64, 65u8);
+    let r_ov: |cmp|::RenderPushSummary = |cmp|::rc_render_push_byte(160u64, 65u8);
     assert_true(r_ov.len == 160u64 && r_ov.overflow);
 }
 
@@ -793,7 +792,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     };
 
     mutable pkgs_out: [|cmp|::AssembledPackageChange; 8];
-    let res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+    let res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
         @header,
         "linux",
         "old-subject",
@@ -832,7 +831,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
 
     // 2. Initial baseline (`has_accepted = false`): 2 candidate packages, 0 replacements, no root-role break.
     header.has_accepted = false;
-    let init_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+    let init_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
         @header,
         "linux",
         "",
@@ -864,7 +863,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     // 3. Negative twin: target mismatch fails closed with CMP_ERR_TARGET_MISMATCH.
     header.has_accepted = true;
     header.accepted_target_id = 3u32;
-    let mismatch_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+    let mismatch_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
         @header,
         "linux",
         "old-subject",
@@ -892,7 +891,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     // 4. Negative twin: candidate custody resolution mismatch fails closed.
     header.accepted_target_id = 4u32;
     bufs.custodies[1u64].resolution_digest = res_dep_old;
-    let cust_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+    let cust_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
         @header,
         "linux",
         "old-subject",
@@ -921,7 +920,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     bufs.custodies[1u64].resolution_digest = res_dep_new;
     mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_limits.maximum_context_bytes = 8u64;
-    let lim_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+    let lim_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
         @header,
         "linux",
         "old-subject",
@@ -1035,12 +1034,12 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     mutable queue: [u32; 80];
     mutable budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
 
-    let bfs_status: u8 = |ce|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget, @mutable parents[..], @mutable queue[..]);
+    let bfs_status: u8 = |cmp|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget, @mutable parents[..], @mutable queue[..]);
     assert_true(bfs_status == |lim|::CMP_OK);
 
     // Shortest path 0 -> 78 must be 2 steps: 0 -> 40 -> 78.
     mutable steps: [|pth|::DependencyPathStep; 48];
-    let r78: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
+    let r78: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1055,7 +1054,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(steps[1u64].requester_digest[0u64] == 41u8 && steps[1u64].target_digest[0u64] == 79u8 && steps[1u64].dependency_index == 7u64);
 
     // Path 0 -> 39 must be 39 steps along the chain 0 -> 1 -> ... -> 39.
-    let r39: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
+    let r39: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1070,7 +1069,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(steps[38u64].requester_digest[0u64] == 39u8 && steps[38u64].target_digest[0u64] == 40u8);
 
     // Root path is 0 steps.
-    let r0: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
+    let r0: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1083,7 +1082,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(r0.status == |lim|::CMP_OK && r0.step_count == 0u64);
 
     // Negative twin 1: unreachable package 79 fails closed with PATH_ERR_INVALID_SOURCE_PATH.
-    let r79: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
+    let r79: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1099,7 +1098,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     mutable tight_step_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_step_limits.maximum_dependency_path_steps = 1u64;
     mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_step_limits);
-    let r_tight: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
+    let r_tight: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1114,12 +1113,12 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     // Negative twin 3: out-of-range selected_idx in edges fails closed with PATH_ERR_INVALID_SOURCE_PATH.
     edges[41u64].selected_idx = 120u32;
     mutable budget2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let bad_edge_status: u8 = |ce|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable queue[..]);
+    let bad_edge_status: u8 = |cmp|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable queue[..]);
     assert_true(bad_edge_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 
     // Negative twin 4: undersized queue slice fails closed with PATH_ERR_INVALID_SOURCE_PATH.
     mutable tiny_queue: [u32; 8];
-    let bad_q_status: u8 = |ce|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable tiny_queue[..]);
+    let bad_q_status: u8 = |cmp|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable tiny_queue[..]);
     assert_true(bad_q_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 }
 
@@ -1130,16 +1129,16 @@ public machine test_wired_compare_sibling_entrypoints(
     crashes? Trap
 {
     mutable enc_a: |dde|::DomainDigestEncoder;
-    |ce|::rc_init_comparison_context(@mutable enc_a, 1u16, true, "old", "new");
+    |cmp|::rc_init_comparison_context(@mutable enc_a, 1u16, true, "old", "new");
     let dig_a: [u8; 32] = |dde|::dde_finish(@enc_a);
 
     mutable enc_b: |dde|::DomainDigestEncoder;
-    |ce|::rc_init_comparison_context(@mutable enc_b, 1u16, true, "old", "other");
+    |cmp|::rc_init_comparison_context(@mutable enc_b, 1u16, true, "old", "other");
     let dig_b: [u8; 32] = |dde|::dde_finish(@enc_b);
     assert_true(|rep|::digest32_cmp(@dig_a, @dig_b) != 0i8);
 
-    let brk: u8 = |ce|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_APPLICATION);
-    let ok: u8 = |ce|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_PACKAGE);
+    let brk: u8 = |cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_APPLICATION);
+    let ok: u8 = |cmp|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_PACKAGE);
     assert_true(brk == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
     assert_true(ok == |asm|::BROKEN_CONTRACT_NONE);
     assert_true(bufs.pkg_summaries.length > 0u64);
@@ -1196,7 +1195,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     let old_root: [u8; 32] = make_digest(251u8);
     let new_root: [u8; 32] = make_digest(252u8);
 
-    let res: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
+    let res: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1218,7 +1217,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     // 2. Sorted-input fast path: both sides already sorted => zero sort context charge.
     init_eighty_dep_selections_step(0u64, false, @mutable old_deps[..]);
     mutable sorted_budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let sorted_res: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
+    let sorted_res: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         old_root,
         old_root,
@@ -1235,7 +1234,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 
     // 3. Negative twin 1: undersized u32 scratch fails closed with CMP_ERR_CAPACITY.
     mutable tiny_ord: [u32; 8];
-    let bad_cap: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
+    let bad_cap: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1255,7 +1254,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_limits.maximum_context_bytes = 100u64;
     mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_limits);
-    let bad_ctx: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
+    let bad_ctx: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1272,7 +1271,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 
     // 5. Negative twin 3: invalid alias_len > MAX_ALIAS_LEN fails closed with CMP_ERR_INVALID_INPUT.
     old_deps[5u64].alias_len = 64u64;
-    let bad_alias: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
+    let bad_alias: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1470,7 +1469,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     mutable path_steps_out: [|pth|::DependencyPathStep; 160];
 
     // 1. Positive unbounded run: 81 aligned packages, 3 row changes, 1 replacement, 158 path steps.
-    let res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes_unbounded(
+    let res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -1516,7 +1515,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     assert_true(bufs.replacements[0u64].baseline_digest[0u64] == 80u8 && bufs.replacements[0u64].candidate_digest[0u64] == 81u8);
 
     // 2. Negative twin 1: legacy 64-package wrapper fails closed on 80 packages with CMP_ERR_CAPACITY.
-    let cap_legacy: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+    let cap_legacy: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
         @header,
         "linux",
         "old-subject",
@@ -1542,7 +1541,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     assert_true(cap_legacy.status == |lim|::CMP_ERR_CAPACITY);
 
     // 3. Negative twin 2: undersized custody_order_scratch (16 < 80) fails closed with CMP_ERR_CAPACITY.
-    let bad_cust_ord: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes_unbounded(
+    let bad_cust_ord: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -1578,7 +1577,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     assert_true(bad_cust_ord.status == |lim|::CMP_ERR_CAPACITY);
 
     // 4. Negative twin 3: undersized aligned_scratch (80 < union_count 81) fails closed with CMP_ERR_CAPACITY.
-    let bad_aligned: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes_unbounded(
+    let bad_aligned: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -1614,7 +1613,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     assert_true(bad_aligned.status == |lim|::CMP_ERR_CAPACITY);
 
     // 5. Negative twin 4: undersized bfs_queue_scratch (16 < 80) fails closed with CMP_ERR_CAPACITY.
-    let bad_q: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes_unbounded(
+    let bad_q: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -1650,7 +1649,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     assert_true(bad_q.status == |lim|::CMP_ERR_CAPACITY);
 
     // 6. Negative twin 5: undersized dep-order scratch (16 < 79) fails closed with CMP_ERR_CAPACITY.
-    let bad_dep: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes_unbounded(
+    let bad_dep: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -1806,7 +1805,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     mutable rev_ord: [u64; 80];
     mutable cust_ord: [u64; 80];
     mutable b1: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let r_sorted: |prj|::CandidateProjectionResult = |ce|::rc_validate_candidate_reviews_unbounded(
+    let r_sorted: |prj|::CandidateProjectionResult = |cmp|::rc_validate_candidate_reviews_unbounded(
         @reviews[..],
         @custodies[..],
         @sorted_roster[..],
@@ -1821,7 +1820,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
 
     // 2. Same reverse-ordered reviews & custodies + unsorted roster (linear fallback).
     mutable b2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let r_unsorted: |prj|::CandidateProjectionResult = |ce|::rc_validate_candidate_reviews_unbounded(
+    let r_unsorted: |prj|::CandidateProjectionResult = |cmp|::rc_validate_candidate_reviews_unbounded(
         @reviews[..],
         @custodies[..],
         @unsorted_roster[..],
@@ -1836,7 +1835,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     // 3. Negative twin: missing purpose in sorted roster fails closed via binary search with PROJ_ERR_PURPOSE_MISMATCH.
     sorted_roster[42u64].purpose = |mrg|::PURPOSE_BUILD;
     mutable b3: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let r_miss: |prj|::CandidateProjectionResult = |ce|::rc_validate_candidate_reviews_unbounded(
+    let r_miss: |prj|::CandidateProjectionResult = |cmp|::rc_validate_candidate_reviews_unbounded(
         @reviews[..],
         @custodies[..],
         @sorted_roster[..],
@@ -1858,7 +1857,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     mutable old_ord: [u32; 80];
     mutable new_ord: [u32; 80];
     mutable b4: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let rep_res: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
+    let rep_res: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         root_d,
         root_d,

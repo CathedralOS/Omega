@@ -1,7 +1,7 @@
 // Canonical breadth-first shortest dependency paths from root to each package.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/paths.rs` 1:1.
 
-use limits.omg as lim;
+use diff/limits.omg as lim;
 
 public const MAX_GRAPH_PACKAGES: u64 = 64u64;
 public const PARENT_NONE: u32 = 4294967295u32;

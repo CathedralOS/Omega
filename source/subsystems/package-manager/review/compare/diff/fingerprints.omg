@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/package-manager/review/compare/fingerprints.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as dde;
-use merge.omg as mrg;
+use diff/merge.omg as mrg;
 
 public const SITE_ROOT: u8 = 0u8;
 public const SITE_DEPENDENCY: u8 = 1u8;
