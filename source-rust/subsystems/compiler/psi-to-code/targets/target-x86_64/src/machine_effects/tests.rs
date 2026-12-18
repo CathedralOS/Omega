@@ -169,8 +169,8 @@ fn saturating_catalog_binds_key_size_and_effects_for_every_carrier() {
                     (Divide, true, _) => {
                         (crate::register_model::X86_64_SATURATING_DIVIDE_SIGNED, 22)
                     }
-                    (Remainder, false, _) => (crate::register_model::X86_64_REMAINDER_U64, 9),
-                    (Remainder, true, _) => (crate::register_model::X86_64_REMAINDER_I64, 17),
+                    (Remainder, false, _) => (crate::register_model::X86_64_REMAINDER_U64, 8),
+                    (Remainder, true, _) => (crate::register_model::X86_64_REMAINDER_I64, 16),
                     (Multiply, _, U64) => {
                         (crate::register_model::X86_64_SATURATING_MULTIPLY_U64, 9)
                     }
@@ -277,8 +277,8 @@ const TRAPPING_SIZES: [[u16; 8]; 9] = [
     [17, 17, 16, 10, 17, 17, 17, 10],
     [17, 17, 16, 10, 17, 17, 17, 10],
     [18, 18, 17, 11, 18, 18, 18, 7],
-    [26, 28, 28, 26, 13, 13, 13, 13],
-    [29, 31, 31, 29, 16, 16, 16, 16],
+    [26, 28, 28, 26, 12, 12, 12, 12],
+    [29, 31, 31, 29, 15, 15, 15, 15],
     [25, 25, 24, 27, 25, 25, 25, 27],
     [14, 14, 14, 14, 14, 14, 14, 14],
     [14, 14, 13, 3, 14, 14, 14, 14],
@@ -391,7 +391,7 @@ fn wrapping_remainder_catalog_defines_scratch_and_clobbers_flags() {
             .unwrap();
         eq!(declaration.constraint => crate::register_model::X86_64_REMAINDER_I64);
         let alternative = &declaration.alternatives[0];
-        assert_eq!(alternative.size, Size::ExactBytes(17));
+        assert_eq!(alternative.size, Size::ExactBytes(16));
         assert_eq!(alternative.encoded.external_operand_reads, [0, 1]);
         assert_eq!(alternative.encoded.external_operand_writes, [2, 3]);
         assert_eq!(
