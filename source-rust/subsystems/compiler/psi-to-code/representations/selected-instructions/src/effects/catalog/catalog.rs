@@ -161,6 +161,7 @@ machine_semantic_kinds! {
     { fixed PackedStore32 },
     { fixed PackedLoad32ZeroExtendIndexed },
     { fixed PackedStore32Indexed },
+    { fixed PackedLoad64ZeroExtendIndexed },
     { fixed PackedLoad128Indexed },
     { fixed PackedStore128Indexed },
     { fixed PackedLoad256Indexed },
@@ -508,6 +509,8 @@ machine_semantic_kinds! {
     { fixed PackedWidenAddHighU8x16ToI16x8Reg },
     { fixed PackedWidenMulU8x8ToU16x8Reg },
     { fixed PackedWidenMulAddU8x8ToU16x8Reg },
+    { fixed PackedWidenMulI16x4ToI32x4Reg },
+    { fixed PackedWidenMulAddI16x4ToI32x4Reg },
     { fixed PackedUdotAddU8x16ToU32x4Reg },
     { fixed PackedSdotAddI8x16ToI32x4Reg },
     { fixed PackedUsdotAddU8I8x16ToI32x4Reg },
@@ -891,6 +894,7 @@ pub enum MachineAlternativeFamily {
     PackedStore32,
     PackedLoad32ZeroExtendIndexed,
     PackedStore32Indexed,
+    PackedLoad64ZeroExtendIndexed,
     PackedLoad128Indexed,
     PackedStore128Indexed,
     PackedLoad256Indexed,
@@ -1238,6 +1242,8 @@ pub enum MachineAlternativeFamily {
     PackedWidenAddHighU8x16ToI16x8Reg,
     PackedWidenMulU8x8ToU16x8Reg,
     PackedWidenMulAddU8x8ToU16x8Reg,
+    PackedWidenMulI16x4ToI32x4Reg,
+    PackedWidenMulAddI16x4ToI32x4Reg,
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedUsdotAddU8I8x16ToI32x4Reg,
@@ -1529,6 +1535,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedLoad32ZeroExtendIndexed
             }
             MachineSemanticKind::PackedStore32Indexed => Self::PackedStore32Indexed,
+            MachineSemanticKind::PackedLoad64ZeroExtendIndexed => {
+                Self::PackedLoad64ZeroExtendIndexed
+            }
             MachineSemanticKind::PackedLoad128Indexed => Self::PackedLoad128Indexed,
             MachineSemanticKind::PackedStore128Indexed => Self::PackedStore128Indexed,
             MachineSemanticKind::PackedLoad256Indexed => Self::PackedLoad256Indexed,
@@ -1979,6 +1988,12 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedWidenMulU8x8ToU16x8Reg => Self::PackedWidenMulU8x8ToU16x8Reg,
             MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg => {
                 Self::PackedWidenMulAddU8x8ToU16x8Reg
+            }
+            MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg => {
+                Self::PackedWidenMulI16x4ToI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg => {
+                Self::PackedWidenMulAddI16x4ToI32x4Reg
             }
             MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg => {
                 Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg

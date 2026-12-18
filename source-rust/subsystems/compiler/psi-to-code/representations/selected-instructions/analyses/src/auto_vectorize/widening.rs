@@ -1,0 +1,218 @@
+//! Mixed-width maps count lanes in the store type. Each narrow load supplies
+//! exactly that many lanes, even when the next scalar index is out of bounds.
+//! Keep the conversion in the value graph until both multiply inputs are
+//! known. A long multiply consumes narrow inputs directly. A full-width
+//! coefficient still needs an ordinary multiplication after extension.
+
+use super::*;
+use SelectedInstructionKind as Kind;
+
+#[cfg(test)]
+mod tests;
+
+/// The source type fixes all three NEON forms. Keeping just the extension
+/// in the DAG also prevents signed and unsigned products from mixing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Extension {
+    UnsignedByte,
+    SignedHalfword,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Operation {
+    Extend(Extension, usize),
+    Product(Extension, [usize; 2]),
+    Accumulate(Extension, [usize; 3]),
+}
+
+impl Operation {
+    pub(super) fn operands(&mut self) -> &mut [usize] {
+        match self {
+            Self::Extend(_, input) => std::slice::from_mut(input),
+            Self::Product(_, inputs) => inputs,
+            Self::Accumulate(_, inputs) => inputs,
+        }
+    }
+
+    pub(super) fn instruction(
+        self,
+        constraints: &SelectedSelectionConstraints,
+    ) -> Option<(Kind, RegisterConstraintKey)> {
+        use Extension::*;
+        let keys = &constraints.keys;
+        Some(match self {
+            Self::Extend(UnsignedByte, _) => (
+                Kind::PackedWidenU8x8ToI16x8Reg,
+                keys.packed_widen_u8x8_to_i16x8_reg?,
+            ),
+            Self::Extend(SignedHalfword, _) => (
+                Kind::PackedWidenI16x4ToI32x4Reg,
+                keys.packed_widen_i16x4_to_i32x4_reg?,
+            ),
+            Self::Product(UnsignedByte, _) => (
+                Kind::PackedWidenMulU8x8ToU16x8Reg,
+                keys.packed_abs_diff_i16x8_reg?,
+            ),
+            Self::Accumulate(UnsignedByte, _) => (
+                Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+                keys.packed_mul_add_i16x8_reg?,
+            ),
+            Self::Product(SignedHalfword, _) => (
+                Kind::PackedWidenMulI16x4ToI32x4Reg,
+                keys.packed_widen_mul_i16x4_to_i32x4_reg?,
+            ),
+            Self::Accumulate(SignedHalfword, _) => (
+                Kind::PackedWidenMulAddI16x4ToI32x4Reg,
+                keys.packed_widen_mul_add_i16x4_to_i32x4_reg?,
+            ),
+        })
+    }
+}
+
+fn extend(dag: &mut Vec<VecDagNode>, input: usize, extension: Extension) -> usize {
+    let result = dag.len();
+    dag.push(VecDagNode::Widening(Operation::Extend(extension, input)));
+    result
+}
+
+pub(super) fn load(
+    dag: &mut Vec<VecDagNode>,
+    kind: Kind,
+    bytes: u8,
+    destination: Option<u8>,
+) -> Option<usize> {
+    use Extension::*;
+    let input = dag.len() - 1;
+    let Some(width) = destination else {
+        return Some(input);
+    };
+    let signed = matches!(kind, Kind::LoadIndexed { signed: true, .. });
+    match (bytes, width, signed) {
+        _ if bytes == width => Some(input),
+        (1, 2 | 4, false) => {
+            // UXTL leaves each halfword in [0, 255], so SXTL is exact too.
+            let halves = extend(dag, input, UnsignedByte);
+            Some(if width == 2 {
+                halves
+            } else {
+                extend(dag, halves, SignedHalfword)
+            })
+        }
+        (2, 4, true) => Some(extend(dag, input, SignedHalfword)),
+        // Selection can issue LDRH followed by SXTH. Refuse a raw halfword
+        // that reaches a word operation or the store without that conversion.
+        (2, 4, false) => Some(input),
+        _ => None,
+    }
+}
+
+pub(super) fn normalize(
+    dag: &mut Vec<VecDagNode>,
+    input: usize,
+    bits: u8,
+    signed: bool,
+) -> Option<usize> {
+    use Extension::*;
+    use Operation::Extend;
+    use VecDagNode::Widening;
+    match (&dag[input], bits, signed) {
+        (VecDagNode::Load { lane_bytes: 2, .. }, 16, true) => {
+            Some(extend(dag, input, SignedHalfword))
+        }
+        (Widening(Extend(SignedHalfword, _)), 16, true) => Some(input),
+        (Widening(Extend(SignedHalfword, halves)), 8 | 16, false)
+            if matches!(dag[*halves], Widening(Extend(UnsignedByte, _))) =>
+        {
+            Some(input)
+        }
+        (Widening(Extend(UnsignedByte, _)), 8, false) => Some(input),
+        // Normalizing the result of arithmetic at a narrower width is a
+        // real truncation, even when the inputs came from that width.
+        _ => None,
+    }
+}
+
+fn fused(dag: &[VecDagNode], op: VectorBinaryOp, lhs: usize, rhs: usize) -> Option<Operation> {
+    use VecDagNode::Widening;
+    use VectorBinaryOp as Binary;
+    match op {
+        Binary::MulI16x8 | Binary::MulI32x4 => {
+            let Widening(Operation::Extend(first, left)) = dag[lhs] else {
+                return None;
+            };
+            let Widening(Operation::Extend(second, right)) = dag[rhs] else {
+                return None;
+            };
+            (first == second).then_some(Operation::Product(first, [left, right]))
+        }
+        Binary::AddI16x8 | Binary::AddU32x4 => {
+            for (product, accumulator) in [(lhs, rhs), (rhs, lhs)] {
+                if let Widening(Operation::Product(extension, [left, right])) = dag[product] {
+                    return Some(Operation::Accumulate(extension, [left, right, accumulator]));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn visit_inputs(node: &mut VecDagNode, mut visit: impl FnMut(&mut usize)) {
+    match node {
+        VecDagNode::Binary { lhs, rhs, .. } => {
+            visit(lhs);
+            visit(rhs);
+        }
+        VecDagNode::Widening(operation) => operation.operands().iter_mut().for_each(visit),
+        VecDagNode::SignExtend { input, .. } => visit(input),
+        VecDagNode::Load { .. } | VecDagNode::Broadcast(_) => {}
+    }
+}
+
+/// Replace only matching extension pairs. Walk backwards from the store to
+/// retain conversions and products that still have an independent user.
+pub(super) fn select(
+    dag: &mut Vec<VecDagNode>,
+    root: usize,
+    width: u8,
+    constraints: &SelectedSelectionConstraints,
+) -> Option<usize> {
+    let raw = |node: &VecDagNode| matches!(node, VecDagNode::Load { lane_bytes, .. } if *lane_bytes < width);
+    if raw(&dag[root]) {
+        return None;
+    }
+    for index in 0..dag.len() {
+        if let VecDagNode::Binary { op, lhs, rhs } = dag[index] {
+            if raw(&dag[lhs]) || raw(&dag[rhs]) {
+                return None;
+            }
+            if let Some(operation) = fused(dag, op, lhs, rhs)
+                && operation.instruction(constraints).is_some()
+            {
+                dag[index] = VecDagNode::Widening(operation);
+            }
+        }
+    }
+    let mut live = vec![false; dag.len()];
+    live[root] = true;
+    for index in (0..dag.len()).rev() {
+        if live[index] {
+            visit_inputs(&mut dag[index], |input| live[*input] = true);
+        }
+    }
+    let mut positions = vec![0; dag.len()];
+    let mut retained = 0;
+    for (index, keep) in live.into_iter().enumerate() {
+        if keep {
+            visit_inputs(&mut dag[index], |input| *input = positions[*input]);
+            positions[index] = retained;
+            dag.swap(retained, index);
+            retained += 1;
+        } else if matches!(dag[index], VecDagNode::Load { .. }) {
+            // Don't bypass the alias and access checks for unused inputs.
+            return None;
+        }
+    }
+    dag.truncate(retained);
+    Some(positions[root])
+}

@@ -234,6 +234,7 @@ impl Body<'_> {
                 let (base, place) = self.address(instruction)?;
                 let side = self.reads.len();
                 self.reads.push(VecDagNode::Load {
+                    lane_bytes: self.lane.bits / 8,
                     base,
                     place,
                     instruction: instruction.id,
@@ -532,5 +533,6 @@ pub(super) fn recognize(
         dag: body.reads,
         root: 2,
         narrow: None,
+        widening: false,
     })
 }

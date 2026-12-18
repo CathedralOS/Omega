@@ -559,6 +559,8 @@ impl SelectedInstructionKind {
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
             | Self::PackedWidenMulU8x8ToU16x8Reg
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
+            | Self::PackedWidenMulI16x4ToI32x4Reg
+            | Self::PackedWidenMulAddI16x4ToI32x4Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCmpGeU16x8Reg
             | Self::PackedCmpGtU16x8Reg
@@ -668,6 +670,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad64ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
+            | Self::PackedLoad64ZeroExtendIndexed { .. }
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad256Indexed { .. }
             | Self::PackedLoad128Pair { .. }
@@ -1398,6 +1401,7 @@ impl SelectedInstructionKind {
             | Self::PackedConvertF32x4ToI32x4Saturating
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedStore32Indexed
+            | Self::PackedLoad64ZeroExtendIndexed { .. }
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedStore128Indexed { .. }
             | Self::PackedLoad256Indexed { .. }
@@ -1630,6 +1634,8 @@ impl SelectedInstructionKind {
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
             | Self::PackedWidenMulU8x8ToU16x8Reg
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
+            | Self::PackedWidenMulI16x4ToI32x4Reg
+            | Self::PackedWidenMulAddI16x4ToI32x4Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCmpGeU16x8Reg
             | Self::PackedCmpGtU16x8Reg

@@ -564,6 +564,9 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_store32_indexed;
             }
             MachineSemanticKind::PackedStore64Indexed => return self.rows.packed_store64_indexed,
+            MachineSemanticKind::PackedLoad64ZeroExtendIndexed => {
+                return self.rows.packed_load64_zero_extend_indexed;
+            }
             MachineSemanticKind::PackedLoad128Pair => return self.rows.packed_load128_pair,
             MachineSemanticKind::PackedStore128Pair => return self.rows.packed_store128_pair,
             MachineSemanticKind::PackedMaterializeZero => {
@@ -894,6 +897,12 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg => {
                 return self.rows.packed_widen_high_i16x8_to_i32x4_reg;
+            }
+            MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg => {
+                return self.rows.packed_widen_mul_i16x4_to_i32x4_reg;
+            }
+            MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg => {
+                return self.rows.packed_widen_mul_add_i16x4_to_i32x4_reg;
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,
             MachineSemanticKind::PackedMulAddI16x8Reg

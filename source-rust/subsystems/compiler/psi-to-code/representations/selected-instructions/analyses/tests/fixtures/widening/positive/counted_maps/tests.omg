@@ -1,0 +1,259 @@
+public trait Widening {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine signed_mac(
+    output: @mutable [i32; 13],
+    left: @[i16; 13],
+    right: @[i16; 13],
+    start: u64,
+    end: u64
+)
+    terminates?
+{
+    transition end <= 13u64 {
+        true -> walk(output, left, right, start, end),
+        false -> {}
+    }
+    machine walk(
+        output: @mutable [i32; 13],
+        left: @[i16; 13],
+        right: @[i16; 13],
+        lane: u64,
+        end: u64
+    )
+        requires end <= 13u64
+        terminates?
+    {
+        transition lane < end {
+            true -> step(output, left, right, lane, end),
+            false -> {}
+        }
+    }
+    machine step(
+        output: @mutable [i32; 13],
+        left: @[i16; 13],
+        right: @[i16; 13],
+        lane: u64,
+        end: u64
+    )
+        requires lane < end && end <= 13u64
+        terminates?
+    {
+        output[lane] = ((left[lane] as i32) *% (right[lane] as i32)) +% output[lane];
+        transition {
+            _ -> walk(output, left, right, lane + 1u64, end)
+        }
+    }
+}
+
+machine byte_mac(
+    output: @mutable [u16; 13],
+    left: @[u8; 13],
+    right: @[u8; 13],
+    start: u64,
+    end: u64
+)
+    terminates?
+{
+    transition end <= 13u64 {
+        true -> walk(output, left, right, start, end),
+        false -> {}
+    }
+    machine walk(
+        output: @mutable [u16; 13],
+        left: @[u8; 13],
+        right: @[u8; 13],
+        lane: u64,
+        end: u64
+    )
+        requires end <= 13u64
+        terminates?
+    {
+        transition lane < end {
+            true -> step(output, left, right, lane, end),
+            false -> {}
+        }
+    }
+    machine step(
+        output: @mutable [u16; 13],
+        left: @[u8; 13],
+        right: @[u8; 13],
+        lane: u64,
+        end: u64
+    )
+        requires lane < end && end <= 13u64
+        terminates?
+    {
+        output[lane] = output[lane] +% ((left[lane] as u16) *% (right[lane] as u16));
+        transition {
+            _ -> walk(output, left, right, lane + 1u64, end)
+        }
+    }
+}
+
+machine scale_add(
+    output: @mutable [i32; 13],
+    source: @[u8; 13],
+    factor: i32,
+    bias: i32,
+    start: u64,
+    end: u64
+)
+    terminates?
+{
+    transition end <= 13u64 {
+        true -> walk(output, source, factor, bias, start, end),
+        false -> {}
+    }
+    machine walk(
+        output: @mutable [i32; 13],
+        source: @[u8; 13],
+        factor: i32,
+        bias: i32,
+        lane: u64,
+        end: u64
+    )
+        requires end <= 13u64
+        terminates?
+    {
+        transition lane < end {
+            true -> step(output, source, factor, bias, lane, end),
+            false -> {}
+        }
+    }
+    machine step(
+        output: @mutable [i32; 13],
+        source: @[u8; 13],
+        factor: i32,
+        bias: i32,
+        lane: u64,
+        end: u64
+    )
+        requires lane < end && end <= 13u64
+        terminates?
+    {
+        output[lane] = ((source[lane] as i32) *% factor) +% bias;
+        transition {
+            _ -> walk(output, source, factor, bias, lane + 1u64, end)
+        }
+    }
+}
+
+public machine main()
+    satisfies Widening::run
+    terminates?
+    crashes? Trap
+{
+    let samples: [i16; 13] = [
+        1i16,
+        -32768i16,
+        32767i16,
+        -1i16,
+        200i16,
+        -2i16,
+        3i16,
+        4i16,
+        5i16,
+        6i16,
+        -32768i16,
+        7i16,
+        1i16
+    ];
+    let weights: [i16; 13] = [
+        1i16,
+        -32768i16,
+        -1i16,
+        1i16,
+        2i16,
+        3i16,
+        4i16,
+        5i16,
+        6i16,
+        7i16,
+        2i16,
+        8i16,
+        1i16
+    ];
+    let bytes: [u8; 13] = [
+        3u8,
+        255u8,
+        0u8,
+        128u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        255u8,
+        2u8
+    ];
+    mutable words: [i32; 13] = [
+        50i32,
+        2147483647i32,
+        2i32,
+        3i32,
+        4i32,
+        5i32,
+        6i32,
+        7i32,
+        8i32,
+        9i32,
+        10i32,
+        11i32,
+        51i32
+    ];
+    mutable halves: [u16; 13] = [
+        50u16,
+        65535u16,
+        2u16,
+        3u16,
+        4u16,
+        5u16,
+        6u16,
+        7u16,
+        8u16,
+        9u16,
+        10u16,
+        11u16,
+        51u16
+    ];
+
+    signed_mac(@mutable words, @samples, @weights, 1u64, 12u64);
+    check(words[0] == 50i32 && words[1] == -1073741825i32 && words[2] == -32765i32);
+    check(words[3] == 2i32 && words[4] == 404i32 && words[5] == -1i32 && words[6] == 18i32);
+    check(words[7] == 27i32 && words[8] == 38i32 && words[9] == 51i32);
+    check(words[10] == -65526i32 && words[11] == 67i32 && words[12] == 51i32);
+
+    byte_mac(@mutable halves, @bytes, @bytes, 1u64, 12u64);
+    check(halves[0] == 50u16 && halves[1] == 65024u16 && halves[2] == 2u16);
+    check(halves[3] == 16387u16 && halves[4] == 5u16 && halves[5] == 9u16 && halves[6] == 15u16);
+    check(halves[7] == 23u16 && halves[8] == 33u16 && halves[9] == 45u16);
+    check(halves[10] == 59u16 && halves[11] == 65036u16 && halves[12] == 51u16);
+
+    scale_add(@mutable words, @bytes, -65537i32, 2i32, 1u64, 12u64);
+    check(words[0] == 50i32 && words[1] == -16711933i32 && words[2] == 2i32);
+    check(words[3] == -8388734i32 && words[4] == -65535i32 && words[5] == -131072i32);
+    check(words[6] == -196609i32 && words[7] == -262146i32 && words[8] == -327683i32);
+    check(words[9] == -393220i32 && words[10] == -458757i32 && words[11] == -16711933i32 && words[12] == 51i32);
+}

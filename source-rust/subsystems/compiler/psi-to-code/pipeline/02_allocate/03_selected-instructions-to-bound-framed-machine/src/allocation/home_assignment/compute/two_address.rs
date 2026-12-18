@@ -191,12 +191,13 @@ impl PreparedTwoAddressPreferences {
                     },
                     target::Architecture::Aarch64 => match instruction.kind {
                         // AArch64 NEON destructive-accumulator forms (`mla.8h`, `mls.8h`,
-                        // `umlal.8h`, `mla.4s`, `fmla.4s`, `fmla.2d`): matching `dst == acc`
+                        // `umlal.8h`, `smlal.4s`, `mla.4s`, `fmla.4s`, `fmla.2d`): matching `dst == acc`
                         // emits a single 4-byte instruction; aliasing `dst` with `a` or `b`
                         // when `dst != acc` forces two `mov.16b` copies via `v31`.
                         SelectedInstructionKind::PackedMulAddI16x8Reg
                         | SelectedInstructionKind::PackedMulSubI16x8Reg
                         | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+                        | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
                         | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
                         | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
                         | SelectedInstructionKind::PackedMulAddI32x4Reg

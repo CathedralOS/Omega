@@ -370,6 +370,7 @@ fn declaration(
                 | MachineSemanticKind::PackedLoad64ZeroExtend
                 | MachineSemanticKind::PackedLoad32ZeroExtend
                 | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+                | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
                 | MachineSemanticKind::PackedLoad128Indexed
                 | MachineSemanticKind::PackedLoad128Pair
                 | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
@@ -641,6 +642,7 @@ fn declaration(
                 | MachineSemanticKind::PackedLoad32ZeroExtend
                 | MachineSemanticKind::PackedStore32
                 | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+                | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
                 | MachineSemanticKind::PackedLoad128Indexed
                 | MachineSemanticKind::PackedLoad128Pair
                 | MachineSemanticKind::PackedStore32Indexed
@@ -1482,12 +1484,16 @@ fn encoded_effects(
                 byte_count: 4,
             },
         ),
-        S::PackedLoad128Indexed => memory(
+        S::PackedLoad128Indexed | S::PackedLoad64ZeroExtendIndexed => memory(
             vec![0, 1],
             vec![2],
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
-                byte_count: 16,
+                byte_count: if semantic == S::PackedLoad64ZeroExtendIndexed {
+                    8
+                } else {
+                    16
+                },
             },
         ),
         S::PackedStore128Indexed | S::PackedStore64Indexed => memory(
@@ -1683,7 +1689,8 @@ fn encoded_effects(
         | S::PackedMulAddI32x4Reg
         | S::PackedMulAddI16x8Reg
         | S::PackedMulSubI16x8Reg
-        | S::PackedWidenMulAddU8x8ToU16x8Reg => {
+        | S::PackedWidenMulAddU8x8ToU16x8Reg
+        | S::PackedWidenMulAddI16x4ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             let mut clobbers = Vec::new();
             for name in ["q28", "q29", "q30", "q31"] {
@@ -1772,6 +1779,7 @@ fn encoded_effects(
         | S::PackedWidenAddU8x8ToI16x8Reg
         | S::PackedWidenAddHighU8x16ToI16x8Reg
         | S::PackedWidenMulU8x8ToU16x8Reg
+        | S::PackedWidenMulI16x4ToI32x4Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
         | S::PackedAlignRightBytesU8x16Reg
@@ -2372,7 +2380,8 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedMulAddI32x4Reg
         | MachineSemanticKind::PackedMulAddI16x8Reg
         | MachineSemanticKind::PackedMulSubI16x8Reg
-        | MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg => {
+        | MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg
+        | MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 4,
                 maximum_bytes: Some(12),
