@@ -714,6 +714,41 @@ fn indexed_extent(
     matches_view_index.then_some(IndexedExtent::View)
 }
 
+/// A folded layout query, like any other closed operand, can fail before
+/// target installation. Evaluate only the operands at their declared width.
+/// The refused result needs mathematical precision to show the overflow.
+fn closed_range_failure(
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+) -> Option<String> {
+    let result_type = operation.result.scalar_ref()?.scalar_type;
+    let ScalarType::Integer(integer) = result_type else {
+        return None;
+    };
+    let minimum = integer.minimum_big()?;
+    let maximum = integer.maximum_big()?;
+    let index = terminal_semantics::MachineScalarIndex::new(machine);
+    let operand = |value| {
+        let (ty, literal) = index.constant_value(value)?;
+        (ty == result_type).then(|| semantic_vocabulary::IntegerType::big_from_compact(literal))
+    };
+    let result = match operation.kind {
+        OperationKind::ExactIntegerAdd { left, right, .. } => operand(left)?.add(&operand(right)?),
+        OperationKind::ExactIntegerSubtract { left, right, .. } => {
+            operand(left)?.sub(&operand(right)?)
+        }
+        OperationKind::ExactIntegerMultiply { left, right, .. } => {
+            operand(left)?.mul(&operand(right)?)
+        }
+        _ => return None,
+    };
+    (result < minimum || result > maximum).then(|| {
+        format!(
+            "scalar range condition: bounds [{result}, {result}] lie outside [{minimum}, {maximum}]"
+        )
+    })
+}
+
 /// Describes an unproved safety condition on a partial operation (overflow,
 /// shift count, division/remainder, or exact cast), naming its result type.
 fn operation_safety(
@@ -725,11 +760,10 @@ fn operation_safety(
     site: SourceOrigin,
 ) -> String {
     let owner = owner(names, site);
-    let found = elaboration
-        .module
-        .machine(machine)
-        .and_then(|lowered| lowered.operation(operation));
-    let Some(found) = found else {
+    let Some(lowered) = elaboration.module.machine(machine) else {
+        return format!("cannot prove operation safety in {owner}");
+    };
+    let Some(found) = lowered.operation(operation) else {
         return format!("cannot prove operation safety in {owner}");
     };
     let carrier = match &found.result {
@@ -761,10 +795,17 @@ fn operation_safety(
         }
         OperationKind::ExactIntegerAdd { .. }
         | OperationKind::ExactIntegerSubtract { .. }
-        | OperationKind::ExactIntegerMultiply { .. } => format!(
-            "exact arithmetic in {owner} may overflow `{carrier}`: the operands are not provably \
-             in range (decision 17 -- exact arithmetic is a proof obligation)"
-        ),
+        | OperationKind::ExactIntegerMultiply { .. } => {
+            let mut message = format!(
+                "exact arithmetic in {owner} may overflow `{carrier}`: the operands are not provably \
+                 in range (decision 17 -- exact arithmetic is a proof obligation)"
+            );
+            if let Some(detail) = closed_range_failure(lowered, found) {
+                message.push_str(": ");
+                message.push_str(&detail);
+            }
+            message
+        }
         // Left-shift checks both count < width and shifted value fit; name both.
         OperationKind::ExactIntegerShiftLeft { .. } => format!(
             "exact arithmetic in {owner} may overflow `{carrier}`: the shift count is not \

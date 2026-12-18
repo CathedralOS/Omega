@@ -159,3 +159,60 @@ fn constant_crash_coverage_tracks_only_demanded_calls() {
         ))
     );
 }
+
+#[test]
+fn scalar_range_failure_reports_closed_layout_arithmetic() {
+    let program = r#"
+        data Row { word: u64; }
+        public machine main() -> u64 {
+            let size: u64 = size_of::<Row>();
+            let alignment: u64 = align_of::<Row>();
+            size - (alignment * 2u64)
+        }
+    "#;
+    super::check_additive_pipeline(&program.replace("word: u64;", "tag: u8; word: u64;"))
+        .unwrap_or_else(|errors| panic!("padded row must fit: {errors:?}"));
+    let errors = super::check_additive_pipeline(program)
+        .err()
+        .expect("the smaller row must underflow");
+    assert!(
+        errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(diagnostics::CheckingRefusalKind::UnprovedOperationSafety.into())
+                && error.message.contains(
+                    "scalar range condition: bounds [-8, -8] lie outside [0, 18446744073709551615]",
+                )
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn scalar_range_failure_distinguishes_overflow_from_unknown_operands() {
+    for (expression, expected) in [
+        ("255u8 + 1u8", Some("[256, 256]")),
+        ("128u8 * 3u8", Some("[384, 384]")),
+        ("value + 1u8", None),
+    ] {
+        let program = format!("public machine main(value: u8) -> u8 {{ {expression} }}");
+        let errors = super::check_additive_pipeline(&program)
+            .err()
+            .expect("unproved arithmetic must fail");
+        let refusal = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::CheckingRefusalKind::UnprovedOperationSafety.into())
+            })
+            .unwrap_or_else(|| panic!("{expression}: {errors:?}"));
+        if let Some(bounds) = expected {
+            let range = format!("scalar range condition: bounds {bounds} lie outside [0, 255]");
+            assert!(refusal.message.contains(&range), "{refusal:?}");
+        } else {
+            assert!(
+                !refusal.message.contains("scalar range condition"),
+                "{refusal:?}"
+            );
+        }
+    }
+}
