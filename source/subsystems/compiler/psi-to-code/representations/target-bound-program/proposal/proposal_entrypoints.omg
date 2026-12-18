@@ -52,6 +52,77 @@ public machine prop_callback_key_eq(
     |cb|::key_eq(left, right)
 }
 
+public machine prop_settle_native_callback_placements_with_scratch(
+    apps: @[|cb|::CallbackApplicationSummary],
+    app_count: u64,
+    ops: @[|cb|::TerminalOpEntry],
+    op_count: u64,
+    selections: @[|cb|::RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[|cb|::CallingAppSummary],
+    calling_count: u64,
+    keys_scratch: @mutable [|cb|::CallbackOpKey],
+    table_scratch: @mutable [|cb|::RequestedCallbackOp],
+    out: @mutable [|cb|::NativeCallbackPlacement]
+) -> |cb|::CallbackPlacementOutcome
+    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
+{
+    |cb|::settle_native_callback_placements_with_scratch(
+        apps,
+        app_count,
+        ops,
+        op_count,
+        selections,
+        sel_count,
+        calling,
+        calling_count,
+        keys_scratch,
+        table_scratch,
+        out
+    )
+}
+
+public machine prop_settle_callback_registrar_imports_with_scratch(
+    placements: @[|cb|::NativeCallbackPlacement],
+    placement_count: u64,
+    occs: @[|cb|::CallbackRegistrarOccurrence],
+    occ_count: u64,
+    ops: @[|cb|::TerminalOpEntry],
+    op_count: u64,
+    selections: @[|cb|::RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[|cb|::CallingAppSummary],
+    calling_count: u64,
+    keys_scratch: @mutable [|cb|::CallbackOpKey],
+    table_scratch: @mutable [|cb|::RequestedCallbackOp],
+    row_count: u64,
+    rows: @mutable [|cb|::ExternalImportRow]
+) -> u32
+    requires placement_count <= placements.length
+        && occ_count <= occs.length
+        && op_count <= ops.length
+        && sel_count <= selections.length
+        && calling_count <= calling.length
+        && row_count <= rows.length
+{
+    |cb|::settle_callback_registrar_imports_with_scratch(
+        placements,
+        placement_count,
+        occs,
+        occ_count,
+        ops,
+        op_count,
+        selections,
+        sel_count,
+        calling,
+        calling_count,
+        keys_scratch,
+        table_scratch,
+        row_count,
+        rows
+    )
+}
+
 public machine prop_validate_comparison_scope(
     module_machines: @[u64],
     mod_len: u64,

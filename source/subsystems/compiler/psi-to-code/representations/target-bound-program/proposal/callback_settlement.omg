@@ -822,6 +822,57 @@ machine settle_native_callbacks_loop(
     }
 }
 
+// Settles native callback placements for an arbitrary number of applications
+// using caller-provided scratch slices instead of a 16-entry stack cap.
+// Fails closed with CB_ERR_CAPACITY when keys_scratch or table_scratch is too small.
+public machine settle_native_callback_placements_with_scratch(
+    apps: @[CallbackApplicationSummary],
+    app_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    keys_scratch: @mutable [CallbackOpKey],
+    table_scratch: @mutable [RequestedCallbackOp],
+    out: @mutable [NativeCallbackPlacement]
+) -> CallbackPlacementOutcome
+    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
+{
+    transition (app_count == 0u64) {
+        true -> CallbackPlacementOutcome { status: CB_OK, len: 0u64 },
+        false -> {
+            transition (app_count > keys_scratch.length) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
+                false -> {
+                    collect_app_keys_loop(apps, app_count, 0u64, keys_scratch);
+                    let table_len: u64 = build_callback_terminal_operations(@keys_scratch[..], app_count, ops, op_count, table_scratch);
+                    transition (table_len == CALLBACK_TABLE_OVERFLOW || table_len > table_scratch.length) {
+                        true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
+                        false ->
+                            settle_native_callbacks_loop(
+                                apps,
+                                app_count,
+                                ops,
+                                op_count,
+                                @table_scratch[..],
+                                table_len,
+                                selections,
+                                sel_count,
+                                calling,
+                                calling_count,
+                                0u64,
+                                0u64,
+                                out
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine settle_native_callback_placements(
     apps: @[CallbackApplicationSummary],
     app_count: u64,
@@ -835,34 +886,21 @@ public machine settle_native_callback_placements(
 ) -> CallbackPlacementOutcome
     requires app_count <= apps.length && app_count <= 16u64 && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
 {
-    transition (app_count == 0u64) {
-        true -> CallbackPlacementOutcome { status: CB_OK, len: 0u64 },
-        false -> {
-            mutable keys: [CallbackOpKey; 16];
-            collect_app_keys_loop(apps, app_count, 0u64, @mutable keys[..]);
-            mutable table: [RequestedCallbackOp; 16];
-            let table_len: u64 = build_callback_terminal_operations(@keys[..], app_count, ops, op_count, @mutable table[..]);
-            transition (table_len > 16u64) {
-                true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
-                false ->
-                    settle_native_callbacks_loop(
-                        apps,
-                        app_count,
-                        ops,
-                        op_count,
-                        @table[..],
-                        table_len,
-                        selections,
-                        sel_count,
-                        calling,
-                        calling_count,
-                        0u64,
-                        0u64,
-                        out
-                    )
-            }
-        }
-    }
+    mutable keys: [CallbackOpKey; 16];
+    mutable table: [RequestedCallbackOp; 16];
+    settle_native_callback_placements_with_scratch(
+        apps,
+        app_count,
+        ops,
+        op_count,
+        selections,
+        sel_count,
+        calling,
+        calling_count,
+        @mutable keys[..],
+        @mutable table[..],
+        out
+    )
 }
 
 machine settle_installed_reg_callbacks_loop(
@@ -1248,6 +1286,67 @@ machine settle_registrar_imports_loop(
     }
 }
 
+// Settles callback registrar imports for an arbitrary number of occurrences
+// using caller-provided scratch slices instead of a 16-entry stack cap.
+// Fails closed with CB_ERR_CAPACITY when keys_scratch or table_scratch is too small.
+public machine settle_callback_registrar_imports_with_scratch(
+    placements: @[NativeCallbackPlacement],
+    placement_count: u64,
+    occs: @[CallbackRegistrarOccurrence],
+    occ_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    keys_scratch: @mutable [CallbackOpKey],
+    table_scratch: @mutable [RequestedCallbackOp],
+    row_count: u64,
+    rows: @mutable [ExternalImportRow]
+) -> u32
+    requires placement_count <= placements.length
+        && occ_count <= occs.length
+        && op_count <= ops.length
+        && sel_count <= selections.length
+        && calling_count <= calling.length
+        && row_count <= rows.length
+{
+    transition (occ_count == 0u64) {
+        true -> CB_OK,
+        false -> {
+            transition (occ_count > keys_scratch.length) {
+                true -> CB_ERR_CAPACITY,
+                false -> {
+                    collect_occ_keys_loop(occs, occ_count, 0u64, keys_scratch);
+                    let table_len: u64 = build_callback_terminal_operations(@keys_scratch[..], occ_count, ops, op_count, table_scratch);
+                    transition (table_len == CALLBACK_TABLE_OVERFLOW || table_len > table_scratch.length) {
+                        true -> CB_ERR_CAPACITY,
+                        false ->
+                            settle_registrar_imports_loop(
+                                placements,
+                                placement_count,
+                                occs,
+                                occ_count,
+                                ops,
+                                op_count,
+                                @table_scratch[..],
+                                table_len,
+                                selections,
+                                sel_count,
+                                calling,
+                                calling_count,
+                                0u64,
+                                row_count,
+                                rows
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine settle_callback_registrar_imports(
     placements: @[NativeCallbackPlacement],
     placement_count: u64,
@@ -1270,34 +1369,22 @@ public machine settle_callback_registrar_imports(
         && calling_count <= calling.length
         && row_count <= rows.length
 {
-    transition (occ_count == 0u64) {
-        true -> CB_OK,
-        false -> {
-            mutable keys: [CallbackOpKey; 16];
-            collect_occ_keys_loop(occs, occ_count, 0u64, @mutable keys[..]);
-            mutable table: [RequestedCallbackOp; 16];
-            let table_len: u64 = build_callback_terminal_operations(@keys[..], occ_count, ops, op_count, @mutable table[..]);
-            transition (table_len > 16u64) {
-                true -> CB_ERR_CAPACITY,
-                false ->
-                    settle_registrar_imports_loop(
-                        placements,
-                        placement_count,
-                        occs,
-                        occ_count,
-                        ops,
-                        op_count,
-                        @table[..],
-                        table_len,
-                        selections,
-                        sel_count,
-                        calling,
-                        calling_count,
-                        0u64,
-                        row_count,
-                        rows
-                    )
-            }
-        }
-    }
+    mutable keys: [CallbackOpKey; 16];
+    mutable table: [RequestedCallbackOp; 16];
+    settle_callback_registrar_imports_with_scratch(
+        placements,
+        placement_count,
+        occs,
+        occ_count,
+        ops,
+        op_count,
+        selections,
+        sel_count,
+        calling,
+        calling_count,
+        @mutable keys[..],
+        @mutable table[..],
+        row_count,
+        rows
+    )
 }
