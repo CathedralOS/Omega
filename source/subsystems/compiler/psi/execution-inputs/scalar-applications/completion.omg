@@ -3,6 +3,7 @@
 
 use conditions.omg as cond;
 use observations.omg as obs;
+use scalar_applications.omg as sa;
 
 public const MAX_CLOSURE_SCOPES: u64 = 8u64;
 public const MAX_CATALOG_CONDITIONS: u64 = 32u64;
@@ -37,6 +38,20 @@ public data CatalogConditionRef [copy] {
     present: bool;
 }
 
+public data ScalarClosureHeader [copy] {
+    artifact_hash: u64;
+    custody_hash: u64;
+    kind: u8;
+    primary_has_target: bool;
+    primary_target_hash: u64;
+    scope_count: u64;
+    range_count: u64;
+    predicate_count: u64;
+    completion_count: u64;
+    has_primary_result: bool;
+    supplemental_count: u64;
+}
+
 public data ScalarClosureState [copy] {
     artifact_hash: u64;
     custody_hash: u64;
@@ -63,7 +78,108 @@ public data FinishClosureResult [copy] {
     supplemental_count: u64;
 }
 
-public machine init_closure(
+machine read_closure_header(
+    closure: @ScalarClosureState
+) -> ScalarClosureHeader {
+    ScalarClosureHeader {
+        artifact_hash: closure.artifact_hash,
+        custody_hash: closure.custody_hash,
+        kind: closure.kind,
+        primary_has_target: closure.primary_has_target,
+        primary_target_hash: closure.primary_target_hash,
+        scope_count: closure.scope_count,
+        range_count: closure.range_count,
+        predicate_count: closure.predicate_count,
+        completion_count: closure.completion_count,
+        has_primary_result: closure.has_primary_result,
+        supplemental_count: closure.supplemental_count
+    }
+}
+
+machine write_closure_header(
+    closure: @mutable ScalarClosureState,
+    header: @ScalarClosureHeader
+) {
+    closure.artifact_hash = header.artifact_hash;
+    closure.custody_hash = header.custody_hash;
+    closure.kind = header.kind;
+    closure.primary_has_target = header.primary_has_target;
+    closure.primary_target_hash = header.primary_target_hash;
+    closure.scope_count = header.scope_count;
+    closure.range_count = header.range_count;
+    closure.predicate_count = header.predicate_count;
+    closure.completion_count = header.completion_count;
+    closure.has_primary_result = header.has_primary_result;
+    closure.supplemental_count = header.supplemental_count;
+}
+
+machine min_scope_cap(
+    a: u64,
+    b: u64,
+    c: u64
+) -> u64
+    ensures result <= a && result <= b && result <= c
+{
+    let ab: u64 = match a <= b {
+        true -> a,
+        _ -> b
+    };
+    match ab <= c {
+        true -> ab,
+        _ -> c
+    }
+}
+
+machine extract_obs_header(
+    state: @|obs|::ScalarObservationsState
+) -> |obs|::ScalarObservationsHeader {
+    |obs|::ScalarObservationsHeader {
+        artifact_hash: state.artifact_hash,
+        custody_hash: state.custody_hash,
+        has_target: state.has_target,
+        target_hash: state.target_hash,
+        has_layouts: state.has_layouts,
+        has_carrier_layout: state.has_carrier_layout,
+        carrier_layout_hash: state.carrier_layout_hash,
+        condition_scope: state.condition_scope,
+        root_count: state.root_count,
+        has_inherited: state.has_inherited,
+        inherited_address_model_hash: state.inherited_address_model_hash,
+        app_count: match state.app_count <= |obs|::MAX_APPLICATIONS {
+            true -> state.app_count,
+            _ -> |obs|::MAX_APPLICATIONS
+        }
+    }
+}
+
+machine copy_fixed_obs_app_headers(
+    state: @|obs|::ScalarObservationsState,
+    dst: @mutable [|sa|::ApplicationObservationsHeader],
+    count: u64,
+    idx: u64
+)
+    requires count <= |obs|::MAX_APPLICATIONS && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let row: |sa|::ApplicationObservationsRow = state.apps[idx];
+            dst[idx] = |sa|::ApplicationObservationsHeader {
+                has_value: row.has_value,
+                scalar_type_tag: row.scalar_type_tag,
+                int_value: row.int_value,
+                result_start: 0u64,
+                result_cap: |sa|::MAX_ENTRY_RESULTS,
+                result_count: row.result_count
+            };
+            copy_fixed_obs_app_headers(state, dst, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `ScalarApplicationClosure::new` over caller-owned unbounded scope and condition flag slices.
+public machine init_closure_slices(
     artifact_hash: u64,
     custody_hash: u64,
     kind: u8,
@@ -72,28 +188,35 @@ public machine init_closure(
     range_count: u64,
     predicate_count: u64,
     completion_count: u64,
-    out: @mutable ScalarClosureState
+    out_header: @mutable ScalarClosureHeader,
+    scope_has_target: @mutable [bool],
+    scope_target_hash: @mutable [u64],
+    scope_done: @mutable [bool],
+    ranges_done: @mutable [bool],
+    predicates_done: @mutable [bool],
+    completions_done: @mutable [bool]
 ) -> u8 {
-    match range_count > MAX_CATALOG_CONDITIONS || predicate_count > MAX_CATALOG_CONDITIONS || completion_count > MAX_CATALOG_CONDITIONS {
+    match scope_has_target.length == 0u64 || scope_target_hash.length == 0u64 || scope_done.length == 0u64 || range_count > ranges_done.length
+            || predicate_count > predicates_done.length || completion_count > completions_done.length {
         true -> COMP_ERR_CAPACITY,
         _ -> {
-            out.artifact_hash = artifact_hash;
-            out.custody_hash = custody_hash;
-            out.kind = kind;
-            out.primary_has_target = primary_has_target;
-            out.primary_target_hash = primary_target_hash;
-            out.scope_count = 1u64;
-            out.scope_has_target[0u64] = primary_has_target;
-            out.scope_target_hash[0u64] = primary_target_hash;
-            out.scope_done[0u64] = false;
-            out.range_count = range_count;
-            out.predicate_count = predicate_count;
-            out.completion_count = completion_count;
-            clear_flags(@mutable out.ranges_done[..], range_count, 0u64);
-            clear_flags(@mutable out.predicates_done[..], predicate_count, 0u64);
-            clear_flags(@mutable out.completions_done[..], completion_count, 0u64);
-            out.has_primary_result = false;
-            out.supplemental_count = 0u64;
+            out_header.artifact_hash = artifact_hash;
+            out_header.custody_hash = custody_hash;
+            out_header.kind = kind;
+            out_header.primary_has_target = primary_has_target;
+            out_header.primary_target_hash = primary_target_hash;
+            out_header.scope_count = 1u64;
+            scope_has_target[0u64] = primary_has_target;
+            scope_target_hash[0u64] = primary_target_hash;
+            scope_done[0u64] = false;
+            out_header.range_count = range_count;
+            out_header.predicate_count = predicate_count;
+            out_header.completion_count = completion_count;
+            clear_flags(ranges_done, range_count, 0u64);
+            clear_flags(predicates_done, predicate_count, 0u64);
+            clear_flags(completions_done, completion_count, 0u64);
+            out_header.has_primary_result = false;
+            out_header.supplemental_count = 0u64;
             COMP_OK
         }
     }
@@ -111,53 +234,115 @@ public machine init_closure(
                 flags[flag_index] = false;
                 clear_flags(flags, flag_count, flag_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
 
-// Mirrors `ScalarApplicationClosure::with_deployment_scopes`.
-public machine add_deployment_scopes(
-    closure: @mutable ScalarClosureState,
+// Fixed-capacity compatibility wrapper over `init_closure_slices`.
+public machine init_closure(
+    artifact_hash: u64,
+    custody_hash: u64,
+    kind: u8,
+    primary_has_target: bool,
+    primary_target_hash: u64,
+    range_count: u64,
+    predicate_count: u64,
+    completion_count: u64,
+    out: @mutable ScalarClosureState
+) -> u8 {
+    mutable header: ScalarClosureHeader = ScalarClosureHeader {
+        artifact_hash: 0u64,
+        custody_hash: 0u64,
+        kind: 0u8,
+        primary_has_target: false,
+        primary_target_hash: 0u64,
+        scope_count: 0u64,
+        range_count: 0u64,
+        predicate_count: 0u64,
+        completion_count: 0u64,
+        has_primary_result: false,
+        supplemental_count: 0u64
+    };
+    let rc: u8 = init_closure_slices(
+        artifact_hash,
+        custody_hash,
+        kind,
+        primary_has_target,
+        primary_target_hash,
+        range_count,
+        predicate_count,
+        completion_count,
+        @mutable header,
+        @mutable out.scope_has_target[..],
+        @mutable out.scope_target_hash[..],
+        @mutable out.scope_done[..],
+        @mutable out.ranges_done[..],
+        @mutable out.predicates_done[..],
+        @mutable out.completions_done[..]
+    );
+    match rc == COMP_OK {
+        true -> {
+            write_closure_header(out, @header);
+            COMP_OK
+        },
+        _ -> rc
+    }
+}
+
+// Mirrors `ScalarApplicationClosure::with_deployment_scopes` over caller-owned unbounded scope slices.
+public machine add_deployment_scopes_slices(
+    header: @mutable ScalarClosureHeader,
+    scope_has_target: @mutable [bool],
+    scope_target_hash: @mutable [u64],
+    scope_done: @mutable [bool],
     extra_target_hashes: @[u64]
 ) -> u8 {
-    match closure.kind == CLOSURE_KIND_INVOCATION || closure.kind == CLOSURE_KIND_ABI_STORAGE {
-        true -> {
-            closure.scope_count = 1u64;
-            closure.scope_has_target[0u64] = closure.primary_has_target;
-            closure.scope_target_hash[0u64] = closure.primary_target_hash;
-            closure.scope_done[0u64] = false;
-            closure.has_primary_result = false;
-            closure.supplemental_count = 0u64;
-        },
+    let scope_cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
+    match scope_cap == 0u64 {
+        true -> COMP_ERR_CAPACITY,
         _ -> {
+            match header.kind == CLOSURE_KIND_INVOCATION || header.kind == CLOSURE_KIND_ABI_STORAGE {
+                true -> {
+                    header.scope_count = 1u64;
+                    scope_has_target[0u64] = header.primary_has_target;
+                    scope_target_hash[0u64] = header.primary_target_hash;
+                    scope_done[0u64] = false;
+                    header.has_primary_result = false;
+                    header.supplemental_count = 0u64;
+                },
+                _ -> {}
+            };
+            header.kind = CLOSURE_KIND_DEPLOYMENT;
+            append_scopes(header, scope_has_target, scope_target_hash, scope_done, extra_target_hashes, 0u64)
         }
-    };
-    closure.kind = CLOSURE_KIND_DEPLOYMENT;
-    append_scopes(closure, extra_target_hashes, 0u64)
+    }
 
     machine has_scope(
-        closure: @ScalarClosureState,
+        scope_has_target: @[bool],
+        scope_target_hash: @[u64],
         scope_count: u64,
         target_hash: u64,
         scope_index: u64
     ) -> bool
-        requires scope_count <= MAX_CLOSURE_SCOPES && scope_index <= scope_count
+        requires scope_count <= scope_has_target.length && scope_count <= scope_target_hash.length && scope_index <= scope_count
         terminates by scope_count - scope_index
     {
         transition scope_index < scope_count {
             true ->
-                match closure.scope_has_target[scope_index] && closure.scope_target_hash[scope_index] == target_hash {
+                match scope_has_target[scope_index] && scope_target_hash[scope_index] == target_hash {
                     true -> true,
-                    _ -> has_scope(closure, scope_count, target_hash, scope_index + 1u64)
+                    _ -> has_scope(scope_has_target, scope_target_hash, scope_count, target_hash, scope_index + 1u64)
                 },
             _ -> false
         }
     }
 
     machine append_scopes(
-        closure: @mutable ScalarClosureState,
+        header: @mutable ScalarClosureHeader,
+        scope_has_target: @mutable [bool],
+        scope_target_hash: @mutable [u64],
+        scope_done: @mutable [bool],
         extras: @[u64],
         extra_index: u64
     ) -> u8
@@ -167,21 +352,22 @@ public machine add_deployment_scopes(
         transition extra_index < extras.length {
             true -> {
                 let target_hash: u64 = extras[extra_index];
-                let count: u64 = match closure.scope_count <= MAX_CLOSURE_SCOPES {
-                    true -> closure.scope_count,
-                    _ -> MAX_CLOSURE_SCOPES
+                let cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
+                let count: u64 = match header.scope_count <= cap {
+                    true -> header.scope_count,
+                    _ -> cap
                 };
-                match has_scope(closure, count, target_hash, 0u64) {
-                    true -> append_scopes(closure, extras, extra_index + 1u64),
+                match has_scope(@scope_has_target[..], @scope_target_hash[..], count, target_hash, 0u64) {
+                    true -> append_scopes(header, scope_has_target, scope_target_hash, scope_done, extras, extra_index + 1u64),
                     _ ->
-                        match count < MAX_CLOSURE_SCOPES {
+                        match count < cap && count < scope_has_target.length && count < scope_target_hash.length && count < scope_done.length {
                             false -> COMP_ERR_CAPACITY,
                             _ -> {
-                                closure.scope_has_target[count] = true;
-                                closure.scope_target_hash[count] = target_hash;
-                                closure.scope_done[count] = false;
-                                closure.scope_count = count + 1u64;
-                                append_scopes(closure, extras, extra_index + 1u64)
+                                scope_has_target[count] = true;
+                                scope_target_hash[count] = target_hash;
+                                scope_done[count] = false;
+                                header.scope_count = count + 1u64;
+                                append_scopes(header, scope_has_target, scope_target_hash, scope_done, extras, extra_index + 1u64)
                             }
                         }
                 }
@@ -189,6 +375,23 @@ public machine add_deployment_scopes(
             _ -> COMP_OK
         }
     }
+}
+
+// Mirrors `ScalarApplicationClosure::with_deployment_scopes`.
+public machine add_deployment_scopes(
+    closure: @mutable ScalarClosureState,
+    extra_target_hashes: @[u64]
+) -> u8 {
+    mutable header: ScalarClosureHeader = read_closure_header(closure);
+    let rc: u8 = add_deployment_scopes_slices(
+        @mutable header,
+        @mutable closure.scope_has_target[..],
+        @mutable closure.scope_target_hash[..],
+        @mutable closure.scope_done[..],
+        extra_target_hashes
+    );
+    write_closure_header(closure, @header);
+    rc
 }
 
 public machine closure_kind_matches_scope(
@@ -200,13 +403,20 @@ public machine closure_kind_matches_scope(
         && condition_scope == |cond|::SCOPE_ABI_STORAGE)
 }
 
-// Mirrors `ScalarApplicationClosure::close_scope`: validates artifact/scope identity,
-// checks for unselected completion/range/predicate debt on completed applications using
-// binary search over sorted selections, verifies all selected completions ran, and records
-// discharged condition flags.
-public machine close_closure_scope(
-    closure: @mutable ScalarClosureState,
-    state: @|obs|::ScalarObservationsState,
+// Mirrors `ScalarApplicationClosure::close_scope` over caller-owned unbounded slices: validates
+// artifact/scope identity, checks for unselected completion/range/predicate debt on completed
+// applications using binary search over sorted selections, verifies all selected completions ran,
+// and records discharged condition flags.
+public machine close_closure_scope_slices(
+    header: @mutable ScalarClosureHeader,
+    scope_has_target: @[bool],
+    scope_target_hash: @[u64],
+    scope_done: @mutable [bool],
+    ranges_done: @mutable [bool],
+    predicates_done: @mutable [bool],
+    completions_done: @mutable [bool],
+    obs_header: @|obs|::ScalarObservationsHeader,
+    obs_apps: @[|sa|::ApplicationObservationsHeader],
     catalog_completions: @[CatalogConditionRef],
     catalog_ranges: @[CatalogConditionRef],
     catalog_predicates: @[CatalogConditionRef],
@@ -214,78 +424,96 @@ public machine close_closure_scope(
     selected_ranges_sorted: @[u64],
     selected_predicates_sorted: @[u64]
 ) -> u8 {
-    match state.artifact_hash != closure.artifact_hash {
+    match obs_header.artifact_hash != header.artifact_hash {
         true -> COMP_ERR_ARTIFACT_MISMATCH,
         _ ->
-            match !closure_kind_matches_scope(closure.kind, state.condition_scope) {
+            match !closure_kind_matches_scope(header.kind, obs_header.condition_scope) {
                 true -> COMP_ERR_SCOPE_KIND_MISMATCH,
                 _ -> {
-                    let scope_count: u64 = match closure.scope_count <= MAX_CLOSURE_SCOPES {
-                        true -> closure.scope_count,
-                        _ -> MAX_CLOSURE_SCOPES
-                    };
-                    let scope_index: u64 = find_scope(closure, scope_count, state.has_target, state.target_hash, 0u64);
-                    match scope_index < scope_count {
-                        false -> COMP_ERR_UNREQUESTED_SCOPE,
-                        _ ->
-                            match closure.scope_done[scope_index] {
-                                true -> COMP_ERR_DUPLICATE_SCOPE,
-                                _ -> {
-                                    let rc1: u8 = check_unselected_debt(
-                                        state,
-                                        catalog_completions,
-                                        selected_completions_sorted,
-                                        COMP_ERR_UNSELECTED_COMPLETION_DEBT,
-                                        0u64
-                                    );
-                                    match rc1 != COMP_OK {
-                                        true -> rc1,
+                    let cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
+                    match header.scope_count > cap {
+                        true -> COMP_ERR_CAPACITY,
+                        _ -> {
+                            let scope_count: u64 = header.scope_count;
+                            let scope_index: u64 = find_scope(
+                                scope_has_target,
+                                scope_target_hash,
+                                scope_count,
+                                obs_header.has_target,
+                                obs_header.target_hash,
+                                0u64
+                            );
+                            match scope_index < scope_count && scope_index < scope_done.length {
+                                false -> COMP_ERR_UNREQUESTED_SCOPE,
+                                _ ->
+                                    match scope_done[scope_index] {
+                                        true -> COMP_ERR_DUPLICATE_SCOPE,
                                         _ -> {
-                                            let rc2: u8 = check_selected_completions_done(state, catalog_completions, selected_completions_sorted, 0u64);
-                                            match rc2 != COMP_OK {
-                                                true -> rc2,
+                                            let rc1: u8 = check_unselected_debt(
+                                                obs_header,
+                                                obs_apps,
+                                                catalog_completions,
+                                                selected_completions_sorted,
+                                                COMP_ERR_UNSELECTED_COMPLETION_DEBT,
+                                                0u64
+                                            );
+                                            match rc1 != COMP_OK {
+                                                true -> rc1,
                                                 _ -> {
-                                                    let rc3: u8 = check_unselected_debt(
-                                                        state,
-                                                        catalog_ranges,
-                                                        selected_ranges_sorted,
-                                                        COMP_ERR_UNSELECTED_RANGE_DEBT,
+                                                    let rc2: u8 = check_selected_completions_done(
+                                                        obs_header,
+                                                        obs_apps,
+                                                        catalog_completions,
+                                                        selected_completions_sorted,
                                                         0u64
                                                     );
-                                                    match rc3 != COMP_OK {
-                                                        true -> rc3,
+                                                    match rc2 != COMP_OK {
+                                                        true -> rc2,
                                                         _ -> {
-                                                            let rc4: u8 = check_unselected_debt(
-                                                                state,
-                                                                catalog_predicates,
-                                                                selected_predicates_sorted,
-                                                                COMP_ERR_UNSELECTED_PREDICATE_DEBT,
+                                                            let rc3: u8 = check_unselected_debt(
+                                                                obs_header,
+                                                                obs_apps,
+                                                                catalog_ranges,
+                                                                selected_ranges_sorted,
+                                                                COMP_ERR_UNSELECTED_RANGE_DEBT,
                                                                 0u64
                                                             );
-                                                            match rc4 != COMP_OK {
-                                                                true -> rc4,
+                                                            match rc3 != COMP_OK {
+                                                                true -> rc3,
                                                                 _ -> {
-                                                                    mark_flags(@mutable closure.completions_done[..], selected_completions_sorted, 0u64);
-                                                                    mark_flags(@mutable closure.ranges_done[..], selected_ranges_sorted, 0u64);
-                                                                    mark_flags(@mutable closure.predicates_done[..], selected_predicates_sorted, 0u64);
-                                                                    let is_primary: bool = state.has_target == closure.primary_has_target && (!state.has_target
-                                                                        || state.target_hash == closure.primary_target_hash);
-                                                                    match is_primary {
-                                                                        true -> {
-                                                                            closure.has_primary_result = true;
-                                                                        },
+                                                                    let rc4: u8 = check_unselected_debt(
+                                                                        obs_header,
+                                                                        obs_apps,
+                                                                        catalog_predicates,
+                                                                        selected_predicates_sorted,
+                                                                        COMP_ERR_UNSELECTED_PREDICATE_DEBT,
+                                                                        0u64
+                                                                    );
+                                                                    match rc4 != COMP_OK {
+                                                                        true -> rc4,
                                                                         _ -> {
-                                                                            match closure.supplemental_count < MAX_CLOSURE_SCOPES {
+                                                                            mark_flags(completions_done, selected_completions_sorted, 0u64);
+                                                                            mark_flags(ranges_done, selected_ranges_sorted, 0u64);
+                                                                            mark_flags(predicates_done, selected_predicates_sorted, 0u64);
+                                                                            let is_primary: bool = obs_header.has_target == header.primary_has_target
+                                                                                && (!obs_header.has_target || obs_header.target_hash == header.primary_target_hash);
+                                                                            match is_primary {
                                                                                 true -> {
-                                                                                    closure.supplemental_count = closure.supplemental_count + 1u64;
+                                                                                    header.has_primary_result = true;
                                                                                 },
                                                                                 _ -> {
+                                                                                    match header.supplemental_count < cap {
+                                                                                        true -> {
+                                                                                            header.supplemental_count = header.supplemental_count + 1u64;
+                                                                                        },
+                                                                                        _ -> {}
+                                                                                    };
                                                                                 }
                                                                             };
+                                                                            scope_done[scope_index] = true;
+                                                                            COMP_OK
                                                                         }
-                                                                    };
-                                                                    closure.scope_done[scope_index] = true;
-                                                                    COMP_OK
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -294,42 +522,45 @@ public machine close_closure_scope(
                                             }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
                 }
             }
     }
 
     machine find_scope(
-        closure: @ScalarClosureState,
+        scope_has_target: @[bool],
+        scope_target_hash: @[u64],
         scope_count: u64,
         has_target: bool,
         target_hash: u64,
         scope_index: u64
     ) -> u64
-        requires scope_count <= MAX_CLOSURE_SCOPES && scope_index <= scope_count
+        requires scope_count <= scope_has_target.length && scope_count <= scope_target_hash.length && scope_index <= scope_count
         terminates by scope_count - scope_index
     {
         transition scope_index < scope_count {
             true ->
-                match closure.scope_has_target[scope_index] == has_target && (!has_target || closure.scope_target_hash[scope_index] == target_hash) {
+                match scope_has_target[scope_index] == has_target && (!has_target || scope_target_hash[scope_index] == target_hash) {
                     true -> scope_index,
-                    _ -> find_scope(closure, scope_count, has_target, target_hash, scope_index + 1u64)
+                    _ -> find_scope(scope_has_target, scope_target_hash, scope_count, has_target, target_hash, scope_index + 1u64)
                 },
             _ -> scope_count
         }
     }
 
     machine app_has_value(
-        state: @|obs|::ScalarObservationsState,
+        obs_header: @|obs|::ScalarObservationsHeader,
+        obs_apps: @[|sa|::ApplicationObservationsHeader],
         app_idx: u64
     ) -> bool {
-        app_idx < state.app_count && app_idx < |obs|::MAX_APPLICATIONS && state.apps[app_idx].has_value
+        app_idx < obs_header.app_count && app_idx < obs_apps.length && obs_apps[app_idx].has_value
     }
 
     machine check_unselected_debt(
-        state: @|obs|::ScalarObservationsState,
+        obs_header: @|obs|::ScalarObservationsHeader,
+        obs_apps: @[|sa|::ApplicationObservationsHeader],
         catalog: @[CatalogConditionRef],
         selected_sorted: @[u64],
         err_code: u8,
@@ -341,12 +572,10 @@ public machine close_closure_scope(
         transition catalog_index < catalog.length {
             true -> {
                 let row: CatalogConditionRef = catalog[catalog_index];
-                match row.present && row.subject_kind == |cond|::SUBJECT_APPLICATION && app_has_value(state, row.application_idx) && !|cond|::contains_sorted_u64(
-                        selected_sorted,
-                        catalog_index
-                    ) {
+                match row.present && row.subject_kind == |cond|::SUBJECT_APPLICATION && app_has_value(obs_header, obs_apps, row.application_idx)
+                        && !|cond|::contains_sorted_u64(selected_sorted, catalog_index) {
                     true -> err_code,
-                    _ -> check_unselected_debt(state, catalog, selected_sorted, err_code, catalog_index + 1u64)
+                    _ -> check_unselected_debt(obs_header, obs_apps, catalog, selected_sorted, err_code, catalog_index + 1u64)
                 }
             },
             _ -> COMP_OK
@@ -354,7 +583,8 @@ public machine close_closure_scope(
     }
 
     machine check_selected_completions_done(
-        state: @|obs|::ScalarObservationsState,
+        obs_header: @|obs|::ScalarObservationsHeader,
+        obs_apps: @[|sa|::ApplicationObservationsHeader],
         catalog: @[CatalogConditionRef],
         selected: @[u64],
         selection_index: u64
@@ -365,9 +595,9 @@ public machine close_closure_scope(
         transition selection_index < selected.length {
             true -> {
                 let pos: u64 = selected[selection_index];
-                match pos < catalog.length && catalog[pos].present && app_has_value(state, catalog[pos].application_idx) {
+                match pos < catalog.length && catalog[pos].present && app_has_value(obs_header, obs_apps, catalog[pos].application_idx) {
                     false -> COMP_ERR_INCOMPLETE_APPLICATION,
-                    _ -> check_selected_completions_done(state, catalog, selected, selection_index + 1u64)
+                    _ -> check_selected_completions_done(obs_header, obs_apps, catalog, selected, selection_index + 1u64)
                 }
             },
             _ -> COMP_OK
@@ -389,79 +619,130 @@ public machine close_closure_scope(
                     true -> {
                         flags[pos] = true;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 mark_flags(flags, selected, selection_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
 
-// Mirrors `ScalarApplicationClosure::finish`.
-public machine finish_closure(
-    closure: @ScalarClosureState,
+// Fixed-capacity compatibility wrapper over `close_closure_scope_slices`.
+public machine close_closure_scope(
+    closure: @mutable ScalarClosureState,
+    state: @|obs|::ScalarObservationsState,
+    catalog_completions: @[CatalogConditionRef],
+    catalog_ranges: @[CatalogConditionRef],
+    catalog_predicates: @[CatalogConditionRef],
+    selected_completions_sorted: @[u64],
+    selected_ranges_sorted: @[u64],
+    selected_predicates_sorted: @[u64]
+) -> u8 {
+    mutable header: ScalarClosureHeader = read_closure_header(closure);
+    let obs_header: |obs|::ScalarObservationsHeader = extract_obs_header(state);
+    mutable obs_apps: [|sa|::ApplicationObservationsHeader; 16];
+    let obs_app_count: u64 = match obs_header.app_count <= |obs|::MAX_APPLICATIONS {
+        true -> obs_header.app_count,
+        _ -> |obs|::MAX_APPLICATIONS
+    };
+    copy_fixed_obs_app_headers(state, @mutable obs_apps[..], obs_app_count, 0u64);
+    let rc: u8 = close_closure_scope_slices(
+        @mutable header,
+        @closure.scope_has_target[..],
+        @closure.scope_target_hash[..],
+        @mutable closure.scope_done[..],
+        @mutable closure.ranges_done[..],
+        @mutable closure.predicates_done[..],
+        @mutable closure.completions_done[..],
+        @obs_header,
+        @obs_apps[0u64..obs_app_count],
+        catalog_completions,
+        catalog_ranges,
+        catalog_predicates,
+        selected_completions_sorted,
+        selected_ranges_sorted,
+        selected_predicates_sorted
+    );
+    match rc == COMP_OK {
+        true -> {
+            write_closure_header(closure, @header);
+            COMP_OK
+        },
+        _ -> rc
+    }
+}
+
+// Mirrors `ScalarApplicationClosure::finish` over caller-owned unbounded slices.
+public machine finish_closure_slices(
+    header: @ScalarClosureHeader,
+    scope_done: @[bool],
+    ranges_done: @[bool],
+    predicates_done: @[bool],
+    completions_done: @[bool],
     catalog_completions: @[CatalogConditionRef],
     catalog_ranges: @[CatalogConditionRef],
     catalog_predicates: @[CatalogConditionRef]
 ) -> FinishClosureResult {
-    let scope_count: u64 = match closure.scope_count <= MAX_CLOSURE_SCOPES {
-        true -> closure.scope_count,
-        _ -> MAX_CLOSURE_SCOPES
-    };
-    match !all_scopes_done(closure, scope_count, 0u64) {
+    match header.scope_count > scope_done.length {
         true -> FinishClosureResult {
-                status: COMP_ERR_UNFINISHED_SCOPE,
+                status: COMP_ERR_CAPACITY,
                 product_formation: false,
                 supplemental_count: 0u64
             },
-        _ -> {
-            let is_source: bool = closure.kind == CLOSURE_KIND_SOURCE;
-            let ok_c: bool = check_retained(catalog_completions, @closure.completions_done[..], is_source, 0u64);
-            let ok_r: bool = check_retained(catalog_ranges, @closure.ranges_done[..], is_source, 0u64);
-            let ok_p: bool = match is_source {
-                true -> check_retained(catalog_predicates, @closure.predicates_done[..], true, 0u64),
-                _ -> true
-            };
-            match !ok_c || !ok_r || !ok_p {
+        _ ->
+            match !all_scopes_done(scope_done, header.scope_count, 0u64) {
                 true -> FinishClosureResult {
-                        status: COMP_ERR_RETAINED_UNCOVERED,
+                        status: COMP_ERR_UNFINISHED_SCOPE,
                         product_formation: false,
                         supplemental_count: 0u64
                     },
-                _ ->
-                    match !closure.has_primary_result {
+                _ -> {
+                    let is_source: bool = header.kind == CLOSURE_KIND_SOURCE;
+                    let ok_c: bool = check_retained(catalog_completions, completions_done, is_source, 0u64);
+                    let ok_r: bool = check_retained(catalog_ranges, ranges_done, is_source, 0u64);
+                    let ok_p: bool = match is_source {
+                        true -> check_retained(catalog_predicates, predicates_done, true, 0u64),
+                        _ -> true
+                    };
+                    match !ok_c || !ok_r || !ok_p {
                         true -> FinishClosureResult {
-                                status: COMP_ERR_NO_PRIMARY_SCOPE,
+                                status: COMP_ERR_RETAINED_UNCOVERED,
                                 product_formation: false,
                                 supplemental_count: 0u64
                             },
                         _ ->
-                            FinishClosureResult {
-                                status: COMP_OK,
-                                product_formation: closure.kind != CLOSURE_KIND_INVOCATION && closure.kind != CLOSURE_KIND_ABI_STORAGE,
-                                supplemental_count: closure.supplemental_count
+                            match !header.has_primary_result {
+                                true -> FinishClosureResult {
+                                        status: COMP_ERR_NO_PRIMARY_SCOPE,
+                                        product_formation: false,
+                                        supplemental_count: 0u64
+                                    },
+                                _ ->
+                                    FinishClosureResult {
+                                        status: COMP_OK,
+                                        product_formation: header.kind != CLOSURE_KIND_INVOCATION && header.kind != CLOSURE_KIND_ABI_STORAGE,
+                                        supplemental_count: header.supplemental_count
+                                    }
                             }
                     }
+                }
             }
-        }
     }
 
     machine all_scopes_done(
-        closure: @ScalarClosureState,
+        scope_done: @[bool],
         scope_count: u64,
         scope_index: u64
     ) -> bool
-        requires scope_count <= MAX_CLOSURE_SCOPES && scope_index <= scope_count
+        requires scope_count <= scope_done.length && scope_index <= scope_count
         terminates by scope_count - scope_index
     {
         transition scope_index < scope_count {
             true ->
-                match closure.scope_done[scope_index] {
+                match scope_done[scope_index] {
                     false -> false,
-                    _ -> all_scopes_done(closure, scope_count, scope_index + 1u64)
+                    _ -> all_scopes_done(scope_done, scope_count, scope_index + 1u64)
                 },
             _ -> true
         }
@@ -493,7 +774,83 @@ public machine finish_closure(
     }
 }
 
-// Mirrors `AdmittedScalarApplications::restore_scope` admission preconditions.
+// Fixed-capacity compatibility wrapper over `finish_closure_slices`.
+public machine finish_closure(
+    closure: @ScalarClosureState,
+    catalog_completions: @[CatalogConditionRef],
+    catalog_ranges: @[CatalogConditionRef],
+    catalog_predicates: @[CatalogConditionRef]
+) -> FinishClosureResult {
+    let header: ScalarClosureHeader = read_closure_header(closure);
+    finish_closure_slices(
+        @header,
+        @closure.scope_done[..],
+        @closure.ranges_done[..],
+        @closure.predicates_done[..],
+        @closure.completions_done[..],
+        catalog_completions,
+        catalog_ranges,
+        catalog_predicates
+    )
+}
+
+// Mirrors `AdmittedScalarApplications::restore_scope` admission preconditions over caller-owned slices.
+public machine can_restore_completed_scope_slices(
+    product_formation: bool,
+    admitted_custody_hash: u64,
+    admitted_inputs_hash: u64,
+    obs_header: @|obs|::ScalarObservationsHeader,
+    obs_apps: @[|sa|::ApplicationObservationsHeader],
+    obs_inputs_hash: u64,
+    has_matching_target: bool
+) -> u8 {
+    match !product_formation {
+        true -> COMP_ERR_NOT_PRODUCT_FORMATION,
+        _ ->
+            match obs_header.app_count > obs_apps.length {
+                true -> COMP_ERR_CAPACITY,
+                _ -> {
+                    let is_subscope: bool = obs_header.condition_scope == |cond|::SCOPE_INVOCATION || obs_header.condition_scope == |cond|::SCOPE_ABI_STORAGE;
+                    match obs_header.has_inherited || is_subscope || any_observed(obs_apps, obs_header.app_count, 0u64) {
+                        true -> COMP_ERR_NOT_FRESH,
+                        _ ->
+                            match admitted_custody_hash != obs_header.custody_hash {
+                                true -> COMP_ERR_CUSTODY_MISMATCH,
+                                _ ->
+                                    match !has_matching_target {
+                                        true -> COMP_ERR_NO_MATCHING_TARGET,
+                                        _ ->
+                                            match admitted_inputs_hash != obs_inputs_hash {
+                                                true -> COMP_ERR_INPUTS_CHANGED,
+                                                _ -> COMP_OK
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine any_observed(
+        obs_apps: @[|sa|::ApplicationObservationsHeader],
+        app_count: u64,
+        app_index: u64
+    ) -> bool
+        requires app_count <= obs_apps.length && app_index <= app_count
+        terminates by app_count - app_index
+    {
+        transition app_index < app_count {
+            true ->
+                match obs_apps[app_index].has_value || obs_apps[app_index].result_count > 0u64 {
+                    true -> true,
+                    _ -> any_observed(obs_apps, app_count, app_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Fixed-capacity compatibility wrapper over `can_restore_completed_scope_slices`.
 public machine can_restore_completed_scope(
     product_formation: bool,
     admitted_custody_hash: u64,
@@ -502,48 +859,20 @@ public machine can_restore_completed_scope(
     obs_inputs_hash: u64,
     has_matching_target: bool
 ) -> u8 {
-    match !product_formation {
-        true -> COMP_ERR_NOT_PRODUCT_FORMATION,
-        _ -> {
-            let app_count: u64 = match obs_state.app_count <= |obs|::MAX_APPLICATIONS {
-                true -> obs_state.app_count,
-                _ -> |obs|::MAX_APPLICATIONS
-            };
-            let is_subscope: bool = obs_state.condition_scope == |cond|::SCOPE_INVOCATION || obs_state.condition_scope == |cond|::SCOPE_ABI_STORAGE;
-            match obs_state.has_inherited || is_subscope || any_observed(obs_state, app_count, 0u64) {
-                true -> COMP_ERR_NOT_FRESH,
-                _ ->
-                    match admitted_custody_hash != obs_state.custody_hash {
-                        true -> COMP_ERR_CUSTODY_MISMATCH,
-                        _ ->
-                            match !has_matching_target {
-                                true -> COMP_ERR_NO_MATCHING_TARGET,
-                                _ ->
-                                    match admitted_inputs_hash != obs_inputs_hash {
-                                        true -> COMP_ERR_INPUTS_CHANGED,
-                                        _ -> COMP_OK
-                                    }
-                            }
-                    }
-            }
-        }
-    }
-
-    machine any_observed(
-        obs_state: @|obs|::ScalarObservationsState,
-        app_count: u64,
-        app_index: u64
-    ) -> bool
-        requires app_count <= |obs|::MAX_APPLICATIONS && app_index <= app_count
-        terminates by app_count - app_index
-    {
-        transition app_index < app_count {
-            true ->
-                match obs_state.apps[app_index].has_value || obs_state.apps[app_index].result_count > 0u64 {
-                    true -> true,
-                    _ -> any_observed(obs_state, app_count, app_index + 1u64)
-                },
-            _ -> false
-        }
-    }
+    let obs_header: |obs|::ScalarObservationsHeader = extract_obs_header(obs_state);
+    mutable obs_apps: [|sa|::ApplicationObservationsHeader; 16];
+    let obs_app_count: u64 = match obs_header.app_count <= |obs|::MAX_APPLICATIONS {
+        true -> obs_header.app_count,
+        _ -> |obs|::MAX_APPLICATIONS
+    };
+    copy_fixed_obs_app_headers(obs_state, @mutable obs_apps[..], obs_app_count, 0u64);
+    can_restore_completed_scope_slices(
+        product_formation,
+        admitted_custody_hash,
+        admitted_inputs_hash,
+        @obs_header,
+        @obs_apps[0u64..obs_app_count],
+        obs_inputs_hash,
+        has_matching_target
+    )
 }

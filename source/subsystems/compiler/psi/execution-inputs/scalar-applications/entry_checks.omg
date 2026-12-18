@@ -72,6 +72,19 @@ public data ObservationRef [copy] {
     scalar_type_tag: u8;
 }
 
+public data ConditionSpecHeader [copy] {
+    id: ConditionId;
+    input_start: u64;
+    input_count: u64;
+    // For COND_RANGE: requirement kind (fixed vs address_model) and inclusive [minimum, maximum].
+    requirement_kind: u8;
+    minimum: i64;
+    maximum: i64;
+    // For COND_PREDICATE: binary comparison between input[0] and input[1] (or rhs_const when input_count == 1).
+    predicate_op: u8;
+    rhs_const: i64;
+}
+
 public data ConditionSpec [copy] {
     id: ConditionId;
     input_count: u64;
@@ -96,11 +109,24 @@ public data EntryCheckInput [copy] {
     value: i64;
 }
 
+public data EntryCheckHeader [copy] {
+    spec: ConditionSpecHeader;
+    bound_input_start: u64;
+    bound_input_count: u64;
+    complete: bool;
+}
+
 public data EntryCheck [copy] {
     spec: ConditionSpec;
     input_count: u64;
     inputs: [EntryCheckInput; 4];
     complete: bool;
+}
+
+public data ScalarEntryChecksHeader [copy] {
+    result_count: u64;
+    pending_count: u64;
+    bound_input_count: u64;
 }
 
 public data ScalarEntryChecks [copy] {
@@ -260,6 +286,85 @@ public machine prepare_entry_prerequisites(
     }
 }
 
+// Mirrors `ScalarEntryPrerequisites::applications` over caller-owned flat CSR condition specs:
+// collects deduplicated non-local prerequisite scalar applications and fails closed on invalid
+// input spans or undersized `out_apps`.
+public machine collect_prerequisite_applications_slices(
+    specs: @[ConditionSpecHeader],
+    spec_inputs: @[ObservationRef],
+    application: u64,
+    entry_machine: u64,
+    out_apps: @mutable [u64]
+) -> PrepareResult {
+    outer(specs, spec_inputs, application, entry_machine, out_apps, 0u64, 0u64)
+
+    machine outer(
+        specs: @[ConditionSpecHeader],
+        spec_inputs: @[ObservationRef],
+        application: u64,
+        entry_machine: u64,
+        out_apps: @mutable [u64],
+        spec_index: u64,
+        count: u64
+    ) -> PrepareResult
+        requires spec_index <= specs.length && count <= out_apps.length
+        terminates by specs.length - spec_index
+    {
+        transition spec_index < specs.length {
+            true -> {
+                let spec: ConditionSpecHeader = specs[spec_index];
+                match spec.input_start <= spec_inputs.length && spec.input_count <= spec_inputs.length - spec.input_start {
+                    false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
+                    _ -> {
+                        let inner_res: PrepareResult = inner(spec_inputs, spec.input_start, spec.input_count, application, entry_machine, out_apps, 0u64, count);
+                        match inner_res.status != ENTRY_OK {
+                            true -> inner_res,
+                            _ ->
+                                match inner_res.row_count <= out_apps.length {
+                                    false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
+                                    _ -> outer(specs, spec_inputs, application, entry_machine, out_apps, spec_index + 1u64, inner_res.row_count)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> PrepareResult { status: ENTRY_OK, row_count: count }
+        }
+    }
+
+    machine inner(
+        spec_inputs: @[ObservationRef],
+        input_start: u64,
+        input_count: u64,
+        application: u64,
+        entry_machine: u64,
+        out_apps: @mutable [u64],
+        input_index: u64,
+        count: u64
+    ) -> PrepareResult
+        requires input_start <= spec_inputs.length && input_count <= spec_inputs.length - input_start && input_index <= input_count && count <= out_apps.length
+        terminates by input_count - input_index
+    {
+        transition input_index < input_count {
+            true -> {
+                let obs: ObservationRef = spec_inputs[input_start + input_index];
+                match !obs_is_local(obs, application, entry_machine) && !|cond|::contains_u64(@out_apps[0u64..count], obs.application_id) {
+                    true ->
+                        match count < out_apps.length {
+                            false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
+                            _ -> {
+                                out_apps[count] = obs.application_id;
+                                inner(spec_inputs, input_start, input_count, application, entry_machine, out_apps, input_index + 1u64, count + 1u64)
+                            }
+                        },
+                    _ -> inner(spec_inputs, input_start, input_count, application, entry_machine, out_apps, input_index + 1u64, count)
+                }
+            },
+            _ -> PrepareResult { status: ENTRY_OK, row_count: count }
+        }
+    }
+}
+
 // Mirrors `ScalarEntryPrerequisites::applications`: deduplicated non-local prerequisite
 // scalar applications referenced by prepared rows.
 public machine collect_prerequisite_applications(
@@ -320,6 +425,68 @@ public machine collect_prerequisite_applications(
                 }
             },
             _ -> count
+        }
+    }
+}
+
+// Mirrors `ScalarEntryPrerequisites::dependency_reason` over flat CSR condition specs.
+public machine find_dependency_reason_slices(
+    specs: @[ConditionSpecHeader],
+    spec_inputs: @[ObservationRef],
+    application: u64,
+    entry_machine: u64,
+    dependency: u64
+) -> DependencyReasonResult {
+    outer(specs, spec_inputs, application, entry_machine, dependency, 0u64)
+
+    machine outer(
+        specs: @[ConditionSpecHeader],
+        spec_inputs: @[ObservationRef],
+        application: u64,
+        entry_machine: u64,
+        dependency: u64,
+        spec_index: u64
+    ) -> DependencyReasonResult
+        requires spec_index <= specs.length
+        terminates by specs.length - spec_index
+    {
+        transition spec_index < specs.length {
+            true -> {
+                let spec: ConditionSpecHeader = specs[spec_index];
+                match spec.input_start <= spec_inputs.length && spec.input_count <= spec_inputs.length - spec.input_start {
+                    false -> DependencyReasonResult { found: false, row: ConditionId { kind: 0u8, position: 0u64 } },
+                    _ ->
+                        match has_dep(spec_inputs, spec.input_start, spec.input_count, application, entry_machine, dependency, 0u64) {
+                            true -> DependencyReasonResult { found: true, row: spec.id },
+                            _ -> outer(specs, spec_inputs, application, entry_machine, dependency, spec_index + 1u64)
+                        }
+                }
+            },
+            _ -> DependencyReasonResult { found: false, row: ConditionId { kind: 0u8, position: 0u64 } }
+        }
+    }
+
+    machine has_dep(
+        spec_inputs: @[ObservationRef],
+        input_start: u64,
+        input_count: u64,
+        application: u64,
+        entry_machine: u64,
+        dependency: u64,
+        input_index: u64
+    ) -> bool
+        requires input_start <= spec_inputs.length && input_count <= spec_inputs.length - input_start && input_index <= input_count
+        terminates by input_count - input_index
+    {
+        transition input_index < input_count {
+            true -> {
+                let obs: ObservationRef = spec_inputs[input_start + input_index];
+                match !obs_is_local(obs, application, entry_machine) && obs.application_id == dependency {
+                    true -> true,
+                    _ -> has_dep(spec_inputs, input_start, input_count, application, entry_machine, dependency, input_index + 1u64)
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -398,16 +565,20 @@ public machine validate_address_model(
     }
 }
 
-machine eval_condition_inputs(
-    spec: ConditionSpec,
+machine eval_condition_inputs_core(
+    kind: u8,
+    minimum: i64,
+    maximum: i64,
+    predicate_op: u8,
+    rhs_const: i64,
     inputs: @[EntryCheckInput],
     count: u64
 ) -> u8
-    requires count <= inputs.length && count <= MAX_CHECK_INPUTS
+    requires count <= inputs.length
 {
-    match spec.id.kind == COND_RANGE {
+    match kind == COND_RANGE {
         true -> {
-            let ok: bool = check_all_in_range(inputs, count, spec.minimum, spec.maximum, 0u64);
+            let ok: bool = check_all_in_range(inputs, count, minimum, maximum, 0u64);
             match ok {
                 true -> ENTRY_OK,
                 _ -> ENTRY_ERR_RANGE_OUT_OF_BOUNDS
@@ -420,9 +591,9 @@ machine eval_condition_inputs(
                     let lhs: i64 = inputs[0u64].value;
                     let rhs: i64 = match count >= 2u64 {
                         true -> inputs[1u64].value,
-                        _ -> spec.rhs_const
+                        _ -> rhs_const
                     };
-                    let holds: bool = match spec.predicate_op {
+                    let holds: bool = match predicate_op {
                         0u8 -> lhs == rhs,
                         1u8 -> lhs != rhs,
                         2u8 -> lhs < rhs,
@@ -458,6 +629,320 @@ machine eval_condition_inputs(
                 }
             },
             _ -> true
+        }
+    }
+}
+
+machine eval_condition_inputs(
+    spec: ConditionSpec,
+    inputs: @[EntryCheckInput],
+    count: u64
+) -> u8
+    requires count <= inputs.length
+{
+    eval_condition_inputs_core(spec.id.kind, spec.minimum, spec.maximum, spec.predicate_op, spec.rhs_const, inputs, count)
+}
+
+// Mirrors `ScalarEntryPrerequisites::admit` over caller-owned flat CSR slices: validates
+// context/address model, captures local entry-result operands into `out_results`, evaluates
+// non-local checks directly without queueing pending rows, and queues remaining local-dependent
+// checks in `out_pending` backed by `out_bound_inputs`.
+public machine admit_entry_checks_slices(
+    specs: @[ConditionSpecHeader],
+    spec_inputs: @[ObservationRef],
+    application: u64,
+    entry_machine: u64,
+    target_hash: u64,
+    address_model: AddressModelSpec,
+    known_observations: @[KnownObservation],
+    out_header: @mutable ScalarEntryChecksHeader,
+    out_results: @mutable [CapturedResultKey],
+    out_pending: @mutable [EntryCheckHeader],
+    out_bound_inputs: @mutable [EntryCheckInput]
+) -> u8 {
+    out_header.result_count = 0u64;
+    out_header.pending_count = 0u64;
+    out_header.bound_input_count = 0u64;
+    step_spec(
+        specs,
+        spec_inputs,
+        application,
+        entry_machine,
+        target_hash,
+        address_model,
+        known_observations,
+        out_header,
+        out_results,
+        out_pending,
+        out_bound_inputs,
+        0u64
+    )
+
+    machine find_known(
+        known: @[KnownObservation],
+        obs: ObservationRef,
+        known_index: u64
+    ) -> u64
+        requires known_index <= known.length
+        terminates by known.length - known_index
+    {
+        transition known_index < known.length {
+            true ->
+                match obs_eq(known[known_index].obs, obs) {
+                    true -> known_index,
+                    _ -> find_known(known, obs, known_index + 1u64)
+                },
+            _ -> known.length
+        }
+    }
+
+    machine has_capture(
+        results: @[CapturedResultKey],
+        count: u64,
+        result_value_id: u64,
+        scalar_type_tag: u8,
+        capture_index: u64
+    ) -> bool
+        requires count <= results.length && capture_index <= count
+        terminates by count - capture_index
+    {
+        transition capture_index < count {
+            true -> {
+                let capture: CapturedResultKey = results[capture_index];
+                match capture.result_value_id == result_value_id && capture.scalar_type_tag == scalar_type_tag {
+                    true -> true,
+                    _ -> has_capture(results, count, result_value_id, scalar_type_tag, capture_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine capture_result_if_new(
+        header: @mutable ScalarEntryChecksHeader,
+        results: @mutable [CapturedResultKey],
+        result_value_id: u64,
+        scalar_type_tag: u8
+    ) -> bool {
+        let count: u64 = match header.result_count <= results.length {
+            true -> header.result_count,
+            _ -> results.length
+        };
+        match has_capture(@results[..], count, result_value_id, scalar_type_tag, 0u64) {
+            true -> true,
+            _ ->
+                match count < results.length {
+                    false -> false,
+                    _ -> {
+                        results[count] = CapturedResultKey {
+                            result_value_id: result_value_id,
+                            scalar_type_tag: scalar_type_tag
+                        };
+                        header.result_count = count + 1u64;
+                        true
+                    }
+                }
+        }
+    }
+
+    machine bind_inputs(
+        spec_inputs: @[ObservationRef],
+        input_start: u64,
+        input_count: u64,
+        application: u64,
+        entry_machine: u64,
+        known: @[KnownObservation],
+        header: @mutable ScalarEntryChecksHeader,
+        out_results: @mutable [CapturedResultKey],
+        out_bound_inputs: @mutable [EntryCheckInput],
+        bound_start: u64,
+        input_index: u64,
+        has_local: bool
+    ) -> u8
+        requires input_start <= spec_inputs.length
+            && input_count <= spec_inputs.length - input_start
+            && bound_start <= out_bound_inputs.length
+            && input_count <= out_bound_inputs.length - bound_start
+            && input_index <= input_count
+        terminates by input_count - input_index
+    {
+        // Returns 0 = ok (all bound), 1 = ok (has local), 2 = missing independent, 3 = capacity.
+        transition input_index < input_count {
+            true -> {
+                let obs: ObservationRef = spec_inputs[input_start + input_index];
+                match obs_is_local(obs, application, entry_machine) {
+                    true ->
+                        match capture_result_if_new(header, out_results, obs.result_value_id, obs.scalar_type_tag) {
+                            false -> 3u8,
+                            _ -> {
+                                out_bound_inputs[bound_start + input_index] = EntryCheckInput { obs: obs, has_value: false, value: 0i64 };
+                                bind_inputs(
+                                    spec_inputs,
+                                    input_start,
+                                    input_count,
+                                    application,
+                                    entry_machine,
+                                    known,
+                                    header,
+                                    out_results,
+                                    out_bound_inputs,
+                                    bound_start,
+                                    input_index + 1u64,
+                                    true
+                                )
+                            }
+                        },
+                    _ -> {
+                        let known_index: u64 = find_known(known, obs, 0u64);
+                        match known_index < known.length {
+                            false -> 2u8,
+                            _ -> {
+                                out_bound_inputs[bound_start + input_index] = EntryCheckInput { obs: obs, has_value: true, value: known[known_index].value };
+                                bind_inputs(
+                                    spec_inputs,
+                                    input_start,
+                                    input_count,
+                                    application,
+                                    entry_machine,
+                                    known,
+                                    header,
+                                    out_results,
+                                    out_bound_inputs,
+                                    bound_start,
+                                    input_index + 1u64,
+                                    has_local
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            _ ->
+                match has_local {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+        }
+    }
+
+    machine step_spec(
+        specs: @[ConditionSpecHeader],
+        spec_inputs: @[ObservationRef],
+        application: u64,
+        entry_machine: u64,
+        target_hash: u64,
+        address_model: AddressModelSpec,
+        known: @[KnownObservation],
+        out_header: @mutable ScalarEntryChecksHeader,
+        out_results: @mutable [CapturedResultKey],
+        out_pending: @mutable [EntryCheckHeader],
+        out_bound_inputs: @mutable [EntryCheckInput],
+        spec_index: u64
+    ) -> u8
+        requires spec_index <= specs.length
+        terminates by specs.length - spec_index
+    {
+        transition spec_index < specs.length {
+            true -> {
+                let spec: ConditionSpecHeader = specs[spec_index];
+                let model_ok: u8 = match spec.id.kind == COND_RANGE && spec.requirement_kind == REQ_ADDRESS_MODEL {
+                    true -> validate_address_model(address_model, target_hash),
+                    _ -> ENTRY_OK
+                };
+                match model_ok != ENTRY_OK {
+                    true -> model_ok,
+                    _ ->
+                        match spec.input_start <= spec_inputs.length && spec.input_count <= spec_inputs.length - spec.input_start {
+                            false -> ENTRY_ERR_CAPACITY,
+                            _ -> {
+                                let bound_start: u64 = out_header.bound_input_count;
+                                match bound_start <= out_bound_inputs.length && spec.input_count <= out_bound_inputs.length - bound_start {
+                                    false -> ENTRY_ERR_CAPACITY,
+                                    _ -> {
+                                        let bind_rc: u8 = bind_inputs(
+                                            spec_inputs,
+                                            spec.input_start,
+                                            spec.input_count,
+                                            application,
+                                            entry_machine,
+                                            known,
+                                            out_header,
+                                            out_results,
+                                            out_bound_inputs,
+                                            bound_start,
+                                            0u64,
+                                            false
+                                        );
+                                        match bind_rc {
+                                            2u8 -> ENTRY_ERR_MISSING_INDEPENDENT,
+                                            3u8 -> ENTRY_ERR_CAPACITY,
+                                            0u8 -> {
+                                                let bound_end: u64 = bound_start + spec.input_count;
+                                                // Fast path: all operands are non-local; evaluate directly without queueing a pending check.
+                                                let eval_rc: u8 = eval_condition_inputs_core(
+                                                    spec.id.kind,
+                                                    spec.minimum,
+                                                    spec.maximum,
+                                                    spec.predicate_op,
+                                                    spec.rhs_const,
+                                                    @out_bound_inputs[bound_start..bound_end],
+                                                    spec.input_count
+                                                );
+                                                match eval_rc != ENTRY_OK {
+                                                    true -> eval_rc,
+                                                    _ ->
+                                                        step_spec(
+                                                            specs,
+                                                            spec_inputs,
+                                                            application,
+                                                            entry_machine,
+                                                            target_hash,
+                                                            address_model,
+                                                            known,
+                                                            out_header,
+                                                            out_results,
+                                                            out_pending,
+                                                            out_bound_inputs,
+                                                            spec_index + 1u64
+                                                        )
+                                                }
+                                            },
+                                            _ ->
+                                                match out_header.pending_count < out_pending.length {
+                                                    false -> ENTRY_ERR_CAPACITY,
+                                                    _ -> {
+                                                        out_pending[out_header.pending_count] = EntryCheckHeader {
+                                                            spec: spec,
+                                                            bound_input_start: bound_start,
+                                                            bound_input_count: spec.input_count,
+                                                            complete: false
+                                                        };
+                                                        out_header.pending_count = out_header.pending_count + 1u64;
+                                                        out_header.bound_input_count = bound_start + spec.input_count;
+                                                        step_spec(
+                                                            specs,
+                                                            spec_inputs,
+                                                            application,
+                                                            entry_machine,
+                                                            target_hash,
+                                                            address_model,
+                                                            known,
+                                                            out_header,
+                                                            out_results,
+                                                            out_pending,
+                                                            out_bound_inputs,
+                                                            spec_index + 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> ENTRY_OK
         }
     }
 }
@@ -654,6 +1139,140 @@ public machine admit_entry_checks(
     }
 }
 
+// Mirrors `ScalarEntryChecks::discharge_ready` over caller-owned flat CSR slices.
+public machine discharge_entry_checks_slices(
+    header: @ScalarEntryChecksHeader,
+    pending: @mutable [EntryCheckHeader],
+    bound_inputs: @mutable [EntryCheckInput],
+    observed_results: @[|sa|::EntryResult]
+) -> u8 {
+    match header.pending_count > pending.length {
+        true -> ENTRY_ERR_CAPACITY,
+        _ -> loop_pending(pending, header.pending_count, bound_inputs, observed_results, 0u64)
+    }
+
+    machine find_observed(
+        observed: @[|sa|::EntryResult],
+        value_id: u64,
+        observed_index: u64
+    ) -> u64
+        requires observed_index <= observed.length
+        terminates by observed.length - observed_index
+    {
+        transition observed_index < observed.length {
+            true ->
+                match observed[observed_index].observed && observed[observed_index].result_value_id == value_id {
+                    true -> observed_index,
+                    _ -> find_observed(observed, value_id, observed_index + 1u64)
+                },
+            _ -> observed.length
+        }
+    }
+
+    machine fill_inputs(
+        bound_inputs: @mutable [EntryCheckInput],
+        bound_start: u64,
+        input_count: u64,
+        observed: @[|sa|::EntryResult],
+        input_index: u64,
+        any_missing: bool
+    ) -> u8
+        requires bound_start <= bound_inputs.length && input_count <= bound_inputs.length - bound_start && input_index <= input_count
+        terminates by input_count - input_index
+    {
+        // Returns 0 = all present, 1 = some still missing, or ENTRY_ERR_*.
+        transition input_index < input_count {
+            true -> {
+                let input_item: EntryCheckInput = bound_inputs[bound_start + input_index];
+                match input_item.has_value {
+                    true -> fill_inputs(bound_inputs, bound_start, input_count, observed, input_index + 1u64, any_missing),
+                    _ ->
+                        match input_item.obs.kind != OBS_ENTRY_RESULT {
+                            true -> ENTRY_ERR_MISSING_INDEPENDENT,
+                            _ -> {
+                                let observed_index: u64 = find_observed(observed, input_item.obs.result_value_id, 0u64);
+                                match observed_index < observed.length {
+                                    false -> fill_inputs(bound_inputs, bound_start, input_count, observed, input_index + 1u64, true),
+                                    _ -> {
+                                        let obs_val: |sa|::EntryResult = observed[observed_index];
+                                        match obs_val.scalar_type_tag != input_item.obs.scalar_type_tag {
+                                            true -> ENTRY_ERR_CARRIER_MISMATCH,
+                                            _ ->
+                                                match obs_val.scalar_type_tag != |sa|::SCALAR_TYPE_SIGNED_INT && obs_val.scalar_type_tag != |sa|::SCALAR_TYPE_UNSIGNED_INT {
+                                                    true -> ENTRY_ERR_NOT_INTEGER,
+                                                    _ -> {
+                                                        bound_inputs[bound_start + input_index].has_value = true;
+                                                        bound_inputs[bound_start + input_index].value = obs_val.int_value;
+                                                        fill_inputs(bound_inputs, bound_start, input_count, observed, input_index + 1u64, any_missing)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                match any_missing {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+        }
+    }
+
+    machine loop_pending(
+        pending: @mutable [EntryCheckHeader],
+        pending_count: u64,
+        bound_inputs: @mutable [EntryCheckInput],
+        observed: @[|sa|::EntryResult],
+        pending_index: u64
+    ) -> u8
+        requires pending_count <= pending.length && pending_index <= pending_count
+        terminates by pending_count - pending_index
+    {
+        transition pending_index < pending_count {
+            true ->
+                match pending[pending_index].complete {
+                    true -> loop_pending(pending, pending_count, bound_inputs, observed, pending_index + 1u64),
+                    _ -> {
+                        let chk: EntryCheckHeader = pending[pending_index];
+                        match chk.bound_input_start <= bound_inputs.length && chk.bound_input_count <= bound_inputs.length - chk.bound_input_start {
+                            false -> ENTRY_ERR_CAPACITY,
+                            _ -> {
+                                let fill_rc: u8 = fill_inputs(bound_inputs, chk.bound_input_start, chk.bound_input_count, observed, 0u64, false);
+                                match fill_rc {
+                                    1u8 -> loop_pending(pending, pending_count, bound_inputs, observed, pending_index + 1u64),
+                                    0u8 -> {
+                                        let bound_end: u64 = chk.bound_input_start + chk.bound_input_count;
+                                        let eval_rc: u8 = eval_condition_inputs_core(
+                                            chk.spec.id.kind,
+                                            chk.spec.minimum,
+                                            chk.spec.maximum,
+                                            chk.spec.predicate_op,
+                                            chk.spec.rhs_const,
+                                            @bound_inputs[chk.bound_input_start..bound_end],
+                                            chk.bound_input_count
+                                        );
+                                        match eval_rc != ENTRY_OK {
+                                            true -> eval_rc,
+                                            _ -> {
+                                                pending[pending_index].complete = true;
+                                                loop_pending(pending, pending_count, bound_inputs, observed, pending_index + 1u64)
+                                            }
+                                        }
+                                    },
+                                    _ -> fill_rc
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> ENTRY_OK
+        }
+    }
+}
+
 // Mirrors `ScalarEntryChecks::discharge_ready`: binds newly observed local entry results
 // into pending checks, verifying carrier/integer constraints and discharging checks once
 // all of their inputs are observed.
@@ -774,6 +1393,35 @@ public machine discharge_entry_checks(
                             _ -> fill_rc
                         }
                     }
+                },
+            _ -> ENTRY_OK
+        }
+    }
+}
+
+// Mirrors `ScalarEntryChecks::require_complete` over caller-owned slices.
+public machine require_entry_checks_complete_slices(
+    header: @ScalarEntryChecksHeader,
+    pending: @[EntryCheckHeader]
+) -> u8 {
+    match header.pending_count > pending.length {
+        true -> ENTRY_ERR_CAPACITY,
+        _ -> scan(pending, header.pending_count, 0u64)
+    }
+
+    machine scan(
+        pending: @[EntryCheckHeader],
+        pending_count: u64,
+        pending_index: u64
+    ) -> u8
+        requires pending_count <= pending.length && pending_index <= pending_count
+        terminates by pending_count - pending_index
+    {
+        transition pending_index < pending_count {
+            true ->
+                match pending[pending_index].complete {
+                    false -> ENTRY_ERR_INCOMPLETE,
+                    _ -> scan(pending, pending_count, pending_index + 1u64)
                 },
             _ -> ENTRY_OK
         }
