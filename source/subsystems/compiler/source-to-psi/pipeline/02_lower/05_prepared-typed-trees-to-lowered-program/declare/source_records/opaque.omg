@@ -105,6 +105,59 @@ machine bsearch_selection_loop(
     }
 }
 
+machine record_sources_nondecreasing_loop(
+    record_sources: @[RecordSourceRow],
+    pos: u64
+) -> bool
+    requires pos >= 1u64
+    requires pos <= record_sources.length
+    terminates by record_sources.length - pos
+{
+    match pos < record_sources.length {
+        false -> true,
+        true ->
+            match record_sources[pos - 1u64].structural_type_id <= record_sources[pos].structural_type_id {
+                true -> record_sources_nondecreasing_loop(record_sources, pos + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine lower_bound_record_source_loop(
+    record_sources: @[RecordSourceRow],
+    type_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= record_sources.length
+    requires span <= record_sources.length - lo
+    ensures result <= record_sources.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < record_sources.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match record_sources[mid].structural_type_id < type_id {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> lower_bound_record_source_loop(record_sources, type_id, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_record_source_loop(record_sources, type_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_record_source_decl_loop(
     record_sources: @[RecordSourceRow],
     type_id: u64,
@@ -123,8 +176,39 @@ machine find_record_source_decl_loop(
     }
 }
 
+machine lookup_record_source_decl(
+    record_sources: @[RecordSourceRow],
+    sources_sorted: bool,
+    type_id: u64
+) -> FoundIdx {
+    match sources_sorted {
+        false -> find_record_source_decl_loop(record_sources, type_id, 0u64),
+        true -> {
+            let dense_hit: bool = match type_id >= 1u64 && type_id - 1u64 < record_sources.length {
+                false -> false,
+                true -> {
+                    let d: u64 = type_id - 1u64;
+                    record_sources[d].structural_type_id == type_id
+                        && (d == 0u64 || record_sources[d - 1u64].structural_type_id < type_id)
+                }
+            };
+            match dense_hit && type_id >= 1u64 && type_id - 1u64 < record_sources.length {
+                true -> FoundIdx { found: true, index: record_sources[type_id - 1u64].decl_symbol },
+                false -> {
+                    let pos: u64 = lower_bound_record_source_loop(record_sources, type_id, 0u64, record_sources.length);
+                    match pos < record_sources.length && record_sources[pos].structural_type_id == type_id {
+                        true -> FoundIdx { found: true, index: record_sources[pos].decl_symbol },
+                        false -> FoundIdx { found: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine prepare_opaque_loop(
     record_sources: @[RecordSourceRow],
+    sources_sorted: bool,
     pos: u64,
     selections: @[OpaqueSelectionRow],
     out_carriers: @mutable [OpaqueCarrierEntry],
@@ -141,10 +225,10 @@ machine prepare_opaque_loop(
             let src: RecordSourceRow = record_sources[pos];
             let sel_lookup: FoundIdx = bsearch_selection_loop(selections, src.decl_symbol, 0u64, selections.length, selections.length);
             match sel_lookup.found {
-                false -> prepare_opaque_loop(record_sources, pos + 1u64, selections, out_carriers, out_len),
+                false -> prepare_opaque_loop(record_sources, sources_sorted, pos + 1u64, selections, out_carriers, out_len),
                 true -> {
                     let sel: OpaqueSelectionRow = selections[sel_lookup.index];
-                    let carrier_decl: FoundIdx = find_record_source_decl_loop(record_sources, sel.carrier_type_id, 0u64);
+                    let carrier_decl: FoundIdx = lookup_record_source_decl(record_sources, sources_sorted, sel.carrier_type_id);
                     let owner_ok: bool = carrier_decl.found && carrier_decl.index == sel.carrier_decl_symbol && sel.carrier_type_id != src.structural_type_id;
                     match owner_ok {
                         false -> PrepareOpaqueOutcome { status: OPAQUE_ERR_DIFFERENT_OWNER, carrier_count: out_len },
@@ -156,7 +240,7 @@ machine prepare_opaque_loop(
                                         opaque_type_id: src.structural_type_id,
                                         carrier_type_id: sel.carrier_type_id
                                     };
-                                    prepare_opaque_loop(record_sources, pos + 1u64, selections, out_carriers, out_len + 1u64)
+                                    prepare_opaque_loop(record_sources, sources_sorted, pos + 1u64, selections, out_carriers, out_len + 1u64)
                                 }
                             }
                     }
@@ -168,6 +252,8 @@ machine prepare_opaque_loop(
 
 // Matches sorted opaque selections against declared record sources and
 // verifies each carrier's owning declaration differs from the opaque type.
+// Resolves carrier declarations in O(1)/O(log R) when `record_sources` is
+// non-decreasing by `structural_type_id`, falling back to linear scan if unsorted.
 public machine prepare_opaque_carriers(
     selections: @[OpaqueSelectionRow],
     record_sources: @[RecordSourceRow],
@@ -175,7 +261,13 @@ public machine prepare_opaque_carriers(
 ) -> PrepareOpaqueOutcome {
     match selections.length == 0u64 {
         true -> PrepareOpaqueOutcome { status: OPAQUE_OK, carrier_count: 0u64 },
-        false -> prepare_opaque_loop(record_sources, 0u64, selections, out_carriers, 0u64)
+        false -> {
+            let sources_sorted: bool = match record_sources.length <= 1u64 {
+                true -> true,
+                false -> record_sources_nondecreasing_loop(record_sources, 1u64)
+            };
+            prepare_opaque_loop(record_sources, sources_sorted, 0u64, selections, out_carriers, 0u64)
+        }
     }
 }
 
@@ -615,6 +707,26 @@ machine dedup_sorted_opaque_carriers_loop(
     }
 }
 
+machine opaque_carriers_nondecreasing_loop(
+    carriers: @[OpaqueCarrierEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= carriers.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match carriers[idx - 1u64].opaque_type_id <= carriers[idx].opaque_type_id {
+                true -> opaque_carriers_nondecreasing_loop(carriers, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 // Sorts opaque carrier entries by `opaque_type_id` and deduplicates repeated
 // opaque declarations in place, matching `pairs.sort_by_key` + `dedup_by_key`
 // in `side_table_lowering.rs`.
@@ -628,9 +740,230 @@ public machine sort_and_dedup_opaque_carriers(
     match count <= 1u64 {
         true -> count,
         false -> {
-            sort_opaque_carriers_loop(carriers, count, 1u64);
+            match opaque_carriers_nondecreasing_loop(@carriers[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    sort_opaque_carriers_loop(carriers, count, 1u64);
+                }
+            };
             dedup_sorted_opaque_carriers_loop(carriers, count, 0u64, 0u64)
         }
+    }
+}
+
+machine init_opaque_order_indices(
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= order.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            order[idx] = idx;
+            init_opaque_order_indices(order, count, idx + 1u64)
+        }
+    }
+}
+
+machine opaque_carrier_index_lt(
+    carriers: @[OpaqueCarrierEntry],
+    a_idx: u64,
+    b_idx: u64
+) -> bool
+    requires a_idx < carriers.length
+    requires b_idx < carriers.length
+{
+    let a_id: u64 = carriers[a_idx].opaque_type_id;
+    let b_id: u64 = carriers[b_idx].opaque_type_id;
+    match a_id != b_id {
+        true -> a_id < b_id,
+        false -> a_idx < b_idx
+    }
+}
+
+machine sift_down_opaque_order(
+    carriers: @[OpaqueCarrierEntry],
+    order: @mutable [u64],
+    root: u64,
+    end: u64
+) -> u64
+    requires end <= order.length
+    requires root <= end
+    terminates by end - root
+{
+    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        false -> root,
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && root < end && left < 18446744073709551615u64 {
+                false -> root,
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let r_val: u64 = order[root];
+                    let l_val: u64 = order[left];
+                    let best_after_left: u64 = match r_val < carriers.length && l_val < carriers.length && opaque_carrier_index_lt(carriers, r_val, l_val) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true -> {
+                            let b_val: u64 = order[best_after_left];
+                            let ri_val: u64 = order[right];
+                            match b_val < carriers.length && ri_val < carriers.length && opaque_carrier_index_lt(carriers, b_val, ri_val) {
+                                true -> right,
+                                false -> best_after_left
+                            }
+                        },
+                        false -> best_after_left
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: u64 = order[root];
+                            order[root] = order[best];
+                            order[best] = tmp;
+                            sift_down_opaque_order(carriers, order, best, end)
+                        },
+                        false -> root
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_opaque_order(
+    carriers: @[OpaqueCarrierEntry],
+    order: @mutable [u64],
+    remaining: u64,
+    count: u64
+) -> u64
+    requires count <= order.length
+    requires remaining <= count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> count,
+        false -> {
+            let root: u64 = remaining - 1u64;
+            let _: u64 = sift_down_opaque_order(carriers, order, root, count);
+            heapify_opaque_order(carriers, order, root, count)
+        }
+    }
+}
+
+machine drain_heap_opaque_order(
+    carriers: @[OpaqueCarrierEntry],
+    order: @mutable [u64],
+    end: u64
+) -> u64
+    requires end <= order.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            let _: u64 = sift_down_opaque_order(carriers, order, 0u64, last);
+            drain_heap_opaque_order(carriers, order, last)
+        }
+    }
+}
+
+machine gather_dedup_opaque_carriers_loop(
+    carriers: @[OpaqueCarrierEntry],
+    order: @[u64],
+    count: u64,
+    read_idx: u64,
+    scratch: @mutable [OpaqueCarrierEntry],
+    write_len: u64
+) -> u64
+    requires count <= order.length
+    requires count <= scratch.length
+    requires read_idx <= count
+    requires write_len <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_len,
+        true -> {
+            let src_idx: u64 = order[read_idx];
+            match src_idx < carriers.length {
+                false -> write_len,
+                true -> {
+                    let entry: OpaqueCarrierEntry = carriers[src_idx];
+                    let is_dup: bool = match write_len > 0u64 {
+                        true -> scratch[write_len - 1u64].opaque_type_id == entry.opaque_type_id,
+                        false -> false
+                    };
+                    match is_dup {
+                        true -> gather_dedup_opaque_carriers_loop(carriers, order, count, read_idx + 1u64, scratch, write_len),
+                        false -> {
+                            scratch[write_len] = entry;
+                            gather_dedup_opaque_carriers_loop(carriers, order, count, read_idx + 1u64, scratch, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_opaque_carriers_back_loop(
+    src: @[OpaqueCarrierEntry],
+    dst: @mutable [OpaqueCarrierEntry],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= src.length
+    requires count <= dst.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            dst[idx] = src[idx];
+            copy_opaque_carriers_back_loop(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
+// Stable O(N log N) variant of `sort_and_dedup_opaque_carriers`: breaks
+// `opaque_type_id` ties by original index via heapsort on `order_scratch`,
+// preserving first-occurrence precedence for repeated declarations.
+public machine sort_and_dedup_opaque_carriers_with_scratch(
+    carriers: @mutable [OpaqueCarrierEntry],
+    count: u64,
+    order_scratch: @mutable [u64],
+    carriers_scratch: @mutable [OpaqueCarrierEntry]
+) -> u64
+    requires count <= carriers.length
+    requires count <= order_scratch.length
+    requires count <= carriers_scratch.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match opaque_carriers_nondecreasing_loop(@carriers[..], count, 1u64) {
+                true -> dedup_sorted_opaque_carriers_loop(carriers, count, 0u64, 0u64),
+                false -> {
+                    let _: u64 = init_opaque_order_indices(order_scratch, count, 0u64);
+                    let _: u64 = heapify_opaque_order(@carriers[..], order_scratch, count / 2u64, count);
+                    let _: u64 = drain_heap_opaque_order(@carriers[..], order_scratch, count);
+                    let unique_len: u64 = gather_dedup_opaque_carriers_loop(@carriers[..], @order_scratch[..], count, 0u64, carriers_scratch, 0u64);
+                    let _: u64 = copy_opaque_carriers_back_loop(@carriers_scratch[..], carriers, unique_len, 0u64);
+                    unique_len
+                }
+            }
     }
 }
 

@@ -621,3 +621,91 @@ public machine test_opaque_carrier_sort_dedup_and_native_layout_remap()
     assert_eq_u64(rebase[1u64].old_field_id, 31u64);
     assert_eq_u64(rebase[1u64].new_field_id, 502u64);
 }
+
+public machine test_opaque_sorted_bsearch_and_stable_heapsort()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    // 32 reverse+duplicate opaque carriers: trailing 8 duplicates carry sentinel carrier 9999.
+    // Stable index heapsort must preserve first-occurrence carrier IDs.
+    mutable carriers: [|op|::OpaqueCarrierEntry; 32];
+    init_reverse_dup_carriers(@mutable carriers[..], 0u64);
+    mutable order_scratch: [u64; 32];
+    mutable carriers_scratch: [|op|::OpaqueCarrierEntry; 32];
+
+    let unique_count: u64 = |entry|::sort_and_dedup_opaque_carriers_with_scratch(
+        @mutable carriers[..],
+        32u64,
+        @mutable order_scratch[..],
+        @mutable carriers_scratch[..]
+    );
+    assert_eq_u64(unique_count, 24u64);
+    assert_eq_u64(carriers[0u64].opaque_type_id, 1u64);
+    assert_eq_u64(carriers[0u64].carrier_type_id, 1001u64);
+    assert_eq_u64(carriers[7u64].opaque_type_id, 8u64);
+    assert_eq_u64(carriers[7u64].carrier_type_id, 1008u64);
+    assert_eq_u64(carriers[23u64].opaque_type_id, 24u64);
+    assert_eq_u64(carriers[23u64].carrier_type_id, 1024u64);
+
+    // Sparse sorted record_sources (exercises binary-search fallback) + unsorted fallback.
+    let sels: [|op|::OpaqueSelectionRow; 2] = [
+        |op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 20u64, carrier_type_id: 200u64 },
+        |op|::OpaqueSelectionRow { opaque_decl_symbol: 30u64, carrier_decl_symbol: 40u64, carrier_type_id: 400u64 }
+    ];
+    let sorted_srcs: [|op|::RecordSourceRow; 4] = [
+        |op|::RecordSourceRow { structural_type_id: 100u64, decl_symbol: 10u64 },
+        |op|::RecordSourceRow { structural_type_id: 200u64, decl_symbol: 20u64 },
+        |op|::RecordSourceRow { structural_type_id: 300u64, decl_symbol: 30u64 },
+        |op|::RecordSourceRow { structural_type_id: 400u64, decl_symbol: 40u64 }
+    ];
+    let unsorted_srcs: [|op|::RecordSourceRow; 4] = [
+        |op|::RecordSourceRow { structural_type_id: 400u64, decl_symbol: 40u64 },
+        |op|::RecordSourceRow { structural_type_id: 100u64, decl_symbol: 10u64 },
+        |op|::RecordSourceRow { structural_type_id: 300u64, decl_symbol: 30u64 },
+        |op|::RecordSourceRow { structural_type_id: 200u64, decl_symbol: 20u64 }
+    ];
+    mutable out_c: [|op|::OpaqueCarrierEntry; 4];
+
+    let r_sorted: |op|::PrepareOpaqueOutcome = |entry|::prepare_opaque_carriers(@sels[..], @sorted_srcs[..], @mutable out_c[..]);
+    assert_eq_u64(r_sorted.status, |op|::OPAQUE_OK);
+    assert_eq_u64(r_sorted.carrier_count, 2u64);
+    assert_eq_u64(out_c[0u64].opaque_type_id, 100u64);
+    assert_eq_u64(out_c[0u64].carrier_type_id, 200u64);
+    assert_eq_u64(out_c[1u64].opaque_type_id, 300u64);
+    assert_eq_u64(out_c[1u64].carrier_type_id, 400u64);
+
+    let r_unsorted: |op|::PrepareOpaqueOutcome = |entry|::prepare_opaque_carriers(@sels[..], @unsorted_srcs[..], @mutable out_c[..]);
+    assert_eq_u64(r_unsorted.status, |op|::OPAQUE_OK);
+    assert_eq_u64(r_unsorted.carrier_count, 2u64);
+
+    // Negative twin: mismatched carrier declaration fails closed on sorted path.
+    let bad_sels: [|op|::OpaqueSelectionRow; 1] = [|op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 99u64, carrier_type_id: 200u64 }];
+    let r_bad: |op|::PrepareOpaqueOutcome = |entry|::prepare_opaque_carriers(@bad_sels[..], @sorted_srcs[..], @mutable out_c[..]);
+    assert_eq_u64(r_bad.status, |op|::OPAQUE_ERR_DIFFERENT_OWNER);
+
+    machine init_reverse_dup_carriers(
+        out: @mutable [|op|::OpaqueCarrierEntry],
+        idx: u64
+    )
+        requires out.length == 32u64
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        match idx < 32u64 {
+            false -> {},
+            true -> {
+                match idx < 24u64 {
+                    true -> {
+                        let oid: u64 = 24u64 - idx;
+                        out[idx] = |op|::OpaqueCarrierEntry { opaque_type_id: oid, carrier_type_id: 1000u64 + oid };
+                    },
+                    false -> {
+                        let dup_oid: u64 = (idx - 24u64) + 1u64;
+                        out[idx] = |op|::OpaqueCarrierEntry { opaque_type_id: dup_oid, carrier_type_id: 9999u64 };
+                    }
+                };
+                init_reverse_dup_carriers(out, idx + 1u64)
+            }
+        }
+    }
+}
