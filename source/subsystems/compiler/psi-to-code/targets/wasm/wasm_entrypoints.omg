@@ -145,6 +145,40 @@ public machine wasm_cfg_order(
     |cfgg|::order(terms, first, entry, out)
 }
 
+public machine wasm_cfg_order_slices(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    out_header: @mutable |cfgg|::OrderHeader,
+    out_block: @mutable [u64],
+    out_position: @mutable [u64],
+    out_conditional: @mutable [bool],
+    out_edges: @mutable [|cfgst|::CfgEdgePair],
+    nodes: @mutable [|cfgg|::Node],
+    frames: @mutable [|cfgg|::Visit],
+    reachable: @mutable [bool],
+    component: @mutable [u64],
+    sizes: @mutable [u64],
+    members: @mutable [u64]
+) -> bool {
+    |cfgg|::order_slices(
+        terms,
+        first,
+        entry,
+        out_header,
+        out_block,
+        out_position,
+        out_conditional,
+        out_edges,
+        nodes,
+        frames,
+        reachable,
+        component,
+        sizes,
+        members
+    )
+}
+
 public machine wasm_cfg_structure(
     terms: @[|ir|::AbstractTerminatorEntry],
     first: u64,
@@ -152,6 +186,65 @@ public machine wasm_cfg_structure(
     plan: @mutable |cfgs|::Plan
 ) -> bool {
     |cfgs|::structure(terms, first, entry, plan)
+}
+
+public machine wasm_cfg_structure_slices(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    plan_header: @mutable |cfgs|::PlanHeader,
+    plan_position: @mutable [u64],
+    plan_rows: @mutable [|cfgs|::Block],
+    plan_scopes: @mutable [|cfgst|::ScopeOpenEntry],
+    order_block: @mutable [u64],
+    order_position: @mutable [u64],
+    order_conditional: @mutable [bool],
+    order_edges: @mutable [|cfgst|::CfgEdgePair],
+    nodes: @mutable [|cfgg|::Node],
+    frames: @mutable [|cfgg|::Visit],
+    reachable: @mutable [bool],
+    component: @mutable [u64],
+    sizes: @mutable [u64],
+    members: @mutable [u64],
+    offsets: @mutable [u64],
+    preds: @mutable [u64],
+    loops: @mutable [|cfgst|::ScopeSpan],
+    forwards: @mutable [|cfgst|::ScopeSpan]
+) -> bool {
+    |cfgs|::structure_slices(
+        terms,
+        first,
+        entry,
+        plan_header,
+        plan_position,
+        plan_rows,
+        plan_scopes,
+        order_block,
+        order_position,
+        order_conditional,
+        order_edges,
+        nodes,
+        frames,
+        reachable,
+        component,
+        sizes,
+        members,
+        offsets,
+        preds,
+        loops,
+        forwards
+    )
+}
+
+public machine wasm_cfg_branch_depth_slices(
+    plan_header: |cfgs|::PlanHeader,
+    plan_position: @[u64],
+    plan_rows: @[|cfgs|::Block],
+    pos: u64,
+    dest: u64,
+    conditional: bool
+) -> u64 {
+    |cfgs|::branch_depth_slices(plan_header, plan_position, plan_rows, pos, dest, conditional)
 }
 
 public machine wasm_emit_parallel_edge_copies(
