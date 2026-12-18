@@ -49,7 +49,6 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use read_file.omg as input;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {omega_source}/source.omg as src;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
 const MAX_RUN_ARTIFACT_BYTES: u64 = 8388608u64;
