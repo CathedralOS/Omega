@@ -4,12 +4,12 @@ use relocations.omg as rel;
 use dirty_buffer.omg as db;
 use region_extent.omg as re;
 use imports_and_thunks.omg as it;
-use symbol_digest_and_builder.omg as sdb;
-use final_image_exports_and_layout.omg as fel;
-use placed_region_inventories.omg as pri;
-use obj_verify.omg as ov;
-use unwind_and_line_tables.omg as ult;
-use image_entrypoints.omg as img_ep;
+use final_image/symbol_digest_and_builder.omg as sdb;
+use final_image/exports_and_layout.omg as fel;
+use final_image/placed_region_inventories.omg as pri;
+use verification/obj_verify.omg as ov;
+use verification/unwind_and_line_tables.omg as ult;
+use image.omg as img_ep;
 
 public data ImageTestBufs {
     enc: |de|::DomainDigestEncoder;

@@ -2,7 +2,7 @@
 // checks/* verifiers through one package boundary.
 
 use psi_to_native_verification.omg as ver;
-use {native_image}/obj_verify.omg;
+use {native_image}/verification/obj_verify.omg;
 use {installation_admission}/selected.omg;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
 use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;

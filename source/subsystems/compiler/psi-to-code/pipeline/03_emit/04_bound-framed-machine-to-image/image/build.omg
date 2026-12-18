@@ -1,7 +1,7 @@
 use {omega}/build/dependency.omg;
 use image_test.omg as itest;
-use obj_verify_test.omg as ovtest;
-use unwind_and_line_tables_test.omg as udltest;
+use verification/obj_verify_test.omg as ovtest;
+use verification/unwind_and_line_tables_test.omg as udltest;
 
 machine build(
     builder: @mutable BuildPlan

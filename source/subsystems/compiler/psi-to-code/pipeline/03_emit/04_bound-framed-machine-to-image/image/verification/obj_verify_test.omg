@@ -1,7 +1,7 @@
 // Unit tests for zero-allocation in-place binary image verifier (`obj_verify.omg`).
 // Mirrors `image/src/obj_verify.rs::tests`.
 
-use obj_verify.omg as ov;
+use verification/obj_verify.omg as ov;
 use {backend_target}/target_profile.omg as tp;
 
 public data ObjVerifyTestBufs {
