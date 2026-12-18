@@ -897,6 +897,30 @@ fn compile_product(
         &mut prepared_side_table,
         &request.compile_time_requests,
     )?;
+    let mut layout_targets: Vec<layout_plans::LayoutTargetFacts> = prepared_product
+        .roster
+        .layout_scopes
+        .iter()
+        .filter_map(|scope| scope.facts.clone())
+        .collect();
+    if layout_targets.is_empty() {
+        layout_targets.push(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        });
+    }
+    crate::compile_time_invocations::settle_layout_storage_plans_from_side_tables(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        &mut prepared_side_table,
+        &layout_targets,
+    )?;
     stats.record_prepared_side_table(&prepared_side_table);
 
     if let Some(usage) = declaration_usage {

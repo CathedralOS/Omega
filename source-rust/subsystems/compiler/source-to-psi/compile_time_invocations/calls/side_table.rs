@@ -197,6 +197,29 @@ fn execute_lowered(
     let view = produced.view();
     let program =
         TerminalProgram::borrow(view).map_err(|error| invocation_err(error.to_string()))?;
+    let layout_target_pair = view
+        .module()
+        .layouts
+        .target_layout_applications
+        .first()
+        .and_then(|app| app.target_inputs.first())
+        .map(|input| {
+            let machines = psi_target_layouts::terminal_target_context(view, &input.target);
+            let facts = layout_plans::LayoutTargetFacts {
+                profile: input.target.clone(),
+                pointer_size: input.pointer_size,
+                pointer_alignment: input.pointer_alignment,
+                case_tag_size: input.case_tag_size,
+                case_tag_alignment: input.case_tag_alignment,
+                little_endian: input.little_endian,
+            };
+            let layouts = psi_target_layouts::admit_target_layouts(view, &machines, &facts)
+                .map_err(|error| {
+                    invocation_err(format!("side-table invocation target layouts: {error:?}"))
+                });
+            layouts.map(|layouts| (machines, layouts))
+        })
+        .transpose()?;
     let supplies = program
         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
             native_code_layouts: None,
@@ -206,15 +229,27 @@ fn execute_lowered(
             installation: None,
             host_imports: &[],
             external_completions: &[],
-            target_machines: None,
-            target_layouts: None,
+            target_machines: layout_target_pair.as_ref().map(|(machines, _)| machines),
+            target_layouts: layout_target_pair.as_ref().map(|(_, layouts)| layouts),
         })
         .map_err(|error| invocation_err(format!("side-table invocation supplies: {error:?}")))?;
     let entry = program
         .entry_installed(&supplies)
         .map_err(|error| invocation_err(format!("side-table invocation entry: {error:?}")))?;
+    let trailing_empty_or_opaque = entry.structural_parameters.len() == structural_inputs.len() + 1
+        && entry.structural_parameters.last().is_some_and(|parameter| {
+            program
+                .module()
+                .structural_type(parameter.structural_type)
+                .is_some_and(|decl| match &decl.shape {
+                    terminal_psi::StructuralTypeShape::Opaque => true,
+                    terminal_psi::StructuralTypeShape::Record { fields, .. } => fields.is_empty(),
+                    _ => false,
+                })
+        });
     if entry.scalar_parameters.len() != scalar_arguments.len()
-        || entry.structural_parameters.len() != structural_inputs.len()
+        || (entry.structural_parameters.len() != structural_inputs.len()
+            && !trailing_empty_or_opaque)
     {
         return Err(invocation_err(
             "side-table invocation argument count does not match entry signature".into(),
@@ -223,12 +258,7 @@ fn execute_lowered(
 
     let mut structural_handles = Vec::with_capacity(entry.structural_parameters.len());
     let mut structural_contents = Vec::with_capacity(entry.structural_parameters.len());
-    for (position, (parameter, value)) in entry
-        .structural_parameters
-        .iter()
-        .zip(structural_inputs.iter())
-        .enumerate()
-    {
+    for (position, parameter) in entry.structural_parameters.iter().enumerate() {
         let identity = u64::try_from(position)
             .ok()
             .and_then(|value| value.checked_add(1))
@@ -240,16 +270,42 @@ fn execute_lowered(
             parameter.structural_type,
             Vec::new(),
         ));
-        let content = build_time_evaluation::projection::input_contents(
-            &program,
-            u32::try_from(position).map_err(|_| {
-                invocation_err("side-table structural input position exceeds u32".into())
-            })?,
-            parameter.structural_type,
-            value,
-        )
-        .map_err(invocation_err)?;
-        structural_contents.push(content);
+        if let Some(value) = structural_inputs.get(position) {
+            let content = build_time_evaluation::projection::input_contents(
+                &program,
+                u32::try_from(position).map_err(|_| {
+                    invocation_err("side-table structural input position exceeds u32".into())
+                })?,
+                parameter.structural_type,
+                value,
+            )
+            .map_err(invocation_err)?;
+            structural_contents.push(content);
+        } else if program
+            .module()
+            .structural_type(parameter.structural_type)
+            .is_some_and(|decl| {
+                matches!(
+                    &decl.shape,
+                    terminal_psi::StructuralTypeShape::Record { fields, .. } if fields.is_empty()
+                )
+            })
+        {
+            let empty_struct = BuildTimeValue::Struct {
+                type_name: "LayoutTarget".into(),
+                fields: Vec::new(),
+            };
+            let content = build_time_evaluation::projection::input_contents(
+                &program,
+                u32::try_from(position).map_err(|_| {
+                    invocation_err("side-table structural input position exceeds u32".into())
+                })?,
+                parameter.structural_type,
+                &empty_struct,
+            )
+            .map_err(invocation_err)?;
+            structural_contents.push(content);
+        }
     }
 
     let result_structural_type = entry

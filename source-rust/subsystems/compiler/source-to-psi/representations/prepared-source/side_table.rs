@@ -623,6 +623,45 @@ pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) ->
     hash
 }
 
+/// One validated field placement inside a settled [`PreparedFixedLayoutEntry`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedFieldStorage {
+    /// Zero-based declaration position of the non-erased field in the value data declaration.
+    pub declaration_position: u32,
+    /// Validated direct byte offset or bit-fragment placement.
+    pub storage: semantic_vocabulary::AuthoredFieldStorage,
+}
+
+/// Settled compile-time `FixedLayout<Value>` evaluation for one closed
+/// `LayoutStorage<Value, Policy>` application and target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedFixedLayoutEntry {
+    /// Interned `TypeId` of the `LayoutStorage<Value, Policy>` application (`0` if synthesized during specialization).
+    pub layout_storage_type: u32,
+    /// Symbol ID of the wrapped `Value` data declaration.
+    pub value_symbol_id: u32,
+    /// Symbol ID of the `FixedLayout` conformance policy declaration.
+    pub policy_symbol_id: u32,
+    /// Resolved `u64` const arguments applied to the policy conformance (in declaration order).
+    pub policy_const_args: Vec<u64>,
+    /// Target profile name this realization was evaluated for.
+    pub target_name: String,
+    pub pointer_size: u64,
+    pub pointer_alignment: u64,
+    pub case_tag_size: u64,
+    pub case_tag_alignment: u64,
+    pub little_endian: bool,
+    pub policy_identity: String,
+    pub plan_identity: String,
+    pub schema_fields: Vec<typed_trees::PlanLaidSchemaField>,
+    pub retired_field_identities: Vec<u64>,
+    pub byte_size: u64,
+    pub byte_alignment: u64,
+    pub field_storages: Vec<PreparedFieldStorage>,
+    pub is_overlay: bool,
+    pub overlay_members: Vec<(u32, u64)>,
+}
+
 /// Additive zero-copy Stage 04 prepared side-table.
 ///
 /// All dense and sparse tables live in flat contiguous `Vec`s with zero
@@ -684,6 +723,8 @@ pub struct PreparedSideTable {
     pub initializer_callbacks: Vec<(SpecId, usize, SpecId)>,
     /// Flat sorted provider bindings keyed by `(requirement_symbol_id, specialization)`.
     pub provider_bindings: Vec<ProviderBindingEntry>,
+    /// Settled compile-time `FixedLayout` evaluations for closed `LayoutStorage<Value, Policy>` applications.
+    pub fixed_layouts: Vec<PreparedFixedLayoutEntry>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
     pub prepare_refusals: Vec<PrepareRefusal>,
     /// Work-trigger counters for `--stats` reporting.
@@ -709,6 +750,7 @@ impl PartialEq for PreparedSideTable {
             && self.initializer_callees == other.initializer_callees
             && self.initializer_callbacks == other.initializer_callbacks
             && self.provider_bindings == other.provider_bindings
+            && self.fixed_layouts == other.fixed_layouts
             && self.prepare_refusals == other.prepare_refusals
             && self.metrics == other.metrics
     }

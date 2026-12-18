@@ -20,5 +20,6 @@ pub use side_table::{
     evaluate_demanded_values_from_side_tables, execute_invocation_from_side_tables,
     lower_invocation_from_side_tables, prepare_constants_from_side_tables,
     prepare_domain_access_plans_from_side_tables, prepare_fixed_layouts_from_side_tables,
-    settle_side_table_demands, validate_layout_from_side_tables,
+    settle_layout_storage_plans_from_side_tables, settle_side_table_demands,
+    validate_layout_from_side_tables,
 };

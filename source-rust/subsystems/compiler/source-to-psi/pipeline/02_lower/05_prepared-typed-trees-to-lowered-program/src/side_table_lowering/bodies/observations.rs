@@ -193,6 +193,14 @@ impl BodyLowerer<'_, '_> {
                     Unserved::Type("unresolved qualified layout query type operand"),
                 ));
             }
+        } else if let Some(type_id) = self
+            .context
+            .dense_index
+            .expression_slot(call.callee)
+            .and_then(|slot| self.context.typed.expression_type(slot))
+        {
+            self.context
+                .lower_type(self.machine_id, type_id, &spec_type_args)?
         } else {
             return Err(refuse(
                 self.machine_id,
