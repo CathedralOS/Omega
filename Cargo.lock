@@ -2831,7 +2831,6 @@ dependencies = [
  "record-storage",
  "semantic-vocabulary",
  "source-declarations",
- "source-symbol-table",
  "source-text",
  "symbols",
  "syntax-trees",
@@ -3380,13 +3379,11 @@ dependencies = [
 name = "typed-trees"
 version = "0.1.0"
 dependencies = [
- "access-admission",
  "access-vocabulary",
  "application-identity",
  "arena",
  "bignum",
  "bundled-declarations",
- "diagnostics",
  "language-core",
  "layout-plans",
  "numeric-literals",
@@ -3394,15 +3391,11 @@ dependencies = [
  "record-storage",
  "schema-reflection",
  "semantic-vocabulary",
- "service-surface",
  "source-admission",
- "source-declarations",
  "source-provenance",
- "source-symbol-table",
  "source-text",
  "symbols",
  "wire",
- "worker-budget",
 ]
 
 [[package]]

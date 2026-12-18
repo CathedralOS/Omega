@@ -970,20 +970,29 @@ fn compile_product_for_extent_target(
         } else {
             Vec::new()
         };
-        let mut seen_profiles: Vec<Vec<(u32, u32)>> = Vec::new();
+        let mut seen_profile_entries: Vec<(u32, u32)> = Vec::new();
+        let mut seen_profile_ranges: Vec<(usize, usize)> = Vec::new();
+        let mut profile_scratch: Vec<(u32, u32)> = Vec::new();
         let mut cohort_targets: Vec<&str> = Vec::new();
         for target_name in candidate_targets {
-            let mut profile: Vec<(u32, u32)> = selections()
-                .filter(|row| {
-                    row.target
-                        .is_none_or(|chosen| chosen.canonical_name() == target_name)
-                })
-                .map(|row| (row.subject.symbol.raw(), row.provider.symbol.raw()))
-                .collect();
-            profile.sort_unstable();
-            profile.dedup();
-            if !seen_profiles.contains(&profile) {
-                seen_profiles.push(profile);
+            profile_scratch.clear();
+            profile_scratch.extend(
+                selections()
+                    .filter(|row| {
+                        row.target
+                            .is_none_or(|chosen| chosen.canonical_name() == target_name)
+                    })
+                    .map(|row| (row.subject.symbol.raw(), row.provider.symbol.raw())),
+            );
+            profile_scratch.sort_unstable();
+            profile_scratch.dedup();
+            let already_seen = seen_profile_ranges.iter().any(|&(start, end)| {
+                &seen_profile_entries[start..end] == profile_scratch.as_slice()
+            });
+            if !already_seen {
+                let start = seen_profile_entries.len();
+                seen_profile_entries.extend_from_slice(&profile_scratch);
+                seen_profile_ranges.push((start, seen_profile_entries.len()));
                 cohort_targets.push(target_name);
             }
         }
@@ -1659,20 +1668,22 @@ fn compile_product_for_extent_target(
         });
     }
 
-    let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
+    let total_physical_params: usize = prepared_entry_contracts
         .iter()
-        .map(|entry| {
-            entry
-                .physical_parameters
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .collect();
+        .map(|entry| entry.physical_parameters.len())
+        .sum();
+    let mut physical_param_pool: Vec<&str> = Vec::with_capacity(total_physical_params);
+    let mut physical_param_ranges: Vec<(usize, usize)> =
+        Vec::with_capacity(prepared_entry_contracts.len());
+    for entry in &prepared_entry_contracts {
+        let start = physical_param_pool.len();
+        physical_param_pool.extend(entry.physical_parameters.iter().map(String::as_str));
+        physical_param_ranges.push((start, physical_param_pool.len()));
+    }
     let entry_contract_inputs: Vec<_> = prepared_entry_contracts
         .iter()
-        .zip(physical_param_slices.iter())
-        .map(|(entry, params)| {
+        .zip(physical_param_ranges.iter())
+        .map(|(entry, &(start, end))| {
             let policy_machine = entry
                 .policy_symbol_id
                 .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
@@ -1681,7 +1692,7 @@ fn compile_product_for_extent_target(
                 boundary_schema: entry.boundary_schema,
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
-                physical_parameters: params.as_slice(),
+                physical_parameters: &physical_param_pool[start..end],
                 physical_result: entry.physical_result.as_deref(),
                 physical_source_digest: entry.physical_source_digest,
                 policy_machine,
