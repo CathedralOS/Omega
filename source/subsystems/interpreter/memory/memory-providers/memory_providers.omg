@@ -1,21 +1,21 @@
-// Package facade wiring all 8 canonical `interpreter_memory_providers` modules:
-// - `entry_supply`
-// - `lifecycle`
-// - `profiles`
-// - `provider_backing`
-// - `provider_storage`
-// - `resident_fields`
-// - `runs`
-// - `value_image_codec`
+// Package entry point for `interpreter_memory_providers`.
+//
+// Directory map:
+// - `backing/`: host/owned provider backing, storage liveness, and scalar
+//   value-image codecs (`provider_backing`, `provider_storage`,
+//   `value_image_codec`).
+// - `lifecycle/`: provider entry supply, lifecycle transitions, profiles,
+//   resident field access, and run relocation (`entry_supply`, `lifecycle`,
+//   `profiles`, `resident_fields`, `runs`).
 
-use entry_supply.omg as es;
-use lifecycle.omg as lc;
-use profiles.omg as prof;
-use provider_backing.omg as pb;
-use provider_storage.omg as ps;
-use resident_fields.omg as rf;
-use runs.omg;
-use value_image_codec.omg as vi;
+use backing/provider_backing.omg as pb;
+use backing/provider_storage.omg as ps;
+use backing/value_image_codec.omg as vi;
+use lifecycle/entry_supply.omg as es;
+use lifecycle/lifecycle.omg as lc;
+use lifecycle/profiles.omg as prof;
+use lifecycle/resident_fields.omg as rf;
+use lifecycle/runs.omg;
 
 public machine mprov_ranges_intersect(
     left_start: u64,

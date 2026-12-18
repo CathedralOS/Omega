@@ -1,7 +1,7 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/providers/entry/supply.rs.
 
-use provider_storage.omg as storage;
+use backing/provider_storage.omg as storage;
 
 public const SUPPLY_OK: u8 = 0u8;
 public const SUPPLY_ERR_REQUEST_OVERFLOW: u8 = 1u8;

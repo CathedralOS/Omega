@@ -1,8 +1,8 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/providers/lifecycle.rs.
 
-use provider_backing.omg as backing;
-use provider_storage.omg as storage;
+use backing/provider_backing.omg as backing;
+use backing/provider_storage.omg as storage;
 
 public const LIFECYCLE_OK: u8 = 0u8;
 public const LIFECYCLE_ERR_MALFORMED: u8 = 1u8;

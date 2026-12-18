@@ -1,14 +1,14 @@
 // Comprehensive 1:1 unit tests for interpreter/memory-providers:
 // lifecycle, entry_supply, profiles, resident_fields, and runs.
 
-use provider_backing.omg as backing;
-use provider_storage.omg as storage;
-use lifecycle.omg as life;
-use entry_supply.omg as supply;
-use profiles.omg as prof;
-use resident_fields.omg as resident;
-use runs.omg as run_ops;
-use memory_providers_entrypoints.omg as mpe;
+use backing/provider_backing.omg as backing;
+use backing/provider_storage.omg as storage;
+use lifecycle/lifecycle.omg as life;
+use lifecycle/entry_supply.omg as supply;
+use lifecycle/profiles.omg as prof;
+use lifecycle/resident_fields.omg as resident;
+use lifecycle/runs.omg as run_ops;
+use memory_providers.omg as mpe;
 
 public trait InterpreterMemoryProvidersExtraTests {
     machine run()

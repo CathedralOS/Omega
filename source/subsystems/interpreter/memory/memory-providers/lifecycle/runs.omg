@@ -1,9 +1,9 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/providers/runs/{empty_run.rs, relocation.rs}.
 
-use provider_backing.omg as backing;
-use provider_storage.omg as storage;
-use lifecycle.omg as life;
+use backing/provider_backing.omg as backing;
+use backing/provider_storage.omg as storage;
+use lifecycle/lifecycle.omg as life;
 
 public const RUN_OK: u8 = 0u8;
 public const RUN_ERR_MALFORMED: u8 = 1u8;

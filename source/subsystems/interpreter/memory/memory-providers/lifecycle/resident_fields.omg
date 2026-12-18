@@ -1,11 +1,11 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/providers/resident/{resident_fields.rs, field_access.rs, extraction.rs}.
 
-use provider_backing.omg as backing;
-use provider_storage.omg as storage;
-use value_image_codec.omg as codec;
-use lifecycle.omg as life;
-use profiles.omg as prof;
+use backing/provider_backing.omg as backing;
+use backing/provider_storage.omg as storage;
+use backing/value_image_codec.omg as codec;
+use lifecycle/lifecycle.omg as life;
+use lifecycle/profiles.omg as prof;
 
 public const RESIDENT_OK: u8 = 0u8;
 public const RESIDENT_ERR_MALFORMED: u8 = 1u8;
