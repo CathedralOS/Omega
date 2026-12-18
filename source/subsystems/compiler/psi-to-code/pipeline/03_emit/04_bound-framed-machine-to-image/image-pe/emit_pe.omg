@@ -6,7 +6,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {native_image}/imports_and_thunks.omg as thk;
 use headers.omg as hdr;
-use imports.omg as imp;
+use imports/imports.omg as imp;
 use sections.omg as sec;
 use shared_component.omg as sc;
 
