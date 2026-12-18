@@ -804,3 +804,70 @@ public machine test_machine_block_index_pool_and_fail_closed()
     let bad_slot: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 9u64, 5u64);
     require_true(!bad_slot.registered && !bad_slot.found);
 }
+
+public machine test_csr_validate_control_graph_beyond_64_blocks()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // Build an 80-block CFG (> 64!) with chain 0 -> 1 -> ... -> 79 and back-edge 79 -> 40.
+    mutable ids: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable offsets: [u64; 81] = zero_value::<[u64; 81]>();
+    mutable targets: [u64; 80] = zero_value::<[u64; 80]>();
+    fill_80_chain(@mutable ids[..], @mutable offsets[..], @mutable targets[..], 0u64);
+    offsets[80u64] = 80u64;
+    targets[79u64] = 40u64;
+
+    mutable reached: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable pending: [u64; 80] = zero_value::<[u64; 80]>();
+
+    // Positive: all 80 blocks reachable from entry block ID 100 (slot 0).
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+
+    // Negative twin 1: duplicate block ID fails with ERR_DUPLICATE_BLOCK.
+    ids[50u64] = ids[49u64];
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_DUPLICATE_BLOCK);
+    ids[50u64] = 150u64;
+
+    // Negative twin 2: missing entry ID fails with ERR_MISSING_ENTRY.
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 999u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
+
+    // Negative twin 3: out-of-range target slot (80) fails with ERR_UNKNOWN_TARGET.
+    targets[79u64] = 80u64;
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNKNOWN_TARGET);
+    targets[79u64] = 40u64;
+
+    // Negative twin 4: disconnected block 79 fails with ERR_UNREACHABLE_BLOCK (reusing dirty scratch!).
+    offsets[79u64] = 78u64;
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNREACHABLE_BLOCK);
+    offsets[79u64] = 79u64;
+
+    // Negative twin 5: undersized scratch fails closed with ERR_MISSING_ENTRY.
+    mutable tiny_reached: [bool; 16] = zero_value::<[bool; 16]>();
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable tiny_reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
+
+    // Re-verifying valid graph with reused scratch still returns ERR_OK.
+    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+
+    machine fill_80_chain(
+        ids_out: @mutable [u64],
+        off_out: @mutable [u64],
+        tgt_out: @mutable [u64],
+        idx: u64
+    )
+        requires ids_out.length == 80u64 && off_out.length == 81u64 && tgt_out.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                ids_out[idx] = 100u64 + idx;
+                off_out[idx] = idx;
+                tgt_out[idx] = match idx < 79u64 {
+                    true -> idx + 1u64,
+                    false -> 40u64
+                };
+                fill_80_chain(ids_out, off_out, tgt_out, idx + 1u64)
+            }
+        }
+    }
+}

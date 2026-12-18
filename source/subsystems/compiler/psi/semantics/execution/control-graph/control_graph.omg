@@ -705,6 +705,160 @@ public machine csr_reachable_from(
     csr_reachable_avoiding(target_offsets, target_slots, block_count, entry_index, block_count, reached, pending_stack)
 }
 
+/// Unbounded CSR control-graph validator mirroring `validate_control_graph`
+/// without the 64-block bitmask cap. Validates strictly ascending block IDs,
+/// entry membership, monotonic CSR successor offsets with all targets in
+/// `0..block_count`, and full reachability from `entry_id` using caller-owned
+/// `reached` and `pending_stack` slices.
+public machine csr_validate_control_graph(
+    sorted_block_ids: @[u64],
+    entry_id: u64,
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> u32 {
+    match block_count == 0u64 || block_count > sorted_block_ids.length || block_count >= target_offsets.length || block_count > reached.length
+            || block_count > pending_stack.length {
+        true -> ERR_MISSING_ENTRY,
+        false -> {
+            let bad_ids: bool = match block_count < 2u64 {
+                true -> false,
+                false -> has_duplicate_or_unsorted(sorted_block_ids, block_count, 1u64)
+            };
+            match bad_ids {
+                true -> ERR_DUPLICATE_BLOCK,
+                false -> {
+                    let entry_index: u64 = find_sorted_id(sorted_block_ids, entry_id, 0u64, block_count, block_count);
+                    match entry_index >= block_count {
+                        true -> ERR_MISSING_ENTRY,
+                        false ->
+                            match !csr_offsets_valid(target_offsets, target_slots.length, block_count, 0u64) {
+                                true -> ERR_UNKNOWN_TARGET,
+                                false -> {
+                                    let edge_start: u64 = target_offsets[0u64];
+                                    let edge_end: u64 = target_offsets[block_count];
+                                    match edge_start > edge_end || edge_end > target_slots.length || has_oob_target(
+                                            target_slots,
+                                            block_count,
+                                            edge_start,
+                                            edge_end
+                                        ) {
+                                        true -> ERR_UNKNOWN_TARGET,
+                                        false -> {
+                                            let reached_count: u64 = csr_reachable_from(
+                                                target_offsets,
+                                                target_slots,
+                                                block_count,
+                                                entry_index,
+                                                reached,
+                                                pending_stack
+                                            );
+                                            match reached_count == block_count {
+                                                true -> ERR_OK,
+                                                false -> ERR_UNREACHABLE_BLOCK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_duplicate_or_unsorted(
+        ids: @[u64],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= ids.length && idx >= 1u64 && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true ->
+                match ids[idx - 1u64] >= ids[idx] {
+                    true -> true,
+                    false -> has_duplicate_or_unsorted(ids, count, idx + 1u64)
+                },
+            false -> false
+        }
+    }
+
+    machine find_sorted_id(
+        ids: @[u64],
+        target_id: u64,
+        low: u64,
+        high: u64,
+        rem: u64
+    ) -> u64
+        requires low <= high && high <= ids.length
+        terminates by rem
+    {
+        transition rem == 0u64 || low >= high {
+            true -> ids.length,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                transition mid >= low && mid < high {
+                    false -> ids.length,
+                    true -> {
+                        let mid_id: u64 = ids[mid];
+                        transition mid_id == target_id {
+                            true -> mid,
+                            false -> {
+                                transition mid_id < target_id {
+                                    true -> find_sorted_id(ids, target_id, mid + 1u64, high, rem - 1u64),
+                                    false -> find_sorted_id(ids, target_id, low, mid, rem - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine csr_offsets_valid(
+        offsets: @[u64],
+        edge_len: u64,
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count < offsets.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> offsets[count] <= edge_len,
+            true ->
+                match offsets[idx] > offsets[idx + 1u64] || offsets[idx + 1u64] > edge_len {
+                    true -> false,
+                    false -> csr_offsets_valid(offsets, edge_len, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine has_oob_target(
+        slots: @[u64],
+        count: u64,
+        edge_idx: u64,
+        edge_end: u64
+    ) -> bool
+        requires edge_idx <= edge_end && edge_end <= slots.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> false,
+            true ->
+                match slots[edge_idx] >= count {
+                    true -> true,
+                    false -> has_oob_target(slots, count, edge_idx + 1u64, edge_end)
+                }
+        }
+    }
+}
+
 // Remove one vertex for a dominance query. An out-of-range exclusion
 // leaves the graph intact. The returned set never includes the exclusion.
 public machine csr_reachable_avoiding(
