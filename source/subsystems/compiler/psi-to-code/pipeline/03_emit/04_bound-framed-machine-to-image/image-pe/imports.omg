@@ -3,6 +3,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/imports.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use {native_image}/imports_and_thunks.omg as thk;
+use headers.omg as hdr;
 use sections.omg as sec;
 
 public const IMAGE_ORDINAL_FLAG64: u64 = 9223372036854775808u64; // 1 << 63
@@ -1087,6 +1090,127 @@ public machine emit_pe_import_table(
             import_directory_size: 0u64,
             iat_rva: 0u32,
             iat_size: 0u64
+        }
+    }
+}
+
+public data PeImportThunkRecord [copy] {
+    text_offset: u64;
+    symbol_id: u32;
+}
+
+machine pe_isa_to_arch(
+    isa: u8
+) -> u8
+    reaches none
+{
+    match isa == |hdr|::PE_ISA_X86_64 {
+        true -> |tp|::ARCH_X86_64,
+        false ->
+            match isa == |hdr|::PE_ISA_AARCH64 {
+                true -> |tp|::ARCH_AARCH64,
+                false -> 255u8
+            }
+    }
+}
+
+// Patches each installed PE import thunk in `.text` to branch through its
+// corresponding `.rdata` IAT slot (mirrors `imports.rs::patch_import_thunks`).
+public machine patch_pe_import_thunks(
+    isa: u8,
+    text_address: u64,
+    import_directory_rva: u32,
+    thunks: @[PeImportThunkRecord],
+    iat_table_offsets: @[u64],
+    text: @mutable [u8]
+) -> u8
+    reaches none
+{
+    let arch: u8 = pe_isa_to_arch(isa);
+    match arch == 255u8 {
+        true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
+        false ->
+            match thunks.length != iat_table_offsets.length {
+                true -> |thk|::THUNK_ERR_BOUNDS,
+                false -> patch_loop(arch, text_address, import_directory_rva, thunks, iat_table_offsets, text, 0u64)
+            }
+    }
+
+    machine patch_loop(
+        arch: u8,
+        text_address: u64,
+        import_dir_rva: u32,
+        thunks: @[PeImportThunkRecord],
+        iat_table_offsets: @[u64],
+        text: @mutable [u8],
+        index: u64
+    ) -> u8
+        requires thunks.length == iat_table_offsets.length && index <= thunks.length
+        reaches none
+        terminates by thunks.length - index
+    {
+        transition index < thunks.length {
+            false -> |thk|::THUNK_OK,
+            true -> {
+                let thunk: PeImportThunkRecord = thunks[index];
+                let slot_offset: u64 = iat_table_offsets[index];
+                let base_with_dir: u64 = |hdr|::IMAGE_BASE + (import_dir_rva as u64);
+                match thunk.text_offset > 18446744073709551615u64 - text_address || slot_offset > 18446744073709551615u64 - base_with_dir {
+                    true -> |thk|::THUNK_ERR_RANGE,
+                    false -> {
+                        let instruction_address: u64 = text_address + thunk.text_offset;
+                        let iat_address: u64 = base_with_dir + slot_offset;
+                        let status: u8 = |thk|::patch_slot_thunk(arch, text, thunk.text_offset, instruction_address, iat_address);
+                        match status != |thk|::THUNK_OK {
+                            true -> status,
+                            false -> patch_loop(arch, text_address, import_dir_rva, thunks, iat_table_offsets, text, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Re-verifies every PE import thunk instruction and executable-region footprint
+// after relocation (mirrors `imports.rs::validate_import_thunk_footprints`).
+public machine validate_pe_import_thunk_footprints(
+    isa: u8,
+    text: @[u8],
+    thunks: @[PeImportThunkRecord],
+    expected_footprint_hash: u64,
+    regions: @[|thk|::ThunkRegionRecord]
+) -> u8
+    reaches none
+{
+    let arch: u8 = pe_isa_to_arch(isa);
+    match arch == 255u8 {
+        true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
+        false -> validate_loop(arch, text, thunks, expected_footprint_hash, regions, 0u64)
+    }
+
+    machine validate_loop(
+        arch: u8,
+        text: @[u8],
+        thunks: @[PeImportThunkRecord],
+        expected_footprint_hash: u64,
+        regions: @[|thk|::ThunkRegionRecord],
+        index: u64
+    ) -> u8
+        requires index <= thunks.length
+        reaches none
+        terminates by thunks.length - index
+    {
+        transition index < thunks.length {
+            false -> |thk|::THUNK_OK,
+            true -> {
+                let thunk: PeImportThunkRecord = thunks[index];
+                let status: u8 = |thk|::validate_slot_thunk(arch, text, thunk.text_offset, thunk.symbol_id, expected_footprint_hash, regions);
+                match status != |thk|::THUNK_OK {
+                    true -> status,
+                    false -> validate_loop(arch, text, thunks, expected_footprint_hash, regions, index + 1u64)
+                }
+            }
         }
     }
 }

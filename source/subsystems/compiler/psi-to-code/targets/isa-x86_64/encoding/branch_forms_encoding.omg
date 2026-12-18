@@ -12,6 +12,7 @@ public const FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL: u8 = 5u8;
 public const FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL: u8 = 6u8;
 public const FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL: u8 = 7u8;
 public const FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN: u8 = 8u8;
+public const FAMILY_JUMP: u8 = 9u8;
 
 // Branch width selection modes.
 const WIDTH_NEAR: u8 = 0u8;
@@ -386,4 +387,55 @@ public machine validate_x86_64_selected_u64_greater_than_branch_form(
     candidate_bytes: @[u8]
 ) -> BranchFormResult {
     validate_spec_branch(canonical_model, alternative, spec_u64_gt(), WIDTH_VARIANT, displacement, candidate_bytes)
+}
+
+// Mirrors `control/jump.rs::encode_x86_64_selected_jump_form`.
+public machine encode_x86_64_selected_jump_form(
+    canonical_model: bool,
+    alternative: BranchAlternativeKey,
+    displacement: i64
+) -> BranchFormResult {
+    transition {
+        !canonical_model -> branch_error(BRANCH_ERR_NON_CANONICAL_MODEL),
+        alternative.family != FAMILY_JUMP || alternative.variant != 0u32 -> branch_error(BRANCH_ERR_ALTERNATIVE_MISMATCH),
+        _ -> {
+            let encoded: |selected_form|::SmallForm = |selected_form|::encode_jump(displacement);
+            transition !encoded.ok {
+                true -> branch_error(BRANCH_ERR_ENCODED_FORM_MISMATCH),
+                _ ->
+                    BranchFormResult {
+                        ok: true,
+                        error: BRANCH_OK,
+                        byte_length: encoded.len,
+                        bytes: [
+                            encoded.bytes[0u64],
+                            encoded.bytes[1u64],
+                            encoded.bytes[2u64],
+                            encoded.bytes[3u64],
+                            encoded.bytes[4u64],
+                            0u8
+                        ],
+                        family: FAMILY_JUMP
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `control/jump.rs::validate_x86_64_selected_jump_form`.
+public machine validate_x86_64_selected_jump_form(
+    canonical_model: bool,
+    alternative: BranchAlternativeKey,
+    displacement: i64,
+    candidate_bytes: @[u8]
+) -> BranchFormResult {
+    let expected: BranchFormResult = encode_x86_64_selected_jump_form(canonical_model, alternative, displacement);
+    transition !expected.ok {
+        true -> expected,
+        _ ->
+            match |selected_form|::validate_jump(displacement, candidate_bytes) {
+                true -> expected,
+                false -> branch_error(BRANCH_ERR_ENCODED_FORM_MISMATCH)
+            }
+    }
 }

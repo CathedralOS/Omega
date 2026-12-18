@@ -1,4 +1,5 @@
 use {wire}/codec_bytes.omg as cb;
+use {native_image}/imports_and_thunks.omg as thk;
 use headers.omg as hdr;
 use sections.omg as sec;
 use unwind.omg as unw;
@@ -1535,4 +1536,48 @@ public machine test_wired_all_image_pe_entrypoints()
     require_true(!dec_bad.ok);
     let prov_bad: |wp|::ProviderEmitResult = |pe_ep|::pe_emit_windows_internet_provider(@empty_b[..], @empty_b[..], @mutable small_out[..]);
     require_true(!prov_bad.ok);
+}
+
+public machine test_pe_data_export_patches_and_import_thunks()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // 1. Positive: apply_data_export_patches writes `data_rva + symbol_offset` at `export_dir_off + eat_offset`.
+    mutable rdata: [u8; 32];
+    let patches: [|sc|::DataExportPatch; 2] = [
+        |sc|::DataExportPatch { eat_offset: 4u64, symbol_offset: 16u32 },
+        |sc|::DataExportPatch { eat_offset: 12u64, symbol_offset: 64u32 }
+    ];
+    require_true(|pe_ep|::pe_apply_data_export_patches(@mutable rdata[..], 8u64, 12288u32, @patches[..]));
+    let rva0: u32 = |cb|::u32_from_le_bytes(rdata[12u64], rdata[13u64], rdata[14u64], rdata[15u64]);
+    let rva1: u32 = |cb|::u32_from_le_bytes(rdata[20u64], rdata[21u64], rdata[22u64], rdata[23u64]);
+    require_true(rva0 == 12304u32 && rva1 == 12352u32);
+
+    // Negative twin: u32 RVA overflow and out-of-bounds offset fail closed.
+    let overflow_patch: [|sc|::DataExportPatch; 1] = [|sc|::DataExportPatch { eat_offset: 0u64, symbol_offset: 100u32 }];
+    require_true(!|pe_ep|::pe_apply_data_export_patches(@mutable rdata[..], 0u64, 4294967250u32, @overflow_patch[..]));
+    let oob_patch: [|sc|::DataExportPatch; 1] = [|sc|::DataExportPatch { eat_offset: 30u64, symbol_offset: 0u32 }];
+    require_true(!|pe_ep|::pe_apply_data_export_patches(@mutable rdata[..], 0u64, 12288u32, @oob_patch[..]));
+
+    // 2. Positive: patch_pe_import_thunks + validate_pe_import_thunk_footprints on x86-64.
+    mutable x64_text: [u8; 16];
+    // Canonical x86-64 slot thunk at offset 4: `FF 25 00 00 00 00` (`jmp [rip + disp32]`).
+    x64_text[4u64] = 255u8;
+    x64_text[5u64] = 37u8;
+    let thunks: [|imp|::PeImportThunkRecord; 1] = [|imp|::PeImportThunkRecord { text_offset: 4u64, symbol_id: 7u32 }];
+    let iat_offs: [u64; 1] = [48u64];
+    let text_addr: u64 = |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64);
+    let rdata_rva: u32 = 8192u32;
+    require_true(|pe_ep|::pe_patch_import_thunks(|hdr|::PE_ISA_X86_64, text_addr, rdata_rva, @thunks[..], @iat_offs[..], @mutable x64_text[..]) == |thk|::THUNK_OK);
+    // disp = (IMAGE_BASE + 8192 + 48) - (IMAGE_BASE + 4096 + 4 + 6) = 4134 (0x1026)
+    let disp: u32 = |cb|::u32_from_le_bytes(x64_text[6u64], x64_text[7u64], x64_text[8u64], x64_text[9u64]);
+    require_true(disp == 4134u32);
+    let ok_regions: [|thk|::ThunkRegionRecord; 1] = [|thk|::ThunkRegionRecord { origin: |thk|::EXEC_ORIGIN_IMPORT_THUNK, section_offset: 4u64, byte_count: |thk|::X86_64_SLOT_THUNK_BYTES, symbol_id: 7u32, footprint_hash: 999u64, has_footprint: true }];
+    require_true(|pe_ep|::pe_validate_import_thunk_footprints(|hdr|::PE_ISA_X86_64, @x64_text[..], @thunks[..], 999u64, @ok_regions[..]) == |thk|::THUNK_OK);
+
+    // Negative twins: mismatched footprint hash, corrupted thunk bytes, unsupported ISA.
+    require_true(|pe_ep|::pe_validate_import_thunk_footprints(|hdr|::PE_ISA_X86_64, @x64_text[..], @thunks[..], 1000u64, @ok_regions[..]) == |thk|::THUNK_ERR_FOOTPRINT_MISMATCH);
+    x64_text[4u64] = 144u8;
+    require_true(|pe_ep|::pe_validate_import_thunk_footprints(|hdr|::PE_ISA_X86_64, @x64_text[..], @thunks[..], 999u64, @ok_regions[..]) == |thk|::THUNK_ERR_NOT_CANONICAL);
+    require_true(|pe_ep|::pe_patch_import_thunks(99u8, text_addr, rdata_rva, @thunks[..], @iat_offs[..], @mutable x64_text[..]) == |thk|::THUNK_ERR_UNSUPPORTED_ARCH);
 }

@@ -2,6 +2,7 @@
 // `emit_pe`, `headers`, `imports`, `sections`, `shared_component`,
 // `unwind`, `unwind_records`, and `windows_provider`.
 
+use {native_image}/imports_and_thunks.omg as thk;
 use emit_pe.omg as epe;
 use headers.omg as hdr;
 use imports.omg as imp;
@@ -72,4 +73,34 @@ public machine pe_emit_windows_internet_provider(
     ensures result.bytes_written <= out.length
 {
     |wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
+}
+
+public machine pe_apply_data_export_patches(
+    rdata: @mutable [u8],
+    export_directory_rdata_offset: u64,
+    data_rva: u32,
+    patches: @[|sc|::DataExportPatch]
+) -> bool {
+    |epe|::apply_data_export_patches(rdata, export_directory_rdata_offset, data_rva, patches)
+}
+
+public machine pe_patch_import_thunks(
+    isa: u8,
+    text_address: u64,
+    import_directory_rva: u32,
+    thunks: @[|imp|::PeImportThunkRecord],
+    iat_table_offsets: @[u64],
+    text: @mutable [u8]
+) -> u8 {
+    |imp|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, iat_table_offsets, text)
+}
+
+public machine pe_validate_import_thunk_footprints(
+    isa: u8,
+    text: @[u8],
+    thunks: @[|imp|::PeImportThunkRecord],
+    expected_footprint_hash: u64,
+    regions: @[|thk|::ThunkRegionRecord]
+) -> u8 {
+    |imp|::validate_pe_import_thunk_footprints(isa, text, thunks, expected_footprint_hash, regions)
 }

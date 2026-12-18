@@ -69,6 +69,23 @@ public machine x86_encode_selected_nonzero_branch_form(
     |bfe|::encode_x86_64_selected_nonzero_branch_form(canonical_model, alternative, displacement)
 }
 
+public machine x86_encode_selected_jump_form(
+    canonical_model: bool,
+    alternative: |bfe|::BranchAlternativeKey,
+    displacement: i64
+) -> |bfe|::BranchFormResult {
+    |bfe|::encode_x86_64_selected_jump_form(canonical_model, alternative, displacement)
+}
+
+public machine x86_validate_selected_jump_form(
+    canonical_model: bool,
+    alternative: |bfe|::BranchAlternativeKey,
+    displacement: i64,
+    candidate_bytes: @[u8]
+) -> |bfe|::BranchFormResult {
+    |bfe|::validate_x86_64_selected_jump_form(canonical_model, alternative, displacement, candidate_bytes)
+}
+
 public machine x86_append_callback_field_fragment(
     output: @mutable [u8],
     position: u64,
