@@ -13,7 +13,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as str
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
 use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use {native_abstract_operations}/calls.omg;
+use {native_abstract_operations}/operations/calls.omg;
 
 public data LocalField [copy] {
     place: u64;

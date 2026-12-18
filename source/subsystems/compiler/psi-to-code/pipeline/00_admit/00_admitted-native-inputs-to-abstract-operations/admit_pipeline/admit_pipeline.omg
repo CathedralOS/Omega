@@ -15,8 +15,8 @@ use {admit_program_entry}/program_entry.omg as entry_admit;
 use {admit_storage_lowering}/storage_lowering.omg as storage_lower;
 use {admit_target_supply}/target_supply_rules.omg as target_supply;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {native_abstract_operations}/calls.omg as abstract_calls;
-use {native_abstract_operations}/control_flow.omg as abstract_cf;
+use {native_abstract_operations}/operations/calls.omg as abstract_calls;
+use {native_abstract_operations}/operations/control_flow.omg as abstract_cf;
 use {native_execution_scope}/execution_scope.omg as exec_scope;
 
 machine to_execution_scope_arch(

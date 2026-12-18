@@ -5,8 +5,8 @@
 use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
-use calls.omg as call_defs;
-use control_flow.omg as control_defs;
+use operations/calls.omg as call_defs;
+use operations/control_flow.omg as control_defs;
 
 // Target architectures matching `backend_target/target_profile.omg` and `calling_policies.omg`.
 public const TARGET_ARCH_X86_64: u8 = 0u8;

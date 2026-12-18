@@ -1,11 +1,13 @@
-// Parent facade wiring all 16 canonical subpackage modules into `native_abstract_operations`:
-// - `optimization-unit` (7): `dominance`, `graph_queries`, `identity_and_unoptimized`,
-//   `operation_and_unit_identity`, `proof_and_graph`, `proposition_identity`, `seed_construction`
-// - `optimization-unit-semantics` (5): `cleanup_and_callable_contracts`,
-//   `results_and_case_conditions`, `storage_and_access`, `unit_flow_adapter`,
-//   `unit_flow_operations_and_calls`
-// - `verified-optimization-input` (4): `borrowed_storage`, `emission_admission`,
-//   `private_entries`, `verified_optimization_input`
+// Canonical entry point and facade for `native_abstract_operations`.
+//
+// Directory map:
+// - Root: `abstract_operation_program` (core IR), `abstract_operations` (facade)
+// - `operations/`: `calls`, `control_flow`
+// - `semantics/`: `atomic_coherence`, `quotients`, `replay_requirements`,
+//   `storage_mutations`
+// - Sub-packages: `optimization-unit/` (`native_optimization_unit`),
+//   `optimization-unit-semantics/` (`native_optimization_unit_semantics`),
+//   `verified-optimization-input/` (`backend_verified_optimization_input`)
 
 use {backend_verified_optimization_input}/borrowed_storage.omg as vbs;
 use {backend_verified_optimization_input}/emission_admission.omg as vea;
@@ -14,12 +16,12 @@ use {backend_verified_optimization_input}/verified_optimization_input.omg as voi
 use {function_identity}/function_identity.omg as fi;
 use {native_optimization_unit}/dominance.omg as odom;
 use abstract_operation_program.omg as ir;
-use atomic_coherence.omg as ac;
-use calls.omg;
-use control_flow.omg as cf;
-use quotients.omg as quot;
-use replay_requirements.omg as rreq;
-use storage_mutations.omg as sm;
+use operations/calls.omg;
+use operations/control_flow.omg as cf;
+use semantics/atomic_coherence.omg as ac;
+use semantics/quotients.omg as quot;
+use semantics/replay_requirements.omg as rreq;
+use semantics/storage_mutations.omg as sm;
 use {native_optimization_unit}/graph_queries.omg as ogq;
 use {native_optimization_unit}/identity_and_unoptimized.omg as oiu;
 use {native_optimization_unit}/operation_and_unit_identity.omg as ooui;

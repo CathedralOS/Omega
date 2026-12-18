@@ -6,7 +6,7 @@ use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {native_abstract_operations}/control_flow.omg as abstract_cf;
+use {native_abstract_operations}/operations/control_flow.omg as abstract_cf;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use select_pipeline.omg as stage01;
 use select_pipeline_entrypoints.omg as spep;

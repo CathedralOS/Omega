@@ -10,7 +10,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {target_vocabulary}/publication.omg;
-use {native_abstract_operations}/calls.omg;
+use {native_abstract_operations}/operations/calls.omg;
 use {backend_target_lowering}/target_lowering.omg as lowering;
 use {edge_transfer_construction}/scalar_bindings.omg as transfers;
 use {backend_target_lowering_preparation}/legalization_and_projection.omg as legal;

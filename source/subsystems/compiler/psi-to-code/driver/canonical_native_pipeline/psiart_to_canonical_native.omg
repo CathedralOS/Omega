@@ -15,7 +15,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {native_abstract_operations}/calls.omg as abstract_calls;
+use {native_abstract_operations}/operations/calls.omg as abstract_calls;
 use dense_values.omg;
 use value_types.omg;
 use zeroed_record_fields.omg as record_fields;
