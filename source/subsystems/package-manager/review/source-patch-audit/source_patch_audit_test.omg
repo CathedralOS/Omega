@@ -286,3 +286,88 @@ public machine test_path_depth_scan_and_snapshot_compaction(
     let bad_compact: u64 = |spa|::compact_sorted_snapshot_entries_keep_last(@mutable bufs.base_snaps[..], 2u64);
     require_true(bad_compact == 0u64 && bufs.base_snaps[0].path_id == 5u64 && bufs.base_snaps[1].path_id == 2u64);
 }
+
+machine fill_edits_20_hunks(
+    edits: @mutable [|spa|::EditStep],
+    idx: u64
+)
+    requires edits.length == 200u64 && idx <= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        true -> {
+            // Every 10th edit (0, 10, ..., 190) is EDIT_ADD; gap of 9 > 2 * CONTEXT_LINES (6) => 20 distinct hunks (> 16).
+            let kind: u8 = match idx % 10u64 == 0u64 {
+                true -> |spa|::EDIT_ADD,
+                _ -> |spa|::EDIT_EQUAL
+            };
+            edits[idx] = |spa|::EditStep { kind: kind, line_idx: idx };
+            fill_edits_20_hunks(edits, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_raw_bytes600(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 600u64 && idx <= 600u64
+    terminates by 600u64 - idx
+{
+    transition idx < 600u64 {
+        true -> {
+            buf[idx] = match idx == 599u64 {
+                true -> 92u8, // '\\' expands to "\\\\" (2 bytes) => 601 bytes total (> MAX_OUT_BUF = 512)
+                _ -> 97u8 // 'a'
+            };
+            fill_raw_bytes600(buf, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_source_patch_audit_slices(
+    _bufs: @mutable AuditTestBufs
+)
+    satisfies SourcePatchAuditTests::run
+    crashes? Trap
+{
+    // 1. Escaped output past MAX_OUT_BUF = 512: 600 input bytes with trailing '\\' -> 601 escaped bytes.
+    mutable raw600: [u8; 600];
+    fill_raw_bytes600(@mutable raw600[..], 0u64);
+    mutable out640: [u8; 640];
+    let esc_ok: |spa|::BoundedSliceResult = |spa|::bounded_slice_push_escaped(@mutable out640[..], 0u64, 640u64, @raw600[..]);
+    require_true(esc_ok.err == |spa|::AUDIT_OK && esc_ok.len == 601u64 && out640[599u64] == 92u8 && out640[600u64] == 92u8);
+    // Negative twin: 600-byte budget rejects 601-byte escaped output without advancing length.
+    let esc_over: |spa|::BoundedSliceResult = |spa|::bounded_slice_push_escaped(@mutable out640[..], 0u64, 600u64, @raw600[..]);
+    require_true(esc_over.err == |spa|::ERR_OUTPUT_EXCEEDED && esc_over.len == 0u64);
+
+    // 2. Line splitting past MAX_DIFF_LINES = 16: 24 lines into a 24-span slice.
+    let text24: @[u8] = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\nl20\nl21\nl22\nl23\nl24";
+    mutable spans24: [|spa|::SourceLineSpan; 24];
+    let sp_ok: |spa|::SplitLinesResult = |spa|::split_lines_into(text24, @mutable spans24[..]);
+    require_true(!sp_ok.capacity_exceeded && sp_ok.count == 24u64 && spans24[0u64].has_lf && !spans24[23u64].has_lf);
+    // Negative twin: undersized 16-span slice fails closed with capacity_exceeded.
+    mutable spans16: [|spa|::SourceLineSpan; 16];
+    require_true(|spa|::split_lines_into(text24, @mutable spans16[..]).capacity_exceeded);
+
+    // 3. Hunk coalescing past MAX_EDITS = 32 and 16 hunks: 200 edits -> 20 distinct hunks.
+    mutable edits200: [|spa|::EditStep; 200];
+    fill_edits_20_hunks(@mutable edits200[..], 0u64);
+    mutable hunks20: [|spa|::HunkRange; 20];
+    let hk_ok: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks20[..]);
+    require_true(!hk_ok.capacity_exceeded && hk_ok.count == 20u64);
+    require_true(hunks20[0u64].start == 0u64 && hunks20[0u64].end == 4u64 && hunks20[19u64].start == 187u64 && hunks20[19u64].end == 194u64);
+
+    // Negative twin 1: undersized 16-hunk output fails closed without mutating hunks.
+    mutable hunks16: [|spa|::HunkRange; 16];
+    hunks16[0u64] = |spa|::HunkRange { start: 999u64, end: 999u64 };
+    let hk_over: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks16[..]);
+    require_true(hk_over.capacity_exceeded && hk_over.count == 0u64 && hunks16[0u64].start == 999u64);
+
+    // Negative twin 2: unknown edit kind at index 190 fails closed.
+    edits200[190u64].kind = 99u8;
+    let hk_bad: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks20[..]);
+    require_true(hk_bad.capacity_exceeded && hk_bad.count == 0u64);
+}
