@@ -972,35 +972,32 @@ pub(super) fn lower_single_function(
         .map(|(i, b)| (b.block, CfgBlockId(i)))
         .collect();
 
-    let mut cfg_blocks: Vec<CfgBlock<Vec<Instruction>>> = Vec::with_capacity(func.blocks.len());
-    let mut extra_cfg_blocks: Vec<CfgBlock<Vec<Instruction>>> = Vec::new();
+    let mut cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::with_capacity(func.blocks.len());
+    let mut extra_cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::new();
     let mut next_cfg_id = func.blocks.len();
-    let mut block_param_locals_vec: Vec<Vec<(u32, ValType)>> =
-        Vec::with_capacity(func.blocks.len());
+    let mut block_param_locals = BlockParamLocals::with_block_capacity(func.blocks.len());
     let mut block_borrowed_places = BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
     for blk in &func.blocks {
-        let mut p_locals =
-            Vec::with_capacity(blk.parameters.len() + blk.structural_parameters.len());
         for bp in &blk.parameters {
             let vt = scalar_to_val_type(bp.scalar_type, is_memory64);
             let loc = ctx.bind_value(bp.value, vt);
             ctx.value_scalars.insert(bp.value, bp.scalar_type);
-            p_locals.push((loc, vt));
+            block_param_locals.push_local(loc, vt);
         }
         for sp in &blk.structural_parameters {
             ctx.place_types.or_insert(sp.place, sp.structural_type);
             if sp.access != terminal_psi::StructuralAccess::Owned {
                 let ptr_loc = ctx.alloc_local(addr_ty);
                 ctx.place_ptr_locals.insert(sp.place, ptr_loc);
-                p_locals.push((ptr_loc, addr_ty));
+                block_param_locals.push_local(ptr_loc, addr_ty);
                 block_borrowed_places.push_place(sp.place);
             }
         }
-        block_param_locals_vec.push(p_locals);
+        block_param_locals.finish_block();
         block_borrowed_places.finish_block();
     }
 
-    for (blk, p_locals) in func.blocks.iter().zip(block_param_locals_vec) {
+    for (blk_idx, blk) in func.blocks.iter().enumerate() {
         let mut blk_insns = Vec::new();
         let mut term_opt = None;
         for op in &blk.operations {
@@ -1019,12 +1016,12 @@ pub(super) fn lower_single_function(
                 super::ops::lower_operation(op, &mut ctx, &mut blk_insns)?;
             }
         }
-        let terminator = term_opt
-            .unwrap_or_else(|| CfgTerminator::Terminal(vec![vec![Instruction::Unreachable]]));
+        let terminator =
+            term_opt.unwrap_or_else(|| CfgTerminator::Terminal(vec![Instruction::Unreachable]));
         cfg_blocks.push(CfgBlock {
             id: block_idx_map[&blk.block],
-            param_locals: p_locals,
-            ops: vec![blk_insns],
+            param_locals: block_param_locals.for_block_vec(blk_idx),
+            ops: blk_insns,
             terminator,
         });
     }
@@ -1059,11 +1056,7 @@ pub(super) fn lower_single_function(
             ctx.extra_locals.push(vt);
             loc
         },
-        &mut |chunks, out| {
-            for chunk in chunks {
-                out.extend(chunk.iter().cloned());
-            }
-        },
+        &mut |ops, out| out.extend_from_slice(ops),
         &mut body_ops,
     );
 
@@ -1142,6 +1135,47 @@ pub(super) fn copy_structural_bindings(
         .collect()
 }
 
+/// Flat CSR of block parameter `(local, ValType)` entries per block index, avoiding
+/// per-block `Vec` allocations during the initial pass (including empty allocations
+/// for blocks with only owned structural parameters).
+pub(super) struct BlockParamLocals {
+    offsets: Vec<u32>,
+    locals: Vec<(u32, ValType)>,
+}
+
+impl BlockParamLocals {
+    pub(super) fn with_block_capacity(block_count: usize) -> Self {
+        let mut offsets = Vec::with_capacity(block_count + 1);
+        offsets.push(0);
+        Self {
+            offsets,
+            locals: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn push_local(&mut self, local: u32, ty: ValType) {
+        self.locals.push((local, ty));
+    }
+
+    #[inline]
+    pub(super) fn finish_block(&mut self) {
+        let end = u32::try_from(self.locals.len()).expect("wasm block param local count fits u32");
+        self.offsets.push(end);
+    }
+
+    #[inline]
+    pub(super) fn for_block_vec(&self, block_idx: usize) -> Vec<(u32, ValType)> {
+        let start = self.offsets[block_idx] as usize;
+        let end = self.offsets[block_idx + 1] as usize;
+        if start == end {
+            Vec::new()
+        } else {
+            self.locals[start..end].to_vec()
+        }
+    }
+}
+
 /// Flat CSR of non-owned structural parameter places per `CfgBlockId`, avoiding
 /// per-block `Vec<PlaceId>` heap allocations and `FlatIdMap` lookups on edges.
 pub(super) struct BlockBorrowedPlaces {
@@ -1187,11 +1221,11 @@ pub(super) fn try_lower_terminator_op(
     blk: &AbstractBlock,
     block_idx_map: &FlatIdMap<BlockId, CfgBlockId>,
     block_borrowed_places: &BlockBorrowedPlaces,
-    extra_cfg_blocks: &mut Vec<CfgBlock<Vec<Instruction>>>,
+    extra_cfg_blocks: &mut Vec<CfgBlock<Instruction>>,
     next_cfg_id: &mut usize,
     ctx: &mut FnLowerCtx<'_>,
     blk_insns: &mut Vec<Instruction>,
-) -> Result<Option<CfgTerminator<Vec<Instruction>>>, Vec<Diagnostic>> {
+) -> Result<Option<CfgTerminator<Instruction>>, Vec<Diagnostic>> {
     match op {
         AbstractOperation::Jump {
             target,
@@ -1258,7 +1292,7 @@ pub(super) fn try_lower_terminator_op(
                     extra_cfg_blocks.push(CfgBlock {
                         id: tramp_id,
                         param_locals: Vec::new(),
-                        ops: vec![tramp_ops],
+                        ops: tramp_ops,
                         terminator: CfgTerminator::Goto(CfgEdge {
                             target: target_id,
                             arg_locals: locs,
@@ -1273,7 +1307,7 @@ pub(super) fn try_lower_terminator_op(
             let then_edge = build_succ_edge(when_true);
             let else_edge = build_succ_edge(when_false);
             Ok(Some(CfgTerminator::Branch {
-                cond_ops: vec![vec![Instruction::LocalGet(cond_loc)]],
+                cond_ops: vec![Instruction::LocalGet(cond_loc)],
                 then_edge,
                 else_edge,
             }))
@@ -1347,7 +1381,7 @@ pub(super) fn try_lower_terminator_op(
                     extra_cfg_blocks.push(CfgBlock {
                         id: tramp_id,
                         param_locals: Vec::new(),
-                        ops: vec![tramp_ops],
+                        ops: tramp_ops,
                         terminator: CfgTerminator::Goto(CfgEdge {
                             target: target_id,
                             arg_locals: arg_locs,
@@ -1370,7 +1404,7 @@ pub(super) fn try_lower_terminator_op(
                     arg_locals: Vec::new(),
                 });
             Ok(Some(CfgTerminator::Switch {
-                scrutinee_ops: vec![tag_ops],
+                scrutinee_ops: tag_ops,
                 cases: switch_cases,
                 default_edge,
             }))
@@ -1411,7 +1445,7 @@ pub(super) fn try_lower_terminator_op(
                 term_ops.push(Instruction::LocalGet(vloc));
             }
             term_ops.push(Instruction::Return);
-            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+            Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
         AbstractOperation::ReturnUnit {
             cleanup_actions, ..
@@ -1434,7 +1468,7 @@ pub(super) fn try_lower_terminator_op(
                 term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
             }
             term_ops.push(Instruction::Return);
-            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+            Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
         AbstractOperation::ReturnStructural {
             source,
@@ -1464,13 +1498,13 @@ pub(super) fn try_lower_terminator_op(
                 term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
             }
             term_ops.push(Instruction::Return);
-            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+            Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
         AbstractOperation::Crash { .. }
         | AbstractOperation::EliminateEmpty { .. }
-        | AbstractOperation::PrivilegeExit { .. } => Ok(Some(CfgTerminator::Terminal(vec![vec![
+        | AbstractOperation::PrivilegeExit { .. } => Ok(Some(CfgTerminator::Terminal(vec![
             Instruction::Unreachable,
-        ]]))),
+        ]))),
         AbstractOperation::InvokeNoNormal {
             callee,
             arguments,
@@ -1502,7 +1536,7 @@ pub(super) fn try_lower_terminator_op(
                 }
             }
             term_ops.push(Instruction::Unreachable);
-            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+            Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
         AbstractOperation::ExternalCompletion {
             psi_edge,
@@ -1522,7 +1556,7 @@ pub(super) fn try_lower_terminator_op(
                 &mut term_ops,
             )?;
             term_ops.push(Instruction::Unreachable);
-            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+            Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
         _ => Ok(None),
     }
