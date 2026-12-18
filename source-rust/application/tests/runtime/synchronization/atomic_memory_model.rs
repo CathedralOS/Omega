@@ -265,3 +265,217 @@ public machine main() {
         );
     }
 }
+
+#[test]
+fn aarch64_linux_and_macos_emit_ordered_atomic_instructions_without_reordering() {
+    let app_build = r#"
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "arm64_mem_fences" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+}
+"#;
+
+    let app_main = r#"
+use {omega}/language/core/process/process_exit.omg;
+
+data SharedState {
+    payload_a: u64;
+    payload_b: u64;
+    flag8: AtomicU8;
+    flag16: AtomicU16;
+    flag32: AtomicU32;
+    flag64: AtomicU64;
+    other64: AtomicU64;
+}
+
+// Non-atomic loads around Acquire load must not hoist or pair across the barrier.
+machine acquire_load_barrier(state: @mutable SharedState) -> u64 {
+    let pre: u64 = state.payload_a;
+    let acquired: u64 = state.flag64.load(Receive);
+    let post: u64 = state.payload_b;
+    let relaxed: u64 = state.flag64.load(NoOrdering);
+    let reread: u64 = state.payload_a;
+    pre ^ acquired ^ post ^ relaxed ^ reread
+}
+
+// Non-atomic stores around Release/SeqCst stores must not sink, pair, or be DSE'd.
+machine release_store_barrier(state: @mutable SharedState, first: u64, second: u64) {
+    state.payload_a = first;
+    state.flag64.store(1, Publish);
+    state.payload_b = second;
+    state.flag64.store(2, GlobalOrder);
+    state.payload_a = second;
+}
+
+// Duplicate atomic accesses must never be CSE'd, merged, or DCE'd.
+machine duplicate_atomics(state: @mutable SharedState) -> u64 {
+    _ = state.flag64.load(Receive);
+    let first_read: u64 = state.flag64.load(Receive);
+    let second_read: u64 = state.flag64.load(Receive);
+    state.other64.store(10, Publish);
+    state.other64.store(20, GlobalOrder);
+    let seq_cst_read: u64 = state.other64.load(GlobalOrder);
+    first_read ^ second_read ^ seq_cst_read
+}
+
+// All scalar atomic widths and RMW/CAS operations across orderings.
+machine all_widths_and_rmw(state: @mutable SharedState) -> u64 {
+    state.flag8.store(1, Publish);
+    let prev8: u8 = state.flag8.fetch_add(2, ReceivePublish);
+    let load8: u8 = state.flag8.load(Receive);
+
+    state.flag16.store(3, Publish);
+    let prev16: u16 = state.flag16.swap(4, GlobalOrder);
+    let load16: u16 = state.flag16.load(GlobalOrder);
+
+    state.flag32.store(5, NoOrdering);
+    let prev32: u32 = state.flag32.fetch_sub(1, Receive);
+    _ = state.flag32.compare_exchange(4, 9, ReceivePublish, Receive);
+
+    let prev64: u64 = state.flag64.fetch_xor(7, GlobalOrder);
+
+    transition prev8 == load8 && prev16 == load16 && prev32 == 5 {
+        true -> prev64,
+        _ -> prev64 ^ 1
+    }
+}
+
+machine entry_start() terminates? reaches |process_exit|::ProcessExit {
+    mutable state: SharedState;
+    state.payload_a = 11;
+    state.payload_b = 22;
+    release_store_barrier(@mutable state, 100, 200);
+    let r1: u64 = acquire_load_barrier(@mutable state);
+    let r2: u64 = duplicate_atomics(@mutable state);
+    let r3: u64 = all_widths_and_rmw(@mutable state);
+    let total: u64 = r1 ^ r2 ^ r3;
+    transition total > 0 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        _ -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+
+    let dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "omega-arm64-mem-fences",
+        false,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("build.omg"), app_build).unwrap();
+    std::fs::write(dir.path().join("main.omg"), app_main).unwrap();
+
+    for target in ["linux_arm64", "macos_arm64"] {
+        let build_dir = dir.path().join(target);
+        let output = omega_cmd(dir.path())
+            .args([
+                "build",
+                "--target",
+                target,
+                "--every-validator",
+                "--build-dir",
+                build_dir.to_str().unwrap(),
+                "build.omg",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "build for {target} with --every-validator failed:
+stdout: {}
+stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let image_bytes = std::fs::read(build_dir.join("omega-program")).unwrap();
+        let words: Vec<u32> = image_bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes)
+            .collect();
+
+        let count = |pred: fn(u32) -> bool| words.iter().copied().filter(|&w| pred(w)).count();
+
+        // Ordered atomic loads (LDARB, LDARH, LDAR X) — never plain LDR.
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0x08df_fc00) >= 1,
+            "{target}: expected LDARB for AtomicU8 load(Receive)"
+        );
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0x48df_fc00) >= 1,
+            "{target}: expected LDARH for AtomicU16 load(GlobalOrder)"
+        );
+        // 2 in acquire_load_barrier + 4 in duplicate_atomics (unused + a + b + seq_cst_read).
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0xc8df_fc00) >= 6,
+            "{target}: expected all 6 64-bit LDAR instructions preserved without CSE/DCE"
+        );
+
+        // Ordered atomic stores (STLRB, STLRH, STLR W, STLR X) — never plain STR.
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0x089f_fc00) >= 1,
+            "{target}: expected STLRB for AtomicU8 store(Publish)"
+        );
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0x489f_fc00) >= 1,
+            "{target}: expected STLRH for AtomicU16 store(Publish)"
+        );
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0x889f_fc00) >= 1,
+            "{target}: expected STLR W for AtomicU32 store(NoOrdering)"
+        );
+        // 2 in release_store_barrier + 2 in duplicate_atomics.
+        assert!(
+            count(|w| (w & 0xffff_fc00) == 0xc89f_fc00) >= 4,
+            "{target}: expected all 4 64-bit STLR instructions preserved without DSE/merging"
+        );
+
+        // RMW/CAS exclusive pairs + full DMB barriers (5 RMW/CAS ops => >= 10 DMB SY).
+        assert!(
+            count(|w| w == 0xd503_3fbf) >= 10,
+            "{target}: expected >= 10 DMB SY barriers around RMW/CAS sequences"
+        );
+        assert!(
+            count(|w| w == 0xd503_3f5f) >= 1,
+            "{target}: expected CLREX in compare_exchange failure path"
+        );
+
+        // Verify acquire_load_barrier ordering: non-atomic LDR [x0] -> LDAR -> non-atomic LDR [x0, #8]
+        // (no hoisting or ldp pairing across LDAR).
+        let acquire_pattern_found = words.windows(6).any(|window| {
+            let is_ldr_base0 = (window[0] & 0xffff_fc00) == 0xf940_0000;
+            let is_ldar_64 = (window[2] & 0xffff_fc00) == 0xc8df_fc00;
+            let is_ldr_base8 = (window[3] & 0xffff_fc00) == 0xf940_0400;
+            is_ldr_base0 && is_ldar_64 && is_ldr_base8
+        });
+        assert!(
+            acquire_pattern_found,
+            "{target}: acquire_load_barrier must keep non-atomic LDR [base, #8] strictly after LDAR"
+        );
+
+        // Verify release_store_barrier ordering: non-atomic STR [x2] -> ... -> STLR -> non-atomic STR [x2, #8]
+        // (no sinking, stp pairing, or DSE across STLR).
+        let release_pattern_found = words.windows(6).any(|window| {
+            let is_str_base0 = (window[0] & 0xffff_fc00) == 0xf900_0000;
+            let is_stlr_64 = (window[3] & 0xffff_fc00) == 0xc89f_fc00;
+            let is_str_base8 = (window[4] & 0xffff_fc00) == 0xf900_0400;
+            is_str_base0 && is_stlr_64 && is_str_base8
+        });
+        assert!(
+            release_pattern_found,
+            "{target}: release_store_barrier must keep non-atomic STR [base] strictly before STLR"
+        );
+    }
+}

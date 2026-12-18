@@ -6074,3 +6074,143 @@ fn zero_branches_validate_signed_word_limits_and_every_encoded_bit() {
         }
     }
 }
+
+#[test]
+fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers() {
+    let physical = phys();
+    let key_for = key;
+    let words_of = |bytes: &[u8]| -> Vec<u32> {
+        assert_eq!(
+            bytes.len() % 4,
+            0,
+            "AArch64 instruction stream must be 4-byte aligned"
+        );
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes)
+            .collect()
+    };
+
+    const DMB_SY: u32 = 0xd503_3fbf;
+    const DMB_LD: u32 = 0xd503_3dbf;
+    const DMB_ST: u32 = 0xd503_3ebf;
+
+    for form in AtomicForm::ALL {
+        let kind = Kind::AtomicAccess { form };
+        let operands = match form.operation {
+            AtomicOperation::CompareExchange if form.width == AtomicWidth::Bits128 => {
+                vs(physical, &["x1", "x2", "x3", "x4", "x5", "x6", "x7"])
+            }
+            AtomicOperation::Load | AtomicOperation::Store => vs(physical, &["x1", "x2"]),
+            AtomicOperation::CompareExchange => vs(physical, &["x9", "x10", "x11", "x12"]),
+            AtomicOperation::CompareExchangeOnce => vs(physical, &["x1", "x2", "x3", "x4", "x5"]),
+            _ => vs(physical, &["x9", "x10", "x11"]),
+        };
+        let encoded = encode_aarch64_selected_form(
+            physical,
+            kind,
+            key_for(Fam::AtomicAccess(form)),
+            &operands,
+        )
+        .expect("every AArch64 AtomicForm must encode");
+        let words = words_of(encoded.bytes());
+        assert!(!words.is_empty());
+
+        match form.operation {
+            AtomicOperation::Load => {
+                assert_eq!(words.len(), 1);
+                let expected_size = u32::from(form.width.ordinal()) << 30;
+                // LDARB/LDARH/LDAR: size | 0x08df_fc00 | (rn << 5) | rt — never plain LDR.
+                assert_eq!(
+                    words[0] & 0xffff_fc00,
+                    expected_size | 0x08df_fc00,
+                    "atomic load {form:?} must emit LDAR*, got {:#010x}",
+                    words[0]
+                );
+                assert_ne!(
+                    words[0] & 0x3fc0_0000,
+                    0x3940_0000,
+                    "atomic load {form:?} must never emit plain LDR"
+                );
+            }
+            AtomicOperation::Store => {
+                assert_eq!(words.len(), 1);
+                let expected_size = u32::from(form.width.ordinal()) << 30;
+                // STLRB/STLRH/STLR: size | 0x089f_fc00 | (rn << 5) | rt — never plain STR.
+                assert_eq!(
+                    words[0] & 0xffff_fc00,
+                    expected_size | 0x089f_fc00,
+                    "atomic store {form:?} must emit STLR*, got {:#010x}",
+                    words[0]
+                );
+                assert_ne!(
+                    words[0] & 0x3fc0_0000,
+                    0x3900_0000,
+                    "atomic store {form:?} must never emit plain STR"
+                );
+            }
+            AtomicOperation::CompareExchange if form.width == AtomicWidth::Bits128 => {
+                assert_eq!(words.first().copied(), Some(DMB_SY));
+                assert_eq!(words.last().copied(), Some(DMB_SY));
+                assert!(
+                    words.iter().any(|word| (word & 0xffff_8000) == 0xc87f_8000),
+                    "128-bit CAS must emit LDAXP"
+                );
+                assert!(
+                    words.iter().any(|word| (word & 0xffe0_8000) == 0xc820_8000),
+                    "128-bit CAS must emit STLXP"
+                );
+            }
+            _ => {
+                let expected_size = u32::from(form.width.ordinal()) << 30;
+                assert_eq!(
+                    words.first().copied(),
+                    Some(DMB_SY),
+                    "atomic RMW/CAS {form:?} must begin with full DMB barrier"
+                );
+                assert_eq!(
+                    words.last().copied(),
+                    Some(DMB_SY),
+                    "atomic RMW/CAS {form:?} must end with full DMB barrier"
+                );
+                assert!(
+                    words
+                        .iter()
+                        .any(|word| (word & 0xffff_fc00) == (expected_size | 0x085f_fc00)),
+                    "atomic RMW/CAS {form:?} must emit LDAXR*"
+                );
+                assert!(
+                    words
+                        .iter()
+                        .any(|word| (word & 0xffe0_fc00) == (expected_size | 0x0800_fc00)),
+                    "atomic RMW/CAS {form:?} must emit STLXR*"
+                );
+            }
+        }
+    }
+
+    let atomic_fence =
+        encode_aarch64_selected_form(physical, Kind::AtomicFence, key_for(Fam::AtomicFence), &[])
+            .expect("AtomicFence must encode");
+    assert_eq!(words_of(atomic_fence.bytes()), vec![DMB_SY]);
+
+    for (fence_kind, expected_word) in [
+        (MemoryFenceKind::Aarch64Load, DMB_LD),
+        (MemoryFenceKind::Aarch64Store, DMB_ST),
+        (MemoryFenceKind::Aarch64Full, DMB_SY),
+    ] {
+        let memory_fence = encode_aarch64_selected_form(
+            physical,
+            Kind::RegisterAccess {
+                operation: RegisterOperation::MemoryFence(fence_kind),
+            },
+            key_for(Fam::MemoryFence),
+            &[],
+        )
+        .expect("MemoryFence must encode");
+        assert_eq!(words_of(memory_fence.bytes()), vec![expected_word]);
+    }
+}
