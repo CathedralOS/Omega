@@ -1055,11 +1055,11 @@ fn lower_single_machine(
                 }]
             }
             _ => {
-                if let Some(view_name) = ranking_view_name.as_deref()
+                if !machine_decl.ranking_view.is_empty()
                     && scratch.ranking_subject_handles.len() == 1
                     && let Some(measures) = lower_user_measure_ranking(
                         &mut lowerer,
-                        view_name,
+                        machine_decl.ranking_view,
                         scratch.ranking_subject_handles[0],
                     )?
                 {

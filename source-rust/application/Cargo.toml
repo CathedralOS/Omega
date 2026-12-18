@@ -259,6 +259,10 @@ name = "subjectless_match"
 path = "tests/language/control_flow/subjectless_match.rs"
 
 [[test]]
+name = "torture_loops_ranking"
+path = "tests/language/control_flow/torture_loops_ranking.rs"
+
+[[test]]
 name = "computed_alias_operands"
 path = "tests/language/generics/arguments/computed_alias_operands.rs"
 
