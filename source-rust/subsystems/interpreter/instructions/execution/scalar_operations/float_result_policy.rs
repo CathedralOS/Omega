@@ -1,3 +1,5 @@
+// Converts IEEE-754 scalar values to `FloatMeaning`, preserves undetermined NaNs at compile time, and applies trapping/saturating float result policies.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::TerminalExecutionStatus;
 use crate::boundary::values::TerminalScalarValue;
@@ -96,6 +98,8 @@ impl TerminalExecution<'_> {
                 } else {
                     raw_meaning
                 };
+                // Only clamp when the operation produced a new infinity from finite
+                // eligible inputs; otherwise keep `raw_result` verbatim (including NaN payloads).
                 if was_infinite && adapted.is_finite() {
                     TerminalScalarValue::IeeeFloat(match format {
                         IeeeFloatFormat::Binary32 => {

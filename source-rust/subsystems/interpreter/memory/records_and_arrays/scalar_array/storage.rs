@@ -1,3 +1,6 @@
+// Storage-metered flat element buffer (`ScalarArrayStorage`) shared by portable
+// scalar-array snapshots and copy-on-write runtime `ScalarCell` arrays.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::storage::scalar_storage::ScalarCell;
@@ -5,11 +8,11 @@ use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLeas
 
 #[derive(record_storage::Record)]
 pub(crate) struct ScalarArrayStorage<Element> {
-    elements: Vec<Element>,
+    elements: Vec<Element>, // Exact length reserved upfront after `_lease` succeeds.
     #[record(skip)]
-    _lease: Option<EvaluationStorageLease>,
+    _lease: Option<EvaluationStorageLease>, // Holds `elements.len()` live-storage cells until this buffer drops.
     #[record(skip)]
-    account: Option<EvaluationInvocationAccount>,
+    account: Option<EvaluationInvocationAccount>, // Retained so `copy` / `observe` meter against the same invocation.
 }
 
 impl<Element> ScalarArrayStorage<Element> {
@@ -18,6 +21,8 @@ impl<Element> ScalarArrayStorage<Element> {
         values: impl IntoIterator<Item = Result<Element, TerminalInterpretError>>,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
+        // Reserve the storage lease before allocating or pulling from `values`
+        // so budget exhaustion fails without evaluating caller iterators.
         let lease = account
             .map(|account| account.reserve_storage(count, 0))
             .transpose()

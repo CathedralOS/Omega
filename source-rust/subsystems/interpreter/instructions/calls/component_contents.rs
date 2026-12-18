@@ -1,3 +1,6 @@
+// We capture and rehome structural paths, sum cases, and owned contents between
+// a caller and a component provider that have independent type/identity tables.
+
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, StructuralTypeId};
 use terminal_psi::{StructuralArgument, StructuralTypeDeclaration, TerminalIdentityTable};
 
@@ -147,7 +150,7 @@ impl TerminalExecution<'_> {
 
 pub(super) struct ComponentContentsMapping<'source, 'destination> {
     source_types: ProgramDeclarations<'source, StructuralTypeDeclaration>,
-    source_identities: &'source TerminalIdentityTable,
+    source_identities: &'source TerminalIdentityTable, // Nominal names resolved here and re-looked up in `destination_identities`.
     destination_types: ProgramDeclarations<'destination, StructuralTypeDeclaration>,
     destination_identities: &'destination TerminalIdentityTable,
 }
@@ -192,6 +195,9 @@ impl ComponentContentsMapping<'_, '_> {
         Ok(TerminalBoundaryStorageValue { path, contents })
     }
 
+    // Walk both artifacts' structural type trees in lockstep by nominal
+    // identity and owner declaration, refusing `Path::Referent` because
+    // value-content transfer cannot cross a reference boundary.
     pub(super) fn rehome_path(
         &self,
         mut source_type: StructuralTypeId,

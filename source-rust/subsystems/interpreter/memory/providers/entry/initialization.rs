@@ -1,3 +1,5 @@
+// Validates placement size, base congruence, and resource-profile compatibility before staging an initial provider image or encoding a rejection reason.
+
 use super::{ProviderStorageBinding, ProviderStorageSlot, RuntimeProviderStorage};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
@@ -90,6 +92,9 @@ impl RuntimeProviderStorage {
             }
             Ok(compatibility)
         };
+        // Validate against both the caller-supplied profile and the allocation's
+        // admitted profile restricted to this mutable loan so neither can widen
+        // capabilities beyond what the host actually granted.
         if let Err(rejection) = check_profile(&supplied) {
             return Ok(Err(rejection));
         }

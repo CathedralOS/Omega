@@ -1,3 +1,5 @@
+// Commits provider-storage initialization into a live resident slot and handles rejection transfers that return ownership of both extent and value inputs.
+
 use super::initialization::{InitializationRejection, PreparedProviderImage};
 use super::{ProviderStorageSlot, ResidentStorageSlot};
 use crate::SortedIdSet;
@@ -24,9 +26,9 @@ const EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct TransportedClaimTable {
-    entries: Vec<(u64, Vec<StructuralPathSegment>, Option<ClaimId>)>,
-    slots: Option<Box<[u32]>>,
-    remaining: usize,
+    entries: Vec<(u64, Vec<StructuralPathSegment>, Option<ClaimId>)>, // `(hash, path, unconsumed_claim)`.
+    slots: Option<Box<[u32]>>, // `None` for <= `TRANSPORTED_CLAIM_INLINE_LIMIT` entries (linear scan); power-of-two open-addressed index table above that.
+    remaining: usize,          // Count of `Some` claims still unconsumed; keeps `is_empty()` O(1).
 }
 
 impl TransportedClaimTable {
@@ -340,6 +342,8 @@ impl TerminalExecution<'_> {
             .bytes
             .write()
             .map_err(TerminalInterpretError::ResidentStorage)?;
+        // Only copy the image bytes and allocate the resident slot after all
+        // claim, frontier, and descriptor checks have succeeded.
         let bytes = backing.get_mut(start..end).ok_or(malformed())?;
 
         bytes.copy_from_slice(prepared.image.bytes());

@@ -1,3 +1,6 @@
+// We dispatch WASI Preview 2 (`@0.2.0`) and Component Model CABI memory
+// helper imports against `WasmHostState` and guest linear memory.
+
 use terminal_interpreter::{
     TerminalEffectRejection, TerminalEffectResult, TerminalGuestMemory, TerminalScalarValue,
 };
@@ -591,6 +594,7 @@ impl WasiP2Op {
     }
 }
 
+// @Volatile: discriminants match `wasi:filesystem/types@0.2.0` `error-code`.
 fn wasi_to_p2_err(errno: i32) -> u32 {
     match errno {
         WASI_EACCES | WASI_EPERM | WASI_ENOTCAPABLE => 0,
@@ -619,6 +623,8 @@ fn write_p2_unit_result(
     state.write_guest(guest_memory, u64::from(retptr), &return_bytes)
 }
 
+// @Volatile: 14-word (112-byte) Canonical ABI layout for
+// `result<descriptor-stat, error-code>` with `option<datetime>` tags.
 fn write_p2_stat(
     state: &mut WasmHostState<'_>,
     guest_memory: &mut dyn TerminalGuestMemory,

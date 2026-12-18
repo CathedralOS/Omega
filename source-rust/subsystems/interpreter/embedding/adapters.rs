@@ -1,3 +1,6 @@
+// Boundary import signatures and the `TerminalImportAdapter` trait pairing an
+// effect handler with its declared contract and Build/containment opt-ins.
+
 use crate::boundary::effects::TerminalEffectHandler;
 use semantic_vocabulary::{ScalarType, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
@@ -12,7 +15,7 @@ pub struct TerminalImportSignature {
     pub structural_parameters: Vec<TerminalImportStructuralParameter>,
     pub result: BoundaryMachineResult,
     pub result_reference_regions: Vec<terminal_psi::TerminalDynamicReferenceRegion>,
-    pub result_lifetimes: Option<Vec<terminal_psi::DeclaredResultLifetime>>,
+    pub result_lifetimes: Option<Vec<terminal_psi::DeclaredResultLifetime>>, // None when the declaration omits an explicit lifetime frontier.
     pub normal_qualifications: Vec<terminal_psi::StructuralDomainRequirement>,
 }
 
@@ -22,7 +25,7 @@ pub struct TerminalImportStructuralParameter {
     pub multiplicity: StructuralMultiplicity,
     pub access: StructuralAccess,
     pub qualifications: Vec<StructuralDomainId>,
-    pub projected_qualifications: Vec<StructuralPathQualification>,
+    pub projected_qualifications: Vec<StructuralPathQualification>, // Qualifications scoped to descendant paths rather than the whole parameter.
 }
 
 impl From<&BoundaryMachineDeclaration> for TerminalImportSignature {

@@ -1,3 +1,5 @@
+// Allocates unique per-instance opaque structural identities while skipping statically reserved and host-supplied IDs, and mints global exposure namespaces.
+
 use std::sync::atomic::Ordering;
 use terminal_psi::StructuralPlaceDeclaration;
 
@@ -6,9 +8,9 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 
 pub(crate) struct LocalStructuralIdentities {
-    reserved: SortedIdSet<u64>,
-    next: Option<u64>,
-    pub(crate) exposure_namespace: Option<u64>,
+    reserved: SortedIdSet<u64>, // Static place IDs and host-supplied identities that `allocate` must skip.
+    next: Option<u64>,          // Next candidate ID; becomes `None` after `u64::MAX` is allocated.
+    pub(crate) exposure_namespace: Option<u64>, // Unique per-instance namespace for exposed storage addresses.
 }
 
 impl LocalStructuralIdentities {

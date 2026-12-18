@@ -1,13 +1,5 @@
-//! Resolve guest Windows filesystem calls under retained directory handles
-//! (`DirectoryMappings`) without falling back to the raw host namespace.
-//!
-//! Every path operand is decoded from UTF-16, normalized into a canonical guest
-//! path (rejecting drive letters, UNC/extended prefixes, alternate data streams,
-//! and `..` traversal), and resolved through `DirectoryMappings::resolve_entry`
-//! to a retained parent directory handle plus one leaf component. NT relative
-//! opens (`NtCreateFile` with `RootDirectory` and `FILE_OPEN_REPARSE_POINT`)
-//! prevent symlink/junction traversal and concurrent ancestor renames from
-//! escaping the granted directory tree.
+// Windows mapped-directory backend for `host_filesystem`, confining UTF-16
+// guest paths under retained directory handles via relative NT opens.
 
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMapping, DirectoryMappings};
 use std::{
@@ -116,6 +108,7 @@ const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
 const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
 const ALLOWED_MOVE_FLAGS: u32 = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
 
+// @Volatile: manual `#[repr(C)]` NT kernel structures; layouts must match `ntdll.dll`.
 #[repr(C)]
 struct UnicodeString {
     length: u16,
@@ -226,13 +219,14 @@ unsafe extern "system" {
     fn RtlNtStatusToDosError(status: i32) -> u32;
 }
 
+// Guest handles start at 3 so 0..=2 stay reserved for modeled standard streams.
 const FIRST_GUEST_HANDLE: i64 = 3;
 
 pub struct WindowsFilesystem {
     roots: DirectoryMappings,
-    handles: Vec<HandleState>,
-    first_free_slot: usize,
-    last_error: u32,
+    handles: Vec<HandleState>, // Indexed by `guest_handle - FIRST_GUEST_HANDLE`.
+    first_free_slot: usize,    // Lower bound on the next lowest free slot index.
+    last_error: u32,           // Per-instance Win32 last error; never leaks host thread errors.
 }
 
 enum HandleState {
@@ -246,13 +240,13 @@ enum HandleState {
 struct IssuedHandle {
     handle: OwnedHandle,
     access: DirectoryAccess,
-    guest_path: Vec<u8>,
-    root: bool,
+    guest_path: Vec<u8>, // Canonical guest path returned by `GetFinalPathNameByHandle` without leaking host paths.
+    root: bool,          // True when this handle names a mount root itself (deletion refused).
 }
 
 struct ResolvedEntry {
     guest_path: Vec<u8>,
-    parent: File,
+    parent: File, // Retained host directory handle for the resolved parent.
     leaf: Vec<u16>,
     mapping: DirectoryMapping,
     root: bool,

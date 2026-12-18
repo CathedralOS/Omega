@@ -1,3 +1,5 @@
+// Scalar field read/write/take/swap execution against live resident and borrowed provider backing.
+
 use super::{ProviderStorageBinding, ProviderStorageSlot};
 use crate::boundary::effects::results::TerminalEffectResult;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -19,8 +21,8 @@ use terminal_psi::{
 use terminal_semantics::reference_storage_byte_width;
 
 pub(crate) enum ProviderFieldContent<'view> {
-    Resident,
-    Borrowed(&'view access_admission::AccessResourceCompatibility),
+    Resident, // Backed by a live initialized resident cell with vacancy and custody tracking.
+    Borrowed(&'view access_admission::AccessResourceCompatibility), // Borrowed placement view; ownership-transferring take/swap is refused.
 }
 
 impl TerminalExecution<'_> {
@@ -229,6 +231,9 @@ impl TerminalExecution<'_> {
                 sum.checked_add(fragment.width_bits())
             })
             .ok_or(malformed())?;
+        // A write covering fewer bits than its byte footprint (for example a
+        // bitfield fragment inside a larger container) must read the existing
+        // container bytes first so untouched neighbor bits survive the patch.
         let needs_read =
             kind != TerminalAccessorKind::Write || represented_bits != footprint.length_bytes() * 8;
         let (allocation, profile, _) = self.provider_storage.live_provider_allocation(&binding)?;
@@ -357,6 +362,9 @@ impl TerminalExecution<'_> {
     }
 }
 
+// Rebase a field's layout entries relative to `base` so the aggregate
+// materializer can decode or stage into a standalone transfer buffer of
+// `length` bytes instead of the full parent record image.
 fn field_window(
     layout: &LayoutPlanReport,
     field: &str,

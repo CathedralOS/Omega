@@ -1,3 +1,5 @@
+// `TerminalProgram` admission, runtime-supply selection, execution preparation, and progress verification.
+
 use super::*;
 
 /// External code requires host authorization; only its producer may reuse
@@ -766,6 +768,8 @@ impl<'artifact> TerminalProgram<'artifact> {
                     operation: call.id,
                 });
             }
+            // Reverse because `call_stack.callers()` yields innermost-first,
+            // while `ProgressStart::Readiness` expects entry-to-parked order.
             calls.reverse();
             let parked = PausedCall {
                 machine: site.machine,
@@ -850,6 +854,8 @@ impl<'artifact> TerminalProgram<'artifact> {
         Ok(execution)
     }
 
+    // Share `self.program` (and its lazily compiled VM bytecode and OnceLock
+    // caches) whenever the requested target layouts and scalar geometry match.
     pub(super) fn execution_program(
         &self,
         installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,

@@ -1,6 +1,5 @@
-// We admit and execute libc lldiv calls returning actual typed quotient and
-// remainder fields over the shared two-word C record admission. Selection uses
-// normalized target, library, and symbol identity rather than guest names.
+// We admit and execute libc `lldiv` bindings over the shared two-word C record
+// admission, returning typed quotient and remainder fields.
 
 use super::super::super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;

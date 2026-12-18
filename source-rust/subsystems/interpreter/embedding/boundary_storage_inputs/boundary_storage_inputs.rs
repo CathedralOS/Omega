@@ -1,11 +1,28 @@
-/*
-    Boundary storage loan capture, byte-view presentation, reference output
-    binding, and original-residence writeback for external host effects.
+// Boundary storage loan capture, byte-view presentation, reference-output
+// binding, and original-residence writeback for external host effects.
+//
+// Each host call that requests storage loans runs a four-step lifecycle through
+// `BoundaryStorageInputs`:
+// 1. Capture: snapshot primitive scalars (`capture_scalar`), active structural
+//    aggregates (`capture_fields`), original byte views (`byte_views`), and
+//    borrowed reference-input anchors (`capture_reference_inputs`) into
+//    host-facing `TerminalBoundaryStorageBuffer` handles paired by `Arc<()>`
+//    identity tokens.
+// 2. Original residence (optional): when the handler requests direct backing,
+//    `original_residence` exports the enclosing allocations via
+//    `prepare_original_storage`, validates returned `TerminalScalarBacking`
+//    residents, charges storage accounting before installing them, and flips
+//    matching scalar/structural bindings into `direct_original` mode.
+// 3. Validate writeback: after the host returns, `validate_writeback` checks
+//    byte views, scalar loans, unchanged owned snapshots, borrowed structural
+//    completions (`borrowed_completion::stage`), and declared reference outputs
+//    (`reference_outputs::stage`) before mutating guest state. Captured
+//    reference results are checked on demand by `reference_result`.
+// 4. Commit: `commit` publishes validated writes into execution storage.
 
-    We snapshot primitive and active aggregate storage homes before host
-    dispatch, verify staged host mutations against original access and type
-    restrictions, and commit updates to the original backing.
-*/
+// Scope boundary: this module owns storage-cell and reference-loan staging for
+// host boundary calls. Byte-buffer loans and effect-handler dispatch live in
+// `boundary_effects`, and entry-time input installation lives in `boundary_inputs`.
 
 pub(crate) mod borrowed_completion;
 pub(crate) mod byte_views;
@@ -79,9 +96,9 @@ impl TerminalBoundaryStorageBuffer {
 }
 
 pub(crate) struct StructuralLoanBinding {
-    direct_original: bool,
-    _view_lease: Option<build_model::accounting::EvaluationStorageLease>,
-    identity: Arc<()>,
+    direct_original: bool, // True once `original_residence` has exported live resident cells directly to the host.
+    _view_lease: Option<build_model::accounting::EvaluationStorageLease>, // Held for the call's lifetime to keep shared byte-view element metadata charged.
+    identity: Arc<()>, // Pointer-compared token matching the corresponding `TerminalBoundaryStructuralBuffer`.
     argument_index: usize,
     source: semantic_vocabulary::PlaceId,
     source_path: Vec<terminal_psi::StructuralPathSegment>,
@@ -92,28 +109,28 @@ pub(crate) struct StructuralLoanBinding {
         Vec<crate::boundary::effects::normal_qualifications::CapturedNormalQualification>,
     original: Vec<TerminalBoundaryStorageValue>,
     leaves: Vec<contents::StorageLeaf>,
-    completed_leaves: Option<Vec<contents::StorageLeaf>>,
+    completed_leaves: Option<Vec<contents::StorageLeaf>>, // Populated by `borrowed_completion::stage` and read by `reference_outputs` / `reference_result`.
     scalars: Vec<contents::PinnedScalar>,
-    replacement: Option<PreparedConstructorReplacement>,
-    reference_replacement: Option<ConstructorStorage>,
+    replacement: Option<PreparedConstructorReplacement>, // Whole-subtree replacement staged when a sum discriminator changed.
+    reference_replacement: Option<ConstructorStorage>, // Staged reference-output writes published after scalar/subtree commit.
     stores: Vec<(
         crate::storage::primitive_storage::PrimitiveStorage,
         semantic_vocabulary::ScalarType,
         crate::boundary::values::TerminalScalarValue,
-    )>,
+    )>, // In-place scalar writes used when no sum discriminator changed.
 }
 
 struct OwnedPayloadSnapshot {
-    _byte_lease: Option<build_model::accounting::EvaluationStorageLease>,
+    _byte_lease: Option<build_model::accounting::EvaluationStorageLease>, // Keeps immutable byte-view snapshots charged until the call ends.
     identity: Arc<()>,
     argument_index: usize,
     structural_type: semantic_vocabulary::StructuralTypeId,
-    values: Vec<TerminalBoundaryStorageValue>,
+    values: Vec<TerminalBoundaryStorageValue>, // Must remain unchanged on return because owned storage is passed by value.
 }
 
 #[derive(Default)]
 pub(crate) struct BoundaryStorageInputs {
-    pub(crate) buffers: Vec<TerminalBoundaryStorageBuffer>,
+    pub(crate) buffers: Vec<TerminalBoundaryStorageBuffer>, // Host-visible buffers; order within each variant matches `scalars`, `structural`, `owned`, and `byte_views`.
     scalars: BoundaryScalarLoans,
     structural: Vec<StructuralLoanBinding>,
     owned: Vec<OwnedPayloadSnapshot>,

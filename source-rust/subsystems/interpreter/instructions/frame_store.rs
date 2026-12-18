@@ -1,8 +1,24 @@
-//! A reference into an interpreted frame keeps its home while a caller-owned
-//! activation is parked. Active and parked frames share the same storage.
-//! Switching an execution owner changes a caller link, so it never relocates
-//! a frame or copies a continuation into another stack.
-const NO_SLOT: u32 = u32::MAX;
+// Intrusive `u32`-indexed call-frame arena shared by the active stack and
+// parked caller-owned activations.
+//
+// A reference into an interpreted frame records its slot index ("home") and
+// keeps that slot while a caller-owned activation is parked. Active and parked
+// frames live in the same `Vec<Slot<T>>` with compact `u32` parent links:
+// `push` saves the active frame into `slots[current]` and links a fresh or
+// recycled slot as the new `current`; `pop` returns the finished slot to an
+// intrusive free list threaded through `Slot::caller` (terminated by
+// `NO_SLOT`). `park(root, leaf)` detaches the chain from `root` to `current`
+// by saving `leaf` into `slots[current]`, clearing `slots[root].caller` to
+// `NO_SLOT`, and restoring `root`'s caller in O(1) without relocating any
+// frame or copying a continuation. `enter_parked` splices that chain back onto
+// the current frame by updating a single `caller` link.
+
+// Scope boundary: this arena owns only frame-slot identity, parent links, and
+// free-list recycling. Frame contents (`SuspendedCall`) and storage accounting
+// leases are owned by `instructions/execution/state.rs` and
+// `instructions/calls/frames.rs`.
+
+const NO_SLOT: u32 = u32::MAX; // Sentinel for "no caller" (root of an active or parked chain) and end of free list.
 
 #[inline]
 fn slot_index(index: usize) -> u32 {
@@ -16,8 +32,8 @@ fn slot_index(index: usize) -> u32 {
 
 #[derive(Debug)]
 pub(crate) struct ParkedFrames {
-    root: u32,
-    leaf: u32,
+    root: u32, // Outermost slot of the detached chain; its `caller` is `NO_SLOT` while parked.
+    leaf: u32, // Innermost slot of the detached chain; its `saved` holds the suspended leaf frame.
 }
 
 impl ParkedFrames {
@@ -27,17 +43,17 @@ impl ParkedFrames {
 }
 
 struct Slot<T> {
-    caller: u32,
-    saved: Option<T>,
+    caller: u32, // Parent slot index while live, `NO_SLOT` at chain roots, or next free slot when vacant.
+    saved: Option<T>, // `None` for the currently executing frame (held in `TerminalExecution`) and for vacant slots.
 }
 
 /// The currently executing frame lives in the interpreter's registers. Its
 /// slot already names its storage when an operation first takes a reference.
 /// Vacant slots link to the next vacancy using their otherwise unused caller.
 pub(crate) struct Frames<T> {
-    slots: Vec<Slot<T>>,
-    current: u32,
-    vacant: u32,
+    slots: Vec<Slot<T>>, // Arena of active, parked, and vacant slots; never shrunk so slot indices stay stable.
+    current: u32,        // Slot reserved for the active frame (`0` before the first `push`).
+    vacant: u32, // Head of the intrusive free list threaded through `Slot::caller`, or `NO_SLOT`.
 }
 
 impl<T> Frames<T> {

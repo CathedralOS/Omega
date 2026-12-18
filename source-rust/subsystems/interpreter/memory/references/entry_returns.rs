@@ -1,3 +1,5 @@
+// Captures entry-point parameter backings when a top-level machine returns a reference.
+
 use super::ReferenceBackingRows;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
@@ -5,9 +7,9 @@ use build_model::accounting::EvaluationStorageLease;
 
 #[derive(Default)]
 pub(crate) struct EntryReferenceBackings {
-    pub(crate) rows: ReferenceBackingRows,
-    pub(crate) parameters: Vec<crate::TerminalStructuralValue>,
-    _lease: Option<EvaluationStorageLease>,
+    pub(crate) rows: ReferenceBackingRows, // Captured input backings aligned with `signature.reference_sources`.
+    pub(crate) parameters: Vec<crate::TerminalStructuralValue>, // Snapshot of entry structural parameter values.
+    _lease: Option<EvaluationStorageLease>, // Keeps the evaluation storage reservation alive until entry exit.
 }
 
 impl TerminalExecution<'_> {

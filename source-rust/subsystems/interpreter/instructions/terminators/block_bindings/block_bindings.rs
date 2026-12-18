@@ -1,3 +1,21 @@
+// Simultaneous block-edge parameter binding, arrival qualification casts, and
+// cleanup-schedule preflight for `instructions::terminators`.
+//
+// When a block branches or jumps, `prepare_block_bindings` captures every
+// outgoing scalar and structural operand into a staged `BlockBindings` bundle
+// without mutating the live frame. Next, `prepare_cleanup_actions` simulates
+// the edge's cleanup schedule over `CleanupHomes` and `CleanupFrontier` deltas
+// so we validate affine-frontier retirement, claim transfers, and storage-cell
+// budgets before charging the work meter. Only after the meter accepts the edge
+// do we reserve staged identities, commit projected transfers, run any owned
+// cleanup calls, and call `BlockBindings::commit` to retire owned sources and
+// install the successor's parameters atomically.
+//
+// Scope boundary: this module prepares and commits intra-machine block-edge
+// transitions and return cleanup preflight. Cross-machine call argument
+// marshaling lives in `instructions/calls`, and caller restoration lives in
+// `terminators/completion.rs`.
+
 #[cfg(test)]
 mod tests;
 
@@ -157,18 +175,18 @@ pub(super) enum CleanupExit<'a> {
 }
 
 pub(crate) struct BlockBindings {
-    scalars: crate::storage::scalar_slots::SparseScalarBindings,
-    structural: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    aggregate_backings: RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
-    byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
-    primitive_loans: RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
-    element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
-    owned_sources: crate::SortedIdSet<PlaceId>,
-    claims: crate::SortedIdMap<ClaimId, LiveClaim>,
-    pub(crate) projected_sources: crate::SortedIdSet<PlaceId>,
-    affine_destinations: SortedIdSet<StructuralAffineDiscard>,
-    aggregate_payload: crate::storage::record::storage::ConstructorStorage,
-    identity_cursor: Option<u64>,
+    scalars: crate::storage::scalar_slots::SparseScalarBindings, // Staged successor scalar parameters; installed simultaneously on commit.
+    structural: RuntimeRows<PlaceId, TerminalStructuralValue>, // Staged successor structural descriptors keyed by target parameter place.
+    aggregate_backings: RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>, // Aggregate view backings for presented borrowed parameters.
+    byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>, // Byte-sequence descriptors and loans bound to successor parameters.
+    primitive_loans: RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>, // Primitive scalar loans captured for borrowed primitive parameters.
+    element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>, // Element-view descriptors and scalar-array loans bound to successor parameters.
+    owned_sources: crate::SortedIdSet<PlaceId>, // Whole owned places moved into the successor; retired on commit.
+    claims: crate::SortedIdMap<ClaimId, LiveClaim>, // Rebound linear/affine claims entering the successor block.
+    pub(crate) projected_sources: crate::SortedIdSet<PlaceId>, // Owned places with a projected subpath transferred out before cleanup runs.
+    affine_destinations: SortedIdSet<StructuralAffineDiscard>, // New affine-frontier entries introduced by owned successor parameters.
+    aggregate_payload: crate::storage::record::storage::ConstructorStorage, // Staged backing rows materialized for owned/packed arrivals.
+    identity_cursor: Option<u64>, // Staged identity allocator watermark; committed once the edge is charged.
 }
 
 impl Default for BlockBindings {

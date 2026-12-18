@@ -1,3 +1,6 @@
+// Closed evaluation of boundary `scalar_requires` on entry and `scalar_ensures`
+// on completion against concrete arguments, returned values, and observable storage.
+
 use closed_predicates::ClosedIntegerEvaluator;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, IntegerMathTerm, IntegerValue, PlaceId, Proposition,
@@ -26,6 +29,9 @@ fn scalar_literal(argument: &TerminalScalarValue) -> Result<ScalarTerm, Terminal
         ))
 }
 
+// An `UndeterminedNaN` has no concrete bit pattern, so it cannot become a
+// `ScalarTerm` literal; instead we leave its value reference unbound and supply
+// `FloatMeaning::NaN` via `bound_meaning` when evaluating IEEE comparisons.
 enum BoundScalar {
     Literal(ScalarTerm),
     UndeterminedNaN(semantic_vocabulary::IeeeFloatFormat),
@@ -49,6 +55,9 @@ fn bound_meaning(
     let ScalarTerm::Value { id, scalar_type } = source else {
         return None;
     };
+    // :OneBasedContractValueIds — Boundary contract formals (and the optional
+    // scalar result appended after them) use 1-based `ValueId`s matching the
+    // 0-based `arguments` slice.
     let index = usize::try_from(id.get()).ok()?.checked_sub(1)?;
     match arguments.get(index)? {
         BoundScalar::UndeterminedNaN(format) if scalar_type.as_ieee_float() == Some(*format) => {
@@ -82,6 +91,7 @@ fn scalar_bindings(
 
 fn bind_scalars(predicate: &Proposition, arguments: &[BoundScalar]) -> Proposition {
     substitute_proposition_values_with(predicate, &|identity| {
+        // :OneBasedContractValueIds
         let index = usize::try_from(identity.get()).ok()?.checked_sub(1)?;
         match arguments.get(index)? {
             BoundScalar::Literal(literal) => Some(literal),
@@ -272,8 +282,8 @@ struct ArgumentObservations<'execution, 'artifact, 'call> {
     boundary: &'call BoundaryMachineDeclaration,
     arguments: &'call [StructuralArgument],
     values: &'call [TerminalStructuralValue],
-    result: Option<(PlaceId, &'call TerminalAggregateValue)>,
-    byte_result: Option<(PlaceId, &'call [u8])>,
+    result: Option<(PlaceId, &'call TerminalAggregateValue)>, // Populated only on Completion when the host returns an Aggregate.
+    byte_result: Option<(PlaceId, &'call [u8])>, // Populated only on Completion when the host returns a ByteSequence.
     phase: ObservationPhase,
 }
 

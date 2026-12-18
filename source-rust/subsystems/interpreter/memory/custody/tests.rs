@@ -1,3 +1,5 @@
+// Unit tests for custody frontiers, sibling coalescing, owned moves, claim transfers, decomposition, and aliasing rules.
+
 use super::{bind_structural_arguments, transfer_claims};
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalStructuralValue;

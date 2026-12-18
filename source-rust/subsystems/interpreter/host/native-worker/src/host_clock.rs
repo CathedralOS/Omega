@@ -1,13 +1,5 @@
-/*
-We read the executing host's operating-system clock without introducing a
-modeled epoch. The receiving runtime independently admits the target, selector,
-and authority.
-
-On Unix, `clock_gettime` initializes the complete `timespec` output on success.
-On Windows, where POSIX clock IDs do not exist, the receiving Windows model
-requests only realtime (`0`) and monotonic (`1`), using a single process-wide
-`Instant` anchor so monotonic readings stay ordered.
-*/
+// Host OS clock reader for `native-provider-runtime`, returning raw nanoseconds
+// without introducing a modeled epoch.
 
 #[cfg(any(unix, test))]
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
@@ -48,6 +40,8 @@ pub fn read_host_clock_nanoseconds(selector: u32) -> std::io::Result<u64> {
     }
     #[cfg(not(unix))]
     {
+        // Windows has no POSIX clock IDs; a single process-wide `Instant` anchor
+        // keeps monotonic readings strictly ordered across calls.
         static ANCHOR: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         let elapsed = match selector {
             WINDOWS_CLOCK_REALTIME => std::time::SystemTime::now()

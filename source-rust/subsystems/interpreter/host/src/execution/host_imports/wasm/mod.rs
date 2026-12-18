@@ -1,5 +1,20 @@
-//! WebAssembly compiler intrinsics (`WasmMemory::grow_pages`, `WasmThreads::*`)
-//! and WASI Preview 1 / Preview 2 (`WasmImport`) host adapters for Psi execution.
+// We host the WebAssembly compiler intrinsics (`WasmMemory::grow_pages`,
+// `WasmThreads::*`) and WASI Preview 1 / Preview 2 (`WasmImportAdapter`) for
+// Psi execution. All Wasm adapters in an instance share one `WasmHostState`
+// behind `Rc<RefCell<...>>` so file descriptors, directory streams, pollables,
+// clocks, stdio streams, and the Component Model CABI bump heap stay coherent
+// across calls. Guest memory reads/writes check the interpreter's guest linear
+// memory first, then our CABI return heap (`0x4000_0000..=0x7FFF_FFFF`), then
+// `AllocationValues` backing storage. File descriptors 0/1/2 are reserved for
+// stdin/stdout/stderr; `fds` starts at fd 3 (the preopened root directory when
+// a filesystem root is configured).
+
+// We intentionally keep raw host filesystem access out of contained execution:
+// `serves_contained_execution` requires `host_directory.is_none()` alongside
+// charged allocations, bounded output limits, and contained clocks. Every
+// relative path passes through `normalize_rel_path`, which rejects `..`
+// escapes, absolute paths, and `:` drive/stream prefixes before touching any
+// backend.
 
 mod fs;
 mod intrinsics;
@@ -31,6 +46,8 @@ use super::storage::allocation::AllocationValues;
 
 pub(in crate::execution::host_imports) use intrinsics::WasmIntrinsicImport;
 
+// Dedicated 32-bit address window for Component Model (`wasi_p2`) return
+// buffers allocated by the host; disjoint from low guest linear memory.
 const CABI_HEAP_BASE: u32 = 0x4000_0000;
 const CABI_HEAP_LIMIT: u32 = 0x7FFF_FFFF;
 
@@ -39,16 +56,16 @@ pub(in crate::execution::host_imports) struct WasmHostState<'host> {
     pub(super) input: Option<Arc<Mutex<Box<dyn Read + Send + 'host>>>>,
     pub(super) clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
     pub(super) filesystem: FilesystemContext,
-    pub(super) host_directory: Option<PathBuf>,
+    pub(super) host_directory: Option<PathBuf>, // Uncontained host root; `None` in contained runs.
     pub(super) mapped_directories: Option<DirectoryMappings>,
     pub(super) guest_arguments: Vec<String>,
     pub(super) allocations: Arc<Mutex<AllocationValues>>,
-    cabi_cursor: u32,
-    cabi_allocs: Vec<(u32, Vec<u8>)>,
-    fds: Vec<Option<OpenEntry>>,
-    dir_streams: Vec<Option<DirStreamState>>,
-    pollables: Vec<Option<u64>>,
-    next_error: u32,
+    cabi_cursor: u32, // Monotonic bump pointer within `CABI_HEAP_BASE..=CABI_HEAP_LIMIT`.
+    cabi_allocs: Vec<(u32, Vec<u8>)>, // Sorted by base address; @Leak bump-allocated for the instance lifetime.
+    fds: Vec<Option<OpenEntry>>, // Slot `i` corresponds to WASI fd `i + 3`; slot 0 is the preopen root.
+    dir_streams: Vec<Option<DirStreamState>>, // 1-based WASI P2 directory-entry-stream handles.
+    pollables: Vec<Option<u64>>, // 1-based WASI P2 pollable handles storing sleep duration in ns.
+    next_error: u32,             // Monotonic WASI P2 `io/error` resource handle counter.
 }
 
 enum OpenEntry {
@@ -106,6 +123,9 @@ impl<'host> WasmHostState<'host> {
         }
     }
 
+    // Bump-allocate a host-populated CABI return buffer; zero-length allocations
+    // still advance the cursor by 1 so every base address in `cabi_allocs` stays
+    // strictly increasing for binary search in `cabi_alloc_index`.
     pub(super) fn cabi_alloc(
         &mut self,
         bytes: Vec<u8>,

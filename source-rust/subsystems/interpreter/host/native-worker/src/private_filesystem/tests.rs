@@ -1,3 +1,5 @@
+// Unit tests for `private_filesystem` covering file I/O, directory enumeration,
+// permissions, symlink canonicalization, and Darwin LP64 record layouts.
 use super::{KernelOperand as K, LinuxFilesystemOperation as Op, PrivateLinuxFilesystem};
 use crate::host_filesystem::LINUX_AT_FDCWD;
 use std::ffi::CString;

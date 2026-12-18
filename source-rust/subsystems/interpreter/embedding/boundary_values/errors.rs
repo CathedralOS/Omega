@@ -1,3 +1,5 @@
+// Execution, contract, and artifact error types returned across the interpreter boundary.
+
 use crate::boundary::effects::TerminalEffectRejection;
 use crate::boundary::results::TerminalCrash;
 use semantic_vocabulary::{
@@ -210,6 +212,7 @@ pub enum TerminalInterpretError {
     VerifiedOperationContractInvalid {
         reason: &'static str,
     },
+    // Wraps a lower-level error with the exact machine, block, and operation where it surfaced.
     ExecutionSite {
         machine: MachineId,
         block: BlockId,
@@ -217,6 +220,7 @@ pub enum TerminalInterpretError {
         operation_tag: Option<terminal_semantics::OperationSemanticTag>,
         cause: Box<TerminalInterpretError>,
     },
+    // Wraps a failure encountered while staging or publishing a structural subtree replacement.
     StructuralReplacement {
         operation: OperationId,
         phase: &'static str,

@@ -1,3 +1,6 @@
+// Frame-local table of packed scalar arrays that keeps retired backings alive
+// without reallocating until reachability collection confirms no loan refers to them.
+
 use super::{PackedScalarArrayValue, TerminalScalarArrayValue};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::storage::runtime_rows::RuntimeRows;
@@ -5,13 +8,13 @@ use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::PlaceId;
 
 struct PackedBinding {
-    live: bool,
+    live: bool, // False once removed from the frame; row stays allocated until `collect_retired` proves no loan retains it.
     value: PackedScalarArrayValue,
 }
 
 pub(crate) struct ScalarArrayBindings {
-    rows: RuntimeRows<PlaceId, PackedBinding>,
-    live_count: usize,
+    rows: RuntimeRows<PlaceId, PackedBinding>, // Holds both live and retired-but-still-borrowed places.
+    live_count: usize, // Count of entries with `live == true`; `rows.len() != live_count` signals pending retirement.
 }
 
 impl ScalarArrayBindings {

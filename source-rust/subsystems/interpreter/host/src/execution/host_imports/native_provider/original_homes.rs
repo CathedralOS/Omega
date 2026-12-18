@@ -1,13 +1,6 @@
-/*
-We manage one physical shared-memory allocation per authenticated interpreter
-root in the native provider sponsor process.
-
-Views only select subranges inside an established original home; neither
-repeated loans nor argument snapshots allocate a replacement. Resident scalar
-backings keep this sponsor alive across moves and suspension, while pointer
-slots are linked and verified inside the worker process so parent mapping
-addresses never cross IPC.
-*/
+// We manage one physical shared-memory allocation per authenticated interpreter
+// root in the native provider sponsor process, backing resident scalars and
+// worker-linked pointer slots so parent mapping addresses never cross IPC.
 
 use super::super::scalar_codec::{decode, encode, scalar_extent};
 use native_provider_runtime::{
@@ -33,10 +26,10 @@ pub(in super::super) fn rejection(reason: impl Into<String>) -> TerminalEffectRe
 }
 
 pub(super) struct Sponsor {
-    command: Option<native_provider_runtime::NativeProviderCommand>,
+    command: Option<native_provider_runtime::NativeProviderCommand>, // Consumed on lazy first worker start.
     process: Option<NativeProviderProcess>,
-    failure: Option<String>,
-    references: Rc<super::provider_results::LeaseRegistry>,
+    failure: Option<String>, // Latched terminal error; blocks further IPC and prevents relaunching a stale incarnation.
+    references: Rc<super::provider_results::LeaseRegistry>, // Non-zero active count blocks retirement in `finish`.
 }
 
 impl Sponsor {
@@ -179,6 +172,8 @@ pub(in super::super) struct NativeContext {
     addresses: Arc<Mutex<super::super::allocation::AllocationValues>>,
 }
 
+// Linear scan avoids allocating and hashing a slot array for small tables;
+// once entries exceed 16, we switch to open addressing at <=50% load.
 const INLINE_LOOKUP_LIMIT: usize = 16;
 
 fn mix_u64(mut value: u64) -> u64 {
@@ -504,8 +499,8 @@ struct OriginalHome {
     home: NativeHomeId,
     extent: usize,
     alignment: usize,
-    cells: CoordinateEntryTable<Rc<Resident>>,
-    references: CoordinateEntryTable<(usize, Option<NativePointerTarget>)>,
+    cells: CoordinateEntryTable<Rc<Resident>>, // Resident scalar backings keyed by canonical path.
+    references: CoordinateEntryTable<(usize, Option<NativePointerTarget>)>, // Pointer slot offsets and last-linked worker targets for post-call validation.
 }
 
 impl OriginalHome {

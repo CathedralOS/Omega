@@ -1,24 +1,30 @@
-/*
-We sponsor an isolated provider process (`NativeProviderProcess`) and its
-immutable file-backed native homes (`NativeHomeId`).
+// We sponsor an isolated provider worker process (`NativeProviderProcess`), its
+// installed foreign adapters (`NativeAdapterId`), and its file-backed shared
+// homes (`NativeHomeId`).
+//
+// Each adopted worker gets a unique monotonic `era` from `NEXT_ERA` so handles
+// from a prior or faulted incarnation can never alias a live one. Adapter
+// installation stays behind `NativeProviderSession`: we validate the parameter
+// and result ABI geometry against the published foreign call plan, serialize
+// that geometry into an opaque `NativeAdapterStorage` packet, and let the
+// sponsor resolve and load the matching image over its private channel.
+//
+// When creating a shared home, we push the parent's `SharedBacking` into
+// `self.homes` before asking the worker to map it so a rejected attach cannot
+// unmap a region the worker already opened. On any exchange failure, we mark
+// the incarnation faulted and poll `try_wait` briefly (up to 100 ms) so a real
+// native trap's exit status is captured before forced termination.
+//
+// If a worker cannot be reaped on drop, it may still hold live mappings to its
+// homes, so dropping `NativeProviderProcess` must not release them. Instead we
+// move the child, session, and homes into this thread's `QUARANTINE`, which
+// reports retained bytes for the host to charge and only releases an
+// incarnation after `settle_native_provider_quarantine` reaps it.
 
-The host sponsor resolves each requested adapter identity against its published
-images and installs it on a private channel. The process owns the resulting
-slots and mapped ranges for one worker incarnation. The interpreter correlates
-normal calls with actual claims, content guarantees, and retained loans.
-
-When creating a shared home, we insert the parent's physical `SharedBacking`
-before lending the mapping to the worker so a rejected attach cannot free a
-mapping already opened by the worker. On exchange failure, we briefly poll
-`try_wait` so a real native trap's exit status is observed before forced
-process cleanup.
-
-An incarnation that cannot be reaped may still use its homes, so dropping it
-must not release them. It moves to this thread's quarantine with its process,
-session and homes. The quarantine reports what it retains for the host to
-charge, and `settle_native_provider_quarantine` releases an incarnation only
-after reaping it.
-*/
+// Scope boundary: this runtime enforces physical ABI geometry, era/ordinal
+// handle validity, and process/home custody, not semantic ownership, lifetime,
+// or disjointness of borrowed referents. The interpreter host joins these
+// physical handles to the admitted boundary contract.
 
 use crate::{
     provider_references::{NativeResultStorage, ProviderReferenceResult, occurrence_index},
@@ -40,13 +46,13 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeAdapterId {
-    pub(crate) era: u64,
-    pub(crate) ordinal: u64,
+    pub(crate) era: u64, // Monotonic incarnation stamp; rejects handles from prior workers.
+    pub(crate) ordinal: u64, // 0-based index into `NativeProviderProcess::adapters`.
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeHomeId {
-    pub(crate) era: u64,
-    pub(crate) ordinal: u64,
+    pub(crate) era: u64, // Monotonic incarnation stamp; rejects handles from prior workers.
+    pub(crate) ordinal: u64, // 1-based dense ordinal; `occurrence_index` maps to `homes`.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,14 +164,14 @@ impl NativeProviderCommand {
 }
 
 pub struct NativeProviderProcess {
-    child: Option<BoundedProcessChild>,
+    child: Option<BoundedProcessChild>, // `None` once reaped or moved into `QUARANTINE`.
     session: Box<dyn NativeProviderSession>,
-    pub(crate) homes: Vec<SharedBacking>,
-    pub(crate) era: u64,
-    pub(crate) adapters: Vec<NativeResultStorage>,
-    pub(crate) provider_references: Vec<Option<ProviderReferenceResult>>,
-    timeout: Duration,
-    pub(crate) faulted: bool,
+    pub(crate) homes: Vec<SharedBacking>, // Dense 1-based backing table; kept alive until reap.
+    pub(crate) era: u64,                  // Unique non-zero incarnation ID from `NEXT_ERA`.
+    pub(crate) adapters: Vec<NativeResultStorage>, // 0-based installed adapter result contracts.
+    pub(crate) provider_references: Vec<Option<ProviderReferenceResult>>, // 1-based; tombstoned with `None` on release.
+    timeout: Duration,        // Bounded to `(0, 3600s]` at adoption.
+    pub(crate) faulted: bool, // Latched on first transport/protocol error; blocks further ops.
 }
 
 impl NativeProviderProcess {
@@ -328,6 +334,9 @@ impl NativeProviderProcess {
             std::fs::remove_file(path)?;
             return Err(error.into());
         }
+        // Push before sending the attach packet so a failed exchange leaves the
+        // backing owned by `self.homes` (and therefore quarantined if unreapable)
+        // rather than dropping it while the worker may have already mapped it.
         self.homes.push(home);
         let mut packet = Packet::with_capacity(2, 16);
         packet.number(ordinal);
@@ -505,6 +514,8 @@ impl NativeProviderProcess {
     ) -> Result<Vec<u8>, NativeProviderError> {
         exchange.map_err(|error| {
             self.faulted = true;
+            // Poll briefly before forced termination so a native trap's real
+            // exit signal/status is recorded instead of being masked by SIGKILL.
             let deadline = Instant::now() + self.timeout.min(Duration::from_millis(100));
             let mut status = None;
             while let Some(child) = &mut self.child {

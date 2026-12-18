@@ -1,4 +1,5 @@
-//! Install and observe ordinary files in the same namespace used by guest calls.
+// Fixture seeding and output capture helpers for `private_filesystem`, using
+// the same allocation, capacity, and permission rules as guest syscalls.
 use super::{Contents, LINUX_AT_FDCWD, O_CREAT, O_EXCL, O_WRONLY, PrivateLinuxFilesystem};
 use std::{io, sync::Arc};
 

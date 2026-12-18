@@ -1,3 +1,6 @@
+// Captures borrowed fixed-array and element-view loans over packed scalar
+// arrays or projected structural storage while preserving backing coordinates.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::custody::{project_structural_value, resolve_structural_path_type};
@@ -250,6 +253,9 @@ impl TerminalExecution<'_> {
     }
 }
 
+// Shared borrows are covariant in qualifications (caller may supply more
+// domains than the parameter requires), whereas mutable borrows require exact
+// qualification equality so the callee cannot break caller-held domains.
 pub(crate) fn borrowed_array_memberships_match(
     value: &TerminalStructuralValue,
     parameter: &StructuralParameterDeclaration,

@@ -1,3 +1,5 @@
+// Pairs each source `Block` with its optional `CompiledBlock` translation and validates cursor and pending-wait sites on every step.
+
 use super::{BlockId, MachineId, TerminalExecution, TerminalInterpretError, cursor, malformed};
 use crate::embedding::program::AdmittedTerminalProgram;
 use crate::instructions::vm::{
@@ -8,14 +10,14 @@ use terminal_psi::{Block, Operation, OperationKind, TerminalMachine, Terminator}
 // The source and its translation are selected together. Only the test
 // fixture representation has no compiled program.
 pub(super) struct DispatchBlock<'program> {
-    machine: &'program TerminalMachine,
-    block: &'program Block,
-    translation: Option<(&'program CompiledMachine, &'program CompiledBlock)>,
+    machine: &'program TerminalMachine, // Source machine whose `id` must match `execution.current_machine`.
+    block: &'program Block,             // Source block whose `id` must match `execution.current`.
+    translation: Option<(&'program CompiledMachine, &'program CompiledBlock)>, // Parallel compiled table; `ops.len()` is checked against `block.operations.len()`.
 }
 
 pub(super) struct DispatchOperation<'program> {
-    pub(super) original: &'program Operation,
-    pub(super) compiled: Option<&'program CompiledOp>,
+    pub(super) original: &'program Operation, // Always present; used for metering, error sites, and generic fallback.
+    pub(super) compiled: Option<&'program CompiledOp>, // Present on published programs for the fast dispatch path.
 }
 
 impl<'program> DispatchBlock<'program> {

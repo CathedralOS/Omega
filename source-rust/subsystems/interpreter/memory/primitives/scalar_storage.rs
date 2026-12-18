@@ -1,3 +1,5 @@
+// Defines `ScalarCell` (local value vs. resident `TerminalScalarBacking`), checked reference wrappers, and `ScalarStorageRows` with resident-preserving updates.
+
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
 use crate::{
     boundary::effects::TerminalEffectRejection,
@@ -227,7 +229,7 @@ pub(crate) struct ScalarStorageRows<Key> {
     // A negative answer is exact. Mutable access can promote a local cell
     // in place, so it must invalidate the shortcut before handing it out.
     may_have_residents: bool,
-    version: u64,
+    version: u64, // Wrapping counter bumped on every structural mutation so caches can detect invalidation.
 }
 
 impl<Key: Ord> ScalarStorageRows<Key> {
@@ -378,6 +380,8 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         Ok(())
     }
 
+    // Preflight all resident cell replacements before writing to any host
+    // backing so a layout or carrier mismatch fails without partial mutation.
     pub(crate) fn prepare_resident_replacement(
         &self,
         original: &Self,

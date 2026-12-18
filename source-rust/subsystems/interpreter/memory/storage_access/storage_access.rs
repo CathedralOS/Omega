@@ -1,5 +1,26 @@
-//! Bind physical resource profiles to the exact admitted live extent and loan.
-//! Failures return the grant; restriction conserves its scope, lineage and rights.
+// Binds physical `ResourceProfile`s to admitted live extents and loans, and
+// re-exports field-level `AccessAuthorization`.
+//
+// `ResourceProfileGrant` snapshots the complete identity and authority of an
+// admitted `Extent` (or, in tests, an `ExtentLoan`): base, length, address
+// space, provenance, mapping era, sealed root origin, lineage root, required
+// rights, and permitted boundary reach. Calling `admit` validates the supplied
+// `ResourceProfile` against the extent's byte length and permitted reach,
+// consuming the grant on success or returning it intact inside
+// `ResourceProfileAdmissionError` on failure so the caller never loses the
+// grant. Later, `AdmittedResourceProfile::restrict_to_loan` checks every
+// identity field and rights subset before rebasing the validated profile onto
+// a child loan's subrange, preventing coincident-address replay across foreign
+// roots or mapping eras.
+
+// Scope boundary: interval normalization, overlap rejection, and field-level
+// supply/demand matching live in `access_admission`. This module enforces
+// extent identity, rights conservation, and borrow-polarity authorization
+// (`authorization.rs`) at the interpreter boundary.
+
+// Tests: unit tests live in sibling `tests.rs`; policy integration tests live
+// in `tests/storage_access_policy.rs`.
+
 #![forbid(unsafe_code)]
 use crate::extents::{Extent, ExtentLoan, ExtentRootOrigin};
 use access_vocabulary::extent_contracts::{
@@ -15,20 +36,20 @@ use access_vocabulary::ResourceProfileReceiptId;
 
 #[derive(Debug, Clone)]
 struct BoundProfileAuthority {
-    receipt: ResourceProfileReceiptId,
-    base: u64,
-    length: u64,
+    receipt: ResourceProfileReceiptId, // Admission receipt tying this profile back to the provider.
+    base: u64,   // Root extent base address; `base + length` is checked not to overflow.
+    length: u64, // Root extent byte length bounding all profile regions.
     address_space: AddressSpaceId,
     provenance: ExtentProvenanceId,
-    era: MappingEraId,
-    origin: ExtentRootOrigin,
-    lineage_root: ExtentLineageId,
-    required_rights: ExtentRights,
-    permitted_reach: BoundaryReach,
+    era: MappingEraId, // Mapping epoch; prevents replaying a profile after remapping.
+    origin: ExtentRootOrigin, // Sealed provider root origin; blocks cross-origin replay at coincident addresses.
+    lineage_root: ExtentLineageId, // Root lineage; conserved across owned partitions/splits.
+    required_rights: ExtentRights, // Minimum rights a child loan must retain to restrict this profile.
+    permitted_reach: BoundaryReach, // Upper bound on boundary services any region in the profile may claim.
 }
 
 #[derive(Debug)]
-pub struct ResourceProfileGrant(BoundProfileAuthority);
+pub struct ResourceProfileGrant(BoundProfileAuthority); // Single-use admission token; returned inside `ResourceProfileAdmissionError` if `admit` fails.
 
 trait ExtentMetadata {
     fn base(&self) -> u64;
@@ -170,7 +191,7 @@ impl ResourceProfileGrant {
 
 #[derive(Debug)]
 pub struct ResourceProfileAdmissionError {
-    grant: Box<ResourceProfileGrant>,
+    grant: Box<ResourceProfileGrant>, // Boxed to keep the error variant small while returning the unused grant.
     profile: ResourceProfile,
     diagnostic: AccessPlanDiagnostic,
 }
@@ -187,8 +208,8 @@ impl ResourceProfileAdmissionError {
 
 #[derive(Debug, Clone)]
 pub struct AdmittedResourceProfile {
-    authority: BoundProfileAuthority,
-    profile: ValidatedResourceProfile,
+    authority: BoundProfileAuthority, // Immutable root extent identity and rights bound at admission time.
+    profile: ValidatedResourceProfile, // Normalized, non-overlapping regions relative to `authority.base`.
 }
 
 impl AdmittedResourceProfile {

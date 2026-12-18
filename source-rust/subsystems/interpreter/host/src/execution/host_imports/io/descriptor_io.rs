@@ -1,26 +1,5 @@
-/*
-We provide trusted descriptor reads and writes over finite input and private
-output streams, with optional Linux filesystem descriptor delegation.
-
-Exact normalized locators, declarations and target ABI establish compatibility.
-Scalar leaves and byte views expose their original backing through one capture
-and writeback protocol. Native lowering retains record and array placement.
-Views retain their exact live range and pointer/length ABI; mutable views allow
-fixed-extent writes without granting allocation tails or resizing.
-
-Descriptor 0 reads the finite replay stream. Descriptors 1 and 2 append to
-private output buffers. Each keeps that meaning until the program closes it;
-the number then belongs to the delegated descriptor table, which reuses it for
-the next file exactly as the kernel would. Matching-host filesystem delegation uses an owned guest
-descriptor namespace and preserves kernel errors and partial transfers, with
-Linux VFS transfers capped at 0x7fff0000 bytes. Versioned Linux libc uses the
-same finite input, private output and captured backing with its size_t/ssize_t
-ABI. Unsupported descriptors refuse before I/O. Raw Linux reads preserve a
-host Linux error's negative kernel status. Errors without that status refuse;
-Linux libc errors also refuse without an admitted TLS errno update. Successful
-and EOF reads leave that state alone. The host explicitly assumes these implementations are equivalent;
-checked library wrappers remain guest code.
-*/
+// Implements admitted POSIX and Windows CRT descriptor `read`/`write` imports
+// over finite replay stdin, private output buffers, and optional filesystem delegation.
 
 use std::io::Read;
 use std::sync::{Arc, Mutex};
@@ -87,9 +66,9 @@ struct DescriptorContract {
 
 pub(in crate::execution::host_imports) struct DescriptorIoImport<'input> {
     contract: DescriptorContract,
-    input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
-    output: BufferedStreams,
-    linux_filesystem: Option<super::super::filesystem::LinuxFilesystemWrite>,
+    input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>, // Finite replay stream for fd 0 until closed.
+    output: BufferedStreams, // Private capture/stream buffers for fds 1 and 2 until closed.
+    linux_filesystem: Option<super::super::filesystem::LinuxFilesystemWrite>, // Handles non-standard or post-close descriptors when delegated.
 }
 
 impl<'input> DescriptorIoImport<'input> {
@@ -356,6 +335,9 @@ fn validate_transfer_count(
     abi: DescriptorAbi,
     count: usize,
 ) -> Result<(), TerminalEffectRejection> {
+    // Linux VFS caps single `read`/`write` transfers at `MAX_RW_COUNT` (0x7ffff000
+    // on 4 KiB pages, 0x7fff0000 on 64 KiB pages); refuse larger counts so we do
+    // not depend on the executing host's page size.
     if matches!(abi, DescriptorAbi::LinuxKernel | DescriptorAbi::LinuxLibc) && count > 0x7fff0000 {
         return Err(TerminalEffectRejection::new(
             "transfer count requires the selected kernel page-size limit",

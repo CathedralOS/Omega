@@ -1,5 +1,6 @@
-//! A resident's established field paths live with its retained value. Every
-//! reborrow therefore observes the same holes and the same provider bytes.
+// Tracks per-resident field vacancies and executes structural read/write/take/swap
+// operations against a live resident's provider bytes.
+
 use super::backing::ProviderBytes;
 use super::value_image;
 use super::{
@@ -17,10 +18,12 @@ use terminal_psi::{
     TerminalAccessFieldPlan, TerminalAccessViewPlan, TerminalAccessorKind,
 };
 
+// Planned transition for a resident's `vacant_fields` list; prepared before
+// touching provider bytes and committed only after custody transfer succeeds.
 pub(super) enum OccupancyChange {
-    Preserve,
-    Take,
-    Refill(usize),
+    Preserve, // Read, swap, or overwrite of an already-occupied field leaves vacancies unchanged.
+    Take,     // Records the taken field path as vacant until an exact-path write refills it.
+    Refill(usize), // Index into `cell.vacant_fields` to swap-remove on commit.
 }
 
 impl OccupancyChange {
@@ -100,8 +103,8 @@ impl RuntimeProviderStorage {
 }
 
 struct ResidentFieldWindow {
-    bytes: std::ops::Range<usize>,
-    path: Vec<StructuralPathSegment>,
+    bytes: std::ops::Range<usize>, // Absolute byte slice inside the provider allocation's backing buffer.
+    path: Vec<StructuralPathSegment>, // Path from the resident root, starting with the top-level schema field.
     value: TerminalStructuralValue,
     target: Option<terminal_psi::TargetLayoutInput>,
     change: OccupancyChange,
@@ -284,6 +287,8 @@ impl TerminalExecution<'_> {
             ProviderBytes::Host(backing) => Some(backing.clone()),
             ProviderBytes::Owned(_) => None,
         };
+        // Hold the host backing lock across both decode and write-back so a
+        // swap sees a single atomic observation of the underlying host buffer.
         let mut locked = host
             .as_ref()
             .map(|backing| backing.lock())

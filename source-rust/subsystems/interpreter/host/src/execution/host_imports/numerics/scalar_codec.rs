@@ -1,8 +1,6 @@
-// We encode and decode logical scalar values using the target producer's exact
-// storage codec. Staged I/O and original native homes share this conversion and
-// never recover signedness or qualifications from an equal byte width. Raw
-// import metadata is closed before byte geometry; symbolic checking widths
-// cannot choose a buffer extent or a sign-extension shift.
+// We encode and decode logical scalar values against the target producer's
+// exact closed storage codec for staged I/O and original native homes, refusing
+// symbolic widths and address carriers.
 
 use semantic_vocabulary::{
     ClosedIntegerType, ClosedScalarType, IeeeFloatFormat, IeeeFloatValue, IntegerSign,
@@ -139,6 +137,8 @@ pub(in crate::execution::host_imports) fn decode(
             let raw = u128::from_le_bytes(padded);
             let value = match stored.sign() {
                 IntegerSign::Unsigned => IntegerValue::Unsigned(raw),
+                // Shift left to the top bit then arithmetic-shift right to
+                // sign-extend narrow signed widths into i128.
                 IntegerSign::Signed => IntegerValue::Signed(
                     ((raw << (128 - closed_stored.bits())) as i128) >> (128 - closed_stored.bits()),
                 ),

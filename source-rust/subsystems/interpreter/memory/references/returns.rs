@@ -1,3 +1,5 @@
+// Captures call-entry `ReferenceBackingRows` and verifies every active returned reference leaf against its declared parameter or invocation origins.
+
 use super::*;
 
 impl TerminalExecution<'_> {
@@ -592,6 +594,8 @@ impl TerminalExecution<'_> {
                 ));
             }
         }
+        // Every live reference leaf stored under the returned carrier must be accounted
+        // for by an active `reference_sources` entry; extra leaves indicate undeclared loans.
         if active_count != resident_count {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "returned reference carrier has missing or undeclared descriptor leaves",

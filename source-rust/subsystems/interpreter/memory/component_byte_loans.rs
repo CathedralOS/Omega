@@ -14,8 +14,8 @@ use std::rc::Rc;
 // originate at the caller, whose frame and type indices are instance-local.
 #[derive(Clone)]
 pub(crate) struct ComponentByteArray {
-    pub(crate) cells: Rc<ScalarArrayStorage<ScalarCell>>,
-    pub(crate) first: Option<ScalarStorageAddress>,
+    pub(crate) cells: Rc<ScalarArrayStorage<ScalarCell>>, // Scoped loan cells covering only the admitted subrange.
+    pub(crate) first: Option<ScalarStorageAddress>, // Caller-side address of element 0 (when non-empty and addressable) for pointer/address identity checks.
 }
 
 impl ComponentByteArray {
@@ -109,6 +109,8 @@ impl TerminalExecution<'_> {
                                 Some(backing) => ScalarCell::resident(value, backing)?,
                                 None => ScalarCell::Local(value),
                             };
+                            // Promote each lent cell to resident storage and install it back into the owner
+                            // so writes through the component's loan mutate the caller's live cells.
                             let loan = scope.lend(&mut original, access)?;
                             bytes.prepare_resident_install(index, &original, account.as_ref())?;
                             bytes.install_resident(index, original)?;
@@ -126,6 +128,8 @@ impl TerminalExecution<'_> {
                         (window.offset..end).map(|index| {
                             let index = base.checked_add(index).ok_or(malformed())?;
                             let mut original = bytes.cell(index).ok_or(malformed())?.clone();
+                            // Promote each lent cell to resident storage and install it back into the owner
+                            // so writes through the component's loan mutate the caller's live cells.
                             let loan = scope.lend(&mut original, access)?;
                             bytes.install_resident(index, original)?;
                             Ok(loan)

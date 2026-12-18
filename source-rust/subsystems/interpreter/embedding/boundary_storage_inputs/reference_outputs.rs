@@ -1,3 +1,6 @@
+// Validates and stages host-written reference outputs (`replace_reference` and
+// `replace_reference_address`) against declared lifetime dependencies and active cases.
+
 use super::structural_buffer::{ReferenceOutputWrite, TerminalBoundaryReferenceSelection};
 use super::{CapturedReferenceInput, StructuralLoanBinding, TerminalBoundaryStorageBuffer};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -382,6 +385,9 @@ pub(crate) fn stage(
             if leaves.next().is_some() {
                 return Err(malformed());
             }
+            // An address-only rewrite updates the pointer target without
+            // reinterpreting the stored scalar representation, so old and new
+            // scalar storage carriers must match exactly.
             if request.write == ReferenceOutputWrite::Address {
                 let previous = execution.reference_referents.require(&destination)?;
                 let stored_scalar = |reference: &crate::storage::reference::ReferenceReferent| {

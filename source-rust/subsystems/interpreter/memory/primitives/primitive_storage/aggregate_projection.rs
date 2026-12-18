@@ -1,3 +1,5 @@
+// Gathers and scatters bit-sliced scalar projections spanning one or more backing `PrimitiveStorageFragment`s.
+
 use super::*;
 use crate::storage::reference::backing_scalar_path;
 use terminal_semantics::reference_storage_byte_width;
@@ -156,6 +158,9 @@ impl TerminalExecution<'_> {
 }
 
 impl PrimitiveStorageWrites {
+    // Checks already-staged writes in reverse order before falling back to live
+    // storage so a projection with multiple fragments hitting the same cell
+    // composes its bit updates instead of clobbering earlier fragments.
     fn pending_storage_value(
         &self,
         execution: &TerminalExecution,
@@ -207,6 +212,8 @@ impl PrimitiveStorageWrites {
             let stored_bits = encoding::encoded_bit_width(fragment.stored).ok_or(malformed())?;
             let source_shift = usize::from(fragment.source_bit_offset);
             let selected_mask = mask(fragment.bit_length)? << source_shift;
+            // Skip the read-modify-write when this fragment overwrites every
+            // bit of the backing cell.
             let old_bits = if fragment.source_bit_offset == 0
                 && u16::from(fragment.bit_length) == stored_bits
             {

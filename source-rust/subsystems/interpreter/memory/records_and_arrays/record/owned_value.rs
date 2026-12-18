@@ -1,3 +1,6 @@
+// Flat path-span arena and staging helper that captures an owned structural
+// value together with its storage subtree, claim paths, and affine frontier.
+
 use super::storage::{ConstructorStorage, ConstructorValue};
 use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -9,10 +12,12 @@ use terminal_psi::{
     StructuralOperationResult, StructuralPathSegment, StructuralResultClaimBinding,
 };
 
+// Stores many short structural paths in one contiguous segment buffer so
+// resident cells avoid a separate heap `Vec` allocation per claim or hole path.
 #[derive(Default)]
 pub(crate) struct FlatSegmentSpans {
-    segments: Vec<StructuralPathSegment>,
-    spans: Vec<(u32, u32)>,
+    segments: Vec<StructuralPathSegment>, // Concatenated path segments; dead interior slices are compacted lazily on `swap_remove`.
+    spans: Vec<(u32, u32)>,               // `(start, len)` slices into `segments`.
 }
 
 impl FlatSegmentSpans {
@@ -105,8 +110,8 @@ impl FlatSegmentSpans {
 pub(crate) struct StagedOwnedValue {
     pub(crate) value: TerminalStructuralValue,
     pub(crate) storage: ConstructorStorage,
-    pub(crate) vacant_fields: FlatSegmentSpans,
-    pub(crate) claim_paths: FlatSegmentSpans,
+    pub(crate) vacant_fields: FlatSegmentSpans, // Resident holes created by `Take` and cleared by exact-path `Write`.
+    pub(crate) claim_paths: FlatSegmentSpans, // Value-relative paths of linear claims carried inside this value.
     pub(crate) affine_regions: Vec<OwnedAffineRegion>,
 }
 

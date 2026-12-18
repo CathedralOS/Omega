@@ -1,3 +1,6 @@
+// Validates and stages complete canonical structural contents, immutable byte
+// and sequence fields, and zero-initialized sequence overrides into `ConstructorStorage`.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::record::storage::ConstructorStorage;
@@ -97,12 +100,12 @@ fn byte_array_prefix_cursor<'a>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalStructuralContents {
     pub argument_index: u32,
-    pub values: Vec<TerminalBoundaryStorageValue>,
+    pub values: Vec<TerminalBoundaryStorageValue>, // Strictly ascending canonical paths covering every active leaf exactly once.
 }
 
 #[derive(Clone, Copy)]
 struct ContentsOrigin {
-    argument_index: Option<u32>,
+    argument_index: Option<u32>, // Some for entry arguments, None when staging a host-returned aggregate result.
     place: semantic_vocabulary::PlaceId,
 }
 
@@ -303,6 +306,9 @@ impl TerminalExecution<'_> {
                 TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
             )
         });
+        // Byte-array and empty-scalar-array leaves are container markers rather
+        // than standalone values in `values`; we exclude them from `visible_count`
+        // and pack their contiguous scalar spans in a second pass below.
         let mut byte_array_count = 0;
         let mut deferred_arrays = Vec::new();
         let mut has_opaque_or_byte_field = false;

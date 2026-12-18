@@ -1,3 +1,5 @@
+// Verifies that projecting runtime index segments on an operation preserves its identity, call target, and atomic event.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use terminal_psi::{Operation, OperationKind};
 

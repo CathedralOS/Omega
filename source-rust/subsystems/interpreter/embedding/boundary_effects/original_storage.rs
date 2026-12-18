@@ -1,3 +1,6 @@
+// Host-facing request, root, loan, and reference types for exporting original
+// guest storage allocations to an effect handler.
+
 use crate::{TerminalScalarBacking, TerminalScalarValue};
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralTypeId};
 use std::rc::Rc;
@@ -11,8 +14,8 @@ pub(crate) struct OriginalByteCell {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalOriginalStorageRoot {
     pub(crate) artifact: TerminalPsiIdentity,
-    pub(crate) namespace: u64,
-    pub(crate) allocation: u64,
+    pub(crate) namespace: u64, // Exposure namespace separating distinct execution instances or raw byte allocations.
+    pub(crate) allocation: u64, // Guest opaque_identity of the enclosing allocation (1 for raw byte allocations).
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,8 +61,8 @@ pub struct TerminalOriginalStorageRequest {
     pub(crate) referent: Vec<CanonicalStructuralPathSegment>,
     pub(crate) access: StructuralAccess,
     pub(crate) values: Vec<TerminalOriginalScalarValue>,
-    pub(crate) allocation_contents: Vec<TerminalOriginalScalarValue>,
-    pub(crate) argument_path: Vec<CanonicalStructuralPathSegment>,
+    pub(crate) allocation_contents: Vec<TerminalOriginalScalarValue>, // Sibling scalars in the same allocation outside `values`.
+    pub(crate) argument_path: Vec<CanonicalStructuralPathSegment>, // Empty for top-level argument requests; non-empty for nested reference targets.
     pub(crate) view_type: StructuralTypeId,
     pub(crate) references: Vec<TerminalOriginalReferenceValue>,
     pub(crate) scalar_projection: Option<
@@ -67,9 +70,9 @@ pub struct TerminalOriginalStorageRequest {
             Vec<CanonicalStructuralPathSegment>,
             Vec<CanonicalStructuralPathSegment>,
         )>,
-    >,
-    pub(crate) byte_extent: Option<usize>,
-    pub(crate) byte_window: Option<(usize, usize)>,
+    >, // Sorted by view path; maps presented view paths to enclosing allocation paths.
+    pub(crate) byte_extent: Option<usize>, // Set only for raw immutable byte allocations not backed by a structural array.
+    pub(crate) byte_window: Option<(usize, usize)>, // (offset, length) within the underlying byte allocation.
 }
 impl TerminalOriginalStorageRequest {
     pub fn byte_extent(&self) -> Option<usize> {
@@ -124,7 +127,7 @@ pub struct TerminalOriginalStorageLoan {
             Vec<CanonicalStructuralPathSegment>,
             Vec<CanonicalStructuralPathSegment>,
         )>,
-    >,
+    >, // Sorted by view path; when None, view paths append directly onto `referent`.
     pub(crate) byte_window: Option<(usize, usize)>,
 }
 impl TerminalOriginalStorageLoan {

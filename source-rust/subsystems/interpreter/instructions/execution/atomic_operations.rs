@@ -1,3 +1,5 @@
+// Executes atomic load, store, swap, RMW, and compare-exchange operations against local or guest-atomic scalar cells.
+
 use semantic_vocabulary::PlaceId;
 use terminal_psi::{
     AtomicAccessEvent, Operation, OperationResult, StructuralAccess, StructuralPathSegment,
@@ -144,6 +146,8 @@ impl TerminalExecution<'_> {
         } else {
             None
         };
+        // Publish the result (and validate any CompareExchangeOnce outcome carrier)
+        // before committing staged writes so a malformed result leaves the cell unchanged.
         match (prior, &operation.result) {
             (Some(prior), OperationResult::Structural(result))
                 if matches!(event, AtomicAccessEvent::CompareExchangeOnce { .. }) =>

@@ -1,3 +1,5 @@
+// Byte-level length queries, indexed reads, and little-endian scalar writes (u8/u32/u64) into mutable byte sequences.
+
 use semantic_vocabulary::{IntegerSign, IntegerType, PlaceId, ValueId};
 use terminal_psi::{
     Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
@@ -319,6 +321,8 @@ impl TerminalExecution<'_> {
             }
             _ => return Err(malformed()),
         };
+        // Projected destinations resolve through live projection and write byte-by-byte through
+        // `write_retained_byte`, bypassing whole-place storage lookup.
         if !destination.path.is_empty() {
             self.validate_descriptor_borrow(destination, StructuralAccess::MutableBorrow)?;
             let selected = self.resolve_live_projection(
@@ -343,6 +347,7 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
+            // Multi-byte unsigned writes (`u32`/`u64`) are serialized in little-endian byte order.
             for offset in 0..width {
                 let byte = ((raw_value >> (offset * 8)) & 0xff) as u8;
                 self.write_retained_byte(

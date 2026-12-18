@@ -1,5 +1,5 @@
-//! Establish hosted entry inputs from the selected target slot and its installed
-//! private RAM recipes or the launcher's argument list.
+// Establishes hosted entry inputs from the selected target slot's checked
+// private-RAM recipes or the launcher's Linux CLI argument list.
 
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use published_runtime_input::RuntimeExecutionProvisions as TerminalRuntimeProvisions;
@@ -14,7 +14,7 @@ use super::TerminalRuntimeError;
 #[derive(Default)]
 pub struct EstablishedEntry {
     contents: Vec<TerminalStructuralContents>,
-    _staging: Option<EvaluationStorageLease>,
+    _staging: Option<EvaluationStorageLease>, // Held for the lifetime of `contents` to charge transient host projection under containment.
     arguments: Vec<TerminalStructuralValue>,
     zero_initialized: Vec<u32>,
     erased_fields: Vec<TerminalEstablishedErasedField>,

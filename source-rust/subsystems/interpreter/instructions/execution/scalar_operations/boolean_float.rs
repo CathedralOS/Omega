@@ -1,3 +1,5 @@
+// Evaluates IEEE-754 float constants, comparisons, fused multiply-add, scalar representation views, and boolean operations.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};

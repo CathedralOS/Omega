@@ -1,6 +1,5 @@
-// We define exact Windows OS entry contracts (kernel32.dll and ntdll.dll),
-// qualifying each overload's complete semantic record and calling/storage
-// recipes before any native effect.
+// Catalogs and validates Windows `kernel32.dll` and `ntdll.dll` filesystem
+// entry contracts and their native calling plans before execution.
 
 use super::super::super::native_provider::IntegerRecordField;
 use super::super::super::{admit_exact_foreign_call, matches_platform_c_symbol};
@@ -737,6 +736,9 @@ fn validate_entry(
         parameters: parameters.iter().copied().map(shape).collect(),
         result: result.map(shape),
     };
+    // `ReadFile`/`WriteFile` pass a 16-byte `ByteView` (pointer + length) across
+    // the 2nd and 3rd C parameter registers, so we evaluate the 5-word C plan
+    // and fold the 3rd word's register location into parameter 1 at offset +8.
     let mut expected = if matches!(symbol, b"ReadFile" | b"WriteFile") {
         let physical = CallSignature {
             parameters: vec![ValueShape::integer(8, 8); 5],

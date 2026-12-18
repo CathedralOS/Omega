@@ -1,4 +1,24 @@
-//! Inspect the storage the interpreter retains at a completed return or a paused host call.
+// Read-only storage observation over a `TerminalInstance` at normal return or
+// a paused host call.
+//
+// Callers open a `TerminalStorageCursor` anchored at a `TerminalObservationRoot`
+// (the structural return value, a borrowed entry argument after normal return,
+// or a borrowed entry argument during a non-parked pending host call). From
+// that cursor, `observe` resolves arbitrary canonical paths through
+// `storage::structural_storage::contents`, and `sequence_length` /
+// `descend_element` step through `ElementView` backings without re-walking
+// outer homes. When no byte-region overlay, activation storage, or conflicting
+// live owner can divert descendant lookups, `direct_walker` hands out a
+// `TerminalStorageWalker` that pushes and pops `StructuralPathSegment`s on a
+// single `StructuralRuntimePlace` to read scalar fields, sum tags, and
+// primitive scalars directly.
+//
+// This module is strictly read-only: it never mutates guest storage, never
+// mints host atoms, and refuses closed instances or mid-execution states where
+// the selected observation root is not established.
+//
+// Unit tests live in `storage_observation/tests.rs`.
+
 use super::TerminalInstance;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
@@ -81,8 +101,8 @@ pub struct TerminalStorageCursor<'instance, 'artifact> {
 pub struct TerminalStorageWalker<'instance, 'artifact> {
     execution: &'instance TerminalExecution<'artifact>,
     source: PlaceId,
-    place: StructuralRuntimePlace,
-    has_byte_storage: bool,
+    place: StructuralRuntimePlace, // Mutated in place as the caller pushes/pops path segments.
+    has_byte_storage: bool, // True if any byte-array backing or zeroed-array row exists under this root.
 }
 
 impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
@@ -647,7 +667,9 @@ fn borrowed_entry<'storage>(
         return Some((*place, value));
     }
 
-    // Skipping owned arguments can only move a borrowed row to an earlier slot.
+    // Direct probe at `argument_index` hits when all preceding arguments are
+    // borrowed; skipping owned arguments can only shift a borrowed row earlier,
+    // so binary search only needs the prefix up to `argument_index`.
     let prefix = &entries[..position.min(entries.len())];
     let slot = prefix
         .binary_search_by_key(&argument_index, |entry| entry.0)
@@ -963,6 +985,8 @@ fn observe_array(
         if remaining.checked_rem(length) != Some(0) {
             return Err(malformed().into());
         }
+        // Walk dimensions row-major: `remaining` shrinks to the stride of the
+        // inner subarray at each `FixedIndex` step.
         remaining /= length;
         offset = offset
             .checked_add(

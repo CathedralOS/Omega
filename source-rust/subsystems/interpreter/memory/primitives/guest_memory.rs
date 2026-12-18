@@ -1,3 +1,5 @@
+// Maps exposed guest storage and machine addresses into a synthetic 32-bit address space and translates host byte reads and writes back into interpreter storage.
+
 use crate::boundary::effects::{TerminalEffectRejection, TerminalGuestMemory};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
@@ -19,6 +21,8 @@ use terminal_psi::{
     StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+// Disjoint synthetic 32-bit address bands so machine pointers and exposed
+// storage spans can never collide with each other or with 0 (unallocated).
 const UNALLOCATED_GUEST_MACHINE: u32 = 0;
 const GUEST_MACHINE_BASE: u32 = 0x0000_8000;
 const GUEST_MACHINE_LIMIT: u32 = 0x000F_FFFF;
@@ -38,12 +42,12 @@ pub(crate) struct GuestExposedSpan {
 }
 
 pub(crate) struct GuestAddressTable {
-    storage_cursor: u32,
-    machine_cursor: u32,
-    by_storage: Vec<(ScalarStorageAddress, u32)>,
+    storage_cursor: u32, // Monotonically advances by 16-byte-aligned span sizes; keeps `spans` sorted by `base`.
+    machine_cursor: u32, // Monotonically advances by 8 bytes per distinct machine.
+    by_storage: Vec<(ScalarStorageAddress, u32)>, // Sorted by `ScalarStorageAddress` for binary search.
     // 0-based by `machine.get() - 1`; `UNALLOCATED_GUEST_MACHINE` (0) marks unallocated.
     by_machine: Vec<u32>,
-    spans: Vec<GuestExposedSpan>,
+    spans: Vec<GuestExposedSpan>, // Appended in strictly increasing `base` order.
 }
 
 impl Default for GuestAddressTable {
@@ -150,6 +154,8 @@ impl GuestAddressTable {
         Some(base)
     }
 
+    // `spans` is strictly sorted by `base` because `storage_cursor` only
+    // advances, so `partition_point` locates the unique candidate span in O(log N).
     fn find_span(&self, address: u64, len: usize) -> Option<(usize, usize)> {
         let first = self.spans.first()?;
         let addr = u32::try_from(address).ok()?;

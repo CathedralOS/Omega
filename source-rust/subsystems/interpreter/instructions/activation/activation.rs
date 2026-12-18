@@ -1,4 +1,16 @@
-//! Hand control back to the owner of a producer when its checked park call runs.
+// We implement caller-owned activation parking, resuming, and leased borrows
+// for Terminal Psi. When a stepped worker hits a checked `Park` (or lease park)
+// boundary call, we anchor the request's publication slot, mint a fresh
+// `ParkOccurrence`, transition `StepControl` from `Running` to `Waiting`, and
+// hand control back to the caller in `driver`. The caller may inspect or open
+// a lease (`Waiting -> Leased`), deposit a `TransferredReply` (`-> Answered`),
+// and step the worker again to finish the parked call without re-entering
+// domain checks. `ParkSites` caches the checked field path and reply type per
+// boundary ID on first use.
+
+// Only a driver stepping a child activation supplies `StepControl` (`owned_step`);
+// plain entry invocations and foreign import adapters cannot answer a
+// caller-owned park and fail closed before suspending.
 
 mod driver;
 mod funding;
@@ -137,17 +149,17 @@ pub(crate) fn publication_slot(
 
 pub(crate) struct ParkedLease {
     pub(crate) mode: terminal_semantics::calls::owned_activation::LeaseMode,
-    pub(crate) payload_type: std::sync::Arc<str>,
-    pub(crate) referent: Option<crate::storage::reference::ReferenceReferent>,
+    pub(crate) payload_type: std::sync::Arc<str>, // Nominal identity compared across module boundaries on open/resume.
+    pub(crate) referent: Option<crate::storage::reference::ReferenceReferent>, // Captured borrowed payload referent, if any.
 }
 
 /// Only the execution owner holds this state. Reporting the suspension or
 /// comparing a mismatched permit never consumes the producer or its reply.
 pub(crate) struct ParkedActivation {
-    pub(crate) suspension: TerminalSuspension,
-    slot: ScalarStorageAddress,
-    reply_type: std::sync::Arc<str>,
-    pub(crate) lease: Option<ParkedLease>,
+    pub(crate) suspension: TerminalSuspension, // Exact site + fresh occurrence minted when parking.
+    slot: ScalarStorageAddress, // Anchored publication storage slot; survives handle moves.
+    reply_type: std::sync::Arc<str>, // Nominal reply type identity checked before transferring an answer.
+    pub(crate) lease: Option<ParkedLease>, // Present only for `ParkShared` / `ParkMutable` suspensions.
 }
 
 /// Only the driver stepping a child supplies this output. A plain entry

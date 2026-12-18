@@ -1,8 +1,4 @@
-/*
-We verify conventional layout staging and decoding, identity rejoining across
-renamed fields, fragment and whole-field placement, and replay fingerprint
-stability.
-*/
+// Contract tests for layout staging and decoding, numbered identity rejoining across renames, fragment/whole overlap checks, and replay fingerprint stability.
 
 use layout_plans::test_support::{
     layout_field_entry, layout_report, numbered_layout_field_entry, split_layout,

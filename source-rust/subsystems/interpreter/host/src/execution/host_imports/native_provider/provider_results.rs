@@ -1,6 +1,5 @@
-//! Live scalar leaves of one admitted provider result share one worker lease.
-//! Registry retention is physical custody only; NativeImport authenticates the
-//! safe contract before installing its returned-reference storage recipe.
+// We track physical worker leases for live scalar leaves of admitted shared
+// provider-reference results so drops queue releases without running IPC.
 
 use super::{StorageCodec, original_homes::Sponsor, rejection};
 use native_provider_runtime::{NativeProviderError, NativeProviderReference};
@@ -17,8 +16,8 @@ use terminal_interpreter::{
 
 #[derive(Default)]
 pub(super) struct LeaseRegistry {
-    active: Cell<usize>,
-    released: RefCell<Vec<NativeProviderReference>>,
+    active: Cell<usize>, // Live lease count; any non-zero count blocks sponsor retirement.
+    released: RefCell<Vec<NativeProviderReference>>, // Drained on the next normal sponsor operation to avoid IPC in Drop.
 }
 
 impl LeaseRegistry {
@@ -55,7 +54,7 @@ impl LeaseRegistry {
 pub(super) struct Lease {
     registry: Rc<LeaseRegistry>,
     pub(super) reference: NativeProviderReference,
-    sponsor: Rc<RefCell<Sponsor>>,
+    sponsor: Rc<RefCell<Sponsor>>, // Keeps the worker alive across moves even after NativeContext drops.
 }
 
 impl Drop for Lease {

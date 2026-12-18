@@ -1,3 +1,5 @@
+// Executes length queries, indexed byte reads, and indexed byte stores on inline byte-sequence fields.
+
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use terminal_psi::{Operation, OperationKind, OperationResult};
 

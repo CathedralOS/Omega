@@ -1,3 +1,6 @@
+// Executes packed ternary, widening, 256-bit integer, and extended float/integer
+// SIMD operations plus deterministic IEEE 754 `minNum`/`maxNum` and binary16 codecs.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::TerminalExecution;

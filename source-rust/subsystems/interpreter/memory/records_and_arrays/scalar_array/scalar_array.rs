@@ -1,3 +1,30 @@
+// Packed scalar array representation, frame bindings, element loans, and packed
+// integer/float SIMD execution in the Terminal Psi interpreter.
+//
+// Plain fixed-length arrays whose leaves are all scalars bypass per-element
+// `BTreeMap` rows and live instead in a flat `ScalarArrayStorage` buffer
+// metered by an `EvaluationStorageLease` (`storage`). We keep two carrier types:
+// - `TerminalScalarArrayValue` (`Arc<ScalarArrayStorage<TerminalScalarValue>>`)
+//   is `Send + Sync` and serializable across boundary snapshots and results.
+// - `PackedScalarArrayValue` (`Rc<ScalarArrayStorage<ScalarCell>>`) is the
+//   in-frame runtime representation: each cell is either a local scalar or a
+//   resident host-backed cell, and `mutable_storage` copy-on-writes the `Rc`
+//   buffer only when a second observer shares it.
+//
+// Submodules own the supporting lifecycles:
+// - `bindings` keeps removed frame bindings allocated in place until
+//   reachability collection proves no live loan still points at them.
+// - `initialization` tracks zero-leaf empty arrays and bulk-zeroed subtrees
+//   without materializing per-element rows.
+// - `loans` captures borrowed fixed-array and element-view loans over packed
+//   arrays or projected structural storage.
+// - `packed_ternary_widen` handles ternary, widening, 256-bit integer, and
+//   extended wave-z2 SIMD operations plus deterministic IEEE `minNum`/`maxNum`
+//   and binary16 codecs.
+//
+// Unit tests for storage metering, resident detachment, and lane arithmetic
+// live in `tests.rs` and `bindings.rs`.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::TerminalExecution;
@@ -31,11 +58,11 @@ use std::sync::Arc;
 use storage::ScalarArrayStorage;
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct TerminalScalarArrayValue {
-    pub(crate) storage_identity: Option<u64>,
+    pub(crate) storage_identity: Option<u64>, // Always `None` on detached snapshots so exported values never alias live storage.
     pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
     pub projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
     pub structural_type: StructuralTypeId,
-    elements: Arc<ScalarArrayStorage<TerminalScalarValue>>,
+    elements: Arc<ScalarArrayStorage<TerminalScalarValue>>, // Flat row-major leaf buffer.
 }
 
 impl TerminalScalarArrayValue {
@@ -82,11 +109,11 @@ impl TerminalScalarArrayValue {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackedScalarArrayValue {
-    pub(crate) storage_identity: Option<u64>,
+    pub(crate) storage_identity: Option<u64>, // Assigned lazily when a loan or projection needs an opaque identity for this array.
     pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
     pub projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
     pub structural_type: StructuralTypeId,
-    elements: Rc<ScalarArrayStorage<ScalarCell>>,
+    elements: Rc<ScalarArrayStorage<ScalarCell>>, // Copy-on-write via `mutable_storage`; resident cells stay bound to their lender.
 }
 
 impl PackedScalarArrayValue {

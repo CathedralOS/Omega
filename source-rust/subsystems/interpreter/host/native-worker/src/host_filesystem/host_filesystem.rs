@@ -1,32 +1,26 @@
-/*
-We execute Linux kernel filesystem operations over an instance-private guest
-descriptor table (`LinuxFilesystem`).
-
-The receiving runtime separately admits target, exact ABI, and delegation, then
-hands us one exact system call number with its operands already classified:
-directory and descriptor operands translate through the guest table, and
-buffers pass their own addresses (and lengths, for byte views). Our
-`libc::syscall` trampoline enters the selected kernel operation and translates
-its immediate thread-local `errno` back into Linux's negative-status convention.
-No Rust I/O error, retry loop, private worker descriptor, or modeled standard
-stream (`0..=2`) supplies a kernel result.
-
-With host namespace delegation, an optional working directory supplies
-`AT_FDCWD` and absolute paths resolve from the host root. With directory
-mappings, `mapped` first resolves each path under its most specific guest
-mount and enforces that mount's access mode. Both modes use the same guest
-descriptor table.
-
-Guest descriptors 0, 1 and 2 begin as the instance's modeled standard streams,
-which the runtime serves without the host. Closing one retires that stream, as
-closing a real one does, and like POSIX the next descriptor this table hands out
-is the lowest free number, so a program that closes its input and opens a file
-receives descriptor 0 for that file.
-
-When `close` fails after retiring the OS descriptor, we record a `None`
-tombstone so neither retries nor `OwnedFd` destructors can close a subsequently
-reused OS descriptor number.
-*/
+// We execute host filesystem operations over instance-private guest descriptor
+// tables (`LinuxFilesystem`, `DarwinFilesystem`, `WindowsFilesystem`).
+//
+// On Linux, the receiving runtime admits target, exact ABI, and delegation,
+// then hands us one syscall number with operands already classified: directory
+// and descriptor operands translate through the guest table, and buffers pass
+// their own addresses (and lengths, for byte views). Our `libc::syscall`
+// trampoline enters the selected kernel operation and translates its immediate
+// thread-local `errno` back into Linux's negative-status convention.
+//
+// With host namespace delegation, an optional working directory supplies
+// `AT_FDCWD` and absolute paths resolve from the host root. With directory
+// mappings, `mapped` resolves each path under its most specific guest mount
+// and enforces that mount's access mode. Both modes share the same guest
+// descriptor table: descriptors 0, 1, and 2 start as modeled standard streams
+// served by the runtime; closing one frees that slot for POSIX lowest-fd reuse.
+//
+// When `close` fails after retiring the OS descriptor, we leave a
+// `DescriptorSlot::Uncertain` tombstone so neither retries nor `OwnedFd`
+// destructors can close a subsequently reused OS descriptor number.
+//
+// No Rust I/O error, retry loop, private worker descriptor, or modeled standard
+// stream supplies a kernel result.
 
 use platform_custody::directory_mappings::DirectoryMappings;
 use std::{ffi::CStr, io};
@@ -78,20 +72,20 @@ pub enum KernelResult {
 enum DescriptorSlot {
     Free,
     Open(std::os::fd::OwnedFd),
-    Uncertain,
+    Uncertain, // Tombstone left after a failed `close` so OS fd reuse cannot collide with this guest slot.
 }
 
 pub struct LinuxFilesystem {
     /// Which of descriptors 0, 1 and 2 still name the modeled standard streams.
     modeled_standard: [bool; 3],
     #[cfg(target_os = "linux")]
-    root: Option<std::os::fd::OwnedFd>,
+    root: Option<std::os::fd::OwnedFd>, // Optional `AT_FDCWD` anchor for rooted host delegation.
     #[cfg(target_os = "linux")]
-    mapped: Option<mapped::Filesystem>,
+    mapped: Option<mapped::Filesystem>, // Present only when confined to `DirectoryMappings`.
     #[cfg(target_os = "linux")]
-    descriptors: Vec<DescriptorSlot>,
+    descriptors: Vec<DescriptorSlot>, // Indexed by guest fd number.
     #[cfg(target_os = "linux")]
-    first_free_slot: usize,
+    first_free_slot: usize, // Lower bound on the next lowest free guest fd.
 }
 
 impl Default for LinuxFilesystem {

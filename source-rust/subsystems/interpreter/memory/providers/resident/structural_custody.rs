@@ -1,3 +1,6 @@
+// Transfers linear claims, affine frontiers, and retained runtime storage when
+// reading, taking, writing, or swapping a structural field inside a live resident.
+
 use super::{ProviderStorageBinding, ResidentStorageSlot};
 use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -53,9 +56,9 @@ fn validate_replacement_receipts(
 }
 
 struct ResidentFieldUpdate {
-    storage: ConstructorStorage,
-    claim_paths: FlatSegmentSpans,
-    affine_regions: Vec<OwnedAffineRegion>,
+    storage: ConstructorStorage, // Staged replacement subtree (empty on a pure `Take`).
+    claim_paths: FlatSegmentSpans, // Resident-relative paths of all claims remaining after the update.
+    affine_regions: Vec<OwnedAffineRegion>, // Recomputed affine frontier excluding claims and structural holes.
 }
 
 impl TerminalExecution<'_> {
@@ -101,6 +104,8 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        // Collect all claims inside `field_path`; an ancestor claim covering
+        // `field_path` cannot be partially split by a child-field operation.
         let mut expected = crate::SortedIdSet::new();
         for claim in custody.claim_paths.iter() {
             if let Some(suffix) = claim.strip_prefix(field_path) {

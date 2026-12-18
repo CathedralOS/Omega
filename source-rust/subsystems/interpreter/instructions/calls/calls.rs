@@ -1,10 +1,21 @@
-/*
-    Machine and component call preparation, argument staging, saved caller
-    frames, and checked-provider boundary calls for the Terminal Psi engine.
+// We drive machine, indirect callable, port-write, and boundary call execution
+// for the Terminal Psi interpreter. Direct scalar calls (`execute_call`) bypass
+// structural staging and recycle scalar slabs; structural and indirect calls
+// (`execute_direct_structural_call`, `execute_call_machine`) prepare arguments
+// (rewriting opened-package contracts when needed) and push a suspended caller
+// frame. `execute_boundary_call` routes checked intrinsics (activations, runs,
+// placement lifecycle), component providers (`component_calls`), checked local
+// providers, layout-target snapshots, and host effect handlers. Host effects
+// run in two phases: `boundary_effect_wait` polls readiness/host computation
+// and parks `PendingBoundaryCall` in `self.awaiting_effect` on yield; once
+// ready, `complete_boundary_effect` dispatches the handler, validates output
+// guarantees and storage writeback, commits results/claims, and retires owned
+// caller sources.
 
-    We prepare scalar, structural, and component arguments, reserve and capture
-    suspended caller frames, and restore caller state upon callee completion.
-*/
+// Frame-arena storage lives in `frame_store`, and cross-artifact component
+// argument marshaling/rehoming lives in `component_arguments` and
+// `component_contents`; this anchor owns dispatch routing, readiness yielding,
+// and the commit order of writeback, result claims, and affine retirement.
 
 pub(crate) mod arguments;
 pub(crate) mod boundary_calls;
@@ -41,13 +52,13 @@ use terminal_psi::{
 };
 
 pub(crate) struct PendingBoundaryCall {
-    pub(crate) site: crate::boundary::results::TerminalEffectWait,
-    pub(crate) park: Option<crate::suspension::ParkOccurrence>,
+    pub(crate) site: crate::boundary::results::TerminalEffectWait, // Re-checked on resume so a stale wait cannot complete another op.
+    pub(crate) park: Option<crate::suspension::ParkOccurrence>, // Reused across repeated `AwaitingEffect` polls for the same wait.
     arguments: crate::boundary::effects::byte_buffers::BoundaryArguments,
     reference_result: bool,
     capture_candidate: Option<terminal_psi::TerminalDynamicReferenceRegion>,
     remaining_claims:
-        crate::SortedIdMap<semantic_vocabulary::ClaimId, crate::engine::execution::LiveClaim>,
+        crate::SortedIdMap<semantic_vocabulary::ClaimId, crate::engine::execution::LiveClaim>, // Pre-computed caller claims installed after effect commit.
     effect: TerminalEffect,
 }
 

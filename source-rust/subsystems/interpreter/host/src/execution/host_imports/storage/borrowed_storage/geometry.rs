@@ -1,7 +1,5 @@
-// Expand fixed-array recipes (`expand`, `expand_coordinates`) and check active
-// case overlays (`is_active`) using canonical nominal paths. Capture and decode
-// preserve canonical path order so every ancestor discriminator is visited
-// before its payload.
+// We expand fixed-array storage layouts into canonical nominal paths and check
+// active sum-case overlays for borrowed-storage capture and decode.
 
 use super::{encode, invalid_operands, scalar_extent};
 use runtime_abi::{
@@ -20,8 +18,8 @@ pub(super) enum NativeCellKind<'layout> {
 }
 
 pub(super) struct NativeCell<'layout> {
-    pub path: Vec<Path>,
-    pub byte_offset: usize,
+    pub path: Vec<Path>, // Canonical nominal path; ancestor discriminators sort before their payload cells.
+    pub byte_offset: usize, // Byte offset from the start of the borrowed native storage buffer.
     pub kind: NativeCellKind<'layout>,
 }
 
@@ -151,6 +149,8 @@ pub(in crate::execution::host_imports) fn expand_coordinates(
     })
 }
 
+// We mutate `path` in place across every coordinate and restore the placeholder
+// `FixedIndex(0)` on unwind so outer dimensions see the canonical template again.
 fn expand_coordinates_in_place(
     path: &mut [Path],
     byte_offset: usize,
@@ -180,6 +180,8 @@ fn expand_coordinates_in_place(
     Ok(())
 }
 
+// Values arrive in canonical path order, so checking both endpoints first lets
+// flat or two-element layouts avoid binary-search setup on the interior slice.
 fn find_discriminator_position(
     values: &[TerminalBoundaryStorageValue],
     target_path: &[Path],

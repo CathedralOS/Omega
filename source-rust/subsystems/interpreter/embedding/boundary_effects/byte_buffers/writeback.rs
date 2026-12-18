@@ -1,3 +1,6 @@
+// Mutable host byte-buffer staging (`TerminalBoundaryByteBuffer`), post-call
+// capacity/scope validation, and writeback commit to guest byte storage.
+
 use crate::boundary::effects::TerminalEffectRejection;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
@@ -8,14 +11,14 @@ use terminal_psi::StructuralAccess;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoundaryByteWriteScope {
-    View,
-    Owner,
+    View, // Fixed-length mutable window: host may overwrite bytes in place but cannot resize via `replace`.
+    Owner, // Bounded owned sequence: host may resize up to `capacity` via `replace`.
 }
 
 #[derive(Debug)]
 pub struct TerminalBoundaryByteBuffer {
     argument_index: usize,
-    capacity: u64,
+    capacity: u64, // Exact required length when `scope == View`, or maximum inline capacity when `scope == Owner`.
     scope: BoundaryByteWriteScope,
     bytes: ByteSequenceStorage,
 }
@@ -56,7 +59,7 @@ impl TerminalBoundaryByteBuffer {
 
 pub(crate) struct BoundaryByteBufferBinding {
     argument_index: usize,
-    capacity: u64,
+    capacity: u64, // Rechecked against live storage on `validate` so guest backing cannot have shrunk or moved.
     scope: BoundaryByteWriteScope,
     source: ByteSequenceBinding,
 }

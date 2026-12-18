@@ -1,5 +1,4 @@
-//! A source location identifies the park instruction, not a visit to it. Two
-//! activations of the same program can park there at the same time.
+// Per-visit park identity (`TerminalSuspension` / `ParkOccurrence`) distinguishing concurrent or repeated visits to the same park site.
 
 use crate::{TerminalEffectWait, TerminalInterpretError};
 use std::num::NonZeroU64;
@@ -8,13 +7,13 @@ use std::num::NonZeroU64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalSuspension {
     pub site: TerminalEffectWait,
-    pub(crate) occurrence: ParkOccurrence,
+    pub(crate) occurrence: ParkOccurrence, // Distinguishes this specific visit from other activations or re-entries at `site`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParkOccurrence {
-    namespace: u64,
-    visit: NonZeroU64,
+    namespace: u64, // Execution's exposure namespace, separating independent activations without a global counter.
+    visit: NonZeroU64, // Monotonically increasing visit number within `namespace`.
 }
 
 impl ParkOccurrence {

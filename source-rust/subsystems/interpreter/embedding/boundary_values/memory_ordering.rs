@@ -1,8 +1,10 @@
+// Target-architecture gate for memory-fence operations in private sequential execution.
+
 use terminal_psi::{MemoryFenceKind, RegisterTargetApplicability};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalMemoryOrderingEnvironment {
-    target: RegisterTargetApplicability,
+    target: RegisterTargetApplicability, // Architecture admitted for this execution's fence operations.
 }
 
 impl TerminalMemoryOrderingEnvironment {

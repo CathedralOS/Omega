@@ -1,3 +1,5 @@
+// Validates parent ownership claims, descendant accounting, and active case memberships for `TransformContent` operations.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::record::storage::ConstructorValue;
@@ -19,6 +21,9 @@ impl TerminalExecution<'_> {
             return Err(invalid());
         }
         let module = &self.program.catalogs;
+        // Every derived input claim must match a live claim owned by one of the
+        // listed parents, and conversely those parents may not hold any extra
+        // unaccounted claims or live affine frontier entries.
         let mut expected = Vec::new();
         for derived in derivations {
             for input in &derived.inputs {

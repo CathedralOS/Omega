@@ -1,5 +1,12 @@
-// Physical tests verifying shared-backing page persistence across process
-// unmapping and cross-process pointer linking inside the provider worker.
+// We run end-to-end physical process tests for the isolated native provider
+// worker by re-executing the current test binary as a child worker
+// (`internal_native_provider_worker`).
+//
+// This module covers shared-backing page persistence across parent unmapping
+// and unlinking, single-consumption sponsor handshakes, idle-worker retirement,
+// cross-process pointer links, and unreaped worker quarantine. Submodules test
+// compiled C foreign calls (`native_calls`) and bounded provider reference
+// cells (`provider_references`).
 
 use crate::native_provider_runtime::test_session::TestProviderProcess;
 use crate::{channel, shared_backing::SharedBacking};

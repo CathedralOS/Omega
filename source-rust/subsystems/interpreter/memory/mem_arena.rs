@@ -100,7 +100,7 @@ struct ArenaExtent {
     base: usize,
     len: usize,
     lineage_id: u32,
-    lineage_bits: u64,
+    lineage_bits: u64, // Binary split path from root (LSB = most recent split); supports depths 0..=63.
     lineage_depth: u8,
     permissions: u8,
     state: ExtentState,
@@ -173,14 +173,14 @@ impl LeafPsiMemArena {
 #[derive(Debug)]
 pub struct PsiMemArena {
     dirty: bool,
-    dirty_bytes: usize,
-    slab_top: usize,
+    dirty_bytes: usize, // High-water mark of bytes touched since last reset; `reset` clears only `[0..dirty_bytes]`.
+    slab_top: usize,    // Bump-allocation cursor within `slab`.
     next_alloc_id: u32,
     slab: Vec<u8>,
-    init_bits: Vec<u64>,
-    extents: Vec<ArenaExtent>,
-    refs: Vec<ArenaRefSlot>,
-    loans: Vec<ArenaLoanScope>,
+    init_bits: Vec<u64>, // Per-byte initialization bitset (1 bit per slab byte, 64 bytes per `u64` word).
+    extents: Vec<ArenaExtent>, // Append-only within a run; 1-based `ArenaExtentHandle` indexes `slot - 1`.
+    refs: Vec<ArenaRefSlot>, // Append-only within a run; 1-based `ArenaRefHandle` indexes `slot - 1`.
+    loans: Vec<ArenaLoanScope>, // Append-only within a run; 1-based `ArenaLoanHandle` indexes `slot - 1`.
 }
 
 impl Default for PsiMemArena {
@@ -755,6 +755,7 @@ impl PsiMemArena {
     }
 }
 
+// Caller (`issue_root`) must validate that `align` is a nonzero power of two.
 #[inline]
 const fn align_up(value: usize, align: usize) -> Option<usize> {
     let mask = align - 1;

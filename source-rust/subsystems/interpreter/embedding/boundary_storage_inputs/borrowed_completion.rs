@@ -1,3 +1,6 @@
+// Validates and stages completed borrowed structural buffers (in-place scalar
+// updates or whole-subtree sum-case replacements) and commits them to execution state.
+
 use super::{StructuralLoanBinding, TerminalBoundaryStructuralBuffer};
 use crate::boundary::effects::scalar_loans::satisfies_source_restriction;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -266,6 +269,10 @@ pub(crate) fn stage(
             _ => return Err(malformed()),
         }
     }
+    // When a sum discriminator changed, we replace the whole subtree via
+    // `ConstructorStorage` while requiring every opaque child and byte field to
+    // stay intact (no opaque/byte child may be created or dropped). Otherwise,
+    // scalar writes apply directly to the pinned original endpoints.
     if changed_case {
         let mut remaining_new_leaves = leaves.as_slice();
         for old in &binding.leaves {

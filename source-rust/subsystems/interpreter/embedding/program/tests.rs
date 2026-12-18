@@ -1,3 +1,5 @@
+// Unit tests for `TerminalProgram` admission, host trust, once-only caches, containment, and private entry RAM.
+
 use super::*;
 
 #[cfg(test)]

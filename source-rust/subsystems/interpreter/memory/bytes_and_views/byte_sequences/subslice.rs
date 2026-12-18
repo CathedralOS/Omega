@@ -1,3 +1,5 @@
+// Narrowed borrowed byte-view derivation (`ByteSequenceSubslice`) across contiguous, array, owner, and representation bindings.
+
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use semantic_vocabulary::{IntegerSign, IntegerType, ValueId};
 use terminal_psi::{Operation, OperationKind, StructuralAccess};
@@ -65,6 +67,8 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        // Overwriting an existing destination place is only valid when the previous value was an
+        // unqualified minted descriptor whose home matches the stored binding.
         match (
             self.structural_values.get(&result.place),
             self.byte_sequence_values.get(&result.place),
@@ -88,6 +92,7 @@ impl TerminalExecution<'_> {
                     && binding.matches_shared_home(previous) => {}
             _ => return Err(malformed()),
         }
+        // Stage identity minting on a cursor so a failing narrow never consumes a structural identity.
         let mut identity_cursor = self.local_structural_identities.cursor();
         let destination = self.mint_staged(&mut identity_cursor, result.structural_type)?;
         let (destination, view) = self.narrow_byte_sequence_binding(
@@ -216,6 +221,8 @@ impl TerminalExecution<'_> {
                     )?)
                 }
             }
+            // A bounded owned buffer can only be reborrowed as a full-length mutable owner window;
+            // narrowing it to a strict subrange would break its capacity and ownership invariants.
             ByteSequenceBinding::MutableOwner { .. }
                 if window.start == 0
                     && u64::try_from(window.end).ok()

@@ -1,3 +1,5 @@
+// Establishes, validates, upgrades, and releases reference and view descriptors on `TerminalExecution`.
+
 use super::*;
 use crate::boundary::structural_inputs::case_membership::active_projected_qualifications;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
@@ -147,6 +149,8 @@ impl TerminalExecution<'_> {
         if Self::owns_unrestricted_carrier(machine, place, structural_type) {
             return Ok(StructuralAccess::Owned);
         }
+        // Only the prefix before the first Referent lives in this frame's local custody;
+        // anything beyond Referent is owned by the captured target home.
         let prefix = &path[..path
             .iter()
             .position(|segment| *segment == StructuralPathSegment::Referent)

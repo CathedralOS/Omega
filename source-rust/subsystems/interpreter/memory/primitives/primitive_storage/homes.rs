@@ -1,3 +1,5 @@
+// Captures primitive storage homes and loans, validates home access contracts, and resolves byte-element and aggregate-view endpoints.
+
 use super::*;
 
 impl TerminalExecution<'_> {
@@ -57,6 +59,8 @@ impl TerminalExecution<'_> {
         Ok(Some(ArrayCell::Frame { home, index }))
     }
 
+    // Invalidates stored provenance for the mutated cell (and verifies that
+    // array writes still hit a resident cell) after an in-place write.
     pub(crate) fn record_original_scalar_write(
         &mut self,
         storage: &PrimitiveStorage,

@@ -1,3 +1,5 @@
+// Executes whole-field stores on bounded byte-sequence and shared byte-view fields and resolves inline byte-field carriers with claim-disjointness checks.
+
 use semantic_vocabulary::{PlaceId, StructuralFieldId};
 use terminal_psi::{
     ByteSequenceCarrier, Operation, OperationKind, OperationResult, StructuralAccess,
@@ -12,10 +14,10 @@ use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 
 #[derive(PartialEq, Eq)]
 enum FieldAccess {
-    Read,
-    Write,
-    Length,
-    Release,
+    Read,    // Shared read of byte contents.
+    Write,   // Exclusive mutation of an inline bounded byte field or view slot.
+    Length,  // Metadata-only length query; permitted on non-referent write-only borrows.
+    Release, // Descriptor release; allowed on a claimed packed record if all live claims name disjoint sibling fields.
 }
 
 impl TerminalExecution<'_> {

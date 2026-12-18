@@ -1,3 +1,6 @@
+// We adapt WebAssembly `WasmMemory::grow_pages` and `WasmThreads` atomic
+// wait/notify intrinsics for Psi execution.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -25,10 +28,12 @@ pub(super) enum WasmIntrinsicKind {
 pub(in crate::execution::host_imports) struct WasmIntrinsicImport<'host> {
     signature: TerminalImportSignature,
     kind: WasmIntrinsicKind,
-    state: Rc<RefCell<WasmHostState<'host>>>,
+    state: Rc<RefCell<WasmHostState<'host>>>, // Shared with WASI adapters for allocation and clock state.
 }
 
 impl<'host> WasmIntrinsicImport<'host> {
+    // Wait intrinsics only qualify as local/non-blocking when the checked
+    // module proves the wait returns immediately without sleeping.
     pub(in crate::execution::host_imports) fn completes_locally(
         &self,
         module: &terminal_psi::TerminalModule,
@@ -232,6 +237,8 @@ impl WasmIntrinsicImport<'_> {
             // `memory.atomic.wait*` returns 1 ("not-equal") immediately.
             return i32_result(1);
         }
+        // Psi runs single-threaded, so a negative (infinite) timeout on a
+        // matching word has no peer thread to wake it and would deadlock forever.
         if timeout_ns < 0 {
             return Err(TerminalEffectRejection::new(
                 "infinite Wasm atomic wait on matching word would block single-threaded Psi execution",

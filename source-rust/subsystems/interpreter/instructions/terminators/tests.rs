@@ -1,3 +1,5 @@
+// Unit tests for terminator crash frontier lower-bound validation.
+
 use super::*;
 use crate::engine::calls::frames::tests::empty_program;
 use crate::engine::execution::LiveClaim;

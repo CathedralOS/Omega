@@ -1,3 +1,5 @@
+// Walks reachable machines and blocks from an entry to verify host capabilities, imports, providers, and scalar dependencies before execution.
+
 use crate::boundary::effects::{AdmittedBoundarySupply, TerminalRuntimeSupplies};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::embedding::program::AdmittedTerminalProgram;
@@ -77,6 +79,8 @@ pub struct TerminalImportPaths {
 impl TerminalImportPaths {
     pub fn call_path(&self, boundary: BoundaryMachineId) -> Option<Vec<MachineId>> {
         let &(first, first_node) = self.imports.first()?;
+        // Fast path for contiguous 1-based boundary IDs: check the direct offset
+        // before falling back to binary search on sparse IDs.
         let start_node = if boundary < first {
             return None;
         } else if boundary == first {
@@ -122,11 +126,11 @@ impl TerminalImportPaths {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalExecutionRequirements {
-    pub imports: Vec<BoundaryMachineId>,
-    pub missing_providers: Vec<BoundaryMachineId>,
-    pub external_completions: Vec<TerminalExternalCompletionDemand>,
-    pub scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId>,
-    pub scalar_entry_conditions: Vec<semantic_vocabulary::ScalarApplicationId>,
+    pub imports: Vec<BoundaryMachineId>, // Sorted, deduplicated boundary slots that need host or component adapters.
+    pub missing_providers: Vec<BoundaryMachineId>, // Sorted, deduplicated installation-bound or provider-backed slots without a selected provider.
+    pub external_completions: Vec<TerminalExternalCompletionDemand>, // Sorted, deduplicated process-exit / external-completion sites requiring admission.
+    pub scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId>, // Sorted, deduplicated scalar applications read directly or via inline storage extents.
+    pub scalar_entry_conditions: Vec<semantic_vocabulary::ScalarApplicationId>, // Evaluated scalar applications whose entry machine is reachable and carries conditions.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1040,6 +1044,8 @@ fn check_reach(
                     .filter_map(|action| action.invoked_machine()),
             );
         }
+        // Record the first caller ordinal that schedules each newly queued
+        // callee so `TerminalImportPaths::call_path` walks a rooted tree.
         if let Some(index) = ordinal {
             pending_parents.resize(pending.len(), index);
         }

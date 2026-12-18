@@ -1,17 +1,21 @@
-/*
-We admit and execute the selected provider's produced fixed-frame native adapter.
+// We admit and execute a selected provider's fixed-frame native adapter inside
+// the private sponsor worker process.
+//
+// Admission joins the boundary declaration, calling application, exact borrowed
+// storage layouts, and emitted native foreign adapter product while the
+// interpreter enforces requires, claims, guarantees, and crash routes. Before
+// each call, `prepare_original_storage` establishes shared-memory original homes
+// and links pointer slots inside the worker; `handle_effect_with_buffers`
+// marshals scalar values, borrowed loans, and byte views, invokes the worker
+// adapter, maps real CPU traps to `CrashCause::Trap`, and completes mutable
+// write-backs, reference outputs, or shared provider-reference leases.
 
-Admission joins the boundary declaration, native telescope, exact borrowed
-storage layout, and emitted native foreign adapter product while the interpreter
-checks requires, claims, guarantees, and crash routes. No loader name, fixture
-identity, or observed C token selects semantics.
-
-The private worker supplies no additional service authority on its own: explicit
-filesystem delegation admits exact OS operations through its guest descriptor
-namespace, explicit native-service delegation admits package-local service
-reach, and standard descriptors retain their finite input and buffered output
-bindings selected before the invocation's storage presentation is captured.
-*/
+// The private worker supplies no additional service authority on its own, and
+// no loader name, fixture identity, or observed C token selects semantics.
+// Explicit filesystem delegation admits exact OS operations through its guest
+// descriptor namespace (keeping finite input and buffered output bindings on
+// standard descriptors before storage capture), and explicit native-service
+// delegation admits only package-local service reach.
 
 mod original_homes;
 mod provider_results;
@@ -154,12 +158,12 @@ pub(super) struct NativeImport<'host> {
     native: NativeContext,
     adapter: NativeAdapterId,
     parameters: Vec<Parameter>,
-    storage_arguments: Vec<usize>,
+    storage_arguments: Vec<usize>, // Every structural formal index, requested with original storage.
     result: ResultCodec,
     references: reference_outputs::ReferenceOutputs,
     filesystem: Option<super::filesystem::FilesystemCall>,
     filesystem_header: Option<NativeHomeId>, // Private marshalling storage reused across synchronous calls.
-    modeled_descriptor: Option<super::descriptor_io::DescriptorIoImport<'host>>,
+    modeled_descriptor: Option<super::descriptor_io::DescriptorIoImport<'host>>, // Serves stdin/stdout/stderr on filesystem-delegated stream calls.
 }
 
 impl<'host> NativeImport<'host> {
@@ -979,6 +983,8 @@ impl TerminalEffectHandler for NativeImport<'_> {
     }
 }
 
+// Distinguish real CPU traps (SIGILL/SIGTRAP on Unix; STATUS_ILLEGAL_INSTRUCTION
+// and STATUS_BREAKPOINT on Windows) from protocol or IPC failures.
 fn actual_trap(error: &native_provider_runtime::NativeProviderError) -> bool {
     let Some(status) = error.status else {
         return false;

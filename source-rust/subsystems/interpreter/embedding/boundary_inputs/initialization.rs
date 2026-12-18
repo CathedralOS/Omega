@@ -1,3 +1,6 @@
+// Pre-binding overlap check ensuring zero-initialized arguments, complete contents,
+// established erased fields, and per-field/view inputs target disjoint storage paths.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::structural_inputs::TerminalStructuralInputs;
 use terminal_semantics::structural_paths_may_overlap;
@@ -52,6 +55,8 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
                         && structural_paths_may_overlap(&root.path, other.path.iter().chain(suffix))
                 })
         };
+        // Only compare against earlier initializers (`take(position)`) to avoid
+        // repeating symmetric overlap pairs while still catching duplicate indices.
         if initializers()
             .take(position)
             .any(|(other, _)| overlaps(other, &[]))

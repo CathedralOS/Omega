@@ -1,17 +1,25 @@
-/*
-We bind admitted native host operation slots (`bind`,
-`HostContext`) to typed interpreter adapters.
+// We bind admitted host operation slots (`bind`, `HostContext`) to typed
+// interpreter adapters and return `InstalledAdapters` recording which slots
+// won descriptor, numeric, timer, or synchronous contracts.
+//
+// Each slot's `BoundarySettlementRealization` selects its family while its
+// complete declaration selects the typed adapter. Builtin realizations bind
+// directly (`BufferedOutput`, `NumericImport`, `WasmIntrinsicImport`);
+// `NormalizedForeignCall` realizations are matched in priority order across
+// specialized in-host adapters (process/command-line, topology, confined
+// filesystems, stdio, numerics, allocation/VM, clock, descriptor I/O, network
+// address, GUI, Wasm) before falling back to an explicit isolated
+// `native_provider::NativeImport`. Every modeled foreign call passes
+// `admit_exact_foreign_call` (valid entry mechanism, no callback
+// materializations, no unsupported proof/output residue, normal completion, and
+// a validated `CallSignature`).
 
-A slot's realization selects its semantics while its complete declaration
-selects the typed adapter. Modeled services pass `admit_exact_foreign_call`
-(valid entry mechanism, identified provider-plan report, no callback
-materializations, no unsupported proof/output residue, normal completion, and a
-validated `CallSignature`) plus their family-specific declaration/ABI shape
-rules. Separately sponsored native providers (`native_provider`) join the
-complete produced ABI and original homes, with semantic completion still owned
-by Psi. Output stays buffered in `BufferedStreams`, and standard input consumes
-only the caller's finite replay stream through an instance-private cursor.
-*/
+// Scope boundary: `HostContext::new` refuses combining `Mapped` directories
+// with an unrestricted native provider or native services because a native
+// worker cannot be confined to directory mappings. Output stays in
+// `BufferedStreams`, stdin reads only the caller's finite replay stream, and
+// only the winning adapter contributes serial synchronization facts to
+// `InstalledAdapters`.
 
 macro_rules! import_signature_via_clone {
     ($name:ty) => {
@@ -450,17 +458,17 @@ pub(super) fn matches_c_library_symbol(
 }
 
 pub struct HostContext<'host> {
-    output: buffered_output::BufferedStreams,
-    input: Option<std::sync::Arc<std::sync::Mutex<Box<dyn std::io::Read + Send + 'host>>>>,
-    clock: Option<std::sync::Arc<std::sync::Mutex<clock::TerminalClockEnvironment>>>,
-    addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>,
+    output: buffered_output::BufferedStreams, // Shared across root and child components.
+    input: Option<std::sync::Arc<std::sync::Mutex<Box<dyn std::io::Read + Send + 'host>>>>, // Finite replay stdin cursor; `None` denies stdin.
+    clock: Option<std::sync::Arc<std::sync::Mutex<clock::TerminalClockEnvironment>>>, // Shared snapshot or live clock environment.
+    addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>, // Append-only opaque `in_addr` store.
     native: native_provider::NativeContext,
     filesystem: filesystem::FilesystemContext,
-    host_directory: Option<std::path::PathBuf>,
-    mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>,
+    host_directory: Option<std::path::PathBuf>, // Set only for `HostDirectory`; also sets the native sponsor's cwd.
+    mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>, // Set only for `Mapped`; mutually exclusive with native sponsor.
     program_launch: program_launch::TerminalProgramLaunchDelegation,
     guest_arguments: Vec<String>,
-    allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>,
+    allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>, // Shared emulated heap/VM allocation table; charged to containment account when present.
 }
 impl<'host> HostContext<'host> {
     pub(crate) fn with_output_limits(

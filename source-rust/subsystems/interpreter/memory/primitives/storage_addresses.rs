@@ -1,3 +1,5 @@
+// Resolves storage locations to canonical `ScalarStorageAddress` identities, encodes them into injective non-zero odd `u64` tokens, and computes observed location alignments.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorageHome;
 use crate::boundary::values::{
@@ -29,9 +31,9 @@ pub(crate) enum ScalarStorageAddressKey {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ScalarStorageAddress {
-    namespace: u64,
-    root: u64,
-    path: Vec<Coordinate>,
+    namespace: u64, // Per-instance exposure namespace; keeps identical paths in separate instances distinct.
+    root: u64,      // Opaque structural identity of the owning allocation root.
+    path: Vec<Coordinate>, // `(kind, id)` steps: 0=index, 1=field, 2=case, 3=member scalar field, 4=case payload scalar field.
 }
 
 /// An interval in one original packed array, in the issuing instance's coordinates.
@@ -93,6 +95,9 @@ impl ScalarStorageAddress {
     }
 }
 
+// Appends `value + 1` in a self-delimiting Elias-gamma-style bit prefix
+// (`width - 1` zero bits followed by the `width`-bit binary value) so variable-
+// length coordinate sequences decode unambiguously without collisions.
 fn append_code(bits: &mut u64, value: u64) -> Result<(), TerminalInterpretError> {
     let value = value.checked_add(1).ok_or_else(exhausted)?;
     let width = u64::BITS - value.leading_zeros();
@@ -108,6 +113,8 @@ fn append_code(bits: &mut u64, value: u64) -> Result<(), TerminalInterpretError>
     Ok(())
 }
 
+// Packs `(namespace, root, path)` into a single injective `u64` with a trailing
+// 1 bit so every valid encoded address is non-zero and odd.
 fn encode(namespace: u64, root: u64, path: &[Coordinate]) -> Result<u64, TerminalInterpretError> {
     let mut bits = 1;
     append_code(&mut bits, namespace)?;

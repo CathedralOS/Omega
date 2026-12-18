@@ -1,3 +1,5 @@
+// Initializes `TerminalExecution` from an admitted program and entry inputs, reserves projected host identities, and provides scalar/structural lookup helpers.
+
 use super::*;
 
 impl<'artifact> TerminalExecution<'artifact> {
@@ -71,6 +73,9 @@ impl<'artifact> TerminalExecution<'artifact> {
         installation: Option<&TerminalRuntimeSupplies>,
         account: Option<EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
+        // Validate entry erased inputs, reserve the root frame's storage lease,
+        // and bind all scalar/structural arguments before constructing the
+        // live execution state so a startup refusal never leaks half-bound tables.
         let current_machine = program.resolve_entry(installation)?;
         validate_empty_erased_invocation_inputs(&program.catalogs, current_machine).map_err(
             |reason| TerminalInterpretError::UnsuppliedErasedEntryInputs {

@@ -1,13 +1,25 @@
-/*
-    Host embedding lifecycle for Terminal Psi: immutable `TerminalProgram`
-    loading, `TerminalInstance` instantiation, import adapter binding, and
-    post-return borrowed storage and loan observation.
-
-    We share decoded or borrowed canonical modules across independent guest
-    instances, verify import adapters and runtime supplies before execution,
-    and expose read-only post-return observations without leaking internal
-    storage authority.
-*/
+// Immutable admitted program wrapper (`TerminalProgram` / `AdmittedTerminalProgram`)
+// and lazy per-context declaration caches for Terminal Psi embedding.
+//
+// We share a canonical module (`ProgramStorage::Borrowed` or `Retained`) across
+// independent `TerminalInstance` activations via `Arc<AdmittedTerminalProgram>`.
+// Declaration lookups (`machines`, `structural_types`, `boundary_machines`)
+// return zero-copy `ProgramDeclarations` views that overlay admitted
+// `target_layouts` or `scalar_geometry` replacements without cloning the
+// module. Derived tables (`memberships`, `package_sites`, `primitive_stores`,
+// `claim_roster`, `compiled` VM bytecode, and `callable_values`) initialize
+// lazily inside `OnceLock`s so invocations that never touch a feature pay
+// nothing for it; `with_context` shares `catalogs` and module-level
+// `callable_values` while resetting the layout- and geometry-dependent caches.
+// In tests, `ProgramStorage::Fixture` mutates its module in place and therefore
+// bypasses those `OnceLock` caches.
+//
+// This module owns immutable program representation, declaration indexing, and
+// context caching. Admission entry points, runtime supply validation, and
+// execution setup live in `execution.rs`; mutable per-invocation state and
+// adapter bindings live in `crate::embedding::instance::TerminalInstance`.
+//
+// Unit tests live in `program/tests.rs`.
 
 pub(crate) mod declarations;
 mod execution;
@@ -29,10 +41,13 @@ use terminal_psi::{
 };
 
 pub(crate) struct AdmittedTerminalProgram<'artifact> {
+    // Immutable module identity, backing storage, and layout/geometry overlays
     pub(crate) identity: terminal_codec::TerminalExecutionIdentity,
     pub(crate) catalogs: std::sync::Arc<ProgramStorage<'artifact>>,
     pub(crate) target_layouts: Option<std::sync::Arc<psi_target_layouts::AdmittedTargetLayouts>>,
-    pub(crate) scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>,
+    pub(crate) scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>, // Shadows `target_layouts.resolved_records()` when present.
+
+    // Lazily derived per-context caches (bypassed for mutable `ProgramStorage::Fixture`)
     /// Prepared from this exact declaration view, including any layout
     /// or scalar-geometry replacements, the first time execution asks,
     /// and kept unchanged for the life of this program.

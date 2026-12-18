@@ -1,3 +1,6 @@
+// Host-facing structural loan buffer (`TerminalBoundaryStructuralBuffer`) and
+// reference selection token (`TerminalBoundaryReferenceSelection`), gating mutations to mutable borrows.
+
 use crate::boundary::effects::TerminalEffectRejection;
 use crate::boundary::effects::original_storage::TerminalOriginalStorageLoan;
 use crate::storage::structural_storage::contents::TerminalBoundaryStorageValue;
@@ -8,17 +11,17 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment};
 #[derive(Debug)]
 pub struct TerminalBoundaryStructuralBuffer {
     pub(crate) original_storage: Option<TerminalOriginalStorageLoan>,
-    pub(crate) identity: Arc<()>,
+    pub(crate) identity: Arc<()>, // Pointer-compared token pairing this buffer with its `StructuralLoanBinding` or `OwnedPayloadSnapshot`.
     pub(crate) argument_index: usize,
     pub(crate) access: StructuralAccess,
     pub(crate) structural_type: StructuralTypeId,
     pub(crate) values: Vec<TerminalBoundaryStorageValue>,
-    pub(crate) references: Vec<BoundaryReferenceReplacement>,
+    pub(crate) references: Vec<BoundaryReferenceReplacement>, // Unique per destination path; only accepted when `access == MutableBorrow`.
 }
 
 #[derive(Debug, Clone)]
 pub struct TerminalBoundaryReferenceSelection {
-    pub(crate) identity: Arc<()>,
+    pub(crate) identity: Arc<()>, // Pointer-compared in `PartialEq` so selections from distinct captures never alias.
     pub(crate) argument_index: usize,
     pub(crate) path: Vec<Path>,
     pub(crate) access: StructuralAccess,

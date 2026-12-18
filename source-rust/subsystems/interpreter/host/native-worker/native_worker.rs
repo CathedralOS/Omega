@@ -1,15 +1,20 @@
-/*
-We run the isolated provider worker loop (`run_worker_if_requested`, `Worker`):
-load exact adapter images, attach shared original homes, and serve serialized
-calls.
-
-Code and mappings remain resident inside `ManuallyDrop<Worker>` until
-`std::process::exit`, including across native `atexit` and TLS callbacks.
-On Linux (`__errno_location`), macOS (`__error`) and Windows
-(`GetLastError`/`SetLastError`), we save and restore guest thread error state
-immediately around native adapter entry so worker IPC and loader housekeeping
-never clobber guest observations.
-*/
+// We run the isolated provider worker loop (`run_worker_if_requested`,
+// `Worker`): consume the sponsor's environment handshake once, connect over
+// the private channel, load exact adapter images verified by BLAKE3 digest,
+// attach shared physical homes, and serve serialized call and reference
+// requests.
+//
+// Code and mappings remain resident inside `ManuallyDrop<Worker>` until
+// `std::process::exit`, so native `atexit` and TLS callbacks never execute
+// against unmapped libraries or homes. On Linux (`__errno_location`), macOS
+// (`__error`), and Windows (`GetLastError`/`SetLastError`), we save and restore
+// guest thread error state immediately around native adapter entry so worker
+// IPC and loader housekeeping never clobber guest observations.
+//
+// This worker trusts only its authenticated sponsor channel for adapter bytes
+// and geometry; it enforces structural bounds (digest match, dense ordinals,
+// alignment, and referent extents) and never decides semantic ownership or
+// loan lifetimes.
 
 use crate::{
     channel,
@@ -33,7 +38,9 @@ pub const ROOT_ENV: &str = "OMEGA_INTERNAL_NATIVE_PROVIDER_ROOT";
 pub const TIMEOUT_ENV: &str = "OMEGA_INTERNAL_NATIVE_PROVIDER_TIMEOUT_MS";
 
 const MAX_SPONSOR_TIMEOUT_MS: u64 = 3_600_000;
+// @Volatile: minimum wire size of `Geometry::read` (8-byte extent + 8-byte alignment + 1-byte referent tag).
 const PARAMETER_GEOMETRY_MIN_BYTES: usize = 17;
+// Stack-allocated pointer table avoids a heap `Vec` for calls with at most 8 arguments.
 const INLINE_ARGUMENT_POINTER_SLOTS: usize = 8;
 
 fn validate_sponsor_timeout_ms(timeout_ms: u64) -> io::Result<Duration> {
@@ -95,9 +102,9 @@ struct Adapter {
 }
 
 struct ProviderReference {
-    adapter: u64,
-    address: usize,
-    extent: usize,
+    adapter: u64,   // Installing adapter ordinal; checked on every read and release.
+    address: usize, // Non-null, aligned raw pointer returned by the foreign provider.
+    extent: usize,  // Admitted byte extent of the referent; bounds all reads.
 }
 
 struct GuestErrorSlot {
@@ -106,10 +113,10 @@ struct GuestErrorSlot {
 }
 
 pub(crate) struct Worker {
-    adapters: Vec<Adapter>, // Retained through process teardown so atexit/TLS callbacks never see unloaded code.
-    pub(crate) homes: Vec<SharedBacking>,
-    provider_references: Vec<Option<ProviderReference>>,
-    directory: PathBuf,
+    adapters: Vec<Adapter>, // @Leak: retained through `std::process::exit` so atexit/TLS callbacks never see unloaded code.
+    pub(crate) homes: Vec<SharedBacking>, // Indexed 1-based by home ordinal (`occurrence_index`).
+    provider_references: Vec<Option<ProviderReference>>, // Indexed 1-based; released slots become `None` and are never reused.
+    directory: PathBuf, // Private sponsor directory holding adapter images and backing files.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     guest_errno: libc::c_int, // Restored into the live POSIX errno TLS slot around native entry.
     #[cfg(windows)]
@@ -213,6 +220,8 @@ pub fn run_worker_if_requested() {
                 wire::send(&mut stream, &response.0)?;
                 return Ok(());
             }
+            // @Volatile: request tags 1..=9 must stay in sync with `native_sponsor.rs`,
+            // `native_provider_runtime`, `pointer_links`, and `provider_references`.
             let result = match tag {
                 1 => worker.install(cursor),
                 2 => worker.attach(cursor),

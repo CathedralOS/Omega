@@ -1,3 +1,5 @@
+// Byte-layout element views (`RepresentationView`) that encode and decode scalar leaves in little-endian order over byte arrays, immutable bytes, provider allocations, or typed element views.
+
 use super::{ElementView, ElementViewBacking};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
@@ -20,9 +22,8 @@ type DecodedLeaf<'a> =
 
 pub(crate) struct RepresentationView {
     storage: ByteStorage,
-    // Byte offset within storage. Length and view windows count elements.
-    start: usize,
-    pub(crate) length: usize,
+    start: usize, // Byte offset within `storage`; `length` and `ElementView::window` count elements, not bytes.
+    pub(crate) length: usize, // Element count reachable from `start` at stride `layout.size`.
     layout: RepresentationElementLayout,
 }
 
@@ -422,6 +423,7 @@ impl TerminalExecution<'_> {
         expected: ScalarType,
         closed: ClosedScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        // Assemble leaf bytes in little-endian order before interpreting them as the target scalar type.
         let width = scalar_width(closed)?;
         let mut bits = 0_u64;
         match &representation.storage {
@@ -502,6 +504,7 @@ impl TerminalExecution<'_> {
             }
             ByteStorage::Immutable(bytes) => bytes.get(index).copied().ok_or(malformed()),
             ByteStorage::Typed { source, layout } => {
+                // Project a byte index back to its owning source element and scalar leaf, then extract the single requested byte.
                 let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
                 if stride == 0 {
                     return Err(malformed());
@@ -563,6 +566,7 @@ impl TerminalExecution<'_> {
         let closed = self.closed_scalar(scalar.scalar_type())?;
         let (position, _) =
             representation.scalar_position(view, index, path, scalar.scalar_type(), closed)?;
+        // Assemble leaf bytes in little-endian order before interpreting them as the target scalar type.
         let width = scalar_width(closed)?;
         match &representation.storage {
             ByteStorage::Provider {

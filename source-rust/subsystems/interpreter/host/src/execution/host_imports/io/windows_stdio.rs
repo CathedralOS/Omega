@@ -1,14 +1,6 @@
-// Trusted Windows standard-stream host import adapter (`GetStdHandle`,
-// `ReadFile`, `WriteFile`, `GetLastError`) over the interpreter's finite
-// replay input and private buffered output (`BufferedStreams`).
-//
-// Only declarations that reach `StandardInput`, `StandardOutput`, or
-// `StandardError` (never `Filesystem*`) are admitted for `GetStdHandle`,
-// `ReadFile`, and `WriteFile`; `GetLastError` is admitted as a fallback after
-// `WindowsFilesystemImport` when no confined mapped Windows filesystem claimed
-// it. Standard stream handles are mapped onto private sentinel IDs (`100` for
-// stdin, `101` for stdout, `102` for stderr) so `ReadFile`/`WriteFile` never
-// touch real host OS handles.
+// We adapt Windows standard-stream host imports (`GetStdHandle`, `ReadFile`,
+// `WriteFile`, `GetLastError`) over finite replay input and private buffered
+// output (`BufferedStreams`).
 
 use std::io::Read;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,6 +29,8 @@ const STD_INPUT_HANDLE: i64 = -10;
 const STD_OUTPUT_HANDLE: i64 = -11;
 const STD_ERROR_HANDLE: i64 = -12;
 
+// Private sentinel IDs returned by `GetStdHandle` so `ReadFile` and `WriteFile`
+// never pass real host OS handles.
 const HANDLE_STDIN: i64 = 100;
 const HANDLE_STDOUT: i64 = 101;
 const HANDLE_STDERR: i64 = 102;
@@ -183,9 +177,9 @@ pub(in crate::execution::host_imports) struct WindowsStdIoImport<'input> {
     i64_type: IntegerType,
     i32_type: IntegerType,
     u32_type: IntegerType,
-    input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
-    output: BufferedStreams,
-    last_error: Arc<AtomicU32>,
+    input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>, // Finite replay stdin; None refuses ReadFile.
+    output: BufferedStreams,    // Private buffered stdout/stderr sink.
+    last_error: Arc<AtomicU32>, // Shared per-invocation Win32 error code read by GetLastError.
 }
 
 impl<'input> WindowsStdIoImport<'input> {
@@ -226,6 +220,9 @@ impl<'input> WindowsStdIoImport<'input> {
                     return Ok(None);
                 }
             }
+            // Only declarations reaching StandardInput/Output/Error (never
+            // Filesystem*) are admitted here; GetLastError is a fallback when
+            // WindowsFilesystemImport did not claim it.
             WindowsStdIoOperation::GetLastError => {
                 if !allow_get_last_error || !declaration.fixed_service_reach.is_empty() {
                     return Ok(None);
@@ -259,6 +256,9 @@ impl<'input> WindowsStdIoImport<'input> {
                     result: Some(ValueShape::integer(8, 8)),
                 }
             }
+            // Only declarations reaching StandardInput/Output/Error (never
+            // Filesystem*) are admitted here; GetLastError is a fallback when
+            // WindowsFilesystemImport did not claim it.
             WindowsStdIoOperation::GetLastError => {
                 if !declaration.scalar_parameters.is_empty()
                     || !declaration.structural_parameters.is_empty()
@@ -452,6 +452,9 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                 };
                 self.i64_result(handle)
             }
+            // Only declarations reaching StandardInput/Output/Error (never
+            // Filesystem*) are admitted here; GetLastError is a fallback when
+            // WindowsFilesystemImport did not claim it.
             WindowsStdIoOperation::GetLastError => {
                 if !byte_buffers.is_empty()
                     || !storage_buffers.is_empty()

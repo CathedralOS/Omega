@@ -1,13 +1,5 @@
-/*
-We link and compare pointers inside the worker's address space (`link_pointer`,
-`pointer_matches`, `returned_pointer_matches`).
-
-Because shared mappings reside at different virtual addresses in the host and
-worker processes, the sponsor supplies checked `NativeHomeId` and range
-identities rather than raw addresses. When comparing a returned 8-byte word with
-an admitted home range, the word acts purely as an address selector and is never
-dereferenced.
-*/
+// Links and compares pointers inside the worker's address space using checked
+// `NativeHomeId` and range coordinates rather than host virtual addresses.
 
 use crate::{
     native_provider_runtime::{NativeHomeId, NativeProviderError, NativeProviderProcess},
@@ -18,15 +10,15 @@ use std::io;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativePointerSlot {
-    pub home: NativeHomeId,
-    pub offset: usize,
+    pub home: NativeHomeId, // Must match the active incarnation era.
+    pub offset: usize,      // 8-byte aligned offset within `home` holding a pointer word.
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativePointerTarget {
-    pub home: NativeHomeId,
+    pub home: NativeHomeId, // Must match the active incarnation era.
     pub offset: usize,
-    pub byte_size: usize,
-    pub alignment: usize,
+    pub byte_size: usize, // Extent checked against the mapped home before resolving.
+    pub alignment: usize, // Power-of-two alignment checked in both host and worker.
 }
 
 impl NativeProviderProcess {
@@ -128,6 +120,8 @@ impl Worker {
             .home(home)
             .ok_or_else(|| invalid("returned pointer target has no mapped home"))?
             .pointer(offset, extent, alignment)?;
+        // Compare raw address bytes only; `actual` is an untrusted address
+        // selector and is never dereferenced.
         Ok(vec![u8::from(actual == (target as u64).to_le_bytes())])
     }
 

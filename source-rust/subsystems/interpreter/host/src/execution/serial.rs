@@ -1,5 +1,6 @@
-//! The host owns the final installation. Neither a retained projection nor
-//! an approval supplied by the guest can be used to construct an invocation.
+// We verify the installed call graph and synchronization facts before stepping
+// a Psi invocation so neither a retained projection nor guest approval can
+// forge an unauthorized installation.
 
 use super::TerminalRuntimeError;
 use super::host_imports::InstalledAdapters;
@@ -8,9 +9,9 @@ use terminal_interpreter::{TerminalExecutionStatus, TerminalInstance, TerminalIn
 
 #[derive(Debug, PartialEq, Eq)]
 struct Body {
-    id: u64,
-    calls: Vec<u64>,
-    rows: Vec<(u8, u8)>,
+    id: u64,             // Machine identity; sparse, never used directly as an index.
+    calls: Vec<u64>,     // Direct callee IDs plus any installed local provider targets.
+    rows: Vec<(u8, u8)>, // `(row_tag, fact_code)` pairs in traversal order.
 }
 
 // A boundary call and a completion may have different resolutions. Keep
@@ -32,9 +33,9 @@ struct Projection {
     bindings: Bindings,
     // Per occurrence, in traversal order, including dormant and repeated exits.
     exits: Vec<(u64, u64)>,
-    entry: u64,
-    catalog: Vec<u64>,
-    bodies: Vec<Body>,
+    entry: u64,        // Installed entry machine ID; must appear in `bodies`.
+    catalog: Vec<u64>, // Populated iff any body contains a `(111, 10)` catalog call.
+    bodies: Vec<Body>, // One entry per module machine, in exact module roster order.
 }
 
 impl Projection {
@@ -410,7 +411,8 @@ impl Projection {
     }
 }
 
-// Keep this finite decision in the fragment reviewed by the Lean checker.
+// @Volatile: keep `resolution`, `allowed`, and the `psisync-v6.4` report
+// format in sync with the Lean synchronization checker.
 fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
@@ -446,7 +448,7 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
 
 pub(super) struct Invocation<'host, 'artifact> {
     instance: TerminalInstance<'host, 'artifact>,
-    report: String,
+    report: String, // Pre-formatted `psisync-v6.4` audit line captured at admission time.
 }
 
 impl<'host, 'artifact> Invocation<'host, 'artifact> {

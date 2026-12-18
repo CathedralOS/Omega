@@ -1,7 +1,6 @@
-//! Bound each path through the checked worker before taking the caller's loan.
-//! The interpreter stores control words as bytes so an arbitrary slice start
-//! needs no machine-pointer alignment. Structural carrier geometry still comes
-//! from this program's admitted target.
+// We bound worst-case frame byte demand for `Fixed` and `Split` activations and
+// read/write frame control words inside the caller's retained byte backing.
+
 use super::results::{RetainedBacking, RetainedDescriptor};
 use crate::boundary::errors::malformed;
 use crate::engine::execution::TerminalExecution;
@@ -23,11 +22,11 @@ const STATE_FINISHED: u8 = 2;
 
 /// Dense/sorted lookup table over a demand's frames and their measured local byte peaks.
 struct FrameTable<'a> {
-    ids: Vec<u64>,
+    ids: Vec<u64>, // Strictly increasing frame identities after last-wins dedup.
     frames: Vec<&'a TerminalTaskFrame>,
-    sizes: Vec<u64>,
-    dense_base: u64,
-    dense_slots: Vec<u32>,
+    sizes: Vec<u64>, // Peak bytes per frame (control word + max resident/crossing locals).
+    dense_base: u64, // Lowest frame ID when `dense_slots` is populated; 0 otherwise.
+    dense_slots: Vec<u32>, // Direct `id - dense_base -> slot` table (`u32::MAX` = absent); empty if sparse.
 }
 
 impl<'a> FrameTable<'a> {
@@ -115,6 +114,8 @@ impl<'a> FrameTable<'a> {
     }
 }
 
+// Only allocate a direct-index table when the ID span is at most 4x the entry
+// count (minimum 64); sparse IDs fall back to binary search in `FrameTable::slot`.
 fn build_dense_slots(sorted_ids: &[u64]) -> (u64, Vec<u32>) {
     let (Some(&first), Some(&last)) = (sorted_ids.first(), sorted_ids.last()) else {
         return (0, Vec::new());
@@ -136,9 +137,9 @@ fn build_dense_slots(sorted_ids: &[u64]) -> (u64, Vec<u32>) {
 
 /// Reusable postorder DFS state for flat indexed frame bounds.
 struct BoundWorkspace {
-    states: Vec<u8>,
-    bounds: Vec<u64>,
-    pending: Vec<(usize, bool)>,
+    states: Vec<u8>, // Per-slot DFS color (`STATE_UNVISITED` / `STATE_ENTERING` / `STATE_FINISHED`).
+    bounds: Vec<u64>, // Memoized max path byte bound for each `STATE_FINISHED` slot.
+    pending: Vec<(usize, bool)>, // Explicit DFS stack of `(slot, leaving)` to avoid host recursion.
 }
 
 impl BoundWorkspace {

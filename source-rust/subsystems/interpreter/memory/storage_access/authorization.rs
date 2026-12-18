@@ -1,4 +1,5 @@
-//! Authorize an operation against the admitted geometry and both live borrows.
+// Authorizes field and region-projection operations against admitted `ValidatedAccessFields` permissions, observation models, atomic orderings, and both live borrow polarities.
+
 use access_admission::{AccessFieldKey, ValidatedAccessFields};
 use language_core::atomic::AtomicOrderingPlan;
 
@@ -25,6 +26,8 @@ fn validate_descriptor_authorization(
         AccessOperation::Read => perms.read,
         AccessOperation::Take => perms.take,
         AccessOperation::Write => perms.write,
+        // Swap and compound mutation require Stable observation because external/device
+        // storage cannot synthesize generic read-modify-write sequences.
         AccessOperation::Swap => descriptor.observation() == ObservationModel::Stable && perms.swap,
         AccessOperation::CompoundMutation => {
             descriptor.observation() == ObservationModel::Stable && perms.read && perms.write
@@ -97,10 +100,10 @@ pub(crate) fn validate_operation_ordering(
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizedFieldAccess {
-    descriptor: FieldAccessDescriptor,
-    current_borrow: BorrowPolarity,
-    source_loan: BorrowPolarity,
-    operation: AccessOperation,
+    descriptor: FieldAccessDescriptor, // Admitted field or projected-region transfer descriptor.
+    current_borrow: BorrowPolarity,    // Borrow polarity of the immediate receiver.
+    source_loan: BorrowPolarity,       // Borrow polarity of the underlying source loan.
+    operation: AccessOperation,        // Specific operation authorized by this check.
 }
 
 impl AuthorizedFieldAccess {

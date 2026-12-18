@@ -1,6 +1,5 @@
-// Bounded private-worker framing (`Packet`, `Cursor`, `Geometry`). One in-flight
-// request on the owned duplex stream correlates its exact response; transport
-// success alone supplies no semantic completion or ownership receipt.
+// Bounded length-prefixed framing (`Packet`, `Cursor`, `Geometry`) for the
+// private worker IPC channel.
 
 use std::io::{self, Read, Write};
 pub(crate) const MAXIMUM_PACKET_BYTES: usize = 16 * 1024 * 1024;
@@ -46,6 +45,8 @@ pub fn exchange(stream: &mut dyn Duplex, bytes: &[u8]) -> io::Result<Vec<u8>> {
     if payload_len == 0 {
         return Ok(Vec::new());
     }
+    // Skip the 1-byte status tag and 8-byte payload length in place to reuse the
+    // response buffer without a second allocation.
     response.copy_within(9..9 + payload_len, 0);
     response.truncate(payload_len);
     Ok(response)
@@ -100,7 +101,7 @@ impl Packet {
 
 pub(crate) struct Cursor<'a> {
     bytes: &'a [u8],
-    offset: usize,
+    offset: usize, // Current read position; `finish` verifies `offset == bytes.len()`.
 }
 impl<'a> Cursor<'a> {
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
@@ -149,15 +150,15 @@ impl<'a> Cursor<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum BorrowGeometry {
-    Fixed { extent: usize, alignment: usize },
-    ByteView,
+    Fixed { extent: usize, alignment: usize }, // Single pointer word (8 bytes, 8-aligned) to a fixed referent.
+    ByteView,                                  // `(pointer, length)` pair (16 bytes, 8-aligned).
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Geometry {
-    pub(crate) extent: usize,
-    pub(crate) alignment: usize,
-    pub(crate) referent: Option<BorrowGeometry>,
+    pub(crate) extent: usize, // Carrier byte size; bounded by `MAXIMUM_PACKET_BYTES`.
+    pub(crate) alignment: usize, // Power-of-two carrier alignment; bounded by `MAXIMUM_PACKET_BYTES`.
+    pub(crate) referent: Option<BorrowGeometry>, // Present when the carrier carries a mapped-home pointer or view.
 }
 impl Geometry {
     pub(crate) fn write(self, packet: &mut Packet) {

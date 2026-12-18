@@ -1,7 +1,6 @@
 // We correlate actual worker pointers with captured typed endpoints of the
-// current invocation. Pointer equality only selects a candidate while Core
-// authenticates capture identity, lifetime anchors, access permissions, and
-// transactional descriptor restoration.
+// current invocation so pointer equality only selects candidates while Core
+// authenticates capture identity, lifetimes, and access.
 
 use super::super::SortedStructuralTypes;
 use super::values::{ReferenceCodecs, ReferenceField};
@@ -33,13 +32,13 @@ pub(super) struct CapturedInput<'a> {
 }
 
 pub(super) struct ReferenceOutputs {
-    types: Vec<StructuralTypeDeclaration>,
+    types: Vec<StructuralTypeDeclaration>, // Retained only when outputs or result regions need path resolution.
     parameters: Vec<StructuralTypeId>,
     outputs: Vec<BoundaryReferenceOutput>,
     result_regions: Vec<terminal_psi::TerminalDynamicReferenceRegion>,
-    exact_result_capture: bool,
+    exact_result_capture: bool, // True when a mutable-result capture candidate restricts matches to root paths.
     pub codecs: ReferenceCodecs,
-    captures: Vec<Capture>,
+    captures: Vec<Capture>, // Per-call snapshot populated in prepare_original_storage and matched on completion.
 }
 
 impl ReferenceOutputs {

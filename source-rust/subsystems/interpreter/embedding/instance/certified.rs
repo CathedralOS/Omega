@@ -1,6 +1,4 @@
-//! Only this module can assemble a runnable borrow. It is consumed by
-//! one dispatch, so a suspended invocation cannot carry its old bindings
-//! into a different owner or lend its approval to another frame.
+// Certified execution dispatch (`CertifiedPsi`, `CertifiedStep`) and progress-checked `TerminalInstance` invocation.
 
 use super::*;
 use crate::{TerminalArtifactInterpretError, TerminalScalarValue, TerminalStructuralInputs};
@@ -108,7 +106,7 @@ impl CertifiedPsi<'_> {
 /// Exclusive borrows bind the selected frame, handler and component table
 /// together. There is no constructor accepting a caller's admission bit.
 pub(crate) struct CertifiedStep<'step, 'host, 'artifact, H> {
-    execution: &'step mut TerminalExecution<'artifact>,
+    execution: &'step mut TerminalExecution<'artifact>, // Exclusive borrow ties one frame to one dispatch step.
     handler: &'step mut H,
     components: &'step mut ComponentBindings<'host, 'artifact>,
 }
@@ -206,6 +204,8 @@ impl TerminalInstance<'_, '_> {
         }
         .dispatch(meter)
         .map_err(TerminalInstanceError::Execution);
+        // Settle call observations into result custody only on normal completion;
+        // keep them across work-budget pauses and drop them on any crash or error.
         if let Some(observations) = execution.call_observations.as_mut() {
             match &status {
                 Ok(TerminalExecutionStatus::Complete(_)) => {

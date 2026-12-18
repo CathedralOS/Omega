@@ -1,5 +1,9 @@
+// Path resolution, symlink traversal, `realpath`, and sorted directory-entry
+// table helpers for `private_filesystem`.
 use super::*;
 
+// Check the first and last sorted entries before falling back to binary search
+// so boundary hits and sorted appends avoid binary-search overhead.
 fn search_directory_entry(entries: &[(Vec<u8>, NodeId)], name: &[u8]) -> Result<usize, usize> {
     let Some((first, _)) = entries.first() else {
         return Err(0);
@@ -195,12 +199,10 @@ impl PrivateLinuxFilesystem {
             .map(|index| entries[index].1)
     }
 
-    /*
-        Resolve `path` relative to `at`. Every intermediate component must be a
-        searchable directory, following symlinks; the final component follows a
-        symlink only when `follow` is set. A trailing slash requires a directory
-        and therefore always follows.
-    */
+    // Resolve `path` relative to `at`. Every intermediate component must be a
+    // searchable directory, following symlinks; the final component follows a
+    // symlink only when `follow` is set. A trailing slash requires a directory
+    // and therefore always follows.
     pub(super) fn lookup(&self, at: i32, path: &[u8], follow: bool) -> Result<Lookup, i64> {
         if path.is_empty() {
             return Err(ENOENT);

@@ -1,5 +1,6 @@
-//! Real provider-cell reads test physical identity and bounded transport. The
-//! host above this API still owes every semantic access and lifetime contract.
+// Physical tests for retained provider-reference cells in `physical_tests`,
+// verifying exact occurrence identity, bounded reads, and worker-local fault
+// containment.
 
 use super::{Command, TIMEOUT, native_calls::compile_shared_library};
 use crate::native_provider_runtime::test_session::TestProviderProcess;

@@ -1,15 +1,20 @@
-/*
-We manage explicit matching-host filesystem delegation and its isolated guest
-descriptor and handle namespaces across Darwin, Linux, and Windows.
+// We manage explicit filesystem delegation (`FilesystemContext`) and isolated
+// guest descriptor translation (`GuestDescriptorTable`) across Darwin, Linux,
+// and Windows.
+//
+// Exact OS mechanisms and normalized locators select adapters rather than
+// source requirement names, and `admit_service_ids` admits only toolchain-owned
+// filesystem services. Guest descriptors start at 3 (`slot_index = guest - 3`)
+// so 0, 1, and 2 remain bound to the independently supplied modeled standard
+// streams and never borrow the native worker's real stdio. A failed `close`
+// transitions the slot to `NativeDescriptor::Uncertain` rather than freeing it
+// so OS descriptor-number reuse cannot revive a stale guest handle.
 
-The native worker's channel and shared-mapping files are never exposed as guest
-descriptors. Exact OS mechanisms and normalized locators select adapters rather
-than source requirement names, and only toolchain-owned filesystem services are
-admitted. Standard descriptors (0, 1, 2) use the independently supplied modeled
-I/O streams and never borrow the worker's real standard streams, while failed
-close operations mark the guest descriptor or handle uncertain so OS number
-reuse cannot revive a stale guest handle.
-*/
+// Scope boundary: `Private` and `Mapped` delegations are served exclusively by
+// their confined in-host adapters (`linux`, `private_posix`, `darwin_mapped`,
+// `windows::mapped`) and never fall back to the native worker's process
+// namespace. The worker's own IPC channel and shared-mapping files are never
+// entered in `GuestDescriptorTable`.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -74,8 +79,8 @@ enum NativeDescriptor {
 
 #[derive(Default)]
 struct GuestDescriptorTable {
-    entries: Vec<Option<NativeDescriptor>>,
-    first_free_slot: usize,
+    entries: Vec<Option<NativeDescriptor>>, // Indexed by `guest_fd - 3`; `None` is free, `Uncertain` stays tombstoned.
+    first_free_slot: usize,                 // Lower bound for the lowest reusable slot index.
 }
 
 impl GuestDescriptorTable {
@@ -164,9 +169,9 @@ enum DescriptorEffect {
 pub(super) struct LibcFilesystemCall {
     context: FilesystemContext,
     descriptor: DescriptorEffect,
-    namespace_admission: Result<(), &'static str>,
-    path_argument_mask: u64,
-    flags_without_mode: Option<usize>,
+    namespace_admission: Result<(), &'static str>, // Deferred until call time for `DescriptorEffect::Io` so modeled stdio works without filesystem authority.
+    path_argument_mask: u64, // Bitmask of structural parameter indices carrying NUL-terminated path arrays.
+    flags_without_mode: Option<usize>, // Scalar index of `open`/`openat` flags when no `mode` parameter is present; rejects `O_CREAT`.
 }
 
 pub(super) enum FilesystemCall {

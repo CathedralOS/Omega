@@ -1,3 +1,5 @@
+// Captures and records resource-profile provider calls and verifies that lifecycle operations present an unmodified profile for the exact live extent binding.
+
 use super::ProviderStorageBinding;
 use crate::boundary::effects::AdmittedBoundarySupply;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -10,7 +12,7 @@ use terminal_psi::{StructuralAccess, StructuralArgument, TerminalAccessLifecycle
 pub(crate) struct PendingResourceProfile {
     boundary: BoundaryMachineId,
     provider: MachineId,
-    backing: Option<ProviderStorageBinding>,
+    backing: Option<ProviderStorageBinding>, // Snapshot of the extent's binding at call entry; must still match when consumed.
     result_type: StructuralTypeId,
 }
 
@@ -18,7 +20,7 @@ pub(crate) struct PendingResourceProfile {
 pub(crate) struct CompletedResourceProfile {
     pub(crate) boundary: BoundaryMachineId,
     pub(crate) provider: MachineId,
-    pub(crate) backing: Option<ProviderStorageBinding>,
+    pub(crate) backing: Option<ProviderStorageBinding>, // Ties this profile result to the exact binding it was queried for.
     pub(crate) result_type: StructuralTypeId,
 }
 

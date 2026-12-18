@@ -1,3 +1,5 @@
+// Drives nominal cleanup continuations, restores suspended caller frames, and installs completed return values (or preserves failed returns for storage accounting).
+
 use super::*;
 use crate::boundary::errors::malformed;
 use crate::engine::execution::FailedReturn;
@@ -144,6 +146,8 @@ impl TerminalExecution<'_> {
         &mut self,
         mut completed: CompletedReturn,
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
+        // Stash `completed` inside `self.failed_return` on any return-installation
+        // error so detached payload bytes stay accounted to this execution until drop.
         if let Err(error) = self.complete_activation_storage() {
             self.failed_return = Some(FailedReturn {
                 _completed: completed,

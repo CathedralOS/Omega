@@ -1,3 +1,5 @@
+// Unit tests verifying that compile-time undetermined NaNs cannot be observed as raw integer bits while runtime NaNs can.
+
 use super::*;
 use crate::storage::primitive_storage::scalar_reference_observation;
 use semantic_vocabulary::{IeeeFloatValue, IntegerSign, IntegerType, IntegerValue, ScalarType};

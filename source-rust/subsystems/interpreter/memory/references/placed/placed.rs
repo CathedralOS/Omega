@@ -1,3 +1,29 @@
+// Placed access references over RAM allocations, resident provider storage, and
+// borrowed external provider views.
+//
+// An `AccessReference` pairs a projected presentation value with one of three
+// physical `AccessStorage` backings: `Ram` (an owned allocation in an active
+// call frame or a `PrivateEntryRamAllocation` materialized at machine entry),
+// `Resident` (a live provider-owned allocation whose custody is tracked in
+// `provider_storage`), or `External` (a borrowed provider view validated
+// against an `AccessResourceCompatibility` profile). Every boundary call
+// targeting a `TerminalAccessViewPlan` validates live backing liveness via
+// `validate_access_backing` and checks field/region policy via
+// `authorize_ram_transfer` before dispatching to `scalar`, `transfer`, or
+// resident structure execution. For private entry RAM, `observe_private_entry_ram`
+// serializes the final scalar cells back into little-endian bytes only after a
+// normal `Unit` return with all loans retired.
+
+// Scope boundary: layout-plan admission, resource-profile compatibility, and
+// borrow-polarity authorization live in `access_admission` and
+// `storage_access`. This module enforces those admitted plans against live
+// interpreter frames and provider descriptors, and refuses structural
+// transfers whenever the backing cannot retain resident custody.
+
+// Submodules: `scalar` (scalar read/write/take/swap), `transfer` (structural
+// ownership transfers on frame-backed RAM), and `view` (establishing external
+// provider views).
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalStructuralValue,
@@ -15,12 +41,12 @@ pub(crate) mod view;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccessReference {
-    storage: AccessStorage,
-    pub(crate) presentation: TerminalStructuralValue,
-    pub(crate) access: StructuralAccess,
-    pub(crate) selected_field: Option<u32>,
-    projection: Vec<terminal_psi::StructuralPathSegment>,
-    pub(crate) source: TerminalStructuralValue,
+    storage: AccessStorage, // Physical backing (frame/entry RAM, resident provider, or external view).
+    pub(crate) presentation: TerminalStructuralValue, // Current projected view type seen by the guest.
+    pub(crate) access: StructuralAccess, // Borrow authority granted by this reference (SharedBorrow or MutableBorrow).
+    pub(crate) selected_field: Option<u32>, // Access slot index once projected into a view plan's field accessor.
+    projection: Vec<terminal_psi::StructuralPathSegment>, // Path accumulated beneath `selected_field` inside a region accessor.
+    pub(crate) source: TerminalStructuralValue, // Original underlying allocation or provider carrier value.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,18 +54,18 @@ enum AccessStorage {
     Ram {
         correspondence: terminal_semantics::AccessRamCorrespondence,
         home: AccessRamHome,
-        byte_offset: u64,
+        byte_offset: u64, // Byte offset of `source` within the root allocation.
     },
     Resident {
         carrier: semantic_vocabulary::StructuralTypeId,
-        owner: StructuralRuntimePlace,
+        owner: StructuralRuntimePlace, // Provider descriptor home checked for liveness on every access.
         binding: crate::storage::provider_storage::ProviderStorageBinding,
     },
     External {
         carrier: semantic_vocabulary::StructuralTypeId,
-        owner: StructuralRuntimePlace,
+        owner: StructuralRuntimePlace, // Provider descriptor home checked for liveness on every access.
         binding: crate::storage::provider_storage::ProviderStorageBinding,
-        compatibility: access_admission::AccessResourceCompatibility,
+        compatibility: access_admission::AccessResourceCompatibility, // Admitted supply compatibility for borrowed external transfers.
     },
 }
 
@@ -113,20 +139,20 @@ impl AccessReference {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AccessRamHome {
     Frame {
-        depth: usize,
+        depth: usize, // Call-stack frame depth owning `place`.
         machine: MachineId,
         place: PlaceId,
-        allocation: TerminalStructuralValue,
+        allocation: TerminalStructuralValue, // Exact allocation value expected to remain live at `(depth, place)`.
     },
     PrivateEntry {
         recipe: psi_entry_memory::CheckedPrivateEntryRamRecipe,
-        allocation: TerminalStructuralValue,
+        allocation: TerminalStructuralValue, // Synthetic entry allocation observed on normal Unit return.
     },
 }
 
 pub(crate) struct PrivateEntryRamAllocation {
-    pub(crate) recipe: psi_entry_memory::CheckedPrivateEntryRamRecipe,
-    pub(crate) allocation: TerminalStructuralValue,
+    pub(crate) recipe: psi_entry_memory::CheckedPrivateEntryRamRecipe, // Checked entry-RAM field layout and initial contents.
+    pub(crate) allocation: TerminalStructuralValue, // Live structural identity whose scalar fields hold the mutable entry bytes.
 }
 
 impl TerminalExecution<'_> {

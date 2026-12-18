@@ -1,3 +1,5 @@
+// Evaluates compact (`<= 128`-bit) and arbitrary-precision integer arithmetic, comparisons, bitwise ops, shifts, casts, and bit counts while isolating host-address provenance.
+
 use crate::boundary::errors::{TerminalInterpretError, host_address_mixed, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};

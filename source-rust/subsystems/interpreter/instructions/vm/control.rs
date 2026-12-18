@@ -1,7 +1,4 @@
-//! Check control flow before publishing any lazy VM translation. Generic
-//! sites execute the original Psi instruction. A fast site must implement
-//! the same control action in the same position, including both successors.
-//! This check does not establish arithmetic or storage equivalence.
+// Validates control-flow equivalence of lazily compiled VM machines before publication and formats static `synchronization_vm` manifests.
 
 use super::*;
 use terminal_psi::{OperationResult, TerminalMachine, TerminalModule};

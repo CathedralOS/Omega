@@ -1,7 +1,21 @@
-// Inspect an explicitly retained completed `NativeArtifact` to construct the
-// interpreter's `TerminalNativeCodeLayoutEnvironment`. Private object machine
-// numbers are local to their own semantic artifacts, so we filter to layouts
-// matching this root's `TerminalPsiIdentity` without private function indirection.
+// We inspect a completed `RetainedNativeArtifact` to construct the
+// interpreter's `TerminalNativeCodeLayoutEnvironment`, either one-shot
+// (`execute`, `execute_sliced`, `execute_profiled`, `execute_streaming`) or
+// pre-extracted into `PreparedNativeImageLayouts` so callers can drop the
+// large object and executable image while keeping verified code regions and
+// manifest/target identity checks.
+//
+// For test cohorts that run many entries against one artifact,
+// `PreparedCohortHost` and `PreparedCohortSession` bind target layouts,
+// `TerminalProgram`, base supplies, and `TerminalCallableAnalysis` once so
+// concurrent worker threads share a single analysis table instead of
+// duplicating ~1+ GiB of projection data per entry.
+
+// Scope boundary: only root-artifact code layouts matching the exact manifest
+// identity and target are admitted (private object machine numbers stay local
+// to their own semantic artifacts). Raw host addresses cannot substitute for
+// a completed artifact, and inspection failures remain `NativeArtifactInspection`
+// rather than host capability unavailability.
 
 use crate::embedding::{HostedTerminalProgram, execute_installed};
 use crate::execution::execute_installed_with_analysis;
@@ -25,8 +39,8 @@ use native_artifact::RetainedNativeArtifact;
 /// }
 /// ```
 pub struct PreparedNativeImageLayouts {
-    manifest_identity: [u8; 32],
-    target: String,
+    manifest_identity: [u8; 32], // Must match the executing artifact's manifest identity byte-for-byte.
+    target: String,              // Exact canonical target name the image was linked for.
     layouts: TerminalNativeCodeLayoutEnvironment,
 }
 
@@ -135,14 +149,14 @@ fn admit_prepared_installation(
 /// `ModuleAnalyses::callable_values` for every test entry and prevents
 /// concurrent test workers from holding duplicate ~1+ GiB analysis tables.
 pub struct PreparedCohortHost<'program> {
-    artifact: &'program terminal_codec::CanonicalTerminalArtifact,
+    artifact: &'program terminal_codec::CanonicalTerminalArtifact, // Checked by pointer identity on each `execute_entry`.
     provisions: Option<&'program published_runtime_input::RuntimeExecutionProvisions>,
     target: &'program str,
     x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
     cpu_features: Option<target::CpuFeatureSet>,
     memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
-    program: terminal_interpreter::TerminalProgram<'program>,
-    base_installation: terminal_interpreter::TerminalRuntimeSupplies,
+    program: terminal_interpreter::TerminalProgram<'program>, // Target-bound once; shared across all cohort entries.
+    base_installation: terminal_interpreter::TerminalRuntimeSupplies, // Reused via `supplies_for_entry` per test machine.
 }
 
 /// Borrowed cohort execution session sharing one `TerminalCallableAnalysis`

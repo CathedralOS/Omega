@@ -1,11 +1,17 @@
-/*
-    Boundary values, results, entry result requests, result custody accounting,
-    error types, memory ordering, and native code layout environments.
+// Host/guest value and outcome vocabulary for Terminal Psi execution.
+//
+// We group every data type that crosses the interpreter boundary here:
+// - `values` defines scalar, structural, and aggregate values and runtime paths.
+// - `results` and `entry_results` define normal completion payloads, crashes,
+//   and entry result requests.
+// - `result_custody` accounts for retained storage bytes across returned values.
+// - `errors` defines the interpreter's rejection and malformation errors.
+// - `memory_ordering` and `native_code_layouts` carry host-supplied target
+//   memory-ordering and code-layout environments.
 
-    We define the scalar, structural, and aggregate values that cross between
-    an admitted Terminal Psi execution and its embedding host, along with the
-    status, crash, and error vocabulary reported at boundaries.
-*/
+// Scope boundary: this module only defines the boundary data types and their
+// accounting helpers. Staging loans and committing host responses belong to
+// `boundary_effects` and `boundary_storage_inputs`.
 
 pub(crate) mod entry_results;
 pub(crate) mod errors;

@@ -1,3 +1,5 @@
+// Resolves structural paths through live places, aggregate views, element views, placed access presentations, and reference hops into a `ResolvedStructuralProjection`.
+
 use super::*;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 
@@ -490,6 +492,8 @@ impl TerminalExecution<'_> {
                     package_endpoint,
                 );
             }
+            // Split the remaining path at the next hop that changes storage coordinates:
+            // either a `Referent` dereference or a `FixedIndex` into an `ElementView`.
             let mut boundary = None;
             for (position, segment) in remaining.iter().enumerate() {
                 if *segment == StructuralPathSegment::Referent {
@@ -682,6 +686,8 @@ impl TerminalExecution<'_> {
                 let (declared_referent, authority) =
                     self.reference_contract(value.structural_type)?;
                 let captured = self.reference_referents.get(&home).ok_or(malformed())?;
+                // A package return origin can name an opaque witness field directly; only at
+                // the final `Referent` hop do we unwrap to the captured concrete referent type.
                 let referent_type = if package_endpoint == Some(declared_referent)
                     && remaining.len() == boundary + 1
                 {

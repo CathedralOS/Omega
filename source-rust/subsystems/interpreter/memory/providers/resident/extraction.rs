@@ -1,3 +1,5 @@
+// Extracts a live resident value out of provider storage back into guest structural ownership, verifying stable read coverage, decoding the value image, and freeing the resident slot.
+
 use super::ProviderStorageBinding;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
@@ -144,6 +146,8 @@ impl TerminalExecution<'_> {
                 "extraction profile differs from the original admitted allocation supply",
             ));
         }
+        // Verify contiguous `StableCapability::Read | ReadWrite` regions cover
+        // `[0, required)` before reading any bytes from the backing allocation.
         let mut covered = 0;
         for region in supplied.regions() {
             if covered == required {

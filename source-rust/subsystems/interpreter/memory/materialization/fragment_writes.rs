@@ -1,3 +1,5 @@
+// Byte-order-aware container reads and masked bit-fragment read-modify-write helpers for layout materialization.
+
 pub(crate) use layout_plans::scalar_fragments::*;
 use layout_plans::{ByteOrder, MaterializationDiagnostic};
 
@@ -34,6 +36,7 @@ pub(crate) fn apply_fragment(
             "symbolic field `{field}` writes outside the {materialization_len}-byte materialization"
         ))
     })?;
+    // Read-modify-write only the destination bit span so sibling fields sharing the same container stay intact.
     let mut container_value = read_container(container_slice, byte_order);
     let fragment_mask = low_mask(width);
     let fragment = (source_value >> source_lsb) & fragment_mask;

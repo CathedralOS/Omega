@@ -1,11 +1,4 @@
-//! Dense register-slot storage for per-frame `ValueId -> TerminalScalarValue`
-//! bindings, with exact `EvaluationStorageLease` accounting and slab recycling.
-//!
-//! `ValueId`s in a `TerminalMachine` are dense `NonZeroU32`s starting at 1.
-//! Storing them in a flat `Vec<Option<TerminalScalarValue>>` replaces O(log N)
-//! `BTreeMap` lookups and node allocations on every instruction with an O(1)
-//! slice index, while keeping a flat sorted overflow `Vec` for synthetic test
-//! IDs above `DENSE_LIMIT`.
+// Dense register-slot storage for per-frame `ValueId -> TerminalScalarValue` bindings with exact `EvaluationStorageLease` accounting and slab recycling.
 
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalScalarValue;
@@ -35,9 +28,9 @@ fn reserve_row(
 
 #[derive(Debug)]
 pub(crate) struct ScalarSlots {
-    slots: Vec<Option<TerminalScalarValue>>,
-    overflow: Vec<(ValueId, TerminalScalarValue)>,
-    live_count: usize,
+    slots: Vec<Option<TerminalScalarValue>>, // 0-based by `ValueId - 1` up to `DENSE_LIMIT`; replaces per-instruction `BTreeMap` probes with O(1) indexing.
+    overflow: Vec<(ValueId, TerminalScalarValue)>, // Sorted by `ValueId` for synthetic IDs above `DENSE_LIMIT`.
+    live_count: usize, // Total occupied entries across `slots` and `overflow`; keeps `lease` truncation O(1).
     lease: Option<EvaluationStorageLease>,
     account: Option<EvaluationInvocationAccount>,
 }

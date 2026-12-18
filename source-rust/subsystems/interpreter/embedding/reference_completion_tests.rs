@@ -1,4 +1,5 @@
-//! Host references retain the supplied scalar cells, not independent snapshots.
+// Unit tests for provider reference completion, resident scalar backings, aggregate reference formation, and zeroed array storage.
+
 use crate::boundary::effects::boundary_predicates::tests::idle_boundary;
 use crate::engine::calls::frames::tests::empty_program;
 use crate::engine::execution::TerminalExecution;

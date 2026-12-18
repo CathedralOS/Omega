@@ -1,6 +1,5 @@
-//! Resolve guest path operands under retained directory handles before invoking
-//! macOS (`libSystem`) filesystem operations. Descriptor operations use an
-//! instance-private guest descriptor table with read-only mount enforcement.
+// macOS (`libSystem`) mapped-directory backend for `host_filesystem`, enforcing
+// retained directory mounts over an instance-private guest descriptor table.
 
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMapping, DirectoryMappings};
 use std::{
@@ -31,22 +30,22 @@ pub struct DarwinFilesystem {
     roots: DirectoryMappings,
     /// Which of descriptors 0, 1 and 2 still name the modeled standard streams.
     modeled_standard: [bool; 3],
-    descriptors: Vec<DescriptorSlot>,
-    first_free_slot: usize,
+    descriptors: Vec<DescriptorSlot>, // Indexed by guest fd number.
+    first_free_slot: usize,           // Lower bound on the next lowest free guest fd.
 }
 
 struct IssuedDescriptor {
     fd: OwnedFd,
     access: DirectoryAccess,
-    guest_path: Vec<u8>,
+    guest_path: Vec<u8>, // Canonical guest path used to re-resolve relative directory operations.
 }
 
 struct Entry {
     guest_path: Vec<u8>,
-    parent: File,
+    parent: File, // Retained host directory handle for the resolved parent.
     leaf: CString,
     mapping: DirectoryMapping,
-    root: bool,
+    root: bool, // True when this entry names a mount root itself (cannot be unlinked/renamed).
 }
 
 impl Entry {
@@ -82,6 +81,10 @@ impl Entry {
         Ok(unsafe { metadata.assume_init() })
     }
 
+    // macOS has no `O_PATH`, so we `lstat`, open with `O_NOFOLLOW | O_NONBLOCK`
+    // (preventing a racing FIFO from blocking), `fstat` the opened fd to verify
+    // it is still a regular file or directory, clear `O_NONBLOCK` if unwanted,
+    // and apply `ftruncate` only after the kind check passes.
     fn open(&self, flags: i32, mode: u16) -> io::Result<OwnedFd> {
         let existing = match self.lstat() {
             Ok(metadata) => metadata,

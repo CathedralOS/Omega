@@ -1,7 +1,5 @@
-// We join an owned aggregate's public ABI graph to its complete semantic tree
-// and storage codec. Child extents and alignments come from the admitted
-// calling application while the root storage codec authenticates the total
-// allocation and every scalar's full typed path, offset, and stored carrier.
+// We join an owned aggregate's public ABI graph to its semantic tree and
+// storage codec, and match fixed integer-record/array layouts for native imports.
 
 use super::{StorageCodec, rejection, validate_scalar_shape};
 use calling_conventions::{BoundarySignatureGeometry, BoundaryValueClass, BoundaryValueShape};
@@ -142,9 +140,9 @@ struct Schema<'input> {
     signature: &'input BoundarySignatureGeometry,
     nodes: Vec<Node>,
     results: Vec<usize>,
-    active_types: Vec<StructuralTypeId>,
-    active_shapes: Vec<u16>,
-    completed: CompletedShapeTable,
+    active_types: Vec<StructuralTypeId>, // DFS ancestry for cycle rejection without recursion.
+    active_shapes: Vec<u16>,             // Matching public shape ancestry for cycle rejection.
+    completed: CompletedShapeTable, // Memoizes validated (semantic, public) pairs; hashes past 16 entries.
 }
 
 impl Schema<'_> {

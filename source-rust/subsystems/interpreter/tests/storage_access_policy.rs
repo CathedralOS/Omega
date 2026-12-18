@@ -1,3 +1,5 @@
+// Integration tests for `FieldAccess::Region` resource supply, access-plan identity, borrow-polarity authorization, and overlapping or narrow access rejections.
+
 use access_admission::test_support::*;
 
 mod field_regions {

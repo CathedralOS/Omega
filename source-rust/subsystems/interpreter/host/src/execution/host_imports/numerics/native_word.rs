@@ -9,7 +9,7 @@ use terminal_psi::StructuralFieldType;
 pub(in crate::execution::host_imports) struct NativeWordEnvelope {
     pub(in crate::execution::host_imports) byte_size: u16,
     pub(in crate::execution::host_imports) alignment: u16,
-    pub(in crate::execution::host_imports) contains_record: bool,
+    pub(in crate::execution::host_imports) contains_record: bool, // True when unwrapping traversed a single-field record (affects C aggregate ABI).
 }
 
 pub(in crate::execution::host_imports) fn native_word_envelope(

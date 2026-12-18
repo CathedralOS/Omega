@@ -1,7 +1,5 @@
-// We provide a trusted descriptor-mode implementation for MSVCRT _setmode.
-// The call swaps a standard descriptor's translation mode in a private
-// per-descriptor table (each initialized to _O_TEXT = 0x4000) and returns the
-// previous translation mode. Invalid modes and unsupported descriptors return -1.
+// Implements MSVCRT `_setmode` over an invocation-private 3-slot translation
+// mode table for standard descriptors 0..=2.
 
 use calling_conventions::{CallSignature, ValueShape};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
@@ -24,7 +22,7 @@ const O_U8TEXT: i128 = 0x40000;
 pub(in crate::execution::host_imports) struct DescriptorModeImport {
     signature: TerminalImportSignature,
     result_type: IntegerType,
-    modes: [i128; 3],
+    modes: [i128; 3], // Per-descriptor modes for fds 0, 1, 2; initialized to `_O_TEXT` (0x4000).
 }
 
 impl DescriptorModeImport {

@@ -1,3 +1,5 @@
+// Wraps `BTreeMap` with exact `EvaluationStorageLease` cell accounting so every inserted row reserves a cell and removals release it.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use build_model::contracts::EvaluationAccountingError;
@@ -22,8 +24,8 @@ fn reserve_row(
 #[derive(Debug)]
 pub(crate) struct RuntimeRows<Key, Value> {
     rows: BTreeMap<Key, Value>,
-    lease: Option<EvaluationStorageLease>,
-    account: Option<EvaluationInvocationAccount>,
+    lease: Option<EvaluationStorageLease>, // Always sized to `rows.len()` cells when `account` is `Some`.
+    account: Option<EvaluationInvocationAccount>, // Checked for invocation identity before `append` absorbs another table's lease.
 }
 
 impl<Key: Ord, Value> RuntimeRows<Key, Value> {

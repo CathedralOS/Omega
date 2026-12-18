@@ -1,3 +1,5 @@
+// Execution outcome, status, crash, and external-completion result types.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::{
     TerminalAggregateValue, TerminalScalarValue, TerminalStructuralValue,
@@ -50,6 +52,7 @@ impl TerminalStructuralResult {
     }
 }
 
+// Equality compares only the semantic value and claims, ignoring `observation_home`.
 impl PartialEq for TerminalStructuralResult {
     fn eq(&self, other: &Self) -> bool {
         self.value == other.value && self.claims == other.claims
@@ -77,7 +80,7 @@ pub struct TerminalScalarCaseResult {
 struct ScalarCaseStorage {
     value: TerminalAggregateValue,
     #[record(skip)]
-    _lease: Option<build_model::accounting::EvaluationStorageLease>,
+    _lease: Option<build_model::accounting::EvaluationStorageLease>, // Held until the last Arc clone drops.
 }
 
 impl TerminalScalarCaseResult {

@@ -1,12 +1,6 @@
-//! Runtime `ProgramLauncher` host provider for interpreted Psi execution.
-//!
-//! Each grant binds a canonical absolute logical path (such as `"/tools/probe"`)
-//! to an executable pinned at grant creation by canonical path, OS file
-//! identity, and BLAKE3 digest. Launches execute directly through
-//! `bounded_process` inside a private scratch directory with a cleared
-//! environment, OS process container cleanup, timeout ceiling, confined
-//! read/write staging over the Product's `DirectoryMappings`, and OS-measured
-//! wall time, CPU time, and peak RSS.
+// We provide the runtime `ProgramLauncher` host import, executing pinned native
+// executables through `bounded_process` inside private scratch directories with
+// cleared environments and confined read/write staging.
 
 use bounded_process::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessInput, BoundedProcessLimits,
@@ -54,7 +48,7 @@ pub enum TerminalProgramLaunchDelegation {
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeProgramLaunchTable {
-    grants: Vec<RuntimeProgramGrant>,
+    grants: Vec<RuntimeProgramGrant>, // Sorted by logical_path for binary search.
 }
 
 fn search_grant(grants: &[RuntimeProgramGrant], logical_path: &str) -> Result<usize, usize> {
@@ -254,12 +248,12 @@ impl FlatBytePaths {
 pub struct RuntimeProgramGrant {
     logical_path: String,
     canonical_path: PathBuf,
-    pinned_identity: (u64, u64),
-    pinned_digest: [u8; 32],
-    _pinned_handle: Arc<File>,
+    pinned_identity: (u64, u64), // OS file identity captured at pin time and re-checked before launch.
+    pinned_digest: [u8; 32], // BLAKE3 content digest verified before every launch against tampering.
+    _pinned_handle: Arc<File>, // Held open so the OS cannot recycle the file identity while granted.
     read_paths: FlatBytePaths,
     write_paths: FlatBytePaths,
-    timeout_ms: u64,
+    timeout_ms: u64, // Per-grant ceiling in 1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS.
     artifact_store_base: Option<PathBuf>,
 }
 

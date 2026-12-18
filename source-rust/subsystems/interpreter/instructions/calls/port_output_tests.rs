@@ -1,3 +1,5 @@
+// Unit tests for immediate and runtime port-write dispatch to `TerminalEffectHandler`.
+
 use super::*;
 use crate::TerminalScalarValue;
 use semantic_vocabulary::{

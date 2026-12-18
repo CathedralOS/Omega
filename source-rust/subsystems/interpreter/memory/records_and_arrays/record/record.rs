@@ -1,3 +1,26 @@
+// Record and composite value construction in the Terminal Psi interpreter.
+//
+// We never mutate live execution tables piecemeal while building a record,
+// structural array, or call-argument copy. Instead, every constructor allocates
+// a fresh opaque identity, stages all scalar fields, byte fields, atomic cells,
+// nested subtrees, and overlay bindings into a detached `ConstructorStorage`
+// (`storage`), validates projected qualifications and claim/affine-frontier
+// transitions (`operands`), and only then appends the funded rows into
+// `TerminalExecution` and commits operand retirements. If any check or storage
+// reservation fails midway, live execution state remains untouched.
+//
+// Submodules divide the staging work by concern:
+// - `storage` owns `ConstructorStorage` and `ConstructorValue`, relocating
+//   subtrees across all runtime storage tables via `for_constructor_tables!`.
+// - `operands` tracks linear claim transport, affine frontier splitting, and
+//   consumed-place retirement.
+// - `owned_value` captures a self-contained owned value (`StagedOwnedValue`)
+//   for resident placement and moves.
+// - `byte_fields` validates shared, bounded-owned, and borrowed byte-sequence
+//   field initializers.
+// - `structural_array` builds both fixed-length structural arrays and
+//   stored-length immutable element sequences.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::boundary::values::StructuralScalarRuntimeField;
@@ -240,6 +263,9 @@ impl TerminalExecution<'_> {
         storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
         Ok(())
     }
+    // Owned unrestricted arguments are passed by value: mint a fresh opaque
+    // identity and stage a detached copy so mutations in the callee cannot
+    // alias the caller's live storage.
     pub(crate) fn stage_owned_value_arguments(
         &self,
         parameters: &[StructuralParameterDeclaration],

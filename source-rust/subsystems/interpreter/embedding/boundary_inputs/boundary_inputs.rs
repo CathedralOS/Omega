@@ -1,11 +1,24 @@
-/*
-    Host-supplied structural entry inputs and their pre-execution validation
-    and binding into Terminal Psi runtime storage.
+// Host-supplied structural entry inputs and their pre-execution validation and
+// binding into Terminal Psi runtime storage.
+//
+// `bind_entry_storage` installs entry inputs in dependency order before
+// execution begins:
+// 1. Materialize `zero_initialized_arguments` together with any
+//    `established_erased_fields`.
+// 2. Apply `zero_initialized_scalar_overrides` and
+//    `zero_initialized_sequence_overrides` on top of zeroed homes.
+// 3. Stage and publish complete canonical `contents`.
+// 4. Bind standalone `primitive_values` and `scalar_fields` (validating that
+//    every non-zero-initialized type requiring scalar evidence is populated).
+// 5. Establish `private_entry_ram` and `access_view_establishments`.
+// 6. Bind `projected_host_atoms` for empty packed records on borrowed paths,
+//    rejecting any overlap with owned homes or existing host atoms.
+// 7. Prune static `entry_claims` whose sum-case projections are inactive under
+//    the installed discriminators.
 
-    We bind complete structural contents, scalar and boolean fields, fixed byte
-    arrays, case memberships, and established access-view referents before
-    committing invocation custody.
-*/
+// Scope boundary: this module owns entry-time input validation and storage
+// installation. Post-entry boundary calls and host writebacks live in
+// `boundary_effects` and `boundary_storage_inputs`.
 
 pub(crate) mod access_views;
 #[path = "byte_arrays/byte_arrays.rs"]
@@ -31,8 +44,8 @@ use crate::storage::structural_storage::HostStructuralPayload;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalEstablishedErasedField {
-    pub argument_index: u32,
-    pub field_path: Vec<String>,
+    pub argument_index: u32, // Must name an entry in `zero_initialized_arguments`.
+    pub field_path: Vec<String>, // Non-empty identity path resolved through the program's identity catalog.
     pub carrier_type_identity: String,
 }
 
@@ -50,9 +63,9 @@ pub struct TerminalProjectedHostAtom {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TerminalStructuralInputs<'input> {
     pub arguments: &'input [TerminalStructuralValue],
-    pub projected_host_atoms: &'input [TerminalProjectedHostAtom],
-    pub contents: &'input [contents::TerminalStructuralContents],
-    pub zero_initialized_arguments: &'input [u32],
+    pub projected_host_atoms: &'input [TerminalProjectedHostAtom], // Borrowed empty packed-record atoms; must not overlap owned homes.
+    pub contents: &'input [contents::TerminalStructuralContents], // Complete canonical leaf rosters; disjoint from `zero_initialized_arguments` and per-field inputs.
+    pub zero_initialized_arguments: &'input [u32], // Argument indices materialized as zeroed storage before overrides run.
     /// Complete immutable sequences replacing empty top-level view fields.
     pub zero_initialized_sequence_overrides: &'input [contents::TerminalStructuralContents],
     pub zero_initialized_scalar_overrides: &'input [TerminalStructuralScalarFieldValue],

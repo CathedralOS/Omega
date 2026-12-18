@@ -1,3 +1,5 @@
+// Scalar and structural argument binding, qualification checking, and pairwise aliasing enforcement for calls and machine entry.
+
 use super::*;
 
 pub(crate) fn bind_arguments(
@@ -121,8 +123,8 @@ pub(crate) fn bind_active_structural_arguments(
 
 #[derive(Default)]
 pub(crate) struct StructuralArgumentProvenance<'a> {
-    pub(crate) parameter: Option<&'a StructuralParameterDeclaration>,
-    pub(crate) reference_projection: Option<StructuralRuntimePlace>,
+    pub(crate) parameter: Option<&'a StructuralParameterDeclaration>, // Owning parameter in the caller frame when the argument comes directly from a parameter place.
+    pub(crate) reference_projection: Option<StructuralRuntimePlace>, // Resolved referent place when a borrowed argument traverses `Referent`.
 }
 
 pub(crate) struct StructuralArgumentSources<'a, 'program> {
@@ -356,6 +358,7 @@ fn bind_existing_structural_places(
     let missing_projection = first_missing_active_qualification(parameters, arguments, is_active)?;
     let mut values = RuntimeRows::new(account);
     for (argument_index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+        // Qualifications must already be strictly sorted and deduplicated.
         if argument
             .qualifications
             .windows(2)
@@ -406,6 +409,8 @@ fn bind_existing_structural_places(
             );
             let custody = previous_parameter.multiplicity != StructuralMultiplicity::Unrestricted
                 || parameter.multiplicity != StructuralMultiplicity::Unrestricted;
+            // Reject overlapping paths when either side is exclusive or non-unrestricted, unless
+            // `retains_source_lender` proves one argument is a valid derived borrow of the other.
             if overlapping
                 && (custody || exclusive)
                 && !retains_source_lender(

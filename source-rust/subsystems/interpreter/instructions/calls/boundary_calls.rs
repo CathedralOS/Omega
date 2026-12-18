@@ -1,3 +1,6 @@
+// We resolve whether a boundary completion dispatches to a checked local
+// provider machine or returns control to an external completion handler.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::embedding::program::AdmittedTerminalProgram;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};

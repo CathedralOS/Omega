@@ -1,7 +1,5 @@
-// We admit, encode, and decode scalar-leaf record codecs shared by value
-// transport and borrowed views. Physical placement comes from the retained
-// target layout while the semantic declaration authenticates the complete leaf
-// roster and types.
+// We admit, encode, and decode scalar-leaf and reference-slot record codecs
+// shared by native value transport and borrowed views.
 
 use super::super::borrowed_storage::geometry::expand_coordinates;
 use super::super::scalar_codec::{decode, encode, scalar_extent};
@@ -31,8 +29,8 @@ pub(super) struct ReferenceField {
 
 pub(super) struct StorageCodec {
     pub structural_type: StructuralTypeId,
-    pub extent: usize,
-    pub alignment: usize,
+    pub extent: usize, // Non-zero total byte size from the retained target layout.
+    pub alignment: usize, // Power-of-two target alignment in bytes.
     pub fields: Vec<ScalarField>,
     pub references: Vec<ReferenceField>,
 }
@@ -42,7 +40,7 @@ pub(super) struct StorageCodec {
 /// declarations and target layouts that were in effect when the import was bound.
 pub(super) struct ReferenceCodecs {
     pub layouts: Vec<NativeBorrowedStorageLayout>,
-    types: Vec<ReferenceStorageType>,
+    types: Vec<ReferenceStorageType>, // Sorted by StructuralTypeId; codecs are initialized lazily on first use.
 }
 
 struct ReferenceStorageType {

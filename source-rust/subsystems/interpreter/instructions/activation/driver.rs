@@ -1,5 +1,6 @@
-//! Transfer a single execution claim between a caller and its prepared frames.
-//! Only step enters the worker. Answering a parked call merely deposits its input.
+// We drive prepare, step, park, answer, lease, and completion transitions
+// between a caller and its owned child activation frames.
+
 use super::{StepControl, publication_slot, results::RetainedBacking};
 use crate::TerminalInterpretError;
 use crate::boundary::errors::malformed;
@@ -23,7 +24,8 @@ struct Parked {
     backing: RetainedBacking,
     result_backings: ResultBackings,
     frames: ParkedFrames,
-    // Bind each byte-backed return address to its original checked block site.
+    // Bind each byte-backed return address to its original checked block site
+    // so corrupted backing bytes cannot redirect resume to another operation.
     resume_sites: Vec<Option<semantic_vocabulary::OperationId>>,
     spills: super::spills::ScalarSpills,
     control: StepControl,
@@ -31,21 +33,21 @@ struct Parked {
 
 struct Running {
     shape: StepShape,
-    operation: Operation,
-    root: usize,
+    operation: Operation, // Caller's `step` operation, used to publish parked/returned outcomes.
+    root: usize,          // Call-stack arena index of the worker's entry frame.
     backing: RetainedBacking,
     /// Borrowed execution backing for a running `Split` segment; held across
     /// interpreter budget pauses and released only when the step parks or
     /// returns.
     execution_backing: Option<RetainedBacking>,
     result_backings: ResultBackings,
-    caller_control: Option<StepControl>,
+    caller_control: Option<StepControl>, // Saved enclosing `owned_step` for nested caller-owned activations.
 }
 
 pub(crate) struct OwnedActivations {
-    parked: RuntimeRows<u64, Parked>,
-    running: Vec<Running>,
-    next_token: u64,
+    parked: RuntimeRows<u64, Parked>, // Keyed by monotonic owner token stored in `HostStructuralPayload::Activation`.
+    running: Vec<Running>, // Stack of currently stepped child activations (innermost last).
+    next_token: u64,       // Monotonic token counter; never reused.
 }
 
 impl OwnedActivations {

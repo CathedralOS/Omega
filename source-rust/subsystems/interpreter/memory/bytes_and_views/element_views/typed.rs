@@ -1,3 +1,5 @@
+// Cross-element-type `ElementView` backing (`TypedElementView`) that reinterprets matching scalar leaves between compatible element layouts.
+
 use super::{CollectionStorage, ElementView, ElementViewBacking, ElementViewHome};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
@@ -10,9 +12,9 @@ use terminal_semantics::{
 };
 
 pub(crate) struct TypedElementView {
-    collection: Option<TerminalStructuralValue>,
-    home: Option<ElementViewHome>,
-    pub(crate) relation: ElementRepresentationRelation,
+    collection: Option<TerminalStructuralValue>, // Present when the source collection is a live structural value rather than a direct frame scalar array.
+    home: Option<ElementViewHome>, // Direct primitive-storage shortcut when available.
+    pub(crate) relation: ElementRepresentationRelation, // Verified bijection between source and target element scalar leaves.
 }
 
 impl TypedElementView {
@@ -50,6 +52,7 @@ impl TypedElementView {
             .iter()
             .zip(&self.relation.target_layout.leaves)
             .filter(|(_, target)| target.scalar_type == scalar && target.path == path);
+        // Require a unique matching target leaf so ambiguous layouts fail closed.
         let (Some((source, target)), None) = (matching.next(), matching.next()) else {
             return Err(malformed());
         };
@@ -177,6 +180,8 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         };
         let (position, source, target) = typed.selected(view, index, path, value.scalar_type())?;
+        // Validate the incoming value against target leaf bounds, reinterpret to the source scalar type,
+        // and re-check source leaf bounds before touching backing storage.
         if !checked_value(&value, target) {
             return Err(malformed());
         }

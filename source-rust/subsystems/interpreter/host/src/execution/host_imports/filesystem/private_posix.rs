@@ -1,15 +1,5 @@
-//! Confined POSIX libc adapters for Psi execution.
-//!
-//! On a matching Linux host, mapped runs use the guest directory resolver for
-//! realpath and a guest errno cell. Neither import calls the host's libc on
-//! a guest pointer or looks up a path in the process namespace.
-//!
-//! When a test group requests `private_filesystem = true`, this adapter answers:
-//! - Linux `libc.so.6` `realpath` and `__errno_location` against the invocation's
-//!   `PrivateLinuxFilesystem` and per-invocation `errno` cell;
-//! - Darwin `/usr/lib/libSystem.B.dylib` filesystem calls, `_realpath`, and
-//!   `___error` against the same host-independent private namespace (with Darwin
-//!   flags, `struct stat`, `struct dirent`, and `errno` translation).
+// Confined POSIX libc adapter answering mapped Linux `realpath`/`__errno_location`
+// and private-filesystem Linux/Darwin libc filesystem calls without touching host libc.
 
 use std::cell::Cell;
 use std::ffi::CString;
@@ -95,8 +85,8 @@ pub(in super::super) struct ConfinedPosixLibcImport {
     signature: TerminalImportSignature,
     boundary: semantic_vocabulary::BoundaryMachineId,
     op: PrivatePosixOp,
-    errno_referent: Option<semantic_vocabulary::StructuralTypeId>,
-    captured: Vec<(usize, Option<NativeBorrowedStorageLayout>)>,
+    errno_referent: Option<semantic_vocabulary::StructuralTypeId>, // Present only for `PrivatePosixOp::Errno`.
+    captured: Vec<(usize, Option<NativeBorrowedStorageLayout>)>, // `(structural_index, layout)` for captured arrays/records (`None` for scalar refs).
     captured_arguments: Vec<usize>,
     context: FilesystemContext,
     authority: Result<(), &'static str>,

@@ -1,3 +1,5 @@
+// Establishes records, sum cases, zeroed structural storage, byte-sequence literals, vacant locals, and host reference referents, plus lazy zeroed-array cell materialization.
+
 use super::*;
 
 impl TerminalExecution<'_> {

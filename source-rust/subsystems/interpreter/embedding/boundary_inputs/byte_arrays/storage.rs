@@ -1,3 +1,6 @@
+// Dual-mode byte-array backing (`Local` bytes vs. resident-promoted `Cells`)
+// and byte-array read/write/snapshot dispatch across runtime, component, and frame homes.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalScalarValue};
 use crate::engine::custody::fixed_index_step;
@@ -15,10 +18,13 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub(crate) struct StructuralByteArrayStorage {
     pub(crate) structural_type: StructuralTypeId,
-    backing: StructuralByteArrayBacking,
+    backing: StructuralByteArrayBacking, // Starts `Local`; promotes to `Cells` on first resident-cell install.
     account: Option<EvaluationInvocationAccount>,
 }
 
+// We keep byte arrays as a compact contiguous `ByteSequenceView` until a host
+// installs a resident `TerminalScalarBacking` cell, at which point we promote
+// the whole array to per-element `PackedScalarArrayValue` cells.
 #[derive(Clone)]
 enum StructuralByteArrayBacking {
     Local(ByteSequenceView),
@@ -171,6 +177,8 @@ impl StructuralByteArrayStorage {
         }
     }
 
+    // Moving (`transfer == true`) preserves any resident host cells; copying
+    // takes an independent byte snapshot so guest copies never alias residents.
     pub(crate) fn relocated(&self, transfer: bool) -> Result<Self, TerminalInterpretError> {
         if transfer {
             return Ok(self.clone());
@@ -256,10 +264,10 @@ impl StructuralByteArrayStorage {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum ArrayStorageHome {
-    Runtime,
-    Component,
+    Runtime, // Lives in `structural_byte_storage` or lazy `array_initialization` zeroed storage.
+    Component, // Borrowed across a component boundary in `component_byte_arrays`.
     Frame {
-        depth: usize,
+        depth: usize, // Call-stack frame depth (current frame or a stored caller frame).
         place: PlaceId,
         structural_type: StructuralTypeId,
     },

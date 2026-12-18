@@ -1,25 +1,27 @@
-/*
-We execute admitted `calloc`, `free`, and `memset` operations
-(`AllocationImport`, `AllocationValues`) over invocation-owned virtual storage.
+// We execute admitted `calloc`, `free`, and `memset` operations
+// (`AllocationImport`, `AllocationValues`) over invocation-owned virtual
+// storage, and serve linear-memory page growth for Wasm targets.
+//
+// Emulated addresses start at 16, advance by 16-byte-aligned extents, and never
+// recycle so a retired address cannot accidentally free a replacement
+// allocation. `allocations` stays sorted by `address` with disjoint spans for
+// binary-search range resolution; an empty range at a shared endpoint belongs to
+// an exact-base allocation when one exists rather than the preceding
+// allocation's end. Bytes are zeroed on creation, retained until `free`, and
+// never expose a host pointer.
 
-Addresses identify live allocations within this invocation only and never
-recycle, so a retired address cannot accidentally free a replacement allocation.
-Their bytes are zeroed and retained until `free`, and no host pointer escapes.
-When resolving a range, an empty range at a shared endpoint belongs to an
-exact-base allocation when one exists rather than the preceding allocation's end.
+// The same ledger tracks opaque host addresses returned by native imports
+// (`admit_host_address`) so emulated and host address spaces never overlap. A
+// host address may be stored, copied, compared, and passed back to a native
+// import, but never resolved as interpreter storage: one inside the emulated
+// span is refused, and no emulated allocation may overlap a recorded host
+// address.
 
-The same ledger records the opaque host addresses that native imports return
-(`admit_host_address`), so the two kinds never share a value. A host address
-may be stored, copied, compared and passed back to a native import, but
-never resolved as interpreter storage: one inside the emulated span is
-refused, and no emulated allocation is placed over a recorded host address.
-
-A ledger given an invocation account (`charge_to`) charges every allocation
-to it: one cell for the ledger entry, which stays because addresses never
-recycle, and its bytes until `free`. A `calloc` the account cannot cover
-returns null, as an exhausted heap would. Only a charged ledger serves a
-guest admitted without producer trust.
-*/
+// When bound to an invocation account (`charge_to`), each allocation reserves
+// one ledger cell (retained permanently because addresses never recycle) plus
+// its byte count (released on `free`). A `calloc` the account cannot cover
+// returns null as an exhausted heap would; only a charged ledger serves
+// contained execution.
 
 mod admission;
 mod backing;
@@ -45,19 +47,19 @@ enum AllocationOperation {
 }
 
 struct Allocation {
-    address: u64,
+    address: u64, // 16-byte-aligned virtual base (or 64 KiB Wasm page base); never recycled.
     length: u64,
     issuer: u64,
     backing: terminal_interpreter::TerminalProviderBacking,
-    charge: Option<build_model::accounting::EvaluationStorageLease>,
+    charge: Option<build_model::accounting::EvaluationStorageLease>, // Holds 1 ledger cell forever and `length` bytes until release().
 }
 
 #[derive(Default)]
 pub(in crate::execution::host_imports) struct AllocationValues {
-    allocations: Vec<Allocation>,
-    next_address: u64,
-    wasm_next_page: u64,
-    host_addresses: Vec<u64>,
+    allocations: Vec<Allocation>, // Sorted by `address` with disjoint spans for binary-search lookup.
+    next_address: u64, // Monotonic watermark for emulated calloc addresses (>= 16 once used).
+    wasm_next_page: u64, // Next 64 KiB Wasm linear-memory page; page 0 is reserved.
+    host_addresses: Vec<u64>, // Sorted unique non-zero opaque host addresses, disjoint from emulated spans.
     account: Option<build_model::accounting::EvaluationInvocationAccount>,
 }
 

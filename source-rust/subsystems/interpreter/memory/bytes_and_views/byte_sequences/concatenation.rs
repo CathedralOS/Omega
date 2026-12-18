@@ -1,3 +1,5 @@
+// Executes `EstablishByteSequenceConcatenation` into a newly minted bounded owned byte sequence within its declared capacity.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, operation_kind};

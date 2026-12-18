@@ -1,3 +1,5 @@
+// Component-provider binding, nested invocation staging, and return acknowledgement for `TerminalInstance`.
+
 use super::BoundarySlots;
 use build_model::accounting::EvaluationInvocationAccount;
 
@@ -21,11 +23,11 @@ pub struct TerminalComponentBinding<'host, 'artifact> {
     program: TerminalProgram<'artifact>,
     supplies: TerminalRuntimeSupplies,
     scalar_admission: Option<std::borrow::Cow<'artifact, AdmittedScalarApplications>>,
-    required_imports: Vec<BoundaryMachineId>,
-    bindings: BoundarySlots<TerminalImportBinding<'host>>,
+    required_imports: Vec<BoundaryMachineId>, // Sorted import closure demanded by `selected.candidate()`.
+    bindings: BoundarySlots<TerminalImportBinding<'host>>, // Moved into the child instance while `pending` is active.
     storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
-    components: ComponentBindings<'host, 'artifact>,
-    pending: Option<PendingComponent<'host, 'artifact>>,
+    components: ComponentBindings<'host, 'artifact>, // Nested component bindings; moved with `bindings` during a call.
+    pending: Option<PendingComponent<'host, 'artifact>>, // At most one active invocation per component binding.
 }
 
 struct PendingComponent<'host, 'artifact> {
@@ -34,7 +36,7 @@ struct PendingComponent<'host, 'artifact> {
     arguments: Vec<TerminalScalarValue>,
     structural_operands: Vec<terminal_psi::StructuralArgument>,
     inputs: ComponentInputCustody,
-    instance: Option<Box<TerminalInstance<'host, 'artifact>>>,
+    instance: Option<Box<TerminalInstance<'host, 'artifact>>>, // Taken when completed and moved into `completed`.
     completed: Option<ComponentOwnedReturn<'host, 'artifact>>,
 }
 
@@ -100,6 +102,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         })
     }
 
+    // Bounds-check endpoints and try a dense offset probe before binary search.
     fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachineId) -> bool {
         let Some(&first) = ids.first() else {
             return false;
@@ -295,6 +298,8 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         inputs
             .establish_lent_inputs(execution)
             .map_err(|error| format!("component lent input custody: {error:?}"))?;
+        // Move bindings and nested components into the child instance for the
+        // duration of this call; `acknowledge` moves them back when it finishes.
         instance.bindings = std::mem::take(&mut self.bindings);
         instance.storage_resolver = self.storage_resolver.clone();
         instance.components = std::mem::take(&mut self.components);

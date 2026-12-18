@@ -1,3 +1,5 @@
+// Resolves a `PrimitiveStorageHome` and structural path into a concrete `PrimitiveStorage` endpoint across references, views, arrays, and fields.
+
 use super::*;
 
 impl TerminalExecution<'_> {
@@ -307,6 +309,9 @@ impl TerminalExecution<'_> {
                         declaration.shape.direct_fields().ok_or(malformed())?
                     };
                     let field = live_field_by_id(fields, *identity).ok_or(malformed())?;
+                    // Atomic fields cannot be observed as ordinary scalar fields unless
+                    // we are taking an exclusive snapshot; atomic operations route
+                    // through `atomic_cell_storage` instead.
                     if position + 1 == path.len()
                         && (!matches!(
                             field.field_type,

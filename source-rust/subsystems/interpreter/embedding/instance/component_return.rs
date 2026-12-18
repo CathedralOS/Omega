@@ -1,3 +1,5 @@
+// Authenticated return-value custody transferred from a completed component `TerminalInstance` to its caller.
+
 use semantic_vocabulary::MachineId;
 use terminal_psi::TerminalPsiIdentity;
 
@@ -10,7 +12,7 @@ pub(crate) struct ComponentOwnedReturn<'host, 'artifact> {
     candidate: MachineId,
     instance_namespace: u64,
     value: TerminalExecutionResult,
-    owner: TerminalInstance<'host, 'artifact>,
+    owner: TerminalInstance<'host, 'artifact>, // Kept closed and alive until `acknowledge` reclaims its bindings and effects.
 }
 
 impl<'host, 'artifact> ComponentOwnedReturn<'host, 'artifact> {
@@ -54,6 +56,8 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         mut self,
         selected: &psi_provider_selections::AdmittedComponentProvider,
     ) -> Result<ComponentOwnedReturn<'host, 'artifact>, (Self, TerminalInstanceError)> {
+        // Validate the entire return contract before mutating `self` so any
+        // rejection hands the unmodified `TerminalInstance` back to the caller.
         let verified = (|| {
             if self.closed || !self.invoked || self.program.terminal_psi() != selected.provider() {
                 return Err("component return belongs to another or inactive producing instance");

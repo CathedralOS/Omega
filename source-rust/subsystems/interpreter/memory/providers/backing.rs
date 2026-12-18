@@ -1,3 +1,5 @@
+// Abstracts provider byte buffers over interpreter-owned `Vec<u8>` and host-shared `TerminalProviderBacking` handles with one-shot retirement.
+
 use crate::TerminalEffectRejection;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -78,7 +80,7 @@ pub struct TerminalProviderBacking {
 #[derive(Debug)]
 struct ProviderBackingState {
     bytes: Vec<u8>,
-    retired: bool,
+    retired: bool, // Monotonic: once `retire()` takes `bytes`, every subsequent lock or retire fails closed.
 }
 
 impl TerminalProviderBacking {

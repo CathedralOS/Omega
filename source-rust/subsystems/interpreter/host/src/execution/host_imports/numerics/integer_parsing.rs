@@ -1,7 +1,6 @@
-// We admit and execute exact C strtol bindings over captured typed storage.
-// Native C returns an offset into a private input snapshot, and we authenticate
-// that byte cell and the declared output lifetime before publishing the endptr
-// reference output.
+// We admit and execute exact Unix C `strtol` bindings over captured typed
+// storage, authenticating the returned `endptr` byte offset before publishing
+// the reference output.
 
 use super::super::TerminalRuntimeError;
 use super::super::borrowed_storage::{CapturedStorage, PointerOutputPlan, StorageTransfer};
@@ -23,10 +22,10 @@ use terminal_psi::{
 
 pub(in crate::execution::host_imports) struct IntegerParsingImport {
     signature: TerminalImportSignature,
-    input_layout: Option<NativeBorrowedStorageLayout>,
+    input_layout: Option<NativeBorrowedStorageLayout>, // None for a single-byte primitive loan; Some for an array/record layout.
     output_path: Vec<StructuralPathSegment>,
     output_access: StructuralAccess,
-    output_plan: PointerOutputPlan,
+    output_plan: PointerOutputPlan, // Verifies writing endptr does not overlap other active output fields.
     base_type: IntegerType,
     result_type: IntegerType,
 }

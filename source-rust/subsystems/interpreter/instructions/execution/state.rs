@@ -1,3 +1,5 @@
+// Defines `TerminalExecution`, `SuspendedCall`, `LiveClaim`, return continuations, and operation/frame dispatch macros.
+
 use super::*;
 
 pub(crate) enum TerminatorFlow {
@@ -12,6 +14,7 @@ pub(crate) enum OperationFlow {
 }
 
 pub struct TerminalExecution<'artifact> {
+    // Evaluation policy, compilation-time helpers, and host environments.
     pub(crate) float_evaluation: crate::float_result_policy::FloatEvaluation,
     pub(crate) issued_layout_target: Option<Box<crate::layout_target::IssuedLayoutTarget>>,
     /// Concrete reference types at the checked call's exact argument storage homes.
@@ -21,10 +24,10 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) scalar_applications: Option<psi_scalar_applications::ScalarApplicationValues>,
     pub(crate) scalar_entry_checks: Option<psi_scalar_applications::ScalarEntryChecks>,
     pub(crate) entry_results: Option<crate::boundary::entry_results::EntryResults>,
-    pub(crate) account: Option<EvaluationInvocationAccount>,
-    pub(crate) failure: Option<TerminalInterpretError>,
+    pub(crate) account: Option<EvaluationInvocationAccount>, // Sponsor storage/budget lease; `None` enables the un-accounted fast path.
+    pub(crate) failure: Option<TerminalInterpretError>, // Latched fatal error; once set, every subsequent resume returns this error.
     pub(crate) provider_storage: RuntimeProviderStorage,
-    pub(crate) entry_storage_open: bool,
+    pub(crate) entry_storage_open: bool, // Cleared on the first resume right after `capture_entry_reference_backings`.
     pub(crate) entry_reference_backings: Option<crate::storage::reference::EntryReferenceBackings>,
     pub(crate) activation_storage: RuntimeActivationStorage,
     pub(crate) program:
@@ -36,20 +39,24 @@ pub struct TerminalExecution<'artifact> {
         crate::SortedIdMap<BoundaryMachineId, crate::boundary::effects::AdmittedBoundarySupply>,
     pub(crate) native_code_layouts:
         Option<std::sync::Arc<crate::TerminalNativeCodeLayoutEnvironment>>,
+
+    // Active frame registers and per-frame value bindings (swapped with `SuspendedCall` across calls).
     pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
-    pub(crate) free_scalar_slabs: Vec<Vec<Option<TerminalScalarValue>>>,
+    pub(crate) free_scalar_slabs: Vec<Vec<Option<TerminalScalarValue>>>, // Recycled scalar register slabs reused across calls to avoid per-call Vec allocation.
     pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) linear_homes: RuntimeRows<PlaceId, TerminalStructuralValue>,
     /// Strictly increasing entry argument indices. Owned arguments have no row.
     pub(crate) borrowed_entry_storage: Box<[(u32, PlaceId, TerminalStructuralValue)]>,
     pub(crate) private_entry_ram: Vec<crate::storage::reference::placed::PrivateEntryRamAllocation>,
     pub(crate) aggregate_argument_backings: RuntimeRows<PlaceId, AggregateBacking>,
+
+    // Execution-wide storage, reference, and component-borrowing tables.
     pub(crate) original_storage_roots:
         RuntimeRows<StructuralRuntimePlace, OriginalStorageAllocation>,
     pub(crate) original_byte_cells: RuntimeRows<(u64, usize), OriginalByteCell>,
     pub(crate) reference_referents: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
     pub(crate) retired_descriptor_homes: Vec<StructuralRuntimePlace>,
-    pub(crate) retired_storage_dirty: bool,
+    pub(crate) retired_storage_dirty: bool, // True when retired descriptor homes await collection; forces the slow step path until cleared.
     pub(crate) retired_on_block_entry:
         crate::SortedIdMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
     pub(crate) retired_structural_homes: Vec<(
@@ -58,7 +65,7 @@ pub struct TerminalExecution<'artifact> {
         Option<Box<ReferenceReferent>>,
     )>,
     pub(crate) structural_primitive_storage: ScalarStorageRows<StructuralRuntimePlace>,
-    pub(crate) scratch_array_place: StructuralRuntimePlace,
+    pub(crate) scratch_array_place: StructuralRuntimePlace, // Reusable key buffer for array-element lookups to avoid allocating a `Vec` per index.
     pub(crate) fast_field_table: crate::instructions::vm::FastFieldTable,
     pub(crate) fast_array_table: crate::instructions::vm::FastArrayTable,
     pub(crate) structural_primitive_entry_places: RuntimeRows<u32, StructuralRuntimePlace>,
@@ -95,13 +102,15 @@ pub struct TerminalExecution<'artifact> {
         RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
     pub(crate) element_view_values:
         RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
+
+    // Custody, control cursor, call stack, and terminal outcomes.
     pub(crate) live_affine_frontier: crate::SortedIdSet<StructuralAffineDiscard>,
     pub(crate) access_view_occurrences:
         crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>,
     pub(crate) live_claims: crate::SortedIdMap<ClaimId, LiveClaim>,
     pub(crate) current_machine: MachineId,
     pub(crate) current: BlockId,
-    pub(crate) next_operation: usize,
+    pub(crate) next_operation: usize, // `0..ops.len()` indexes an operation; `ops.len()` points at the block terminator.
     pub(crate) call_stack: crate::frame_store::Frames<SuspendedCall>,
     pub(crate) awaiting_effect: Option<Box<crate::engine::calls::PendingBoundaryCall>>,
     pub(crate) last_park: u64,
@@ -122,7 +131,7 @@ pub struct TerminalExecution<'artifact> {
         Option<std::sync::Arc<crate::embedding::instance::SimulatedProcessDomain>>,
     pub(crate) established_erased_fields: Vec<TerminalEstablishedErasedField>,
     pub(crate) effects: Vec<TerminalEffect>,
-    pub(crate) failed_call_result: Option<SuspendedCallResult>,
+    pub(crate) failed_call_result: Option<SuspendedCallResult>, // Retains outgoing backing when a frame allocation hits the storage budget.
     pub(crate) failed_return: Option<FailedReturn>,
     pub(super) _frame_storage: Option<EvaluationStorageLease>,
 }

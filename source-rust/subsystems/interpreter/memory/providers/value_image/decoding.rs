@@ -1,3 +1,6 @@
+// Decodes materialized byte images back into staged `ConstructorStorage`
+// according to a lifecycle placement plan or structural type geometry.
+
 use super::geometry::ImageGeometry;
 use super::{field_schema, record_layout, require_runtime_fields, zeroed};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -59,6 +62,8 @@ pub(crate) fn restore(
             entry.field(),
             layout_entry.member_identity,
         )?;
+        // Fields up to 16 bytes decode into a stack scratch buffer to avoid a
+        // metered `ByteSequenceStorage` allocation on every scalar or small field.
         if schema.byte_size <= 16 {
             let len = schema.byte_size as usize;
             let mut stack_buf = [0_u8; 16];
@@ -113,8 +118,8 @@ pub(crate) fn restore_structure(
 struct ValueImageDecoder<'execution, 'program> {
     execution: &'execution TerminalExecution<'program>,
     storage: ConstructorStorage,
-    home: StructuralRuntimePlace,
-    active: Vec<StructuralTypeId>,
+    home: StructuralRuntimePlace, // Mutated in place as recursion descends and pops segments.
+    active: Vec<StructuralTypeId>, // Ancestor stack for cycle and depth-128 detection.
     geometry: ImageGeometry<'execution, 'program>,
     byte_order: ByteOrder,
 }
@@ -248,6 +253,8 @@ impl ValueImageDecoder<'_, '_> {
                 for field in fields {
                     let name = format!("field:{:?}", field.id);
                     let schema = field_schema(self.execution, &self.geometry, field, &name, None)?;
+                    // Fields up to 16 bytes decode into a stack scratch buffer to avoid a
+                    // metered `ByteSequenceStorage` allocation on every scalar or small field.
                     if schema.byte_size <= 16 {
                         let len = schema.byte_size as usize;
                         let mut stack_buf = [0_u8; 16];
