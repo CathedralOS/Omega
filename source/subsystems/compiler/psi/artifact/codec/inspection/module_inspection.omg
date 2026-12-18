@@ -423,43 +423,37 @@ public machine validate_attached_publication_with_scratch(
         machine sift_down_u32(
             heap: @mutable [u32],
             heap_size: u64,
-            root_index: u64,
-            remaining_depth: u64
+            root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by remaining_depth
+            terminates by heap_size - root_index
         {
-            transition remaining_depth > 0u64 {
-                false -> {},
+            let tail_count: u64 = heap_size - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                    match root_index < remaining_after_root {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left_child: u64 = heap_size - rem_after_left;
+                    let largest_child: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let tail_count: u64 = remaining_after_root - root_index;
-                            let left_child: u64 = heap_size - tail_count;
-                            let largest_child: u64 = match tail_count > 1u64 {
-                                true -> {
-                                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                                    match heap[left_child] < heap[right_child] {
-                                        true -> right_child,
-                                        false -> left_child
-                                    }
-                                },
+                            let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                            match heap[left_child] < heap[right_child] {
+                                true -> right_child,
                                 false -> left_child
-                            };
-                            match heap[root_index] < heap[largest_child] {
-                                true -> {
-                                    let saved: u32 = heap[root_index];
-                                    heap[root_index] = heap[largest_child];
-                                    heap[largest_child] = saved;
-                                    sift_down_u32(heap, heap_size, largest_child, remaining_depth - 1u64)
-                                },
-                                false -> {}
                             }
-                        }
+                        },
+                        false -> left_child
+                    };
+                    match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                        true -> {
+                            let saved: u32 = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = saved;
+                            sift_down_u32(heap, heap_size, largest_child)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -475,7 +469,7 @@ public machine validate_attached_publication_with_scratch(
                 false -> {},
                 true -> {
                     let root_index: u64 = remaining_roots - 1u64;
-                    sift_down_u32(heap, heap_size, root_index, 64u64);
+                    sift_down_u32(heap, heap_size, root_index);
                     build_max_heap_u32(heap, heap_size, root_index)
                 }
             }
@@ -495,7 +489,7 @@ public machine validate_attached_publication_with_scratch(
                     let saved: u32 = heap[0u64];
                     heap[0u64] = heap[last_index];
                     heap[last_index] = saved;
-                    sift_down_u32(heap, last_index, 0u64, 64u64);
+                    sift_down_u32(heap, last_index, 0u64);
                     drain_max_heap_u32(heap, last_index)
                 }
             }
