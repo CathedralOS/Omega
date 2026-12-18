@@ -1,5 +1,10 @@
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as selected;
 use codec_test.omg as fixture;
+use publication/provider_surface.omg as services;
+use {psi_service_surface}/commitment.omg;
+use {psi_wire_service_schema_wire}/schema_header.omg as schema;
+use {psi_wire_service_schema_wire}/receiver.omg;
+use {psi_wire_service_schema_wire}/service_method.omg as method;
 use tests/fixtures/entry/program.omg;
 use publication/provider_selections.omg as providers;
 use publication/canonical_publish.omg as canon;
@@ -90,24 +95,59 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     crashes? Trap
 {
     |fixture|::unit_program(bufs);
-    // Entry is both the trait and its receiver application, local ID 1.
-    let surface: [u8; 47] = "\x01\0\0\0\x01\0\0\0\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
-    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Actual", owner));
+    let text: @[u8] = "Entry::zuluEntry::alphau8bool";
+    let parameters: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { start: 25, len: 4 }];
+    mutable parameter_ids: [u32; 1];
+    mutable methods: [|services|::Method; 2];
+    methods[0] = |services|::Method {
+        requirement: |commitment|::TextSpan { start: 0, len: 11 },
+        result: |commitment|::TextSpan { start: 23, len: 2 },
+        ..
+    };
+    methods[1] = |services|::Method {
+        requirement: |commitment|::TextSpan { start: 11, len: 12 },
+        count: 1,
+        ..
+    };
+    mutable storage: [u8; 2048];
+    let second_method: |services|::Method = methods[1];
+    methods[1] = methods[0];
+    check(|services|::encode(@mutable storage[..], "Entry", owner.package_digest, text, @parameters[..], @mutable parameter_ids[..], @methods[..]) == 0);
+    methods[1] = second_method;
+    check(|services|::encode(@mutable storage[..], "Foreign", owner.package_digest, text, @parameters[..], @mutable parameter_ids[..], @methods[..]) == 0);
+    check(|services|::encode(@mutable storage[..], "Entry", owner.package_digest, text, @parameters[..0], @mutable parameter_ids[..], @methods[..]) == 0);
+    let size: u64 = |services|::encode(@mutable storage[..], "Entry", owner.package_digest, text, @parameters[..], @mutable parameter_ids[..], @methods[..]);
+    check(size > 0 && size <= storage.length);
+    let surface: @[u8] = @storage[..size];
+    mutable ids: [|wire|::ByteSpan; 8];
+    let header: |schema|::Decoded = |schema|::decode_surface(surface, 0, 1, 1, @mutable ids[..]);
+    check(header.code == |wire|::OK && header.identity_count == 5 && header.value.trait_name == 1 && header.value.has_trait_package);
+    let root: |receiver|::Decoded = |receiver|::decode(surface, header.offset);
+    check(root.code == |wire|::OK && root.value.application == 1 && root.value.has_trait_package);
+    // Receiver requirements sort alpha before zulu. Methods keep source order.
+    let first: |wire|::ReadU32 = |wire|::read_u32_le(surface, root.requirements.start);
+    let second: |wire|::ReadU32 = |wire|::read_u32_le(surface, first.offset);
+    check(first.code == |wire|::OK && first.value == 4 && second.code == |wire|::OK && second.value == 2);
+    let number: |wire|::ReadU32 = |wire|::read_u32_le(surface, root.offset);
+    check(number.code == |wire|::OK && number.value == 2);
+    let declared: |method|::DecodedHeader = |method|::decode_header(surface, number.offset);
+    check(declared.code == |wire|::OK && declared.value.requirement_identity == 2 && declared.value.has_owner_package);
+    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", owner));
     let used: u64 = bufs.input.name_len;
-    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Actual", owner));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Other", owner));
+    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Other", owner));
     let other: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(42));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", @surface[..], "Actual", other));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..], "Actual", |publication|::DeclarationCustody { .. }));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..46], "Actual", owner));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "", "Other", @surface[..], "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", other));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", surface, "Actual", |publication|::DeclarationCustody { .. }));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..size - 1], "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "", "Other", surface, "Actual", owner));
     check(bufs.input.name_len == used && bufs.input.interfaces.provider_count == 1 && bufs.input.interfaces.schema_count == 1);
     bufs.input.name_len = |canon|::CANONICAL_MAX_NAMES - 1;
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Other", @surface[..], "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Other", surface, "Actual", owner));
     check(bufs.input.name_len == |canon|::CANONICAL_MAX_NAMES - 1 && bufs.input.interfaces.provider_count == 1 && bufs.input.interfaces.schema_count == 1);
     bufs.input.name_len = used;
-    check(|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..], "Actual", owner));
+    check(|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", surface, "Actual", owner));
     check(bufs.input.interfaces.provider_count == 2 && bufs.input.interfaces.schema_count == 1);
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written <= bufs.artifact.length);
