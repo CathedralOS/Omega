@@ -57,6 +57,35 @@ fn packed_store_refuses_overlap_short_ranges_and_bounds_beyond_storage() {
 }
 
 #[test]
+fn shared_multiply_add_load_is_evaluated_once_per_vector() {
+    let mut candidate = shifted_store(7);
+    candidate.expression.nodes.truncate(1);
+    let factor = candidate
+        .expression
+        .push(Node::Broadcast(Uniform::Constant(3)));
+    let product = candidate
+        .expression
+        .push(Node::Binary(SUBOP_I32X4_MUL, 0, factor));
+    candidate.root = candidate
+        .expression
+        .push(Node::Binary(SUBOP_I32X4_ADD, product, 0));
+    let schedule = candidate.schedule().unwrap();
+    let mut locals = Locals(vec![ValType::I64, ValType::I32, ValType::I32]);
+    let mut body = Vec::new();
+    candidate.emit(schedule, &mut locals, &mut body);
+    assert_eq!(
+        body.iter()
+            .filter(|instruction| **instruction == v128_load(0))
+            .count(),
+        1
+    );
+    assert!(body.windows(6).any(|window| matches!(window,
+        [load, Instruction::LocalTee(saved), Instruction::LocalGet(_), mul, Instruction::LocalGet(reused), add]
+        if *load == v128_load(0) && saved == reused && *mul == simd_op(SUBOP_I32X4_MUL) && *add == simd_op(SUBOP_I32X4_ADD)
+    )));
+}
+
+#[test]
 fn indexed_groups_encode_real_word_shifts_and_half_width_stores() {
     for (limit, vectors) in [(7, 1), (9, 2), (19, 4)] {
         let candidate = shifted_store(limit);

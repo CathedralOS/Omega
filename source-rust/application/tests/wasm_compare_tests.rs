@@ -949,6 +949,17 @@ fn wasm32_wasi_auto_vectorized_integer_loops_agree() {
                 "{directory} module: {instruction}"
             );
         }
+        // Both wrapping loops store a second vector at byte offset eight.
+        // The saturating twin must keep its distinct conversion.
+        let second_store = [0xfd, 0x5b, 0, 8, 0];
+        assert_eq!(
+            image
+                .windows(second_store.len())
+                .filter(|bytes| *bytes == second_store)
+                .count(),
+            if vectorized { 2 } else { 0 },
+            "{directory} module: displaced narrow stores"
+        );
     }
 }
 

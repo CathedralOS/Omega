@@ -7,8 +7,14 @@ use crate::wasm::codec::{BlockType, Instruction, Instruction::*, ValType};
 use crate::wasm::simd::*;
 use selected_instruction_analyses::simd_cost::WasmSimd128;
 
+enum Step {
+    Compute(usize),
+    Reuse(usize),
+}
+
 pub(super) struct Schedule {
-    order: Vec<usize>,
+    order: Vec<Step>,
+    reused: Vec<bool>,
     broadcasts: Vec<Uniform>,
     capacity: u64,
     width: u32,
@@ -18,6 +24,7 @@ impl CountedLoop {
     pub(super) fn schedule(&self) -> Option<Schedule> {
         let nodes = &self.expression.nodes;
         let mut scheduled = vec![false; nodes.len()];
+        let mut reused = vec![false; nodes.len()];
         let mut order = Vec::with_capacity(nodes.len());
         let mut pending = vec![(self.root, false)];
         let mut capacity = self.output.count;
@@ -28,9 +35,13 @@ impl CountedLoop {
             let node = nodes[index];
             if !ready {
                 if std::mem::replace(&mut scheduled[index], true) {
-                    // A stack expression consumes each intermediate once.
-                    // Keep shared producers scalar rather than duplicate them.
-                    return None;
+                    // The expression is acyclic. Its first use has already
+                    // computed this value, even for a shared subtree.
+                    reused[index] = true;
+                    order.push(Step::Reuse(index));
+                    depth += 1;
+                    demand.peak_vectors = demand.peak_vectors.max(depth);
+                    continue;
                 }
                 pending.push((index, true));
                 match node {
@@ -45,7 +56,7 @@ impl CountedLoop {
                 }
                 continue;
             }
-            order.push(index);
+            order.push(Step::Compute(index));
             match node {
                 Node::Load(array, _) => {
                     if array.base == self.output.base
@@ -78,9 +89,10 @@ impl CountedLoop {
             }
             demand.peak_vectors = demand.peak_vectors.max(depth);
         }
-        if order.len() != nodes.len() || demand.loads == 0 {
+        if scheduled.contains(&false) || demand.loads == 0 {
             return None;
         }
+        demand.peak_vectors += reused.iter().filter(|&&saved| saved).count() as u16;
         if self.output.stride != self.expression.lane_bytes {
             demand.other_arithmetic += 1;
         }
@@ -97,6 +109,7 @@ impl CountedLoop {
         let vectors = capacity / (16 / self.expression.lane_bytes);
         (vectors > 0).then(|| Schedule {
             order,
+            reused,
             broadcasts,
             capacity,
             width: demand.group_width(vectors),
@@ -195,6 +208,11 @@ impl CountedLoop {
         }
         let group = Group {
             candidate: &self,
+            saved: schedule
+                .reused
+                .iter()
+                .map(|&reuse| reuse.then(|| context.alloc_local(ValType::V128)))
+                .collect(),
             schedule,
             byte_index,
             byte_limit,
@@ -256,6 +274,7 @@ impl Array {
 struct Group<'a> {
     candidate: &'a CountedLoop,
     schedule: Schedule,
+    saved: Vec<Option<u32>>,
     byte_index: u32,
     byte_limit: u32,
     packed: Option<u32>,
@@ -282,7 +301,14 @@ impl Group<'_> {
                 out.extend([I32Const(1), I32ShrU]);
             }
             out.push(I32Add);
-            for &index in &self.schedule.order {
+            for step in &self.schedule.order {
+                let index = match *step {
+                    Step::Compute(index) => index,
+                    Step::Reuse(index) => {
+                        out.push(LocalGet(self.saved[index].expect("cached vector")));
+                        continue;
+                    }
+                };
                 match self.candidate.expression.nodes[index] {
                     Node::Load(array, _) => out.extend([
                         LocalGet(array.base),
@@ -310,6 +336,9 @@ impl Group<'_> {
                         I32Const(16),
                         simd_op(SUBOP_I32X4_SHR_S),
                     ]),
+                }
+                if let Some(local) = self.saved[index] {
+                    out.push(LocalTee(local));
                 }
             }
             if let Some(packed) = self.packed {
