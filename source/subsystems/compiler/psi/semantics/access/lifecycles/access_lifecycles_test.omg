@@ -481,3 +481,112 @@ public machine test_wired_all_access_lifecycles_entrypoints()
     assert_true(!slot_miss.found);
     assert_true(!|ep|::validate_failure_cases(@empty_types[..], @empty_cases[..], @empty_fields[..], 1u32));
 }
+
+machine fill_diamond_dag_80(
+    types: @mutable [|access_lifecycles|::ViewContentTypeRow],
+    fields: @mutable [|access_lifecycles|::ViewContentFieldRow],
+    idx: u64
+)
+    requires types.length == 80u64 && fields.length == 160u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let tid: u32 = (idx + 1u64) as u32;
+            match idx == 79u64 {
+                true -> {
+                    types[idx] = |access_lifecycles|::ViewContentTypeRow {
+                        type_id: tid,
+                        shape: |access_lifecycles|::VC_SHAPE_PRIMITIVE_INT,
+                        is_linear: false,
+                        owns_linear_claim: false,
+                        has_quotient_carrier: false,
+                        has_scalar_restriction: false,
+                        element_type: 0u32,
+                        fields_start: 0u64,
+                        fields_len: 0u64
+                    };
+                },
+                false -> {
+                    let next_tid: u32 = (idx + 2u64) as u32;
+                    let f_off: u64 = idx * 2u64;
+                    // Build a 30-level diamond DAG at indices 49..78 (2^30 paths without memoization!)
+                    // and a 49-deep linear chain at indices 0..48 (total depth 80 > 16 and > 64!).
+                    match idx >= 49u64 {
+                        true -> {
+                            fields[f_off] = |access_lifecycles|::ViewContentFieldRow {
+                                is_erased: false,
+                                field_kind: |access_lifecycles|::VC_FIELD_STRUCTURAL,
+                                nested_type: next_tid
+                            };
+                            fields[f_off + 1u64] = |access_lifecycles|::ViewContentFieldRow {
+                                is_erased: false,
+                                field_kind: |access_lifecycles|::VC_FIELD_STRUCTURAL,
+                                nested_type: next_tid
+                            };
+                            types[idx] = |access_lifecycles|::ViewContentTypeRow {
+                                type_id: tid,
+                                shape: |access_lifecycles|::VC_SHAPE_RECORD,
+                                is_linear: false,
+                                owns_linear_claim: false,
+                                has_quotient_carrier: false,
+                                has_scalar_restriction: false,
+                                element_type: 0u32,
+                                fields_start: f_off,
+                                fields_len: 2u64
+                            };
+                        },
+                        false -> {
+                            types[idx] = |access_lifecycles|::ViewContentTypeRow {
+                                type_id: tid,
+                                shape: |access_lifecycles|::VC_SHAPE_FIXED_ARRAY,
+                                is_linear: false,
+                                owns_linear_claim: false,
+                                has_quotient_carrier: false,
+                                has_scalar_restriction: false,
+                                element_type: next_tid,
+                                fields_start: 0u64,
+                                fields_len: 0u64
+                            };
+                        }
+                    };
+                }
+            };
+            fill_diamond_dag_80(types, fields, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_view_content_diamond_dag_past_64_types()
+    satisfies PsiSemanticsAccessLifecyclesTests::run
+    crashes? Trap
+{
+    // 80-type catalog (> 64) with depth 80 (> 16) and a 30-level diamond DAG
+    // (2^30 distinct paths; O((V + E) log V) with 3-color memoization).
+    mutable types80: [|access_lifecycles|::ViewContentTypeRow; 80];
+    mutable fields160: [|access_lifecycles|::ViewContentFieldRow; 160];
+    fill_diamond_dag_80(@mutable types80[..], @mutable fields160[..], 0u64);
+
+    mutable stack80: [|access_lifecycles|::VcFrame; 80];
+    mutable marks80: [u8; 80];
+    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_OK);
+
+    // Negative twin: undersized marks slice fails closed (VC_ERR_CYCLE).
+    mutable marks79: [u8; 79];
+    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+
+    // Negative twin: undersized stack slice fails closed (VC_ERR_CYCLE).
+    mutable stack40: [|access_lifecycles|::VcFrame; 40];
+    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+
+    // Negative twin: scalar violation at leaf type 80 (past index 64) is detected.
+    types80[79u64].shape = |access_lifecycles|::VC_SHAPE_PRIMITIVE_OTHER;
+    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_SCALAR);
+    types80[79u64].shape = |access_lifecycles|::VC_SHAPE_PRIMITIVE_INT;
+
+    // Negative twin: back-edge cycle at type 80 -> type 70 (both past index 64) is detected.
+    types80[79u64].shape = |access_lifecycles|::VC_SHAPE_FIXED_ARRAY;
+    types80[79u64].element_type = 70u32;
+    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+}

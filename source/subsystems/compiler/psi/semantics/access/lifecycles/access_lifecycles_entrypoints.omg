@@ -16,6 +16,24 @@ public machine is_reading_borrow(
     |al|::is_reading_borrow(access)
 }
 
+public machine validate_access_view_content(
+    types: @[|al|::ViewContentTypeRow],
+    fields: @[|al|::ViewContentFieldRow],
+    schema_id: u32
+) -> u8 {
+    |al|::validate_access_view_content(types, fields, schema_id)
+}
+
+public machine validate_access_view_content_with_scratch(
+    types: @[|al|::ViewContentTypeRow],
+    fields: @[|al|::ViewContentFieldRow],
+    schema_id: u32,
+    stack: @mutable [|al|::VcFrame],
+    marks: @mutable [u8]
+) -> u8 {
+    |al|::validate_access_view_content_with_scratch(types, fields, schema_id, stack, marks)
+}
+
 public machine access_view_reference_slot(
     types: @[|rc|::RcTypeRow],
     cases: @[|rc|::RcCaseRow],
