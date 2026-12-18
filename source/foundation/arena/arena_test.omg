@@ -1638,9 +1638,9 @@ public machine test_unbounded_slice_views_and_index_hasher(
     mutable rview: |ns|::NormalizedIdentitySetView = |ns|::norm_set_view_init(@n_right[..]);
     require_true(|ns|::norm_set_view_insert(@mutable rview, @mutable n_right[..], 100u64));
     require_true(|ns|::norm_set_view_insert(@mutable rview, @mutable n_right[..], 5u64));
-    let merged: |ns|::NormSetViewMergeResult = |ns|::norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_merged[..]);
+    let merged: |ns|::NormSetViewMergeResult = |ae|::arena_norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_merged[..]);
     require_true(merged.ok && merged.view.len == 71u64 && n_merged[70u64] == 100u64);
-    let merged_fail: |ns|::NormSetViewMergeResult = |ns|::norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_tiny_out[..]);
+    let merged_fail: |ns|::NormSetViewMergeResult = |ae|::arena_norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_tiny_out[..]);
     require_true(!merged_fail.ok);
 
     // Silence unused bufs warning by touching one scratch field.
@@ -1705,4 +1705,56 @@ public machine test_unbounded_slice_views_and_index_hasher(
             _ -> {}
         }
     }
+}
+
+public machine test_wired_arena_slice_and_into_entrypoints(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+{
+    // 1. arena_out_view_append_slice: positive append + capacity overflow fail-closed
+    mutable out_bytes: [u8; 8];
+    mutable oview: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 8u64, 0u64, 1u32);
+    let payload: [u8; 4] = [10u8, 20u8, 30u8, 40u8];
+    require_true(|ae|::arena_out_view_append_slice(@mutable oview, @mutable out_bytes[..], @payload[..], 4u64));
+    require_true(oview.ok && oview.len == 4u64 && out_bytes[0u64] == 10u8 && out_bytes[3u64] == 40u8);
+    let overflow_payload: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    require_true(!|ae|::arena_out_view_append_slice(@mutable oview, @mutable out_bytes[..], @overflow_payload[..], 5u64));
+    require_true(!oview.ok && oview.err_code == |slab|::SLAB_ERR_CAPACITY);
+
+    // 2. arena_img_view_copy_slice: positive copy at offset + OOB fail-closed
+    mutable img_bytes: [u8; 8];
+    mutable iview: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 8u64, 2u32);
+    require_true(|ae|::arena_img_view_copy_slice(@mutable iview, @mutable img_bytes[..], 2u64, @payload[..], 4u64));
+    require_true(iview.ok && img_bytes[2u64] == 10u8 && img_bytes[5u64] == 40u8);
+    require_true(!|ae|::arena_img_view_copy_slice(@mutable iview, @mutable img_bytes[..], 6u64, @payload[..], 4u64));
+    require_true(!iview.ok && iview.err_code == |slab|::SLAB_ERR_CAPACITY);
+
+    // 3. arena_hset_extend_slice: deduplicates handles and counts newly inserted
+    |ae|::arena_hset_clear(@mutable bufs.hset_a);
+    let hs_in: [|h|::Handle; 3] = [
+        |h|::handle_from_parts(1u32, 1u32),
+        |h|::handle_from_parts(2u32, 1u32),
+        |h|::handle_from_parts(1u32, 1u32)
+    ];
+    let ext: |hs|::HandleCountResult = |ae|::arena_hset_extend_slice(@mutable bufs.hset_a, @hs_in[..]);
+    require_true(ext.ok && ext.count == 2u64 && bufs.hset_a.len == 2u64);
+    let ext_dup: |hs|::HandleCountResult = |ae|::arena_hset_extend_slice(@mutable bufs.hset_a, @hs_in[..]);
+    require_true(ext_dup.ok && ext_dup.count == 0u64 && bufs.hset_a.len == 2u64);
+
+    // 4. arena_rows_slice: valid subrange vs inverted/OOB fail-closed empty range
+    let base_rows: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 10u64, len: 6u64 };
+    let sub_rows: |rt|::RootRowsRange = |ae|::arena_rows_slice(base_rows, 2u64, 5u64);
+    require_true(sub_rows.start_slot == 12u64 && sub_rows.len == 3u64);
+    let inv_rows: |rt|::RootRowsRange = |ae|::arena_rows_slice(base_rows, 4u64, 2u64);
+    let oob_rows: |rt|::RootRowsRange = |ae|::arena_rows_slice(base_rows, 0u64, 7u64);
+    require_true(inv_rows.len == 0u64 && oob_rows.len == 0u64);
+
+    // 5. arena_norm_set_from_slice: deduplicates & sorts unsorted IDs; empty slice yields len 0
+    let unsorted_ids: [u64; 4] = [30u64, 10u64, 30u64, 20u64];
+    require_true(|ae|::arena_norm_set_from_slice(@mutable bufs.nset_a, @unsorted_ids[..]));
+    require_true(|ae|::arena_norm_set_len(@bufs.nset_a) == 3u64 && bufs.nset_a.items[0u64] == 10u64 && bufs.nset_a.items[2u64] == 30u64);
+    require_true(|ae|::arena_norm_set_from_slice(@mutable bufs.nset_a, @unsorted_ids[0u64..0u64]));
+    require_true(|ae|::arena_norm_set_len(@bufs.nset_a) == 0u64);
 }
