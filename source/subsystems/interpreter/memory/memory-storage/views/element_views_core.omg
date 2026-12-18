@@ -4,8 +4,8 @@
 // 1:1 coverage of interpreter element-view backing, descriptor-home, subslice, read/write,
 // length, fixed-array loan, and establishment rules.
 
-use byte_sequence_binding.omg as bsb;
-use byte_sequence_ops.omg as bso;
+use bytes/byte_sequence_binding.omg as bsb;
+use bytes/byte_sequence_ops.omg as bso;
 
 public const EVC_OK: u32 = 0u32;
 public const EVC_ERR_MALFORMED: u32 = 1u32;
