@@ -471,11 +471,15 @@ machine check_cast_steps_loop(
     }
 }
 
-public machine check_integer_cast_chain_witness(
+// Unbounded cast-chain witness checker lifting the legacy 16-step cap via
+// caller-owned `seen: @mutable [u32]` scratch (`seen.length >= steps.length`).
+// Fails closed with `ERR_CHAIN_TOO_LONG` when `steps.length > seen.length`.
+public machine check_integer_cast_chain_witness_slice(
     root_id: u32,
     root_carrier: CastCarrier,
     target_id: u32,
-    steps: @[CastStepAxiom]
+    steps: @[CastStepAxiom],
+    seen: @mutable [u32]
 ) -> CheckedCastChain
     reaches none
 {
@@ -486,10 +490,9 @@ public machine check_integer_cast_chain_witness(
             match steps.length == 0u64 {
                 true -> fail_cast_chain(ERR_EMPTY_CHAIN),
                 _ ->
-                    match steps.length > 16u64 {
+                    match steps.length > seen.length {
                         true -> fail_cast_chain(ERR_CHAIN_TOO_LONG),
-                        _ -> {
-                            mutable seen: [u32; 16];
+                        _ ->
                             check_cast_steps_loop(
                                 steps,
                                 0u64,
@@ -504,13 +507,25 @@ public machine check_integer_cast_chain_witness(
                                 ri.min_val,
                                 ri.has_max,
                                 ri.max_val,
-                                @mutable seen[..],
+                                seen,
                                 0u64
                             )
-                        }
                     }
             }
     }
+}
+
+// Legacy 16-step compatibility wrapper delegating to `check_integer_cast_chain_witness_slice`.
+public machine check_integer_cast_chain_witness(
+    root_id: u32,
+    root_carrier: CastCarrier,
+    target_id: u32,
+    steps: @[CastStepAxiom]
+) -> CheckedCastChain
+    reaches none
+{
+    mutable seen: [u32; 16];
+    check_integer_cast_chain_witness_slice(root_id, root_carrier, target_id, steps, @mutable seen[..])
 }
 
 machine endpoint_eq(

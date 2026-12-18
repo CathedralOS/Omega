@@ -74,3 +74,34 @@ public machine test_shift_validation_and_completion()
     assert_true(|bcp|::check_chain_completion(0u64, false, true) == |bcp|::COMPLETE_NEEDS_FINAL_EXPR);
     assert_true(|bcp|::check_chain_completion(1u64, false, false) == |bcp|::COMPLETE_REJECT_EMPTY);
 }
+
+machine fill_has_lit_32(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires buf.length == 32u64
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx == 32u64 {
+        true -> {},
+        false -> {
+            buf[idx] = (idx & 1u64) == 0u64;
+            fill_has_lit_32(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_chain_defs_layout_slice_unbounded()
+    satisfies BoundedBoundsChainParseTests::run
+    crashes? Trap
+{
+    // 32 defs with 16 alternating literals => 48 evidence entries (exceeds legacy 8-def cap & 4-bit mask).
+    mutable lits: [bool; 32];
+    fill_has_lit_32(@mutable lits[..], 0u64);
+    assert_true(|bcp|::check_chain_defs_layout_slice(32u64, @lits[..], 48u64));
+    // Negative twins: wrong defs_len and mismatched def_count fail closed.
+    assert_true(!|bcp|::check_chain_defs_layout_slice(32u64, @lits[..], 47u64));
+    assert_true(!|bcp|::check_chain_defs_layout_slice(31u64, @lits[..], 48u64));
+    assert_true(|bcp|::check_chain_defs_layout_slice(0u64, @lits[0u64..0u64], 0u64));
+}
