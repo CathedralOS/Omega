@@ -180,7 +180,30 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
                     arity = arity.max(level.parameter_arity());
                 }
             }
-            _ => {}
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => {}
         }
         for (child, _) in node.subterms().iter() {
             if arena.has_level_params(child) != Some(false) {
@@ -202,11 +225,12 @@ enum Remapping<'a> {
 impl Remapping<'_> {
     #[inline]
     fn cached_prefix(self, arena: &TermArena, term: TermHandle, scope: u32) -> Option<TermHandle> {
-        match self {
-            Self::Substitute { argument } if scope == 0 => {
-                SubstitutionPrefix::lookup(arena, term, argument)
-            }
-            _ => None,
+        if let Self::Substitute { argument } = self
+            && scope == 0
+        {
+            SubstitutionPrefix::lookup(arena, term, argument)
+        } else {
+            None
         }
     }
 
@@ -621,7 +645,26 @@ fn binary_children(node: &Term) -> Option<(BinaryKind, TermHandle, TermHandle, u
         Term::Refl { ty, value } => Some((BinaryKind::Refl, ty, value, 0)),
         Term::Sigma { domain, codomain } => Some((BinaryKind::Sigma, domain, codomain, 1)),
         Term::Pair { first, second } => Some((BinaryKind::Pair, first, second, 0)),
-        _ => None,
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => None,
     }
 }
 
@@ -1116,7 +1159,26 @@ fn remap(
                             arena.insert_pair(c0, c1)
                         }
                     }
-                    _ => {
+                    Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => {
                         let node = arena.node(term);
                         let slots = node.subterms();
                         let count = slots.len();
@@ -1191,7 +1253,28 @@ fn remap(
                             arena.insert_pair(c0, second)
                         }
                     }
-                    _ => unreachable!("FinishBinarySecondPreserved only covers binary nodes"),
+                    Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => {
+                        unreachable!("FinishBinarySecondPreserved only covers binary nodes")
+                    }
                 };
                 if seen_len < SMALL_REMAP_SEEN_CAP {
                     seen[seen_len] = (term, scope, result);
@@ -1386,7 +1469,26 @@ fn remap_with_scratch_loop(
                             arena.insert_pair(c0, c1)
                         }
                     }
-                    _ => {
+                    Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => {
                         let node = arena.node(term);
                         let slots = node.subterms();
                         let count = slots.len();
@@ -1455,7 +1557,28 @@ fn remap_with_scratch_loop(
                             arena.insert_pair(c0, second)
                         }
                     }
-                    _ => unreachable!("FinishBinarySecondPreserved only covers binary nodes"),
+                    Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => {
+                        unreachable!("FinishBinarySecondPreserved only covers binary nodes")
+                    }
                 };
                 scratch.put(term, scope, result);
                 scratch.values.push(result);

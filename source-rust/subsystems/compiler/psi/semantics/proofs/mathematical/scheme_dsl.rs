@@ -77,9 +77,10 @@ pub fn build(arena: &mut TermArena, scope: &mut Vec<&'static str>, syntax: &Synt
             scope.push(name);
             let codomain = build(arena, scope, codomain);
             scope.pop();
-            match syntax {
-                Syntax::Pi(..) => arena.insert(Term::Pi { domain, codomain }),
-                _ => arena.insert(Term::Sigma { domain, codomain }),
+            if matches!(syntax, Syntax::Pi(..)) {
+                arena.insert(Term::Pi { domain, codomain })
+            } else {
+                arena.insert(Term::Sigma { domain, codomain })
             }
         }
         Syntax::Lambda(name, domain, body) => {

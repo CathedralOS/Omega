@@ -51,7 +51,9 @@ impl Level {
     pub fn successor(self) -> Option<Level> {
         match self {
             Level::Constant(value) => value.checked_add(1).map(Level::Constant),
-            _ => Some(Level::Successor(Box::new(self))),
+            Level::Parameter(_) | Level::Successor(_) | Level::Maximum(_, _) => {
+                Some(Level::Successor(Box::new(self)))
+            }
         }
     }
 

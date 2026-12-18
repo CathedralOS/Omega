@@ -81,18 +81,16 @@ fn context_independent(
             pending.extend(node.children().map(|child| (child, false)));
             continue;
         }
-        let extent = match node {
-            Term::Variable(index) => {
-                let next = index
-                    .checked_add(1)
-                    .ok_or(StrictProofEvidenceError::ContextOverflow)?;
-                if next == UNVISITED_EXTENT {
-                    return Err(StrictProofEvidenceError::ContextOverflow);
-                }
-                next
+        let extent = if let Term::Variable(index) = node {
+            let next = index
+                .checked_add(1)
+                .ok_or(StrictProofEvidenceError::ContextOverflow)?;
+            if next == UNVISITED_EXTENT {
+                return Err(StrictProofEvidenceError::ContextOverflow);
             }
-            _ => node
-                .subterms()
+            next
+        } else {
+            node.subterms()
                 .iter()
                 .map(|(child, binders)| {
                     let child_extent = free_variables[child.arena_index() as usize];
@@ -103,7 +101,7 @@ fn context_independent(
                     child_extent.saturating_sub(binders)
                 })
                 .max()
-                .unwrap_or(0),
+                .unwrap_or(0)
         };
         free_variables[slot] = extent;
     }

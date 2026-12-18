@@ -266,12 +266,13 @@ fn inferred_sort(
         return Ok(sort.clone());
     }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-    match arena.node(head) {
-        Term::Sort(sort) => Ok(sort.clone()),
-        _ => Err(CoreError::NotASort {
+    if let Term::Sort(sort) = arena.node(head) {
+        Ok(sort.clone())
+    } else {
+        Err(CoreError::NotASort {
             term,
             actual_type: head,
-        }),
+        })
     }
 }
 
@@ -313,12 +314,13 @@ fn inferred_sort_is_strict(
         return Ok(sort.is_strict());
     }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-    match arena.node(head) {
-        Term::Sort(sort) => Ok(sort.is_strict()),
-        _ => Err(CoreError::NotASort {
+    if let Term::Sort(sort) = arena.node(head) {
+        Ok(sort.is_strict())
+    } else {
+        Err(CoreError::NotASort {
             term,
             actual_type: head,
-        }),
+        })
     }
 }
 
@@ -347,7 +349,14 @@ pub fn infer_type(
         | Term::BoxElim { .. }
         | Term::SquashElim { .. }
         | Term::IdElim { .. } => judgments::infer(arena, context, term, budget),
-        _ => infer_leaf_type(arena, context, term),
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::Empty
+        | Term::Constant { .. } => infer_leaf_type(arena, context, term),
     }
 }
 

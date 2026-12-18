@@ -86,7 +86,27 @@ pub(super) fn try_infer_trivial_leaf(
         Term::TwoZero | Term::TwoOne => Some(arena.insert_two()),
         Term::Two => Some(arena.insert_type_zero()),
         Term::Empty => Some(arena.insert_strict_zero()),
-        _ => None,
+        Term::Dummy
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => None,
     }
 }
 
@@ -112,27 +132,26 @@ pub(super) fn advance_apply_spine<'a>(
     let mut non_base_scope: Option<InferenceScope> = None;
     while (state.next_arg as usize) < state.args_len as usize {
         let arg_pos = start + state.next_arg as usize;
-        let (raw_domain, codomain) = match *arena.node(raw_type) {
-            Term::Pi { domain, codomain } => (domain, codomain),
-            _ => {
-                let applied = &spines.args[state.applied_base as usize..arg_pos];
-                let flushed = if applied.is_empty() {
-                    raw_type
-                } else {
-                    instantiate(arena, raw_type, applied)
-                };
-                let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
-                let Term::Pi { domain, codomain } = *arena.node(head) else {
-                    let function = spines.prefixes[arg_pos];
-                    spines.truncate(start);
-                    return Err(CoreError::NotAFunction {
-                        function,
-                        actual_type: head,
-                    });
-                };
-                state.applied_base = arg_pos as u32;
-                (domain, codomain)
-            }
+        let (raw_domain, codomain) = if let Term::Pi { domain, codomain } = *arena.node(raw_type) {
+            (domain, codomain)
+        } else {
+            let applied = &spines.args[state.applied_base as usize..arg_pos];
+            let flushed = if applied.is_empty() {
+                raw_type
+            } else {
+                instantiate(arena, raw_type, applied)
+            };
+            let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
+            let Term::Pi { domain, codomain } = *arena.node(head) else {
+                let function = spines.prefixes[arg_pos];
+                spines.truncate(start);
+                return Err(CoreError::NotAFunction {
+                    function,
+                    actual_type: head,
+                });
+            };
+            state.applied_base = arg_pos as u32;
+            (domain, codomain)
         };
         let applied = &spines.args[state.applied_base as usize..arg_pos];
         let expected_domain = if applied.is_empty() {

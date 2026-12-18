@@ -31,13 +31,11 @@ fn long_lambda_spine_infers_off_the_call_stack() {
 
     let mut cursor = inferred;
     for _ in 0..DEEP {
-        match arena.get(cursor) {
-            Term::Pi { domain, codomain } => {
-                assert!(matches!(arena.get(domain), Term::Two));
-                cursor = codomain;
-            }
-            other => panic!("expected a Pi link, found {other:?}"),
-        }
+        let Term::Pi { domain, codomain } = arena.get(cursor) else {
+            panic!("expected a Pi link, found {:?}", arena.get(cursor));
+        };
+        assert!(matches!(arena.get(domain), Term::Two));
+        cursor = codomain;
     }
     assert!(matches!(arena.get(cursor), Term::Two));
 }
@@ -63,13 +61,11 @@ fn long_pair_witness_checks_against_a_sigma_chain() {
     let inferred = infer_type(&mut arena, &context, witness, &mut budget).unwrap();
     let mut cursor = inferred;
     for _ in 0..SHALLOW {
-        match arena.get(cursor) {
-            Term::Sigma { domain, codomain } => {
-                assert!(matches!(arena.get(domain), Term::Two));
-                cursor = codomain;
-            }
-            other => panic!("expected a Sigma link, found {other:?}"),
-        }
+        let Term::Sigma { domain, codomain } = arena.get(cursor) else {
+            panic!("expected a Sigma link, found {:?}", arena.get(cursor));
+        };
+        assert!(matches!(arena.get(domain), Term::Two));
+        cursor = codomain;
     }
     assert!(matches!(arena.get(cursor), Term::Two));
 }
@@ -429,16 +425,15 @@ fn long_application_spine_consumes_arguments_in_order() {
         over_applied = apply(&mut arena, over_applied, argument);
     }
     let error = infer_type(&mut arena, &context, over_applied, &mut budget).unwrap_err();
-    match error {
-        CoreError::NotAFunction {
-            function,
-            actual_type,
-        } => {
-            assert_eq!(function, term);
-            assert!(matches!(arena.get(actual_type), Term::Two));
-        }
-        other => panic!("expected NotAFunction, found {other:?}"),
-    }
+    let CoreError::NotAFunction {
+        function,
+        actual_type,
+    } = error
+    else {
+        panic!("expected NotAFunction, found {error:?}");
+    };
+    assert_eq!(function, term);
+    assert!(matches!(arena.get(actual_type), Term::Two));
 }
 
 #[test]
