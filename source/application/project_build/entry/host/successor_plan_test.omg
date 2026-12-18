@@ -196,6 +196,7 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "/app"));
     plan.normalized_pool_len = 4;
     check(|closure|::finish_application(@mutable buffers.stack.packages, "/project", @buffers.host, @buffers.work, @mutable plan) in |closure|::Status::Closed);
+    check(!buffers.stack.packages.requires_admission);
     let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/project");
     check(|views|::view_bytes_equal(@plan.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
     |children|::reset(@mutable buffers.work);
@@ -205,6 +206,34 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     |descent|::reset(@mutable buffers.stack);
     check(buffers.stack.packages.length == 0 && buffers.stack.packages.count == 0 && buffers.stack.packages.used == 0);
     check(|closure|::validate(@mutable buffers.stack.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
+}
+
+public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_issuer(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.stack.packages);
+    buffers.host.dependencies[0].source = |requests|::Source::Path;
+    buffers.host.dependencies[0].deferred_count = 1;
+    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, false);
+    buffers.host.dependencies[0].deferred_count = 0;
+    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, true);
+    check(buffers.stack.packages.requires_admission);
+    |closure|::reset(@mutable buffers.stack.packages);
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.committed = 1;
+    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, true);
+    check(!buffers.stack.packages.requires_admission);
+    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, false);
+    check(buffers.stack.packages.requires_admission);
+    |closure|::reset(@mutable buffers.stack.packages);
+    buffers.host.roots.provider_count = 1;
+    |closure|::retain_requests(@mutable buffers.stack.packages, @buffers.host, true);
+    check(buffers.stack.packages.requires_admission);
 }
 
 public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(

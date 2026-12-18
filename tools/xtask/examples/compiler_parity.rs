@@ -576,6 +576,31 @@ machine build(builder: @mutable BuildPlan) {{
         failures
     }
 
+    fn build_source(kind: &str, name: &str, dependencies: &[&str], entry: Option<&str>) -> String {
+        let mut source = String::new();
+        if !dependencies.is_empty() {
+            source.push_str("use {omega}/build/dependency.omg;\n");
+        }
+        if entry.is_some() {
+            source.push_str("use entry.omg as app;\n");
+        }
+        source.push_str(&format!(
+            "machine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::{kind} {{ name: \"{name}\" }};\n"
+        ));
+        for dependency in dependencies {
+            source.push_str(&format!(
+                "    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: \"../{dependency}\" }}));\n"
+            ));
+        }
+        if let Some(name) = entry {
+            source.push_str(&format!(
+                "    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::{name});\n"
+            ));
+        }
+        source.push_str("}\n");
+        source
+    }
+
     fn closed_packages(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut failures = 0;
         let mut total = 0;
@@ -642,24 +667,12 @@ machine build(builder: @mutable BuildPlan) {{
         ] {
             let package = case.join(name);
             fs::create_dir_all(&package).unwrap();
-            let mut source = String::new();
-            if !dependencies.is_empty() {
-                source.push_str("use {omega}/build/dependency.omg;\n");
-            }
             let kind = if name == "wrong" {
                 "Application"
             } else {
                 "Package"
             };
-            source.push_str(&format!(
-                "machine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::{kind} {{ name: \"{name}\" }};\n"
-            ));
-            for dependency in dependencies {
-                source.push_str(&format!(
-                    "    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: \"../{dependency}\" }}));\n"
-                ));
-            }
-            source.push_str("}\n");
+            let source = build_source(kind, name, dependencies, None);
             fs::write(package.join("build.omg"), source).unwrap();
             fs::write(
                 package.join("main.omg"),
@@ -675,6 +688,41 @@ machine build(builder: @mutable BuildPlan) {{
             1,
             "Build provider dependency must declare a package",
         );
+        // An entry which never imports the dependency must still join the
+        // grandchild Build. Once fixed, its invalid Product stays unselected.
+        let app = case.join("client");
+        fs::create_dir(&app).unwrap();
+        write_bound_application(&app, false, &["left"]);
+        total += 1;
+        let mut refusal_failures = compare_rejection(
+            &app,
+            compilers,
+            &["build", "--build-dir", "refused", "build.omg"],
+            1,
+            "Build provider dependency must declare a package",
+        );
+        if app.join("refused/omega-program").exists() {
+            eprintln!("{app:?} published a native image after a rejected package Build");
+            refusal_failures = 1;
+        }
+        failures += refusal_failures;
+        fs::write(
+            case.join("wrong/build.omg"),
+            build_source("Package", "wrong", &[], None),
+        )
+        .unwrap();
+        fs::write(
+            case.join("wrong/main.omg"),
+            "public machine untouched(value: Missing) {}",
+        )
+        .unwrap();
+        for (index, cli) in compilers.iter().enumerate() {
+            let app = case.join(format!("client-{index}"));
+            fs::create_dir(&app).unwrap();
+            write_bound_application(&app, false, &["left"]);
+            total += 1;
+            failures += calls(&app, cli, "build.omg", false);
+        }
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }
@@ -965,16 +1013,9 @@ machine build(builder: @mutable BuildPlan) {{
 
     // Alter only the imported body. Both outcomes must flow through the
     // selected ProgramEntry, including when it is not named main.
-    fn bound_application(dir: &Path, cli: &Path, wrong: bool) -> usize {
-        fs::write(
-            dir.join("build.omg"),
-            r#"use entry.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "probe" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
-}"#,
-        )
-        .unwrap();
+    fn write_bound_application(dir: &Path, wrong: bool, dependencies: &[&str]) {
+        let build = build_source("Application", "probe", dependencies, Some("start"));
+        fs::write(dir.join("build.omg"), build).unwrap();
         fs::write(
             dir.join("entry.omg"),
             "use helper.omg;
@@ -992,7 +1033,6 @@ public machine start() crashes? Trap {
             format!("public machine one() -> u64 {{ {value}u64 }}"),
         )
         .unwrap();
-        calls(dir, cli, "build.omg", wrong)
     }
 
     fn calls(dir: &Path, cli: &Path, source: &str, wrong: bool) -> usize {
@@ -1346,7 +1386,8 @@ public machine start() crashes? Trap {
             for wrong in [false, true] {
                 let case = dir.join(format!("bound-{wrong}"));
                 fs::create_dir(&case).unwrap();
-                failed += bound_application(&case, cli, wrong);
+                write_bound_application(&case, wrong, &[]);
+                failed += calls(&case, cli, "build.omg", wrong);
             }
             failures += failed;
             println!(

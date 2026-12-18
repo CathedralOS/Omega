@@ -2556,6 +2556,13 @@ machine accept_child(
                         BuildInputResult::Activation { result,.. } -> {
                             let name: @[u8] = @issuer.text[pos..pos + size];
                             let pending: u64 = |installed|::pending(@child.execution.dependencies);
+                            |packages|::retain_requests(@mutable child.scopes.packages, @child.execution.dependencies.host, false);
+                            match child.execution.dependencies.query_serial != 0 {
+                                true -> {
+                                    child.scopes.packages.requires_admission = true;
+                                },
+                                false -> {}
+                            };
                             transition {
                                 |children|::package_length(result) == 0 -> refuse_non_package(command),
                                 pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
@@ -3151,7 +3158,7 @@ public machine prepare_application(
             stage.is_successor = !|targets|::bytes_eq(logical_path, root_path);
             stage.base_directory_depth = enclosing_depth(root);
             let entries: |planner|::EntryDeclarations = read_entries(@inputs.pool[..length], parsed);
-            let planned: |local|::PlanResult = match outcome {
+            let manifest: |local|::PlanResult = match outcome {
                 BuildInputResult::Activation { result,.. } ->
                     |local|::plan(
                         entries,
@@ -3168,7 +3175,7 @@ public machine prepare_application(
                     ),
                 _ -> |local|::PlanResult::Refused
             };
-            let closure_status: |packages|::Status = match planned in |local|::PlanResult::NeedsPackages {
+            let closure_status: |packages|::Status = match manifest in |local|::PlanResult::NeedsPackages {
                 true ->
                     |packages|::finish_application(
                         @mutable child.scopes.packages,
@@ -3178,6 +3185,13 @@ public machine prepare_application(
                         @mutable product.planning.validated
                     ),
                 false -> |packages|::Status::Unavailable
+            };
+            // A complete registration graph can enter ordinary Product
+            // checking. The source reader still has only its original grants.
+            let planned: |local|::PlanResult = match closure_status in |packages|::Status::Closed && !child.scopes.packages.requires_admission
+                    && execution.dependencies.query_serial == 0 && child.library_count == 0 {
+                true -> |local|::PlanResult::Planned,
+                false -> manifest
             };
             // Keep the diagnostic borrow tied to a single source. The root
             // uses the caller's spelling and later stages use the frozen path.
