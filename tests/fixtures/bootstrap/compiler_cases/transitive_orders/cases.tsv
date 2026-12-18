@@ -10,3 +10,10 @@ inverted-link	refuse	2
 extra-decrement	refuse	2
 reassigned-upper	refuse	2
 unrelated-projection	refuse	2
+literal-field-index	exit	42
+literal-field-at-end	refuse	2	0	read(@bytes
+literal-field-past-end	refuse	2	0	read(@bytes
+literal-field-strict-guard	exit	42
+literal-field-inclusive	refuse	2	0	bytes[window.position]
+literal-field-unrelated	refuse	2	0	bytes[window.position]
+literal-field-wrong-slice	refuse	2	0	bytes[window.position]

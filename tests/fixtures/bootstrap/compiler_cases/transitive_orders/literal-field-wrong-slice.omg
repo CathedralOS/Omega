@@ -1,0 +1,15 @@
+data Window [copy] { position: u64; limit: u64; }
+
+machine read(other: @[u8], bytes: @[u8], window: Window) -> u8
+    requires window.position < window.limit
+{
+    match window.limit <= other.length {
+        true -> bytes[window.position],
+        _ -> 0
+    }
+}
+
+machine main() -> u8 {
+    let bytes: [u8; 2] = [7, 42];
+    read(@bytes[..], @bytes[..1], Window { limit: 2, position: 1 })
+}
