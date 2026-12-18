@@ -211,6 +211,216 @@ machine dedup_sorted_loop(
     }
 }
 
+public data ClausesSliceResult [copy] {
+    status: u64;
+    len: u64;
+    did_sort: bool;
+}
+
+machine clauses_sorted_loop(
+    arr: @[AssociatedClause],
+    len: u64,
+    pos: u64
+) -> bool
+    requires len <= arr.length && pos <= len
+    terminates by len - pos
+{
+    transition pos < len {
+        false -> true,
+        true ->
+            match pos == 0u64 {
+                true -> clauses_sorted_loop(arr, len, 1u64),
+                false ->
+                    match arr[pos].order_key < arr[pos - 1u64].order_key {
+                        true -> false,
+                        false -> clauses_sorted_loop(arr, len, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine copy_clauses_range(
+    src: @[AssociatedClause],
+    dst: @mutable [AssociatedClause],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end <= src.length && end <= dst.length
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> {},
+        true -> {
+            dst[pos] = src[pos];
+            copy_clauses_range(src, dst, pos + 1u64, end)
+        }
+    }
+}
+
+machine merge_clauses_run(
+    src: @[AssociatedClause],
+    dst: @mutable [AssociatedClause],
+    mid: u64,
+    right: u64,
+    li: u64,
+    ri: u64,
+    out: u64
+)
+    requires mid <= right && right <= src.length && right <= dst.length
+    requires li <= mid && mid <= ri && ri <= right && out <= right
+    terminates by right - out
+{
+    transition out < right {
+        false -> {},
+        true ->
+            match li < mid && ri < right {
+                true ->
+                    match src[ri].order_key < src[li].order_key {
+                        true -> {
+                            dst[out] = src[ri];
+                            merge_clauses_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                        },
+                        false -> {
+                            dst[out] = src[li];
+                            merge_clauses_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                        }
+                    },
+                false ->
+                    match li < mid {
+                        true -> {
+                            dst[out] = src[li];
+                            merge_clauses_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                        },
+                        false ->
+                            match ri < right {
+                                true -> {
+                                    dst[out] = src[ri];
+                                    merge_clauses_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                                },
+                                false -> {}
+                            }
+                    }
+            }
+    }
+}
+
+machine merge_clauses_pass(
+    src: @[AssociatedClause],
+    dst: @mutable [AssociatedClause],
+    len: u64,
+    width: u64,
+    pos: u64
+)
+    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires width > 0u64 && width <= len && pos <= len
+    terminates by len - pos
+{
+    transition len - pos <= width {
+        true -> copy_clauses_range(src, dst, pos, len),
+        false -> {
+            let mid: u64 = pos + width;
+            transition len - mid <= width {
+                true -> merge_clauses_run(src, dst, mid, len, pos, mid, pos),
+                false -> {
+                    let right: u64 = mid + width;
+                    merge_clauses_run(src, dst, mid, right, pos, mid, pos);
+                    match right <= len && len - right < len - pos {
+                        true -> merge_clauses_pass(src, dst, len, width, right),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mergesort_clauses_rounds(
+    a: @mutable [AssociatedClause],
+    b: @mutable [AssociatedClause],
+    len: u64,
+    width: u64,
+    in_b: bool,
+    rounds_left: u64
+)
+    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires width > 0u64 && width <= len
+    terminates by rounds_left
+{
+    transition width >= len || rounds_left == 0u64 {
+        true ->
+            match in_b {
+                true -> copy_clauses_range(@b[..], a, 0u64, len),
+                false -> {}
+            },
+        false -> {
+            match in_b {
+                true -> merge_clauses_pass(@b[..], a, len, width, 0u64),
+                false -> merge_clauses_pass(@a[..], b, len, width, 0u64)
+            };
+            let next_width: u64 = match width <= len - width {
+                true -> width + width,
+                false -> len
+            };
+            mergesort_clauses_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+        }
+    }
+}
+
+// Unbounded slice-backed associated clause canonicalizer lifting the 8-item
+// ceiling of `associated_clauses` via O(N) sorted fast path + O(N log N)
+// bottom-up stable mergesort. Fails closed with `status = 8` on undersized
+// `out` or `scratch`.
+public machine associated_clauses_into(
+    input: @[AssociatedClause],
+    out: @mutable [AssociatedClause],
+    scratch: @mutable [AssociatedClause],
+    repeated_mode: u64
+) -> ClausesSliceResult {
+    let len: u64 = input.length;
+    match len == 0u64 {
+        true -> ClausesSliceResult { status: 0u64, len: 0u64, did_sort: false },
+        false ->
+            match len > out.length {
+                true -> ClausesSliceResult { status: 8u64, len: 0u64, did_sort: false },
+                false ->
+                    match len == 1u64 {
+                        true ->
+                            match input[0u64].encodable {
+                                false -> ClausesSliceResult { status: 1u64, len: 0u64, did_sort: false },
+                                true -> {
+                                    out[0u64] = input[0u64];
+                                    ClausesSliceResult { status: 0u64, len: 1u64, did_sort: false }
+                                }
+                            },
+                        false ->
+                            match check_encodable_loop(input, len, 0u64) {
+                                false -> ClausesSliceResult { status: 1u64, len: 0u64, did_sort: false },
+                                true -> {
+                                    copy_clauses_range(input, out, 0u64, len);
+                                    let already_sorted: bool = clauses_sorted_loop(@out[..], len, 1u64);
+                                    match !already_sorted && (len > scratch.length || len > 4611686018427387903u64) {
+                                        true -> ClausesSliceResult { status: 8u64, len: 0u64, did_sort: false },
+                                        false -> {
+                                            match already_sorted {
+                                                true -> {},
+                                                false -> mergesort_clauses_rounds(out, scratch, len, 1u64, false, 64u64)
+                                            };
+                                            match (repeated_mode == 1u64) && has_adjacent_dup(@out[..], len, 0u64) {
+                                                true -> ClausesSliceResult { status: 2u64, len: 0u64, did_sort: !already_sorted },
+                                                false -> {
+                                                    let final_len: u64 = dedup_sorted_loop(out, len, 1u64, 1u64);
+                                                    ClausesSliceResult { status: 0u64, len: final_len, did_sort: !already_sorted }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 public machine associated_clauses(
     input: [AssociatedClause; 8],
     len: u64,
@@ -230,7 +440,12 @@ public machine associated_clauses(
                         false -> ClausesResult { status: 1u64, items: input, len: 0u64, did_sort: false },
                         true -> {
                             mutable out: [AssociatedClause; 8] = input;
-                            _ = stable_sort_loop(@mutable out[..], len, 1u64);
+                            match clauses_sorted_loop(@out[..], len, 1u64) {
+                                true -> {},
+                                false -> {
+                                    _ = stable_sort_loop(@mutable out[..], len, 1u64);
+                                }
+                            };
                             match (repeated_mode == 1u64) && has_adjacent_dup(@out[..], len, 0u64) {
                                 true -> ClausesResult { status: 2u64, items: out, len: 0u64, did_sort: true },
                                 false -> {
