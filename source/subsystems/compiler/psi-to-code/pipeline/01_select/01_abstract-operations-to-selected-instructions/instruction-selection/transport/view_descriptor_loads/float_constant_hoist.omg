@@ -559,6 +559,426 @@ public machine candidate_has_higher_priority(
     }
 }
 
+const FCH_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine candidate_index_comes_before(
+    candidates: @[FloatConstCandidate],
+    left_index: u64,
+    right_index: u64
+) -> bool
+    requires left_index < candidates.length && right_index < candidates.length
+{
+    let left: FloatConstCandidate = candidates[left_index];
+    let right: FloatConstCandidate = candidates[right_index];
+    match candidate_has_higher_priority(left, right) {
+        true -> true,
+        false ->
+            match candidate_has_higher_priority(right, left) {
+                true -> false,
+                false -> left_index < right_index
+            }
+    }
+}
+
+machine candidates_in_priority_order(
+    candidates: @[FloatConstCandidate],
+    index: u64
+) -> bool
+    requires index <= candidates.length
+    terminates by candidates.length - index
+{
+    transition index < candidates.length {
+        false -> true,
+        true -> {
+            transition index > 0u64 {
+                true ->
+                    match candidate_index_comes_before(candidates, index, index - 1u64) {
+                        true -> false,
+                        false -> candidates_in_priority_order(candidates, index + 1u64)
+                    },
+                false -> candidates_in_priority_order(candidates, index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_hoisted_key_entry(
+    hoisted_keys: @[HoistedKeyEntry],
+    hoisted_count: u64,
+    candidate: FloatConstCandidate,
+    entry_index: u64
+) -> HoistedLookupResult
+    requires hoisted_count <= hoisted_keys.length && entry_index <= hoisted_count
+    terminates by hoisted_count - entry_index
+{
+    transition (entry_index < hoisted_count) {
+        false -> HoistedLookupResult { found: false, dest_register: 0u32 },
+        true -> {
+            let entry: HoistedKeyEntry = hoisted_keys[entry_index];
+            match entry.format_tag == candidate.format_tag && entry.bits == candidate.bits && entry.class_and_type_tag == candidate.class_and_type_tag {
+                true -> HoistedLookupResult { found: true, dest_register: entry.dest_register },
+                false -> find_hoisted_key_entry(hoisted_keys, hoisted_count, candidate, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+machine emit_sorted_candidates_direct(
+    candidates: @[FloatConstCandidate],
+    capped_budget: u64,
+    hoisted_keys: @mutable [HoistedKeyEntry],
+    hoisted_count: u64,
+    actions_out: @mutable [FloatHoistAction],
+    max_actions: u64,
+    action_count: u64,
+    scan_index: u64
+) -> u64
+    requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
+    requires max_actions == actions_out.length && action_count <= max_actions
+    requires scan_index <= candidates.length
+    terminates by candidates.length - scan_index
+{
+    transition scan_index < candidates.length {
+        false -> action_count,
+        true -> {
+            let candidate: FloatConstCandidate = candidates[scan_index];
+            let lookup: HoistedLookupResult = find_hoisted_key_entry(@hoisted_keys[..], hoisted_count, candidate, 0u64);
+            match lookup.found {
+                true -> {
+                    let next_actions: u64 = match action_count < max_actions {
+                        true -> {
+                            actions_out[action_count] = FloatHoistAction {
+                                action_kind: ACTION_REUSE,
+                                candidate_index: scan_index,
+                                reuse_register: lookup.dest_register
+                            };
+                            action_count + 1u64
+                        },
+                        false -> action_count
+                    };
+                    emit_sorted_candidates_direct(
+                        candidates,
+                        capped_budget,
+                        hoisted_keys,
+                        hoisted_count,
+                        actions_out,
+                        max_actions,
+                        next_actions,
+                        scan_index + 1u64
+                    )
+                },
+                false ->
+                    match hoisted_count < capped_budget {
+                        true -> {
+                            hoisted_keys[hoisted_count] = HoistedKeyEntry {
+                                format_tag: candidate.format_tag,
+                                bits: candidate.bits,
+                                class_and_type_tag: candidate.class_and_type_tag,
+                                dest_register: candidate.dest_register
+                            };
+                            let next_actions: u64 = match action_count < max_actions {
+                                true -> {
+                                    actions_out[action_count] = FloatHoistAction {
+                                        action_kind: ACTION_HOIST,
+                                        candidate_index: scan_index,
+                                        reuse_register: 0u32
+                                    };
+                                    action_count + 1u64
+                                },
+                                false -> action_count
+                            };
+                            emit_sorted_candidates_direct(
+                                candidates,
+                                capped_budget,
+                                hoisted_keys,
+                                hoisted_count + 1u64,
+                                actions_out,
+                                max_actions,
+                                next_actions,
+                                scan_index + 1u64
+                            )
+                        },
+                        false ->
+                            emit_sorted_candidates_direct(
+                                candidates,
+                                capped_budget,
+                                hoisted_keys,
+                                hoisted_count,
+                                actions_out,
+                                max_actions,
+                                action_count,
+                                scan_index + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// O(N log N) heapsort-backed float-constant selector using caller-supplied
+// index scratch `order_scratch`, with O(1) zero-budget and O(N) already-sorted
+// fast paths (mirrors Rust `candidates.sort_unstable_by_key(...)` + linear pass).
+public machine select_hoisted_float_constants_with_order(
+    candidates: @[FloatConstCandidate],
+    budget: u64,
+    order_scratch: @mutable [u64],
+    actions_out: @mutable [FloatHoistAction]
+) -> u64
+    requires candidates.length <= order_scratch.length
+    requires candidates.length <= actions_out.length
+{
+    let capped_budget: u64 = match budget < 4u64 {
+        true -> budget,
+        false -> 4u64
+    };
+    transition capped_budget == 0u64 || candidates.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable hoisted_keys: [HoistedKeyEntry; 4];
+            let max_actions: u64 = actions_out.length;
+            transition candidates_in_priority_order(candidates, 1u64) {
+                true -> emit_sorted_candidates_direct(candidates, capped_budget, @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, 0u64),
+                false -> {
+                    let count: u64 = candidates.length;
+                    init_order(order_scratch, count, 0u64);
+                    heapify_order(candidates, order_scratch, count, count / 2u64);
+                    extract_order(candidates, order_scratch, count);
+                    emit_from_order(candidates, @order_scratch[..], count, capped_budget, @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, 0u64)
+                }
+            }
+        }
+    }
+
+    machine init_order(
+        order: @mutable [u64],
+        count: u64,
+        idx: u64
+    )
+        requires count <= order.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                order[idx] = idx;
+                init_order(order, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine order_worse(
+        candidates: @[FloatConstCandidate],
+        left_cand: u64,
+        right_cand: u64
+    ) -> bool {
+        transition left_cand < candidates.length && right_cand < candidates.length {
+            true -> candidate_index_comes_before(candidates, right_cand, left_cand),
+            false -> false
+        }
+    }
+
+    machine sift_down_order(
+        candidates: @[FloatConstCandidate],
+        order: @mutable [u64],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= order.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 && root <= FCH_HEAPSORT_MAX_ROOT {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                transition left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let worst: u64 = match right < heap_len {
+                            true ->
+                                match order_worse(candidates, order[right], order[left]) {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        transition order_worse(candidates, order[worst], order[root]) {
+                            true -> {
+                                let saved: u64 = order[root];
+                                order[root] = order[worst];
+                                order[worst] = saved;
+                                sift_down_order(candidates, order, worst, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify_order(
+        candidates: @[FloatConstCandidate],
+        order: @mutable [u64],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= order.length && remaining <= count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down_order(candidates, order, idx, count, 64u64);
+                heapify_order(candidates, order, count, idx)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_order(
+        candidates: @[FloatConstCandidate],
+        order: @mutable [u64],
+        end: u64
+    )
+        requires end <= order.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let top: u64 = order[0u64];
+                order[0u64] = order[last];
+                order[last] = top;
+                sift_down_order(candidates, order, 0u64, last, 64u64);
+                extract_order(candidates, order, last)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_from_order(
+        candidates: @[FloatConstCandidate],
+        order: @[u64],
+        count: u64,
+        capped_budget: u64,
+        hoisted_keys: @mutable [HoistedKeyEntry],
+        hoisted_count: u64,
+        actions_out: @mutable [FloatHoistAction],
+        max_actions: u64,
+        action_count: u64,
+        pos: u64
+    ) -> u64
+        requires count == candidates.length && count <= order.length
+        requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
+        requires max_actions == actions_out.length && action_count <= max_actions
+        requires pos <= count
+        terminates by count - pos
+    {
+        transition pos < count {
+            false -> action_count,
+            true -> {
+                let cand_idx: u64 = order[pos];
+                transition cand_idx < candidates.length {
+                    false ->
+                        emit_from_order(
+                            candidates,
+                            order,
+                            count,
+                            capped_budget,
+                            hoisted_keys,
+                            hoisted_count,
+                            actions_out,
+                            max_actions,
+                            action_count,
+                            pos + 1u64
+                        ),
+                    true -> {
+                        let candidate: FloatConstCandidate = candidates[cand_idx];
+                        let lookup: HoistedLookupResult = find_hoisted_key_entry(@hoisted_keys[..], hoisted_count, candidate, 0u64);
+                        match lookup.found {
+                            true -> {
+                                let next_actions: u64 = match action_count < max_actions {
+                                    true -> {
+                                        actions_out[action_count] = FloatHoistAction {
+                                            action_kind: ACTION_REUSE,
+                                            candidate_index: cand_idx,
+                                            reuse_register: lookup.dest_register
+                                        };
+                                        action_count + 1u64
+                                    },
+                                    false -> action_count
+                                };
+                                emit_from_order(
+                                    candidates,
+                                    order,
+                                    count,
+                                    capped_budget,
+                                    hoisted_keys,
+                                    hoisted_count,
+                                    actions_out,
+                                    max_actions,
+                                    next_actions,
+                                    pos + 1u64
+                                )
+                            },
+                            false ->
+                                match hoisted_count < capped_budget {
+                                    true -> {
+                                        hoisted_keys[hoisted_count] = HoistedKeyEntry {
+                                            format_tag: candidate.format_tag,
+                                            bits: candidate.bits,
+                                            class_and_type_tag: candidate.class_and_type_tag,
+                                            dest_register: candidate.dest_register
+                                        };
+                                        let next_actions: u64 = match action_count < max_actions {
+                                            true -> {
+                                                actions_out[action_count] = FloatHoistAction {
+                                                    action_kind: ACTION_HOIST,
+                                                    candidate_index: cand_idx,
+                                                    reuse_register: 0u32
+                                                };
+                                                action_count + 1u64
+                                            },
+                                            false -> action_count
+                                        };
+                                        emit_from_order(
+                                            candidates,
+                                            order,
+                                            count,
+                                            capped_budget,
+                                            hoisted_keys,
+                                            hoisted_count + 1u64,
+                                            actions_out,
+                                            max_actions,
+                                            next_actions,
+                                            pos + 1u64
+                                        )
+                                    },
+                                    false ->
+                                        emit_from_order(
+                                            candidates,
+                                            order,
+                                            count,
+                                            capped_budget,
+                                            hoisted_keys,
+                                            hoisted_count,
+                                            actions_out,
+                                            max_actions,
+                                            action_count,
+                                            pos + 1u64
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine select_hoisted_float_constants_with_scratch(
     candidates: @[FloatConstCandidate],
     budget: u64,
@@ -568,14 +988,24 @@ public machine select_hoisted_float_constants_with_scratch(
     requires candidates.length <= visited.length
     requires candidates.length <= actions_out.length
 {
-    mutable hoisted_keys: [HoistedKeyEntry; 4];
-    init_visited(visited, candidates.length, 0u64);
     let capped_budget: u64 = match budget < 4u64 {
         true -> budget,
         false -> 4u64
     };
-    let max_actions: u64 = actions_out.length;
-    pick_loop(candidates, capped_budget, visited, @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, candidates.length)
+    transition capped_budget == 0u64 || candidates.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable hoisted_keys: [HoistedKeyEntry; 4];
+            let max_actions: u64 = actions_out.length;
+            transition candidates_in_priority_order(candidates, 1u64) {
+                true -> emit_sorted_candidates_direct(candidates, capped_budget, @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, 0u64),
+                false -> {
+                    init_visited(visited, candidates.length, 0u64);
+                    pick_loop(candidates, capped_budget, visited, @mutable hoisted_keys[..], 0u64, actions_out, max_actions, 0u64, candidates.length)
+                }
+            }
+        }
+    }
 
     machine init_visited(
         visited: @mutable [bool],
@@ -630,27 +1060,6 @@ public machine select_hoisted_float_constants_with_scratch(
         }
     }
 
-    machine find_hoisted_key(
-        hoisted_keys: @[HoistedKeyEntry],
-        hoisted_count: u64,
-        candidate: FloatConstCandidate,
-        entry_index: u64
-    ) -> HoistedLookupResult
-        requires hoisted_count <= hoisted_keys.length && entry_index <= hoisted_count
-        terminates by hoisted_count - entry_index
-    {
-        transition (entry_index < hoisted_count) {
-            false -> HoistedLookupResult { found: false, dest_register: 0u32 },
-            true -> {
-                let entry: HoistedKeyEntry = hoisted_keys[entry_index];
-                match entry.format_tag == candidate.format_tag && entry.bits == candidate.bits && entry.class_and_type_tag == candidate.class_and_type_tag {
-                    true -> HoistedLookupResult { found: true, dest_register: entry.dest_register },
-                    false -> find_hoisted_key(hoisted_keys, hoisted_count, candidate, entry_index + 1u64)
-                }
-            }
-        }
-    }
-
     machine pick_loop(
         candidates: @[FloatConstCandidate],
         capped_budget: u64,
@@ -676,7 +1085,7 @@ public machine select_hoisted_float_constants_with_scratch(
                     true -> {
                         visited[best_index] = true;
                         let candidate: FloatConstCandidate = candidates[best_index];
-                        let lookup: HoistedLookupResult = find_hoisted_key(@hoisted_keys[..], hoisted_count, candidate, 0u64);
+                        let lookup: HoistedLookupResult = find_hoisted_key_entry(@hoisted_keys[..], hoisted_count, candidate, 0u64);
                         match lookup.found {
                             true -> {
                                 let next_actions: u64 = match action_count < max_actions {
@@ -763,6 +1172,6 @@ public machine select_hoisted_float_constants(
     requires candidates.length <= 32u64
     requires candidates.length <= actions_out.length
 {
-    mutable visited: [bool; 32];
-    select_hoisted_float_constants_with_scratch(candidates, budget, @mutable visited[..], actions_out)
+    mutable order_scratch: [u64; 32];
+    select_hoisted_float_constants_with_order(candidates, budget, @mutable order_scratch[..], actions_out)
 }
