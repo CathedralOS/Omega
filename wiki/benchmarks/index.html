@@ -215,6 +215,20 @@
         <div class="scaling-strip" id="isaParityStrip" hidden></div>
       </section>
 
+      <section class="panel" id="nativeComparison" hidden>
+        <div class="panel-head">
+          <span class="panel-title">Native Omega vs Rust</span>
+          <a class="nav-link" id="nativeData">Raw timings</a>
+        </div>
+        <p id="nativeDetails"></p>
+        <div class="table-wrap"><table class="raw-table" aria-label="Median native runtime and build time">
+          <thead><tr><th scope="col">Measure</th><th scope="col">Program</th><th scope="col">Work</th>
+            <th scope="col" class="num">Omega (ms)</th><th scope="col" class="num">Rust (ms)</th><th scope="col" class="num">Faster by</th></tr></thead>
+          <tbody id="nativeRows"></tbody>
+        </table></div>
+        <p id="nativeMethod"></p>
+      </section>
+
       <section class="panel" id="stage1Comparison" hidden>
         <div class="panel-head"><span class="panel-title">Wave 6 Omega lexer and Rust Stage 1</span></div>
         <p id="stage1Details"></p>
