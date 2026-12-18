@@ -100,6 +100,47 @@ public machine bdc_hash_logical(
     |bdc_lbd|::hash_logical(kind, children)
 }
 
+public machine bdc_logical_table_intern_atom_into(
+    atom_ids: @mutable [u32],
+    atom_keys: @mutable [u32],
+    term_present: @mutable [bool],
+    term_handles: @mutable [u32],
+    counts: @mutable |bdc_lbd|::LogicalTableCounts,
+    atom_id: u32
+) -> |bdc_lbd|::LogicalInternResult {
+    |bdc_lbd|::logical_table_intern_atom_into(atom_ids, atom_keys, term_present, term_handles, counts, atom_id)
+}
+
+public machine bdc_logical_table_intern_logical_into(
+    key_pool: @mutable [u32],
+    logical_entries: @mutable [|bdc_lbd|::LogicalEntry],
+    logical_buckets: @mutable [u32],
+    term_present: @mutable [bool],
+    term_handles: @mutable [u32],
+    counts: @mutable |bdc_lbd|::LogicalTableCounts,
+    kind: |bdc_lbd|::LogicalKind,
+    children: @[u32]
+) -> |bdc_lbd|::LogicalInternResult {
+    |bdc_lbd|::logical_table_intern_logical_into(key_pool, logical_entries, logical_buckets, term_present, term_handles, counts, kind, children)
+}
+
+public machine bdc_logical_table_get_term_slice(
+    term_present: @[bool],
+    term_handles: @[u32],
+    syntax_key: u32
+) -> |bdc_lbd|::LogicalTermLookup {
+    |bdc_lbd|::logical_table_get_term_slice(term_present, term_handles, syntax_key)
+}
+
+public machine bdc_logical_table_publish_term_into(
+    term_present: @mutable [bool],
+    term_handles: @mutable [u32],
+    syntax_key: u32,
+    term_handle: u32
+) -> bool {
+    |bdc_lbd|::logical_table_publish_term_into(term_present, term_handles, syntax_key, term_handle)
+}
+
 public machine bdc_denote_logical_dag_into(
     atom_ids: @mutable [u32],
     atom_keys: @mutable [u32],

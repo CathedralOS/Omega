@@ -987,6 +987,112 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     );
     require_true(fail_res.status == |lbd|::LOGICAL_ERR_TABLE_FULL);
 
+    // Direct facade tests for logical_table_{intern_atom,intern_logical,get_term,publish_term} slices.
+    mutable dir_atom_ids: [u32; 2] = zero_value::<[u32; 2]>();
+    mutable dir_atom_keys: [u32; 2] = zero_value::<[u32; 2]>();
+    mutable dir_key_pool: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable dir_entries: [|lbd|::LogicalEntry; 2] = zero_value::<[|lbd|::LogicalEntry; 2]>();
+    mutable dir_buckets: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable dir_present: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable dir_handles: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable dir_counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
+
+    let ia0: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_atom_into(
+        @mutable dir_atom_ids[..],
+        @mutable dir_atom_keys[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        50u32
+    );
+    require_true(ia0.status == |lbd|::LOGICAL_OK && !ia0.existed && ia0.key == 0u32);
+    let ia0_dup: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_atom_into(
+        @mutable dir_atom_ids[..],
+        @mutable dir_atom_keys[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        50u32
+    );
+    require_true(ia0_dup.status == |lbd|::LOGICAL_OK && ia0_dup.existed && ia0_dup.key == 0u32);
+    let ia1: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_atom_into(
+        @mutable dir_atom_ids[..],
+        @mutable dir_atom_keys[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        51u32
+    );
+    require_true(ia1.status == |lbd|::LOGICAL_OK && !ia1.existed && ia1.key == 1u32);
+    // Negative twin: 3rd atom exceeds 2-slot atom capacity -> LOGICAL_ERR_TABLE_FULL.
+    let ia_full: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_atom_into(
+        @mutable dir_atom_ids[..],
+        @mutable dir_atom_keys[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        52u32
+    );
+    require_true(ia_full.status == |lbd|::LOGICAL_ERR_TABLE_FULL);
+
+    let pair_ch: [u32; 2] = [ia0.key, ia1.key];
+    let il0: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_logical_into(
+        @mutable dir_key_pool[..],
+        @mutable dir_entries[..],
+        @mutable dir_buckets[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        |lbd|::LogicalKind::Conjunction,
+        @pair_ch[..]
+    );
+    require_true(il0.status == |lbd|::LOGICAL_OK && !il0.existed && il0.key == 2u32);
+    let il0_dup: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_logical_into(
+        @mutable dir_key_pool[..],
+        @mutable dir_entries[..],
+        @mutable dir_buckets[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        |lbd|::LogicalKind::Conjunction,
+        @pair_ch[..]
+    );
+    require_true(il0_dup.status == |lbd|::LOGICAL_OK && il0_dup.existed && il0_dup.key == 2u32);
+    // Negative twins: arity error (1 child) and full pool error fail closed.
+    let one_ch: [u32; 1] = [ia0.key];
+    let il_arity: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_logical_into(
+        @mutable dir_key_pool[..],
+        @mutable dir_entries[..],
+        @mutable dir_buckets[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        |lbd|::LogicalKind::Conjunction,
+        @one_ch[..]
+    );
+    require_true(il_arity.status == |lbd|::LOGICAL_ERR_ARITY);
+    let il_full: |lbd|::LogicalInternResult = |bdc_ep|::bdc_logical_table_intern_logical_into(
+        @mutable dir_key_pool[0u64..2u64],
+        @mutable dir_entries[..],
+        @mutable dir_buckets[..],
+        @mutable dir_present[..],
+        @mutable dir_handles[..],
+        @mutable dir_counts,
+        |lbd|::LogicalKind::Disjunction,
+        @pair_ch[..]
+    );
+    require_true(il_full.status == |lbd|::LOGICAL_ERR_TABLE_FULL);
+
+    // Term lookup & publication: miss -> publish -> hit -> idempotent republish -> conflicting/OOB fail closed.
+    require_true(!|bdc_ep|::bdc_logical_table_get_term_slice(@dir_present[..], @dir_handles[..], il0.key).found);
+    require_true(!|bdc_ep|::bdc_logical_table_get_term_slice(@dir_present[..], @dir_handles[..], 99u32).found);
+    require_true(|bdc_ep|::bdc_logical_table_publish_term_into(@mutable dir_present[..], @mutable dir_handles[..], il0.key, 555u32));
+    require_true(|bdc_ep|::bdc_logical_table_publish_term_into(@mutable dir_present[..], @mutable dir_handles[..], il0.key, 555u32));
+    require_true(!|bdc_ep|::bdc_logical_table_publish_term_into(@mutable dir_present[..], @mutable dir_handles[..], il0.key, 556u32));
+    require_true(!|bdc_ep|::bdc_logical_table_publish_term_into(@mutable dir_present[..], @mutable dir_handles[..], 99u32, 555u32));
+    let got_term: |lbd|::LogicalTermLookup = |bdc_ep|::bdc_logical_table_get_term_slice(@dir_present[..], @dir_handles[..], il0.key);
+    require_true(got_term.found && got_term.term == 555u32);
+
     // 2. Deep 40-nested CaseTwo negation chain (> 32 continuation cap) + 70-deep Pi/Id chain (> 64 stack cap)
     // + 70-arg neutral atom (> 64 unwind cap):
     // Arena layout:
