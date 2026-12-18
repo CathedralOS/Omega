@@ -212,21 +212,43 @@ public machine apply_scalar_access(
 }
 
 // 1:1 with `StructuralCaseMembership` evaluation in `Frame::step`.
-machine contains_tag_loop(
-    tags: [u64; 8],
+machine contains_tag_slice_loop(
+    tags: @[u64],
     count: u64,
     target: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires count <= tags.length && idx <= count
+    terminates by count - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx == count {
         true -> false,
         false -> {
             transition tags[idx] == target {
                 true -> true,
-                false -> contains_tag_loop(tags, count, target, idx + 1u64, rem - 1u64)
+                false -> contains_tag_slice_loop(tags, count, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine eval_case_membership_in_slice(
+    has_target: bool,
+    tags: @[u64],
+    tag_count: u64,
+    query_case: u64
+) -> u64 {
+    transition !has_target || tag_count == 0u64 || tag_count > tags.length {
+        true -> MEMBERSHIP_UNKNOWN,
+        false -> {
+            transition tag_count == 1u64 {
+                true -> select_u64(tags[0u64] == query_case, MEMBERSHIP_TRUE, MEMBERSHIP_FALSE),
+                false -> {
+                    transition contains_tag_slice_loop(tags, tag_count, query_case, 0u64) {
+                        true -> MEMBERSHIP_UNKNOWN,
+                        false -> MEMBERSHIP_FALSE
+                    }
+                }
             }
         }
     }
@@ -238,79 +260,133 @@ public machine eval_case_membership(
     tag_count: u64,
     query_case: u64
 ) -> u64 {
-    transition !has_target || tag_count == 0u64 || tag_count > 8u64 {
-        true -> MEMBERSHIP_UNKNOWN,
-        false -> {
-            transition tag_count == 1u64 {
-                true -> select_u64(tags[0u64] == query_case, MEMBERSHIP_TRUE, MEMBERSHIP_FALSE),
-                false -> {
-                    transition contains_tag_loop(tags, tag_count, query_case, 0u64, 8u64) {
-                        true -> MEMBERSHIP_UNKNOWN,
-                        false -> MEMBERSHIP_FALSE
-                    }
-                }
-            }
-        }
-    }
+    eval_case_membership_in_slice(has_target, @tags[..], tag_count, query_case)
 }
 
 // 1:1 with `Bindings::arguments` pre-validation and owned-place allocation count.
-machine check_access_match_loop(
-    formal_access: [u64; 8],
-    actual_access: [u64; 8],
+machine check_access_match_slice_loop(
+    formal_access: @[u64],
+    actual_access: @[u64],
     count: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires count <= formal_access.length && count <= actual_access.length && idx <= count
+    terminates by count - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx == count {
         true -> true,
         false -> {
             transition formal_access[idx] > STRUCTURAL_ACCESS_WRITE_ONLY || formal_access[idx] != actual_access[idx] {
                 true -> false,
-                false -> check_access_match_loop(formal_access, actual_access, count, idx + 1u64, rem - 1u64)
+                false -> check_access_match_slice_loop(formal_access, actual_access, count, idx + 1u64)
             }
         }
     }
 }
 
-machine count_true_loop(
-    flags: [bool; 8],
+machine count_true_slice_loop(
+    flags: @[bool],
     count: u64,
     idx: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires count <= flags.length && idx <= count && acc <= idx
+    ensures result <= count
+    terminates by count - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
-        true -> acc,
-        false -> {
-            let add: u64 = select_u64(flags[idx], 1u64, 0u64) & 1u64;
-            let next_acc: u64 = (acc & 15u64) + add;
-            count_true_loop(flags, count, idx + 1u64, next_acc, rem - 1u64)
-        }
+    transition idx < count {
+        true -> {
+            let next_acc: u64 = match flags[idx] && acc < count {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_true_slice_loop(flags, count, idx + 1u64, next_acc)
+        },
+        false -> acc
     }
 }
 
-machine count_owned_located_loop(
-    actual_access: [u64; 8],
-    located: [bool; 8],
+machine count_false_slice_loop(
+    flags: @[bool],
     count: u64,
     idx: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires count <= flags.length && idx <= count && acc <= idx
+    ensures result <= count
+    terminates by count - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
-        true -> acc,
-        false -> {
+    transition idx < count {
+        true -> {
+            let next_acc: u64 = match !flags[idx] && acc < count {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_false_slice_loop(flags, count, idx + 1u64, next_acc)
+        },
+        false -> acc
+    }
+}
+
+machine count_owned_located_slice_loop(
+    actual_access: @[u64],
+    located: @[bool],
+    count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= actual_access.length && count <= located.length && idx <= count && acc <= idx
+    ensures result <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
             let is_owned_loc: bool = located[idx] && actual_access[idx] == STRUCTURAL_ACCESS_OWNED;
-            let add: u64 = select_u64(is_owned_loc, 1u64, 0u64) & 1u64;
-            let next_acc: u64 = (acc & 15u64) + add;
-            count_owned_located_loop(actual_access, located, count, idx + 1u64, next_acc, rem - 1u64)
+            let next_acc: u64 = match is_owned_loc && acc < count {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_owned_located_slice_loop(actual_access, located, count, idx + 1u64, next_acc)
+        },
+        false -> acc
+    }
+}
+
+public machine plan_bindings_arguments_in_slice(
+    formal_scalar_count: u64,
+    actual_scalar_count: u64,
+    scalar_present: @[bool],
+    formal_place_count: u64,
+    actual_place_count: u64,
+    formal_access: @[u64],
+    actual_access: @[u64],
+    actual_located: @[bool]
+) -> ArgumentPlan {
+    let counts_ok: bool = formal_place_count == actual_place_count && formal_scalar_count == actual_scalar_count && formal_scalar_count <= scalar_present.length
+        && formal_place_count <= formal_access.length && formal_place_count <= actual_access.length && formal_place_count <= actual_located.length;
+    transition !counts_ok {
+        true -> ArgumentPlan {
+                valid: false,
+                allocated_owned: 0u64,
+                bound_scalars: 0u64,
+                bound_places: 0u64
+            },
+        false -> {
+            transition !check_access_match_slice_loop(formal_access, actual_access, formal_place_count, 0u64) {
+                true -> ArgumentPlan {
+                        valid: false,
+                        allocated_owned: 0u64,
+                        bound_scalars: 0u64,
+                        bound_places: 0u64
+                    },
+                false ->
+                    ArgumentPlan {
+                        valid: true,
+                        allocated_owned: count_owned_located_slice_loop(actual_access, actual_located, actual_place_count, 0u64, 0u64),
+                        bound_scalars: count_true_slice_loop(scalar_present, formal_scalar_count, 0u64, 0u64),
+                        bound_places: count_true_slice_loop(actual_located, formal_place_count, 0u64, 0u64)
+                    }
+            }
         }
     }
 }
@@ -325,43 +401,33 @@ public machine plan_bindings_arguments(
     actual_access: [u64; 8],
     actual_located: [bool; 8]
 ) -> ArgumentPlan {
-    let counts_ok: bool = formal_place_count == actual_place_count && formal_scalar_count == actual_scalar_count && formal_place_count <= 8u64
-        && formal_scalar_count <= 8u64;
-    let access_ok: bool = counts_ok && check_access_match_loop(formal_access, actual_access, formal_place_count, 0u64, 8u64);
-    transition !access_ok {
-        true -> ArgumentPlan {
-                valid: false,
-                allocated_owned: 0u64,
-                bound_scalars: 0u64,
-                bound_places: 0u64
-            },
-        false ->
-            ArgumentPlan {
-                valid: true,
-                allocated_owned: count_owned_located_loop(actual_access, actual_located, actual_place_count, 0u64, 0u64, 8u64),
-                bound_scalars: count_true_loop(scalar_present, formal_scalar_count, 0u64, 0u64, 8u64),
-                bound_places: count_true_loop(actual_located, formal_place_count, 0u64, 0u64, 8u64)
-            }
-    }
+    plan_bindings_arguments_in_slice(
+        formal_scalar_count,
+        actual_scalar_count,
+        @scalar_present[..],
+        formal_place_count,
+        actual_place_count,
+        @formal_access[..],
+        @actual_access[..],
+        @actual_located[..]
+    )
 }
 
 // 1:1 with `Frame::forget_storage` async-shared guard: returns number of newly
 // recorded async-shared places without scanning when `async_shared_count == 0`.
-machine count_false_loop(
-    flags: [bool; 8],
-    count: u64,
-    idx: u64,
-    acc: u64,
-    rem: u64
-) -> u64
-    terminates by rem
-{
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
-        true -> acc,
+public machine forget_storage_retained_async_places_in_slice(
+    async_shared_alloc_count: u64,
+    place_count: u64,
+    place_is_async_shared: @[bool]
+) -> u64 {
+    transition async_shared_alloc_count == 0u64 {
+        true -> 0u64,
         false -> {
-            let add: u64 = select_u64(!flags[idx], 1u64, 0u64) & 1u64;
-            let next_acc: u64 = (acc & 15u64) + add;
-            count_false_loop(flags, count, idx + 1u64, next_acc, rem - 1u64)
+            let limit: u64 = match place_count <= place_is_async_shared.length {
+                true -> place_count,
+                false -> place_is_async_shared.length
+            };
+            count_true_slice_loop(place_is_async_shared, limit, 0u64, 0u64)
         }
     }
 }
@@ -371,25 +437,22 @@ public machine forget_storage_retained_async_places(
     place_count: u64,
     place_is_async_shared: [bool; 8]
 ) -> u64 {
-    transition async_shared_alloc_count == 0u64 {
-        true -> 0u64,
-        false -> count_true_loop(place_is_async_shared, place_count, 0u64, 0u64, 8u64)
-    }
+    forget_storage_retained_async_places_in_slice(async_shared_alloc_count, place_count, @place_is_async_shared[..])
 }
 
 // 1:1 with `Frame::arrive` visit-bound check and selective formal removal.
-public machine plan_frame_arrival(
+public machine plan_frame_arrival_in_slice(
     has_arrival: bool,
     prior_visits: u64,
     certain: bool,
     machine_terminates: bool,
     scalar_formal_count: u64,
-    incoming_scalar_bound: [bool; 8],
+    incoming_scalar_bound: @[bool],
     place_formal_count: u64,
-    incoming_place_bound: [bool; 8]
+    incoming_place_bound: @[bool]
 ) -> ArrivalPlan {
     let max_visits: u64 = select_u64(certain || machine_terminates, MAX_CERTAIN_BLOCK_REVISITS, MAX_FRAME_BLOCK_VISITS);
-    transition !has_arrival || prior_visits >= max_visits || scalar_formal_count > 8u64 || place_formal_count > 8u64 {
+    transition !has_arrival || prior_visits >= max_visits || scalar_formal_count > incoming_scalar_bound.length || place_formal_count > incoming_place_bound.length {
         true -> ArrivalPlan {
                 accepted: false,
                 next_visits: prior_visits,
@@ -402,8 +465,30 @@ public machine plan_frame_arrival(
                 accepted: true,
                 next_visits: inc_u64(prior_visits),
                 clear_prior_ops: prior_visits > 0u64,
-                removed_scalar_formals: count_false_loop(incoming_scalar_bound, scalar_formal_count, 0u64, 0u64, 8u64),
-                removed_place_formals: count_false_loop(incoming_place_bound, place_formal_count, 0u64, 0u64, 8u64)
+                removed_scalar_formals: count_false_slice_loop(incoming_scalar_bound, scalar_formal_count, 0u64, 0u64),
+                removed_place_formals: count_false_slice_loop(incoming_place_bound, place_formal_count, 0u64, 0u64)
             }
     }
+}
+
+public machine plan_frame_arrival(
+    has_arrival: bool,
+    prior_visits: u64,
+    certain: bool,
+    machine_terminates: bool,
+    scalar_formal_count: u64,
+    incoming_scalar_bound: [bool; 8],
+    place_formal_count: u64,
+    incoming_place_bound: [bool; 8]
+) -> ArrivalPlan {
+    plan_frame_arrival_in_slice(
+        has_arrival,
+        prior_visits,
+        certain,
+        machine_terminates,
+        scalar_formal_count,
+        @incoming_scalar_bound[..],
+        place_formal_count,
+        @incoming_place_bound[..]
+    )
 }

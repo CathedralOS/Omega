@@ -134,3 +134,139 @@ public machine test_frame_arrival_and_forget_storage()
     assert_true(!|act|::plan_frame_arrival(true, 0u64, false, false, 9u64, in_scalars, 2u64, in_places).accepted);
     assert_true(!|act|::plan_frame_arrival(true, 0u64, false, false, 3u64, in_scalars, 9u64, in_places).accepted);
 }
+
+machine init_tags_seq(
+    tags: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= tags.length && idx <= count && count <= 1000u64
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            tags[idx] = 100u64 + idx;
+            init_tags_seq(tags, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_bools(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            fill_bools(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_u64s(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            fill_u64s(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_activation_slices_above_8_and_16()
+    satisfies PrivateCellsActivationTests::run
+    crashes? Trap
+{
+    mutable tags: [u64; 24];
+    init_tags_seq(@mutable tags[..], 20u64, 0u64);
+
+    // Case membership beyond 8 tags: present at index 19 -> UNKNOWN; absent -> FALSE; count > len -> UNKNOWN.
+    assert_true(|act|::eval_case_membership_in_slice(true, @tags[..], 20u64, 119u64) == |act|::MEMBERSHIP_UNKNOWN);
+    assert_true(|act|::eval_case_membership_in_slice(true, @tags[..], 20u64, 999u64) == |act|::MEMBERSHIP_FALSE);
+    assert_true(|act|::eval_case_membership_in_slice(true, @tags[..], 25u64, 999u64) == |act|::MEMBERSHIP_UNKNOWN);
+
+    // Argument planning with 20 scalars (18 present, > 15!) and 20 places (17 owned+located, > 15!).
+    mutable scalar_present: [bool; 20];
+    fill_bools(@mutable scalar_present[..], true, 0u64);
+    scalar_present[0u64] = false;
+    scalar_present[19u64] = false;
+    mutable formal_access: [u64; 20];
+    mutable actual_access: [u64; 20];
+    fill_u64s(@mutable formal_access[..], |act|::STRUCTURAL_ACCESS_OWNED, 0u64);
+    fill_u64s(@mutable actual_access[..], |act|::STRUCTURAL_ACCESS_OWNED, 0u64);
+    formal_access[1u64] = |act|::STRUCTURAL_ACCESS_SHARED;
+    actual_access[1u64] = |act|::STRUCTURAL_ACCESS_SHARED;
+    mutable located: [bool; 20];
+    fill_bools(@mutable located[..], true, 0u64);
+    located[0u64] = false;
+    located[2u64] = false;
+
+    let ok_plan: |act|::ArgumentPlan = |act|::plan_bindings_arguments_in_slice(
+        20u64,
+        20u64,
+        @scalar_present[..],
+        20u64,
+        20u64,
+        @formal_access[..],
+        @actual_access[..],
+        @located[..]
+    );
+    assert_true(ok_plan.valid && ok_plan.bound_scalars == 18u64 && ok_plan.bound_places == 18u64 && ok_plan.allocated_owned == 17u64);
+
+    // Negative twins: access mismatch at index 19 and count exceeding slice length fail closed.
+    actual_access[19u64] = |act|::STRUCTURAL_ACCESS_MUTABLE;
+    let bad_access: |act|::ArgumentPlan = |act|::plan_bindings_arguments_in_slice(
+        20u64,
+        20u64,
+        @scalar_present[..],
+        20u64,
+        20u64,
+        @formal_access[..],
+        @actual_access[..],
+        @located[..]
+    );
+    assert_true(!bad_access.valid && bad_access.allocated_owned == 0u64);
+    actual_access[19u64] = |act|::STRUCTURAL_ACCESS_OWNED;
+
+    let bad_len: |act|::ArgumentPlan = |act|::plan_bindings_arguments_in_slice(
+        21u64,
+        21u64,
+        @scalar_present[..],
+        20u64,
+        20u64,
+        @formal_access[..],
+        @actual_access[..],
+        @located[..]
+    );
+    assert_true(!bad_len.valid);
+
+    // Async-shared place retention beyond 8 & 15 places.
+    assert_true(|act|::forget_storage_retained_async_places_in_slice(0u64, 20u64, @scalar_present[..]) == 0u64);
+    assert_true(|act|::forget_storage_retained_async_places_in_slice(3u64, 20u64, @scalar_present[..]) == 18u64);
+
+    // Frame arrival with 20 scalar formals (17 unbound) and 20 place formals (18 unbound).
+    mutable in_scalars: [bool; 20];
+    in_scalars[0u64] = true;
+    in_scalars[10u64] = true;
+    in_scalars[19u64] = true;
+    mutable in_places: [bool; 20];
+    in_places[5u64] = true;
+    in_places[15u64] = true;
+
+    let arrival: |act|::ArrivalPlan = |act|::plan_frame_arrival_in_slice(true, 1u64, false, true, 20u64, @in_scalars[..], 20u64, @in_places[..]);
+    assert_true(arrival.accepted && arrival.next_visits == 2u64 && arrival.clear_prior_ops && arrival.removed_scalar_formals == 17u64 && arrival.removed_place_formals == 18u64);
+    assert_true(!|act|::plan_frame_arrival_in_slice(true, 0u64, false, false, 21u64, @in_scalars[..], 20u64, @in_places[..]).accepted);
+}
