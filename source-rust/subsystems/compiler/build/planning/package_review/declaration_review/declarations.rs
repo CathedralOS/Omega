@@ -31,6 +31,43 @@ pub(in crate::planning::package_review) fn owns_in_scope_from_file(
 
 /// Source-free nominal identity builder matching `compiler::reviewed_nominal_identity`
 /// over `(SourceFile, declaration_path, toolchain_sources)` without `TypedTrees`.
+pub(in crate::planning::package_review) fn domain_path(
+    declarations: &source_compiler::compile_product::PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    file: &source_admission::SourceFile,
+    domain: &syntax_trees::item::DomainDefinition,
+) -> Result<String, Vec<Diagnostic>> {
+    let ast = &declarations.syntax.ast;
+    let logical = file.logical_filename().map_err(unavailable)?;
+    let local = domain.name.as_str(ast);
+    let overloaded = ast
+        .root_item_handles()
+        .iter()
+        .filter(|&&handle| {
+            let syntax_trees::item::Item::Domain(other) = ast.root_item(handle) else {
+                return false;
+            };
+            other.name.as_str(ast) == local
+                && files
+                    .file_at(other.name.source_span())
+                    .is_some_and(|other_file| other_file.source_id == file.source_id)
+        })
+        .take(2)
+        .count()
+        > 1;
+    if overloaded {
+        let target = crate::planning::package_review::callables::declared_type(
+            declarations,
+            files,
+            domain.target_type,
+            None,
+        )?;
+        Ok(format!("{logical}::{target}::{local}"))
+    } else {
+        Ok(format!("{logical}::{local}"))
+    }
+}
+
 pub(in crate::planning::package_review) fn nominal_identity_from_parts(
     file: &source_admission::SourceFile,
     declaration_path: &str,

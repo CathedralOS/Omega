@@ -414,7 +414,7 @@ fn target_dependent_const_expression(
     }
 }
 
-fn fixed_integer_admits_i128(canonical: &str, value: i128) -> bool {
+pub(super) fn fixed_integer_admits_i128(canonical: &str, value: i128) -> bool {
     if canonical == compiler_type_identity("i8") {
         i8::try_from(value).is_ok()
     } else if canonical == compiler_type_identity("i16") {
@@ -440,10 +440,10 @@ fn fixed_integer_admits_i128(canonical: &str, value: i128) -> bool {
     }
 }
 
-fn evaluate_exact_integer_constant(
+pub(super) fn evaluate_exact_integer_constant(
     declarations: &PackageDeclarations,
     files: &SourceMap,
-    owner_path: &str,
+    public_owner: Option<&str>,
     handle: ExpressionHandle,
     depth: usize,
 ) -> Option<i128> {
@@ -462,12 +462,12 @@ fn evaluate_exact_integer_constant(
                 && cast.target_type.is_valid() =>
         {
             let target_canonical =
-                declared_type(declarations, files, cast.target_type, Some(owner_path)).ok()?;
+                declared_type(declarations, files, cast.target_type, public_owner).ok()?;
             let _target_integer = fixed_integer_type(&target_canonical)?;
             let inner = evaluate_exact_integer_constant(
                 declarations,
                 files,
-                owner_path,
+                public_owner,
                 cast.value,
                 depth + 1,
             )?;
@@ -483,14 +483,14 @@ fn evaluate_exact_integer_constant(
             let left = evaluate_exact_integer_constant(
                 declarations,
                 files,
-                owner_path,
+                public_owner,
                 binary.left,
                 depth + 1,
             )?;
             let right = evaluate_exact_integer_constant(
                 declarations,
                 files,
-                owner_path,
+                public_owner,
                 binary.right,
                 depth + 1,
             )?;
@@ -518,18 +518,13 @@ fn evaluate_exact_integer_constant(
             let Item::Const(referenced) = ast.root_item(owner) else {
                 return None;
             };
-            let referenced_canonical = declared_type(
-                declarations,
-                files,
-                referenced.type_reference,
-                Some(owner_path),
-            )
-            .ok()?;
+            let referenced_canonical =
+                declared_type(declarations, files, referenced.type_reference, public_owner).ok()?;
             let _referenced_integer = fixed_integer_type(&referenced_canonical)?;
             let value = evaluate_exact_integer_constant(
                 declarations,
                 files,
-                owner_path,
+                public_owner,
                 referenced.value(),
                 depth + 1,
             )?;
@@ -612,7 +607,7 @@ pub(super) fn constant(
                 && let Some(number) = evaluate_exact_integer_constant(
                     declarations,
                     files,
-                    &identity.path,
+                    Some(&identity.path),
                     constant.value(),
                     0,
                 )
@@ -883,6 +878,20 @@ pub(super) fn open_type(
     }
 }
 
+pub(super) fn extent_expression(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    parameters: &[TypeParameter],
+    handle: ExpressionHandle,
+) -> Result<String, Vec<Diagnostic>> {
+    Extent {
+        declarations,
+        files,
+        parameters,
+    }
+    .expression(handle, 0)
+}
+
 struct Extent<'a> {
     declarations: &'a PackageDeclarations,
     files: &'a SourceMap,
@@ -905,6 +914,12 @@ impl Extent<'_> {
             return Err(unavailable("a built-in fixed-array extent"));
         }
         match ast.expressions.expression(handle) {
+            ExpressionNode::Integer(literal) => {
+                let number = literal
+                    .value_bignum()
+                    .ok_or_else(|| unavailable("the integer array extent"))?;
+                Ok(atom(IndexForm::Integer, &number.to_string()))
+            }
             ExpressionNode::Name {
                 members,
                 application: None,

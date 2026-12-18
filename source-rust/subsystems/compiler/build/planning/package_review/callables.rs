@@ -1733,6 +1733,11 @@ impl Inventory<'_> {
                         ordinal
                     }
                     None if regions.count == 1 => 0,
+                    None if regions.count == 0 => {
+                        let ordinal = regions.count;
+                        regions.count += 1;
+                        ordinal
+                    }
                     None => {
                         return Err(unavailable(
                             "a unique input lifetime for the returned borrow",
@@ -2082,6 +2087,35 @@ pub(super) fn declared_type(
                 }
             }
             constrained = *base_type;
+        }
+    }
+    if let Some(owner) = public_owner
+        && let syntax_trees::types::TypeReferenceNode::Generic { .. } =
+            syntax.ast.type_references.type_reference(reference)
+        && let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
+    {
+        let mut matches = syntax
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter(|&handle| {
+                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+            });
+        if let (Some(handle), None) = (matches.next(), matches.next())
+            && let Item::Conformance(conformance) = syntax.ast.root_item(handle)
+        {
+            let name = conformance
+                .alias
+                .as_ref()
+                .unwrap_or(&conformance.trait_name);
+            let _ = signature_nominal(
+                declarations,
+                files,
+                name,
+                conformance.is_public,
+                Some(owner),
+            )?;
         }
     }
     declarations

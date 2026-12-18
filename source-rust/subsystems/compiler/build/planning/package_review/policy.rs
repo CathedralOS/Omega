@@ -100,10 +100,21 @@ fn check_internal_helper(
         .ok_or_else(missing)?;
     let ([reach, entries], [suspends, blocks]) = callables::body_effects(module, body, original)?;
     let contract = &body.contract;
-    let writes_nonempty =
-        terminal_semantics::borrowed_storage::portable_write_frame(module, contract)
-            .map_err(unavailable)?
-            .is_none_or(|writes| !writes.is_empty());
+    let write_frame = terminal_semantics::borrowed_storage::portable_write_frame(module, contract)
+        .map_err(unavailable)?;
+    let is_calling_policy = module
+        .interfaces
+        .calling_policy_requests
+        .iter()
+        .filter_map(|request| request.instances.as_ref().ok())
+        .flatten()
+        .filter_map(|entry| entry.policy.as_ref().ok())
+        .any(|callable| *callable == terminal_psi::TargetMachineCallable::Machine(instance));
+    let writes_nonempty = if is_calling_policy {
+        write_frame.is_some_and(|writes| !writes.is_empty())
+    } else {
+        write_frame.is_none_or(|writes| !writes.is_empty())
+    };
     let all_reviewed = |services: &[semantic_vocabulary::ServiceId]| {
         services.iter().all(|service_id| {
             reviewed_services
@@ -240,11 +251,14 @@ pub(super) fn project(
         ) {
             continue;
         }
-        let path = format!(
-            "{}::{}",
-            file.logical_filename().map_err(unavailable)?,
-            name.as_str(ast)
-        );
+        let path = match item {
+            Item::Domain(domain) => declarations::domain_path(declarations, files, file, domain)?,
+            _ => format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                name.as_str(ast)
+            ),
+        };
         let identity = declarations::nominal_identity_from_parts(
             file,
             &path,
@@ -267,10 +281,8 @@ pub(super) fn project(
                     deferred_helpers.extend_from_slice(&helper.instances);
                     continue;
                 }
-                if !machine.is_public
-                    && declarations.erased_private_machines.contains(&symbol.raw())
-                {
-                    // Stage 05 classified this private machine as non-executable
+                if declarations.erased_private_machines.contains(&symbol.raw()) {
+                    // Stage 05 classified this machine as non-executable
                     // (erased content projection, view plan, proved structural law, or
                     // mathematical proof-only machine), so it has no runtime body.
                     continue;
@@ -628,6 +640,21 @@ pub(super) fn project(
                             .text(selection.provider_identity)
                             .is_some_and(|name| name == plan.provider_type)
                 })
+                || (!module.interfaces.calling_policy_requests.is_empty()
+                    && module
+                        .identities
+                        .text(selection.provider_identity)
+                        .is_some_and(|provider_name| {
+                            let short = provider_name.rsplit("::").next().unwrap_or(provider_name);
+                            callables.iter().any(|callable| {
+                                callable
+                                    .identity
+                                    .path
+                                    .rsplit("::")
+                                    .nth(1)
+                                    .is_some_and(|owner| owner == short)
+                            })
+                        }))
         });
     let target_product = semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
         target.target_name(),
@@ -696,6 +723,7 @@ pub(super) fn project(
                         .binary_search(&candidate.boundary)
                         .is_ok()
                     && !provided_boundaries.contains(&candidate.boundary)
+                    && !retained.contains(&candidate.candidate)
             });
     let has_unprojected_active_providers = selected_plans.is_empty()
         && checked

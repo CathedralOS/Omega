@@ -571,6 +571,52 @@ pub(super) fn trait_member_type(
                 atom(ArrayLengthForm::ConstParameter, name.as_str(syntax)),
             ],
         )),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::Expression(expr_ref),
+        } => {
+            let TypeReferenceNode::ConstExpression(expr) =
+                syntax.type_references.type_reference(*expr_ref)
+            else {
+                return Err(unavailable("the checked array extent"));
+            };
+            let mut combined =
+                Vec::with_capacity(owner_parameters.len() + signature_parameters.len());
+            combined.extend_from_slice(owner_parameters);
+            combined.extend_from_slice(signature_parameters);
+            let encoded = super::extent::extent_expression(declarations, files, &combined, *expr)?;
+            Ok(compound(
+                TypeForm::Array,
+                [
+                    trait_member_type(
+                        declarations,
+                        files,
+                        owner_parameters,
+                        signature_parameters,
+                        *element_type,
+                        owner_path,
+                        regions,
+                        result,
+                        depth + 1,
+                    )?,
+                    compound(ArrayLengthForm::ConstExpression, [encoded]),
+                ],
+            ))
+        }
+        TypeReferenceNode::Generic {
+            lifetime_arguments, ..
+        } if lifetime_arguments.is_empty()
+            && (!owner_parameters.is_empty() || !signature_parameters.is_empty()) =>
+        {
+            let mut combined =
+                Vec::with_capacity(owner_parameters.len() + signature_parameters.len());
+            combined.extend_from_slice(owner_parameters);
+            combined.extend_from_slice(signature_parameters);
+            super::extent::open_type(declarations, files, &combined, owner_path, reference, depth)
+                .or_else(|_| {
+                    callables::declared_type(declarations, files, reference, Some(owner_path))
+                })
+        }
         _ => callables::declared_type(declarations, files, reference, Some(owner_path)),
     }
 }

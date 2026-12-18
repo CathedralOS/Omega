@@ -431,6 +431,7 @@ impl<'a> Scope<'a> {
                     }
                     let subject_type = syntax
                         .type_reference_type(subject_base)
+                        .or_else(|| syntax.type_reference_type(reference))
                         .map(|ty| syntax.typed.type_pool.peel_references(ty))
                         .ok_or_else(|| unavailable("the exact predicate membership"))?;
                     (value, Some(subject_type))
@@ -497,6 +498,15 @@ impl<'a> Scope<'a> {
                         case,
                     }));
                 }
+                let subject_matches_target_exact = |subject, target| -> bool {
+                    subject == target || syntax.typed.type_pool.peel_references(subject) == target
+                };
+                let subject_matches_target = |subject, target| -> bool {
+                    let peeled = syntax.typed.type_pool.peel_references(subject);
+                    subject == target
+                        || peeled == target
+                        || syntax.typed.type_pool.array_matches_slice(peeled, target)
+                };
                 let symbol = if let Some(symbol) = resolved_symbol
                     && ast.root_item_handles().iter().any(|&handle| {
                         syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
@@ -504,8 +514,8 @@ impl<'a> Scope<'a> {
                                 ast.root_item(handle),
                                 syntax_trees::item::Item::Domain(candidate)
                                     if subject_type.is_none()
-                                        || syntax.type_reference_type(candidate.target_type)
-                                            == subject_type
+                                        || subject_type.zip(syntax.type_reference_type(candidate.target_type))
+                                            .is_some_and(|(subject, target)| subject_matches_target(subject, target))
                             )
                     }) {
                     symbol
@@ -513,34 +523,45 @@ impl<'a> Scope<'a> {
                     let Some(subject_type) = subject_type else {
                         return Err(unavailable("the exact predicate membership"));
                     };
-                    let lookup_name = last_ident.as_str(ast);
-                    let mut carrier_matches =
-                        ast.root_item_handles()
-                            .iter()
-                            .copied()
-                            .filter_map(|handle| {
-                                let syntax_trees::item::Item::Domain(candidate) =
-                                    ast.root_item(handle)
-                                else {
-                                    return None;
-                                };
-                                let sym =
-                                    syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
-                                if candidate.name.as_str(ast) != lookup_name
-                                    && !syntax.resolved.domain_named(sym.raw(), lookup_name)
-                                {
-                                    return None;
-                                }
-                                if syntax.type_reference_type(candidate.target_type)
-                                    != Some(subject_type)
-                                {
-                                    return None;
-                                }
-                                Some(sym)
-                            });
-                    match (carrier_matches.next(), carrier_matches.next()) {
-                        (Some(symbol), None) => symbol,
-                        _ => return Err(unavailable("the exact predicate membership")),
+                    let raw_lookup_name = last_ident.as_str(ast);
+                    let lookup_name = raw_lookup_name
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(raw_lookup_name);
+                    let find_matches = |exact_only: bool| {
+                        let mut matches = ast.root_item_handles().iter().copied().filter_map(|handle| {
+                            let syntax_trees::item::Item::Domain(candidate) =
+                                ast.root_item(handle)
+                            else {
+                                return None;
+                            };
+                            let sym =
+                                syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
+                            if candidate.name.as_str(ast) != lookup_name
+                                && !syntax.resolved.domain_named(sym.raw(), lookup_name)
+                            {
+                                return None;
+                            }
+                            let matched = syntax
+                                .type_reference_type(candidate.target_type)
+                                .is_some_and(|target| {
+                                    if exact_only {
+                                        subject_matches_target_exact(subject_type, target)
+                                    } else {
+                                        subject_matches_target(subject_type, target)
+                                    }
+                                });
+                            matched.then_some(sym)
+                        });
+                        match (matches.next(), matches.next()) {
+                            (Some(symbol), None) => Some(symbol),
+                            _ => None,
+                        }
+                    };
+                    if let Some(symbol) = find_matches(true).or_else(|| find_matches(false)) {
+                        symbol
+                    } else {
+                        return Err(unavailable("the exact predicate membership"));
                     }
                 };
                 let mut owners = ast.root_item_handles().iter().copied().filter(|&handle| {
@@ -579,15 +600,11 @@ impl<'a> Scope<'a> {
                     let target_type = syntax
                         .type_reference_type(domain.target_type)
                         .ok_or_else(|| unavailable("the exact predicate membership"))?;
-                    if target_type != subject_type {
+                    if !subject_matches_target(subject_type, target_type) {
                         return Err(unavailable("the exact predicate membership"));
                     }
                 }
-                let path = format!(
-                    "{}::{}",
-                    file.logical_filename().map_err(unavailable)?,
-                    domain.name.as_str(ast)
-                );
+                let path = super::declarations::domain_path(declarations, files, file, domain)?;
                 let domain_identity = super::declarations::nominal_identity_from_parts(
                     file,
                     &path,
@@ -2972,7 +2989,36 @@ impl<'a> Scope<'a> {
             _ => return Err(unavailable("a checked predicate operand")),
         };
         match self {
-            Scope::Data(..) => {
+            Scope::Data(_, data, _, files) => {
+                if member.is_none() && dereferenced.is_none() {
+                    if let Some(constant) =
+                        constant_operand(declarations, files, self.public_owner(), handle)?
+                    {
+                        return Ok(constant);
+                    }
+                    if let Some(receiver) = name(handle)
+                        && let Some((ordinal, type_reference)) = ast
+                            .items
+                            .type_parameters(data.type_parameters)
+                            .iter()
+                            .enumerate()
+                            .find_map(|(ordinal, parameter)| {
+                                (parameter.name.as_str(ast) == receiver)
+                                    .then_some((ordinal, &parameter.kind))
+                            })
+                            .and_then(|(ordinal, kind)| match kind {
+                                syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                                    Some((ordinal, *type_reference))
+                                }
+                                _ => None,
+                            })
+                    {
+                        return Ok((
+                            Expression::GenericBinder(ordinal as u32),
+                            comparison_scalar(declarations, type_reference)?,
+                        ));
+                    }
+                }
                 let (expression, reference) = self.place_expression(declarations, handle)?;
                 Ok((expression, comparison_scalar(declarations, reference)?))
             }
@@ -3293,6 +3339,21 @@ fn constant_operand(
                 .value_bignum()
                 .ok_or_else(|| unavailable("an exact constant literal"))?;
             if !landed.admits(&number) {
+                return Err(unavailable("a representable constant literal"));
+            }
+            number.to_string()
+        }
+        (_, OperandType::Integer(_)) => {
+            let Some(number) = super::extent::evaluate_exact_integer_constant(
+                declarations,
+                files,
+                public_owner,
+                definition.value(),
+                0,
+            ) else {
+                return Err(unavailable("the evaluated constant in a predicate"));
+            };
+            if !super::extent::fixed_integer_admits_i128(&canonical, number) {
                 return Err(unavailable("a representable constant literal"));
             }
             number.to_string()

@@ -994,6 +994,16 @@ impl TypePool {
 
     /// Peels outer [`TypeKind::Reference`] layers with a bounded step budget.
     #[inline]
+    pub fn array_matches_slice(&self, subject: TypeId, target: TypeId) -> bool {
+        matches!(
+            (self.row(subject), self.row(target)),
+            (Some(s), Some(t))
+                if s.kind == TypeKind::Array
+                    && t.kind == TypeKind::Slice
+                    && s.data_first == t.data_first
+        )
+    }
+
     pub fn peel_references(&self, current: TypeId) -> TypeId {
         let Some(row) = self.row(current) else {
             return current;
