@@ -217,3 +217,98 @@ public machine test_refinement_service_ceilings_subset_and_refusals(
     bufs.narrowed_events[0u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: |rc|::RC_INVALID_ID };
     assert_check(|rc|::rc_collect_service_keys(@bufs.narrowed_events[0u64..1u64], @mutable bufs.narrowed_set) == |rc|::RC_ERR_LOST_IDENTITY);
 }
+
+public machine test_refinement_service_ceilings_unbounded_slices_and_heapsort(
+    _bufs: @mutable RefinementScopeTestBufs
+)
+    satisfies RefinementScopeTests::run
+    crashes? Trap
+{
+    // 1. 160 duplicated descending boundary events (> legacy 64 cap) collected into an exact 80-slot buffer:
+    // triggers compact-on-full heapsort dedup and produces sorted [2, 4, ..., 160].
+    mutable wider_events: [|rc|::ServiceKeyEvent; 162];
+    fill_wider_events(@mutable wider_events[..], 0u64);
+    wider_events[160u64] = |rc|::ServiceKeyEvent { is_boundary: false, identity_id: |rc|::RC_INVALID_ID };
+    wider_events[161u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 80u32 };
+
+    mutable wider_keys: [u32; 80];
+    mutable wider_count: u64 = 0u64;
+    assert_check(|rc|::rc_collect_service_keys_slice(@wider_events[..], @mutable wider_keys[..], @mutable wider_count) == |rc|::RC_OK);
+    assert_check(wider_count == 80u64);
+    verify_sorted_evens(@wider_keys[..], 0u64);
+
+    // 2. Narrowed 40-element subset passes O(N + M) subset check; adding an outside key fails closed.
+    mutable narrowed_keys: [u32; 81];
+    mutable narrowed_count: u64 = 0u64;
+    insert_subset_40(@mutable narrowed_keys[..], @mutable narrowed_count, 0u64);
+    assert_check(narrowed_count == 40u64);
+    assert_check(|rc|::rc_check_ceiling_subset_slices(@narrowed_keys[..], narrowed_count, @wider_keys[..], wider_count) == |rc|::RC_OK);
+
+    assert_check(|rc|::rc_set_insert_slice(@mutable narrowed_keys[..], @mutable narrowed_count, 81u32) == |rc|::RC_OK);
+    assert_check(narrowed_count == 41u64);
+    assert_check(|rc|::rc_check_ceiling_subset_slices(@narrowed_keys[..], narrowed_count, @wider_keys[..], wider_count) == |rc|::RC_ERR_OUTSIDE_CEILING);
+
+    // 3. Undersized 79-slot output buffer fails closed with RC_ERR_OVERFLOW on 80 distinct keys.
+    mutable short_keys: [u32; 79];
+    mutable short_count: u64 = 0u64;
+    assert_check(|rc|::rc_collect_service_keys_slice(@wider_events[..], @mutable short_keys[..], @mutable short_count) == |rc|::RC_ERR_OVERFLOW);
+
+    // Lost identity in boundary event fails closed with RC_ERR_LOST_IDENTITY.
+    wider_events[160u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: |rc|::RC_INVALID_ID };
+    assert_check(|rc|::rc_collect_service_keys_slice(@wider_events[..], @mutable wider_keys[..], @mutable wider_count) == |rc|::RC_ERR_LOST_IDENTITY);
+
+    machine fill_wider_events(
+        dst: @mutable [|rc|::ServiceKeyEvent],
+        idx: u64
+    )
+        requires dst.length == 162u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let id: u32 = ((80u64 - idx) * 2u64) as u32;
+                let ev: |rc|::ServiceKeyEvent = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: id };
+                dst[idx] = ev;
+                dst[80u64 + idx] = ev;
+                fill_wider_events(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_evens(
+        vals: @[u32],
+        idx: u64
+    )
+        requires vals.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                assert_check(vals[idx] == ((idx + 1u64) * 2u64) as u32);
+                verify_sorted_evens(vals, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_subset_40(
+        dst: @mutable [u32],
+        count: @mutable u64,
+        idx: u64
+    )
+        requires dst.length == 81u64 && idx <= 40u64
+        terminates by 40u64 - idx
+        crashes? Trap
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                let id: u32 = ((40u64 - idx) * 4u64) as u32;
+                assert_check(|rc|::rc_set_insert_slice(dst, count, id) == |rc|::RC_OK);
+                insert_subset_40(dst, count, idx + 1u64)
+            }
+        }
+    }
+}

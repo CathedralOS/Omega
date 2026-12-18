@@ -32,60 +32,400 @@ public machine rc_set_reset(
     set.len = 0u64;
 }
 
-machine rc_lower_bound(
-    set: @SortedIdentitySet,
-    lo: u64,
-    span: u64,
+machine rc_lower_bound_slice(
+    keys: @[u32],
+    low: u64,
+    high: u64,
     target: u32
 ) -> u64
-    requires lo <= RC_MAX_KEYS
-    requires span <= RC_MAX_KEYS - lo
-    ensures result <= RC_MAX_KEYS
+    requires low <= high && high <= keys.length
+    ensures result <= high
     reaches none
-    terminates by span
+    terminates by high - low
 {
-    transition span > 0u64 {
+    transition low < high {
+        false -> low,
         true -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < RC_MAX_KEYS - lo {
+            let mid: u64 = low + ((high - low) / 2u64);
+            match keys[mid] < target {
                 true -> {
-                    let mid: u64 = lo + half;
-                    transition set.keys[mid] < target {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            transition next_lo <= RC_MAX_KEYS && rem <= RC_MAX_KEYS - next_lo {
-                                true -> rc_lower_bound(set, next_lo, rem, target),
-                                _ -> lo
-                            }
-                        },
-                        _ -> rc_lower_bound(set, lo, half, target)
+                    let next_low: u64 = mid + 1u64;
+                    match next_low <= high && high - next_low < high - low {
+                        true -> rc_lower_bound_slice(keys, next_low, high, target),
+                        false -> high
                     }
                 },
-                _ -> lo
+                false ->
+                    match mid - low < high - low {
+                        true -> rc_lower_bound_slice(keys, low, mid, target),
+                        false -> low
+                    }
             }
-        },
-        _ -> lo
+        }
     }
 }
 
-machine rc_shift_right(
-    set: @mutable SortedIdentitySet,
+machine rc_shift_right_slice(
+    keys: @mutable [u32],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < RC_MAX_KEYS
+    requires pos <= cur && cur < keys.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
+        false -> {},
         true -> {
-            set.keys[cur] = set.keys[cur - 1u64];
-            rc_shift_right(set, pos, cur - 1u64)
-        },
-        _ -> {
+            keys[cur] = keys[cur - 1u64];
+            rc_shift_right_slice(keys, pos, cur - 1u64)
         }
+    }
+}
+
+// Inserts `key` into caller-owned sorted unique slice `keys[0..*count]`.
+// Uses an O(1) tail fast path and fails closed with `RC_ERR_OVERFLOW` if full
+// or if `*count > keys.length`.
+public machine rc_set_insert_slice(
+    keys: @mutable [u32],
+    count: @mutable u64,
+    key: u32
+) -> u8
+    reaches none
+{
+    let n: u64 = $count;
+    match n <= keys.length {
+        false -> RC_ERR_OVERFLOW,
+        true ->
+            match n == 0u64 {
+                true ->
+                    match keys.length == 0u64 {
+                        true -> RC_ERR_OVERFLOW,
+                        false -> {
+                            keys[0u64] = key;
+                            $count = 1u64;
+                            RC_OK
+                        }
+                    },
+                false -> {
+                    let last: u32 = keys[n - 1u64];
+                    match last == key {
+                        true -> RC_OK,
+                        false ->
+                            match last < key {
+                                true ->
+                                    match n < keys.length {
+                                        true -> {
+                                            keys[n] = key;
+                                            $count = n + 1u64;
+                                            RC_OK
+                                        },
+                                        false -> RC_ERR_OVERFLOW
+                                    },
+                                false -> {
+                                    let pos: u64 = rc_lower_bound_slice(@keys[..], 0u64, n, key);
+                                    match pos < n && keys[pos] == key {
+                                        true -> RC_OK,
+                                        false ->
+                                            match n < keys.length && pos <= n {
+                                                true -> {
+                                                    rc_shift_right_slice(keys, pos, n);
+                                                    keys[pos] = key;
+                                                    $count = n + 1u64;
+                                                    RC_OK
+                                                },
+                                                false -> RC_ERR_OVERFLOW
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine rc_is_strictly_sorted_u32(
+    keys: @[u32],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= keys.length && 1u64 <= index && index <= count
+    reaches none
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true ->
+            match keys[index - 1u64] < keys[index] {
+                true -> rc_is_strictly_sorted_u32(keys, count, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine rc_sift_down_u32(
+    keys: @mutable [u32],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= keys.length && root < heap_len
+    reaches none
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let half_limit: u64 = 9223372036854775807u64;
+            match root < half_limit {
+                false -> {},
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    match left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match keys[left] < keys[right] {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match keys[root] < keys[best_child] {
+                                true -> {
+                                    let saved: u32 = keys[root];
+                                    keys[root] = keys[best_child];
+                                    keys[best_child] = saved;
+                                    rc_sift_down_u32(keys, heap_len, best_child, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rc_build_heap_u32(
+    keys: @mutable [u32],
+    count: u64,
+    remaining: u64
+)
+    requires count <= keys.length && remaining <= count
+    reaches none
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            rc_sift_down_u32(keys, count, node_index, 64u64);
+            rc_build_heap_u32(keys, count, node_index)
+        }
+    }
+}
+
+machine rc_drain_heap_u32(
+    keys: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= keys.length
+    reaches none
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_key: u32 = keys[0u64];
+            keys[0u64] = keys[last_index];
+            keys[last_index] = max_key;
+            rc_sift_down_u32(keys, last_index, 0u64, 64u64);
+            rc_drain_heap_u32(keys, last_index)
+        }
+    }
+}
+
+machine rc_dedup_sorted_u32(
+    keys: @mutable [u32],
+    count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires count <= keys.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
+    ensures result <= count
+    reaches none
+    terminates by count - read_index
+{
+    transition read_index < count {
+        false -> write_count,
+        true -> {
+            let candidate: u32 = keys[read_index];
+            match keys[write_count - 1u64] == candidate {
+                true -> rc_dedup_sorted_u32(keys, count, read_index + 1u64, write_count),
+                false -> {
+                    keys[write_count] = candidate;
+                    rc_dedup_sorted_u32(keys, count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine rc_compact_u32_slice(
+    keys: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= keys.length
+    ensures result <= count
+    reaches none
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match rc_is_strictly_sorted_u32(@keys[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    rc_build_heap_u32(keys, count, count / 2u64);
+                    rc_drain_heap_u32(keys, count);
+                    rc_dedup_sorted_u32(keys, count, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+// Collects boundary service identities from `events` into caller-owned slice `out_keys`
+// in sorted unique order using O(1) buffering and O(K log K) compact-on-full heapsort dedup.
+public machine rc_collect_service_keys_slice(
+    events: @[ServiceKeyEvent],
+    out_keys: @mutable [u32],
+    out_count: @mutable u64
+) -> u8
+    reaches none
+{
+    $out_count = 0u64;
+    collect_loop(events, out_keys, out_count, 0u64, 0u64, 0u64)
+
+    machine collect_loop(
+        events: @[ServiceKeyEvent],
+        out_keys: @mutable [u32],
+        out_count: @mutable u64,
+        event_index: u64,
+        len: u64,
+        sorted_len: u64
+    ) -> u8
+        requires event_index <= events.length && sorted_len <= len && len <= out_keys.length
+        reaches none
+        terminates by events.length - event_index
+    {
+        transition event_index < events.length {
+            false -> {
+                let unique_len: u64 = match sorted_len == len {
+                    true -> len,
+                    false -> rc_compact_u32_slice(out_keys, len)
+                };
+                $out_count = unique_len;
+                RC_OK
+            },
+            true -> {
+                let ev: ServiceKeyEvent = events[event_index];
+                match ev.is_boundary {
+                    false -> collect_loop(events, out_keys, out_count, event_index + 1u64, len, sorted_len),
+                    true ->
+                        match ev.identity_id == RC_INVALID_ID {
+                            true -> RC_ERR_LOST_IDENTITY,
+                            false ->
+                                match len < out_keys.length {
+                                    true -> {
+                                        out_keys[len] = ev.identity_id;
+                                        collect_loop(events, out_keys, out_count, event_index + 1u64, len + 1u64, sorted_len)
+                                    },
+                                    false ->
+                                        match out_keys.length == 0u64 {
+                                            true -> RC_ERR_OVERFLOW,
+                                            false -> {
+                                                let compacted: u64 = match sorted_len == len {
+                                                    true -> len,
+                                                    false -> rc_compact_u32_slice(out_keys, len)
+                                                };
+                                                let pos: u64 = rc_lower_bound_slice(@out_keys[..], 0u64, compacted, ev.identity_id);
+                                                match pos < compacted && out_keys[pos] == ev.identity_id {
+                                                    true -> collect_loop(events, out_keys, out_count, event_index + 1u64, compacted, compacted),
+                                                    false ->
+                                                        match compacted < out_keys.length {
+                                                            true -> {
+                                                                out_keys[compacted] = ev.identity_id;
+                                                                collect_loop(events, out_keys, out_count, event_index + 1u64, compacted + 1u64, compacted)
+                                                            },
+                                                            false -> RC_ERR_OVERFLOW
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// O(N + M) sorted two-pointer subset check over caller-owned slices:
+// returns true iff every key in `narrowed[0..nlen]` is present in `wider[0..wlen]`.
+machine rc_subset_merge_slices(
+    narrowed: @[u32],
+    wider: @[u32],
+    ni: u64,
+    nlen: u64,
+    wi: u64,
+    wlen: u64
+) -> bool
+    requires nlen <= narrowed.length && wlen <= wider.length && ni <= nlen && wi <= wlen
+    reaches none
+    terminates by wlen - wi
+{
+    transition ni == nlen {
+        true -> true,
+        false -> {
+            transition wi == wlen {
+                true -> false,
+                false -> {
+                    let nk: u32 = narrowed[ni];
+                    let wk: u32 = wider[wi];
+                    match nk == wk {
+                        true -> rc_subset_merge_slices(narrowed, wider, ni + 1u64, nlen, wi + 1u64, wlen),
+                        false ->
+                            match wk < nk {
+                                true -> rc_subset_merge_slices(narrowed, wider, ni, nlen, wi + 1u64, wlen),
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rc_check_ceiling_subset_slices(
+    narrowed: @[u32],
+    narrowed_len: u64,
+    wider: @[u32],
+    wider_len: u64
+) -> u8
+    reaches none
+{
+    match narrowed_len <= narrowed.length && wider_len <= wider.length {
+        false -> RC_ERR_OVERFLOW,
+        true ->
+            match rc_subset_merge_slices(narrowed, wider, 0u64, narrowed_len, 0u64, wider_len) {
+                true -> RC_OK,
+                false -> RC_ERR_OUTSIDE_CEILING
+            }
     }
 }
 
@@ -95,73 +435,14 @@ public machine rc_set_insert(
 ) -> u8
     reaches none
 {
-    let len: u64 = set.len;
-    transition len <= RC_MAX_KEYS {
+    mutable n: u64 = set.len;
+    let status: u8 = rc_set_insert_slice(@mutable set.keys[..], @mutable n, key);
+    match status == RC_OK {
         true -> {
-            let pos: u64 = rc_lower_bound(set, 0u64, len, key);
-            transition pos < len {
-                true -> {
-                    transition set.keys[pos] == key {
-                        true -> RC_OK,
-                        _ -> {
-                            transition len < RC_MAX_KEYS {
-                                true -> {
-                                    rc_shift_right(set, pos, len);
-                                    set.keys[pos] = key;
-                                    set.len = len + 1u64;
-                                    RC_OK
-                                },
-                                _ -> RC_ERR_OVERFLOW
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    transition len < RC_MAX_KEYS && pos <= len {
-                        true -> {
-                            rc_shift_right(set, pos, len);
-                            set.keys[pos] = key;
-                            set.len = len + 1u64;
-                            RC_OK
-                        },
-                        _ -> RC_ERR_OVERFLOW
-                    }
-                }
-            }
+            set.len = n;
+            RC_OK
         },
-        _ -> RC_ERR_OVERFLOW
-    }
-}
-
-machine rc_collect_loop(
-    events: @[ServiceKeyEvent],
-    set: @mutable SortedIdentitySet,
-    i: u64
-) -> u8
-    requires i <= events.length
-    reaches none
-    terminates by events.length - i
-{
-    transition i < events.length {
-        true -> {
-            let ev: ServiceKeyEvent = events[i];
-            transition ev.is_boundary {
-                true -> {
-                    transition ev.identity_id == RC_INVALID_ID {
-                        true -> RC_ERR_LOST_IDENTITY,
-                        _ -> {
-                            let st: u8 = rc_set_insert(set, ev.identity_id);
-                            transition st != RC_OK {
-                                true -> st,
-                                _ -> rc_collect_loop(events, set, i + 1u64)
-                            }
-                        }
-                    }
-                },
-                _ -> rc_collect_loop(events, set, i + 1u64)
-            }
-        },
-        _ -> RC_OK
+        false -> status
     }
 }
 
@@ -171,45 +452,10 @@ public machine rc_collect_service_keys(
 ) -> u8
     reaches none
 {
-    rc_set_reset(set);
-    rc_collect_loop(events, set, 0u64)
-}
-
-// O(N + M) sorted two-pointer subset check: returns true iff every key in `narrowed`
-// is present in `wider`.
-machine rc_subset_merge(
-    narrowed: @SortedIdentitySet,
-    wider: @SortedIdentitySet,
-    ni: u64,
-    nlen: u64,
-    wi: u64,
-    wlen: u64
-) -> bool
-    requires nlen <= RC_MAX_KEYS && wlen <= RC_MAX_KEYS && ni <= nlen && wi <= wlen
-    reaches none
-    terminates by wlen - wi
-{
-    transition ni == nlen {
-        true -> true,
-        _ -> {
-            transition wi == wlen {
-                true -> false,
-                _ -> {
-                    let nk: u32 = narrowed.keys[ni];
-                    let wk: u32 = wider.keys[wi];
-                    transition nk == wk {
-                        true -> rc_subset_merge(narrowed, wider, ni + 1u64, nlen, wi + 1u64, wlen),
-                        _ -> {
-                            transition wk < nk {
-                                true -> rc_subset_merge(narrowed, wider, ni, nlen, wi + 1u64, wlen),
-                                _ -> false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable n: u64 = 0u64;
+    let status: u8 = rc_collect_service_keys_slice(events, @mutable set.keys[..], @mutable n);
+    set.len = n;
+    status
 }
 
 public machine rc_check_ceiling_subset(
@@ -218,15 +464,5 @@ public machine rc_check_ceiling_subset(
 ) -> u8
     reaches none
 {
-    let nlen: u64 = narrowed.len;
-    let wlen: u64 = wider.len;
-    transition nlen <= RC_MAX_KEYS && wlen <= RC_MAX_KEYS {
-        true -> {
-            transition rc_subset_merge(narrowed, wider, 0u64, nlen, 0u64, wlen) {
-                true -> RC_OK,
-                _ -> RC_ERR_OUTSIDE_CEILING
-            }
-        },
-        _ -> RC_ERR_OVERFLOW
-    }
+    rc_check_ceiling_subset_slices(@narrowed.keys[..], narrowed.len, @wider.keys[..], wider.len)
 }
