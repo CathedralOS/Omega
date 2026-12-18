@@ -1,5 +1,6 @@
 use encoding.omg as enc;
 use binding.omg as bnd;
+use program.omg as prog;
 use isa_riscv64_entrypoints.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -305,4 +306,149 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
     require_true(enter_len == 5u64 && code[0u64].op == |bnd|::OP_ADD_IMM && code[0u64].imm == -32i64);
     require_true(code[1u64].op == |bnd|::OP_STORE && code[3u64].op == |bnd|::OP_FLOAT_STORE);
     require_true(code[4u64].op == |bnd|::OP_ADD_IMM && code[4u64].dest == |enc|::RV_FP && code[4u64].imm == 32i64);
+}
+
+public machine test_rv64_program_optimize_and_selection_helpers()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+
+    // 1. Fallthrough jump elision & single-pass count (mirrors `mod.rs::Program::optimize` test).
+    mutable prog_code: [|bnd|::RvSelectedInst; 6] = [blank, blank, blank, blank, blank, blank];
+    prog_code[0u64] = |bnd|::RvSelectedInst {
+        imm: 1i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: |bnd|::OP_CONSTANT,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    prog_code[1u64] = |bnd|::RvSelectedInst {
+        imm: 7i64,
+        slot_index: 1u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: |prog|::OP_JUMP,
+        aux0: |prog|::LABEL_BLOCK,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    prog_code[2u64] = |bnd|::RvSelectedInst {
+        imm: 2i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: |bnd|::OP_CONSTANT,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    prog_code[3u64] = |bnd|::RvSelectedInst {
+        imm: 7i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: |prog|::OP_JUMP,
+        aux0: |prog|::LABEL_BLOCK,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    prog_code[4u64] = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: |bnd|::OP_LEAVE,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    prog_code[5u64] = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: |bnd|::OP_RETURN,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+
+    mutable blocks: [|prog|::RvBlockSpan; 3] = [
+        |prog|::RvBlockSpan { block_id: 0u64, start: 0u64, len: 2u64 },
+        |prog|::RvBlockSpan { block_id: 1u64, start: 2u64, len: 2u64 },
+        |prog|::RvBlockSpan { block_id: 2u64, start: 4u64, len: 2u64 }
+    ];
+    let opt: |prog|::RvProgramOptimizeResult = |entry|::riscv64_optimize_fallthrough_jumps(7i64, 1u64, @mutable blocks[..], 3u64, @prog_code[..]);
+    require_true(opt.elided_jumps == 1u64 && opt.total_instructions == 6u64);
+    require_true(blocks[0u64].len == 1u64 && blocks[1u64].len == 2u64 && blocks[2u64].len == 2u64);
+
+    // 2. Saturating carrier bounds across signed/unsigned widths + invalid carrier rejection.
+    let b_i8: |prog|::RvCarrierBounds = |entry|::riscv64_carrier_bounds(|prog|::CARRIER_I8);
+    require_true(b_i8.valid && b_i8.is_signed && b_i8.bits == 8u8 && b_i8.min_value == -128i64 && b_i8.max_value == 127i64);
+    let b_u32: |prog|::RvCarrierBounds = |entry|::riscv64_carrier_bounds(|prog|::CARRIER_U32);
+    require_true(b_u32.valid && !b_u32.is_signed && b_u32.bits == 32u8 && b_u32.min_value == 0i64 && b_u32.max_value == 4294967295i64);
+    let b_u64: |prog|::RvCarrierBounds = |entry|::riscv64_carrier_bounds(|prog|::CARRIER_U64);
+    require_true(b_u64.valid && !b_u64.is_signed && b_u64.bits == 64u8 && b_u64.max_value == -1i64);
+    require_true(!|entry|::riscv64_carrier_bounds(99u8).valid);
+
+    // 3. Sub-64-bit integer normalization vs 64-bit copy.
+    mutable sel: [|bnd|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    let n1: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, v2, v1, 16u8, true);
+    require_true(n1 == 2u64);
+    require_true(sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 48u8 && sel[0u64].dest.reg_num == |prog|::RV_SELECT_TEMP);
+    require_true(sel[1u64].op == |prog|::OP_SHIFT_RIGHT && sel[1u64].aux0 == 48u8 && sel[1u64].aux1 == 1u8 && sel[1u64].dest.value_id == 2u64);
+
+    let n2: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, v2, v1, 64u8, false);
+    require_true(n2 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].imm == 0i64);
+
+    // 4. Float copy, constant, and comparisons (Ne -> feq + xori 1; Gt -> flt with swapped operands).
+    let fc: u64 = |prog|::rv_select_float_copy_into(@mutable sel[..], 0u64, v2, v1);
+    require_true(fc == 1u64 && sel[0u64].op == |bnd|::OP_FLOAT_BINARY && sel[0u64].aux0 == |enc|::FP_DOUBLE && sel[0u64].aux1 == |enc|::FP_BIN_SGNJ);
+
+    let fconst: u64 = |prog|::rv_select_float_constant_into(@mutable sel[..], 0u64, v2, |enc|::FP_SINGLE, 1065353216i64);
+    require_true(fconst == 2u64 && sel[0u64].op == |bnd|::OP_CONSTANT && sel[0u64].imm == 1065353216i64 && sel[1u64].op == |prog|::OP_FLOAT_MOVE
+        && sel[1u64].aux0 == |enc|::FP_MV_W_X);
+
+    let fne: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_NE, v1, v2);
+    require_true(fne == 2u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_EQ && sel[1u64].op == |prog|::OP_XOR_IMM
+        && sel[1u64].imm == 1i64);
+
+    let fgt: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_GT, v1, v2);
+    require_true(fgt == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_LT && sel[0u64].left.value_id == 2u64
+        && sel[0u64].right.value_id == 1u64);
 }

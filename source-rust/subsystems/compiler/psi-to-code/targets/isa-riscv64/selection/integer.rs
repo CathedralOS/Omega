@@ -6,19 +6,19 @@ use legalized_operations::{
 use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarBitOperation};
 use target_vocabulary::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
-fn signed(ty: ClosedScalarType) -> bool {
-    matches!(ty, ClosedScalarType::Integer(integer) if integer.sign() == IntegerSign::Signed)
+const fn signed(ty: ClosedScalarType) -> bool {
+    matches!(ty, ClosedScalarType::Integer(integer) if matches!(integer.sign(), IntegerSign::Signed))
 }
 
-fn carrier_bounds(carrier: SaturatingCarrier) -> (bool, u8, i64, i64) {
+const fn carrier_bounds(carrier: SaturatingCarrier) -> (bool, u8, i64, i64) {
     match carrier {
-        SaturatingCarrier::I8 => (true, 8, i64::from(i8::MIN), i64::from(i8::MAX)),
-        SaturatingCarrier::I16 => (true, 16, i64::from(i16::MIN), i64::from(i16::MAX)),
-        SaturatingCarrier::I32 => (true, 32, i64::from(i32::MIN), i64::from(i32::MAX)),
+        SaturatingCarrier::I8 => (true, 8, i8::MIN as i64, i8::MAX as i64),
+        SaturatingCarrier::I16 => (true, 16, i16::MIN as i64, i16::MAX as i64),
+        SaturatingCarrier::I32 => (true, 32, i32::MIN as i64, i32::MAX as i64),
         SaturatingCarrier::I64 => (true, 64, i64::MIN, i64::MAX),
-        SaturatingCarrier::U8 => (false, 8, 0, i64::from(u8::MAX)),
-        SaturatingCarrier::U16 => (false, 16, 0, i64::from(u16::MAX)),
-        SaturatingCarrier::U32 => (false, 32, 0, i64::from(u32::MAX)),
+        SaturatingCarrier::U8 => (false, 8, 0, u8::MAX as i64),
+        SaturatingCarrier::U16 => (false, 16, 0, u16::MAX as i64),
+        SaturatingCarrier::U32 => (false, 32, 0, u32::MAX as i64),
         SaturatingCarrier::U64 => (false, 64, 0, -1i64),
     }
 }

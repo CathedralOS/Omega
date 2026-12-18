@@ -252,7 +252,9 @@ impl Program {
 
     pub(crate) fn optimize(mut self) -> (Self, u64) {
         // Retain the edge in the allocation graph even when it falls through.
+        let mut count = 0usize;
         for function in &mut self.functions {
+            count += function.prologue.len();
             let mut next = None;
             for block in function.blocks.iter_mut().rev() {
                 if let Some(Instruction {
@@ -263,10 +265,79 @@ impl Program {
                 {
                     block.code.pop();
                 }
+                count += block.code.len();
                 next = Some(Label::Block(function.machine, block.int_allocation.source));
             }
         }
-        let count = self.count();
-        (self, count)
+        (self, count as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_block(id: u64, code: Vec<Selected>) -> Block {
+        let block = allocation::ScalarBlock {
+            source: BlockId::new(id).unwrap(),
+            parameters: Vec::new(),
+            instructions: Vec::new(),
+            successors: Vec::new(),
+        };
+        Block {
+            int_allocation: block.clone(),
+            float_allocation: block,
+            code,
+        }
+    }
+
+    fn simple(operation: Operation) -> Selected {
+        Instruction {
+            operation,
+            destination: Register::Fixed(ZERO),
+            left: Register::Fixed(ZERO),
+            right: Register::Fixed(ZERO),
+            third: Register::Fixed(ZERO),
+        }
+    }
+
+    #[test]
+    fn optimize_elides_fallthrough_jumps_and_returns_exact_instruction_count() {
+        let machine = MachineId::new(7).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let program = Program {
+            entry: machine,
+            functions: vec![Function {
+                machine,
+                local_layouts: Vec::new(),
+                float_values: Vec::new(),
+                prologue: vec![simple(Operation::Enter)],
+                blocks: vec![
+                    empty_block(
+                        1,
+                        vec![
+                            simple(Operation::Constant(1)),
+                            simple(Operation::Jump(Label::Block(machine, b2))),
+                        ],
+                    ),
+                    empty_block(
+                        2,
+                        vec![
+                            simple(Operation::Constant(2)),
+                            simple(Operation::Jump(Label::Block(machine, b1))),
+                        ],
+                    ),
+                    empty_block(3, vec![simple(Operation::Leave), simple(Operation::Return)]),
+                ],
+            }],
+            data: Vec::new(),
+        };
+        let (optimized, count) = program.optimize();
+        assert_eq!(count, optimized.count());
+        assert_eq!(count, 6);
+        assert_eq!(optimized.functions[0].blocks[0].code.len(), 1);
+        assert_eq!(optimized.functions[0].blocks[1].code.len(), 2);
+        assert_eq!(optimized.functions[0].blocks[2].code.len(), 2);
     }
 }
