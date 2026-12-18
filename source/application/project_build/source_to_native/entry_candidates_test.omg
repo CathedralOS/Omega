@@ -23,7 +23,7 @@ use {build_inputs_package_selection_and_generated}/installed_contracts.omg as em
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_calling.omg as calling;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_projection.omg as projection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
-use {build_inputs_build_execution_inputs}/installed_core.omg as core;
+use {build_inputs_build_execution_inputs}/installed/installed_core.omg as core;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;

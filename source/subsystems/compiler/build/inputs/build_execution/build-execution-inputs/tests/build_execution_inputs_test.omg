@@ -19,7 +19,7 @@ use {compiler_build_inputs_source_consumption}/source_consumption.omg as sc;
 use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {build_inputs_import_resolution}/import_bindings.omg as bindings;
-use build_execution_inputs_entrypoints.omg as bei_ep;
+use build_execution_inputs.omg as bei_ep;
 
 public trait BuildExecutionInputsTests {
     machine run()

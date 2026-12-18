@@ -3,9 +3,9 @@
 // imports do not acquire a toolchain identity by sharing a relative path.
 use {omega}/language/core/collections/byte_observation.omg as words;
 use {source_admission}/custody.omg;
-use installed_prelude.omg as installed;
-use installed_core.omg as core;
-use installed_library.omg as optional_files;
+use installed/installed_prelude.omg as installed;
+use installed/installed_core.omg as core;
+use installed/installed_library.omg as optional_files;
 use {build_inputs_import_resolution}/file_imports.omg as files;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_inputs}/package_construction.omg as bytes;

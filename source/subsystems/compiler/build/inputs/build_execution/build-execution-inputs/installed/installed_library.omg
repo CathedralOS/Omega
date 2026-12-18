@@ -1,9 +1,9 @@
 // Optional installed files, relative to {omega}. Only files reached from
 // an authored import join the Build. Import slots share the prelude catalog.
-use installed_core.omg as core;
-use installed_math.omg;
-use installed_wire_and_crypto.omg;
-use installed_prelude.omg as installed;
+use installed/installed_core.omg as core;
+use installed/installed_math.omg;
+use installed/installed_wire_and_crypto.omg;
+use installed/installed_prelude.omg as installed;
 
 public const FILE_COUNT: u64 = 69;
 

@@ -5,7 +5,7 @@ use entry_policy.omg as policy_text;
 use entry_identity.omg as identity;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_storage.omg as storage_parent;
-use {build_inputs_build_execution_inputs}/installed_core.omg as core;
+use {build_inputs_build_execution_inputs}/installed/installed_core.omg as core;
 use {build_inputs_import_resolution}/file_imports.omg as imports;
 use {backend_target}/target_profile.omg as targets;
 use {backend_target}/image/entry_contract.omg as physical;
