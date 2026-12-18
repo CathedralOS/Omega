@@ -20,9 +20,49 @@ public machine provider_admission_rejoin_source_evaluated_imports(
     |ib|::rejoin_source_evaluated_imports(exact_plans, supplied)
 }
 
+public machine provider_admission_select_provider_candidates(
+    candidates: @[|ib|::CandidateRow],
+    selected: @[|ib|::SelectedAdapterRow],
+    out_machines: @mutable [u64]
+) -> |ib|::SelectResult {
+    |ib|::select_provider_candidates(candidates, selected, out_machines)
+}
+
 public machine provider_admission_align_up_checked(
     value: u64,
     alignment: u64
 ) -> |tse|::AlignResult {
     |tse|::align_up_checked(value, alignment)
+}
+
+public machine provider_admission_validate_and_compose_task_stack(
+    root_id: u64,
+    is_split: bool,
+    ctrl_bytes: u64,
+    ctrl_align: u64,
+    frames: @[|tse|::FrameSummary],
+    call_targets: @[u64],
+    visit_state: @mutable [u8],
+    memo_bytes: @mutable [u64],
+    memo_align: @mutable [u64],
+    ret_bytes: @mutable [u64],
+    ret_align: @mutable [u64]
+) -> |tse|::StackResult
+    requires frames.length <= visit_state.length
+    requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
+    requires frames.length <= ret_bytes.length && frames.length <= ret_align.length
+{
+    |tse|::validate_and_compose_task_stack(
+        root_id,
+        is_split,
+        ctrl_bytes,
+        ctrl_align,
+        frames,
+        call_targets,
+        visit_state,
+        memo_bytes,
+        memo_align,
+        ret_bytes,
+        ret_align
+    )
 }

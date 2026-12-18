@@ -1114,3 +1114,171 @@ public machine test_wired_all_provider_admission_entrypoints(
     let al: |tse|::AlignResult = |entry|::provider_admission_align_up_checked(17u64, 16u64);
     require_ok(al.ok && al.value == 32u64);
 }
+
+machine init_1100_candidates_and_550_selected(
+    cands: @mutable [|ib|::CandidateRow],
+    sel: @mutable [|ib|::SelectedAdapterRow],
+    group_idx: u64
+)
+    requires cands.length == 1100u64 && sel.length == 550u64 && group_idx <= 550u64
+    terminates by 550u64 - group_idx
+{
+    transition group_idx < 550u64 {
+        false -> {},
+        true -> {
+            let base: u64 = group_idx * 2u64;
+            let boundary: u64 = group_idx + 1u64;
+            let req_id: u64 = group_idx + 100u64;
+            let win_machine: u64 = group_idx + 5000u64;
+            cands[base] = |ib|::CandidateRow {
+                boundary: boundary,
+                req_id: req_id,
+                decl_id: 1u64,
+                provider_id: 10u64,
+                machine_id: win_machine
+            };
+            cands[base + 1u64] = |ib|::CandidateRow {
+                boundary: boundary,
+                req_id: req_id,
+                decl_id: 2u64,
+                provider_id: 20u64,
+                machine_id: win_machine + 10000u64
+            };
+            sel[group_idx] = |ib|::SelectedAdapterRow {
+                req_id: req_id,
+                decl_id: 1u64,
+                provider_id: 10u64,
+                machine_id: win_machine
+            };
+            init_1100_candidates_and_550_selected(cands, sel, group_idx + 1u64)
+        }
+    }
+}
+
+machine init_80_frame_chain(
+    frames: @mutable [|tse|::FrameSummary],
+    targets: @mutable [u64],
+    idx: u64
+)
+    requires frames.length == 80u64 && targets.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let has_call: bool = idx + 1u64 < 80u64;
+            frames[idx] = |tse|::FrameSummary {
+                frame_id: idx + 1u64,
+                local_bytes: 16u64,
+                alignment: 16u64,
+                may_suspend: false,
+                call_start: idx,
+                call_count: match has_call {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            };
+            targets[idx] = match has_call {
+                true -> idx + 2u64,
+                false -> 1u64
+            };
+            init_80_frame_chain(frames, targets, idx + 1u64)
+        }
+    }
+}
+
+public machine test_lifted_provider_candidates_and_task_stack_caps(
+    _bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    // 1. 1,100 candidates across 550 boundary groups (> old 1,024 cap) via sorted binary-search fast path.
+    mutable cands: [|ib|::CandidateRow; 1100];
+    mutable sel: [|ib|::SelectedAdapterRow; 550];
+    mutable out_machines: [u64; 550];
+    init_1100_candidates_and_550_selected(@mutable cands[..], @mutable sel[..], 0u64);
+
+    let ok_res: |ib|::SelectResult = |entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]);
+    require_ok(ok_res.code == |ib|::INST_OK && ok_res.count == 550u64);
+    require_ok(out_machines[0u64] == 5000u64 && out_machines[549u64] == 5549u64);
+
+    // Negative twin 1: missing selected entry for req of last group.
+    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..549u64], @mutable out_machines[..]).code == |ib|::INST_MISSING_SELECTED);
+
+    // Negative twin 2: mismatch on machine_id for last group.
+    let saved_sel: |ib|::SelectedAdapterRow = sel[549u64];
+    sel[549u64].machine_id = 999999u64;
+    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]).code == |ib|::INST_MISMATCH);
+    sel[549u64] = saved_sel;
+
+    // Negative twin 3: ambiguous group (second candidate duplicates selected adapter).
+    let saved_cand: |ib|::CandidateRow = cands[1099u64];
+    cands[1099u64] = cands[1098u64];
+    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]).code == |ib|::INST_AMBIGUOUS);
+    cands[1099u64] = saved_cand;
+
+    // Negative twin 4: non-contiguous boundary in unsorted candidates fails closed.
+    cands[1099u64].boundary = 1u64;
+    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]).code == |ib|::INST_INVALID_CATALOG);
+
+    // 2. 80-frame task stack chain (> old 64-frame cap): 80 * 16 = 1,280 bytes, alignment 16.
+    mutable frames: [|tse|::FrameSummary; 80];
+    mutable targets: [u64; 80];
+    mutable visit_state: [u8; 80];
+    mutable memo_bytes: [u64; 80];
+    mutable memo_align: [u64; 80];
+    mutable ret_bytes: [u64; 80];
+    mutable ret_align: [u64; 80];
+    init_80_frame_chain(@mutable frames[..], @mutable targets[..], 0u64);
+
+    let stack_ok: |tse|::StackResult = |entry|::provider_admission_validate_and_compose_task_stack(
+        1u64,
+        false,
+        0u64,
+        16u64,
+        @frames[..],
+        @targets[..],
+        @mutable visit_state[..],
+        @mutable memo_bytes[..],
+        @mutable memo_align[..],
+        @mutable ret_bytes[..],
+        @mutable ret_align[..]
+    );
+    require_ok(stack_ok.code == |tse|::STACK_OK && stack_ok.total_bytes == 1280u64 && stack_ok.total_align == 16u64);
+
+    // Negative twin 5: cycle 80 -> 1 fails closed with STACK_CYCLE.
+    frames[79u64].call_count = 1u64;
+    let stack_cyc: |tse|::StackResult = |entry|::provider_admission_validate_and_compose_task_stack(
+        1u64,
+        false,
+        0u64,
+        16u64,
+        @frames[..],
+        @targets[..],
+        @mutable visit_state[..],
+        @mutable memo_bytes[..],
+        @mutable memo_align[..],
+        @mutable ret_bytes[..],
+        @mutable ret_align[..]
+    );
+    require_ok(stack_cyc.code == |tse|::STACK_CYCLE);
+
+    // Negative twin 6: unreachable frame 80 fails closed with STACK_UNREACHABLE.
+    frames[79u64].call_count = 0u64;
+    frames[78u64].call_count = 0u64;
+    let stack_unreach: |tse|::StackResult = |entry|::provider_admission_validate_and_compose_task_stack(
+        1u64,
+        false,
+        0u64,
+        16u64,
+        @frames[..],
+        @targets[..],
+        @mutable visit_state[..],
+        @mutable memo_bytes[..],
+        @mutable memo_align[..],
+        @mutable ret_bytes[..],
+        @mutable ret_align[..]
+    );
+    require_ok(stack_unreach.code == |tse|::STACK_UNREACHABLE);
+}

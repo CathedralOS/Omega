@@ -288,7 +288,6 @@ public machine verify_installation_provider_and_binding_boundary(
     requires guard_entries_len <= guard_entries.length
     requires guard_requirements_len <= guard_requirements.length
     requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
-    requires provider_candidates.length <= 1024u64
 {
     let install_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_installation_admission_gates(
         install_input,
