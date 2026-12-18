@@ -406,3 +406,150 @@ public machine test_wired_scalar_origins_entrypoints()
     let fr: |unchanged|::DfsFrame = |soe|::so_empty_frame();
     assert_true(fr.value_id == 0u64);
 }
+
+data LargeOriginScratch {
+    nodes: [|unchanged|::ScalarOriginNode; 4200];
+    incoming: [u64; 300];
+    stack: [|unchanged|::DfsFrame; 320];
+    completed: [|unchanged|::CompletedEntry; 320];
+}
+
+public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
+    satisfies PsiSemanticsScalarOriginsTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeOriginScratch;
+    fill_origin_chain(@mutable scratch.nodes[..], @mutable scratch.incoming[..], 0u64);
+
+    // 1. 4200 sorted nodes (> old 4096 cap) and 300-deep chain (> old 256 depth cap)
+    //    resolved through the wired facade entrypoint using O(log N) binary search.
+    let ok_res: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+        @scratch.nodes[..],
+        @scratch.incoming[..],
+        4199u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.completed[..],
+        4096u64
+    );
+    assert_true(ok_res.found && ok_res.identity == 777u64);
+
+    // 2. Negative twin: insufficient fuel fails closed instead of ignoring fuel.
+    let low_fuel: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+        @scratch.nodes[..],
+        @scratch.incoming[..],
+        4199u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.completed[..],
+        100u64
+    );
+    assert_true(!low_fuel.found);
+
+    // 3. Negative twin: duplicate value_id along sorted 4200-node chain fails closed.
+    scratch.nodes[4050u64].value_id = 4049u64;
+    let dup_res: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+        @scratch.nodes[..],
+        @scratch.incoming[..],
+        4199u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.completed[..],
+        4096u64
+    );
+    assert_true(!dup_res.found);
+    scratch.nodes[4050u64].value_id = 4050u64;
+
+    // 4. Negative twin: undersized stack fails closed cleanly.
+    let small_stack: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+        @scratch.nodes[..],
+        @scratch.incoming[..],
+        4199u64,
+        @mutable scratch.stack[0u64..100u64],
+        @mutable scratch.completed[..],
+        4096u64
+    );
+    assert_true(!small_stack.found);
+
+    // 5. Unsorted fallback agrees 1:1 with sorted path.
+    let unsorted_nodes: [|unchanged|::ScalarOriginNode; 3] = [
+        |unchanged|::ScalarOriginNode {
+            value_id: 30u64,
+            kind: |unchanged|::ORIGIN_INCOMING,
+            identity: 0u64,
+            incoming_start: 0u64,
+            incoming_len: 2u64
+        },
+        |unchanged|::ScalarOriginNode {
+            value_id: 10u64,
+            kind: |unchanged|::ORIGIN_KNOWN,
+            identity: 555u64,
+            incoming_start: 0u64,
+            incoming_len: 0u64
+        },
+        |unchanged|::ScalarOriginNode {
+            value_id: 20u64,
+            kind: |unchanged|::ORIGIN_INCOMING,
+            identity: 0u64,
+            incoming_start: 2u64,
+            incoming_len: 1u64
+        }
+    ];
+    let unsorted_in: [u64; 3] = [10u64, 20u64, 10u64];
+    let unsorted_res: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+        @unsorted_nodes[..],
+        @unsorted_in[..],
+        30u64,
+        @mutable scratch.stack[0u64..8u64],
+        @mutable scratch.completed[0u64..8u64],
+        64u64
+    );
+    assert_true(unsorted_res.found && unsorted_res.identity == 555u64);
+
+    machine fill_origin_chain(
+        nodes: @mutable [|unchanged|::ScalarOriginNode],
+        incoming: @mutable [u64],
+        idx: u64
+    )
+        requires nodes.length == 4200u64 && incoming.length == 300u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                match idx == 3899u64 {
+                    true -> {
+                        nodes[idx] = |unchanged|::ScalarOriginNode {
+                            value_id: idx,
+                            kind: |unchanged|::ORIGIN_KNOWN,
+                            identity: 777u64,
+                            incoming_start: 0u64,
+                            incoming_len: 0u64
+                        };
+                    },
+                    false ->
+                        match idx >= 3900u64 {
+                            true -> {
+                                let edge_idx: u64 = idx - 3900u64;
+                                incoming[edge_idx] = idx - 1u64;
+                                nodes[idx] = |unchanged|::ScalarOriginNode {
+                                    value_id: idx,
+                                    kind: |unchanged|::ORIGIN_INCOMING,
+                                    identity: 0u64,
+                                    incoming_start: edge_idx,
+                                    incoming_len: 1u64
+                                };
+                            },
+                            false -> {
+                                nodes[idx] = |unchanged|::ScalarOriginNode {
+                                    value_id: idx,
+                                    kind: |unchanged|::ORIGIN_NONE,
+                                    identity: 0u64,
+                                    incoming_start: 0u64,
+                                    incoming_len: 0u64
+                                };
+                            }
+                        }
+                };
+                fill_origin_chain(nodes, incoming, idx + 1u64)
+            }
+        }
+    }
+}

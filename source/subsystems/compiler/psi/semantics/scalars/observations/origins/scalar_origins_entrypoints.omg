@@ -42,3 +42,16 @@ public machine so_empty_frame(
 ) -> |unchanged|::DfsFrame {
     |unchanged|::empty_frame()
 }
+
+public machine so_unchanged_scalar_identity(
+    nodes: @[|unchanged|::ScalarOriginNode],
+    incoming: @[u64],
+    root_value: u64,
+    stack: @mutable [|unchanged|::DfsFrame],
+    completed: @mutable [|unchanged|::CompletedEntry],
+    fuel: u64
+) -> |unchanged|::IdentityResult
+    ensures result.completed_count <= completed.length
+{
+    |unchanged|::unchanged_scalar_identity(nodes, incoming, root_value, stack, completed, fuel)
+}
