@@ -198,6 +198,106 @@ public machine mprov_check_complete_stable_read_supply(
     |rf|::check_complete_stable_read_supply(regions, region_count, required_bytes)
 }
 
+public machine mprov_structural_paths_may_overlap_slices(
+    left: @[|rf|::PathSegment],
+    left_length: u64,
+    right: @[|rf|::PathSegment],
+    right_length: u64
+) -> bool
+    requires left_length <= left.length && right_length <= right.length
+{
+    |rf|::structural_paths_may_overlap_slices(left, left_length, right, right_length)
+}
+
+public machine mprov_prepare_occupancy_change_slice(
+    vacancies: @[|rf|::StructuralPath],
+    vacancy_count: u64,
+    path: |rf|::StructuralPath,
+    accessor_kind: u8
+) -> |rf|::OccupancyPrepareResult
+    requires vacancy_count <= vacancies.length
+{
+    |rf|::prepare_occupancy_change_slice(vacancies, vacancy_count, path, accessor_kind)
+}
+
+public machine mprov_commit_occupancy_change_slice(
+    change: |rf|::OccupancyChange,
+    vacancies: @mutable [|rf|::StructuralPath],
+    vacancy_count: u64,
+    path: |rf|::StructuralPath
+) -> |rf|::SliceVacancyCommitResult
+    requires vacancy_count <= vacancies.length
+{
+    |rf|::commit_occupancy_change_slice(change, vacancies, vacancy_count, path)
+}
+
+public machine mprov_rebase_field_window_entries_into(
+    layout_entries: @[|rf|::FieldWindowEntry],
+    layout_count: u64,
+    target_field_id: u64,
+    base_offset: u64,
+    window_length: u64,
+    out_entries: @mutable [|rf|::FieldWindowEntry]
+) -> |rf|::FieldWindowSliceRebaseResult
+    requires layout_count <= layout_entries.length
+{
+    |rf|::rebase_field_window_entries_into(layout_entries, layout_count, target_field_id, base_offset, window_length, out_entries)
+}
+
+public machine mprov_validate_resident_field_window_slices(
+    allocations: @[|ps|::AllocationSlotMeta],
+    residents: @[|ps|::ResidentSlotMeta],
+    vacancies: @[|rf|::StructuralPath],
+    vacancy_count: u64,
+    request: |rf|::ResidentFieldWindowRequest
+) -> |rf|::ResidentFieldWindowResult
+    requires vacancy_count <= vacancies.length
+{
+    |rf|::validate_resident_field_window_slices(allocations, residents, vacancies, vacancy_count, request)
+}
+
+public machine mprov_check_complete_stable_read_supply_slice(
+    regions: @[|prof|::ResourceRegion],
+    region_count: u64,
+    required_bytes: u64
+) -> bool
+    requires region_count <= regions.length
+{
+    |rf|::check_complete_stable_read_supply_slice(regions, region_count, required_bytes)
+}
+
+public machine mprov_execute_resident_extraction_slices(
+    allocations: @[|ps|::AllocationSlotMeta],
+    residents: @mutable [|ps|::ResidentSlotMeta],
+    backing_state: |pb|::BackingState,
+    vacancy_count: u64,
+    owner_domains: @[u64],
+    owner_domain_count: u64,
+    extent_domains: @mutable [u64],
+    extent_domain_count: u64,
+    regions: @[|prof|::ResourceRegion],
+    region_count: u64,
+    request: |rf|::ResidentExtractionRequest
+) -> |rf|::ResidentExtractionSliceResult
+    requires owner_domain_count <= owner_domains.length
+    requires extent_domain_count <= extent_domains.length
+    requires region_count <= regions.length
+{
+    |rf|::execute_resident_extraction_slices(
+        allocations,
+        residents,
+        backing_state,
+        vacancy_count,
+        owner_domains,
+        owner_domain_count,
+        extent_domains,
+        extent_domain_count,
+        regions,
+        region_count,
+        request
+    )
+}
+
 public machine mprov_empty_run_descriptor(
 ) -> |runs|::RunDescriptor {
     |runs|::empty_run_descriptor()
