@@ -1,6 +1,7 @@
 // Unit & parity tests for `check_site.omg`.
 
 use check-site/check_site.omg as cs;
+use foundation_entrypoints.omg as fe;
 
 public data CheckSiteTestBufs {
     a: |cs|::CompilerCheckSite;
@@ -103,4 +104,64 @@ public machine test_withheld_and_revealed_formatting_and_equality(
     |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
     require_true(bufs.out.len == 18u64);
     require_true(bufs.out.bytes[8u64] == 52u8 && bufs.out.bytes[9u64] == 50u8 && bufs.out.bytes[16u64] == 57u8 && bufs.out.bytes[17u64] == 53u8);
+}
+
+machine fill_long_path_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = (97u64 + (idx % 26u64)) as u8;
+            fill_long_path_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_check_site_beyond_160_bytes_and_truncation(
+    bufs: @mutable CheckSiteTestBufs
+)
+    satisfies CheckSiteTests::run
+    crashes? Trap
+{
+    // 180-byte file path exceeds both CHECK_SITE_MAX_FILE_BYTES (128) and CHECK_SITE_MAX_RENDERED_BYTES (160).
+    mutable path_a: [u8; 180];
+    mutable path_b: [u8; 180];
+    fill_long_path_loop(@mutable path_a[..], 0u64);
+    fill_long_path_loop(@mutable path_b[..], 0u64);
+
+    require_true(|fe|::fe_check_site_equals_slices(@path_a[..], 12345u32, 7u32, @path_b[..], 12345u32, 7u32));
+
+    // Difference at byte 179 (beyond legacy 128-byte cap) must compare unequal.
+    path_b[179u64] = 90u8;
+    require_true(!|fe|::fe_check_site_equals_slices(@path_a[..], 12345u32, 7u32, @path_b[..], 12345u32, 7u32));
+
+    // Full revealed format into 200-byte caller slice: 180 + ':' + "12345" = 186 bytes.
+    mutable render_buf: [u8; 200];
+    let full_res: |cs|::CheckSiteFormatOutcome = |fe|::fe_check_site_format_slice(@path_a[..], 12345u32, true, @mutable render_buf[..]);
+    require_true(full_res.ok && full_res.written == 186u64 && full_res.required == 186u64);
+    require_true(render_buf[0u64] == 97u8 && render_buf[179u64] == path_a[179u64] && render_buf[180u64] == 58u8);
+    require_true(render_buf[181u64] == 49u8 && render_buf[182u64] == 50u8 && render_buf[183u64] == 51u8 && render_buf[184u64] == 52u8 && render_buf[185u64] == 53u8);
+
+    // Undersized output slice (100 < 186) reports ok=false with exact required=186 and written=100.
+    let trunc_res: |cs|::CheckSiteFormatOutcome = |fe|::fe_check_site_format_slice(@path_a[..], 12345u32, true, @mutable render_buf[0u64..100u64]);
+    require_true(!trunc_res.ok && trunc_res.written == 100u64 && trunc_res.required == 186u64);
+    require_true(render_buf[0u64] == 97u8 && render_buf[99u64] == path_a[99u64]);
+
+    // Withheld format: exact 53-byte buffer succeeds; 20-byte and empty buffers fail closed with required=53.
+    let exact_withheld: |cs|::CheckSiteFormatOutcome = |fe|::fe_check_site_format_slice(@path_a[..], 12345u32, false, @mutable render_buf[0u64..53u64]);
+    require_true(exact_withheld.ok && exact_withheld.written == 53u64 && exact_withheld.required == 53u64);
+    require_true(render_buf[0u64] == 119u8 && render_buf[52u64] == 116u8);
+
+    let short_withheld: |cs|::CheckSiteFormatOutcome = |fe|::fe_check_site_format_slice(@path_a[..], 12345u32, false, @mutable render_buf[0u64..20u64]);
+    require_true(!short_withheld.ok && short_withheld.written == 20u64 && short_withheld.required == 53u64);
+
+    let empty_withheld: |cs|::CheckSiteFormatOutcome = |fe|::fe_check_site_format_slice(@path_a[..], 12345u32, false, @mutable render_buf[0u64..0u64]);
+    require_true(!empty_withheld.ok && empty_withheld.written == 0u64 && empty_withheld.required == 53u64);
+
+    bufs.a.line = 0u32;
 }
