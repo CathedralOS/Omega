@@ -28,6 +28,7 @@ use {omega_package_manager}/driver/proposal_recovery.omg as proposal_codec;
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {omega_package_manager}/driver/review_admission.omg as admission;
 use {omega_package_manager}/driver/source_policy.omg;
+use {omega_package_manager}/driver/transaction_driver.omg as tx_driver;
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
@@ -1177,6 +1178,7 @@ public machine run_source_audit(
 }
 
 public machine run_package_command(
+    profiles: @[u8],
     selection: |planning|::Selection,
     arguments: @|capture|::BuildArguments,
     resume: bool,
@@ -1200,13 +1202,104 @@ public machine run_package_command(
         selection.update -> |recovery|::Request::ResumeUpdate,
         _ -> |recovery|::Request::ResumeInstall
     };
-    blocks? complete_transaction(effective_path, request, @selection, arguments);
+    blocks? complete_transaction(effective_path, request, @selection, profiles, arguments);
+}
+
+machine write_u64_decimal_console(
+    value: u64
+)
+    reaches |process|::StandardOutput
+{
+    mutable digits: [u8; 20];
+    let start: u64 = format_u64_digits(value, @mutable digits, 20u64);
+    transition start <= 20u64 {
+        true -> |console|::Console::write(@digits[start..20u64]),
+        false -> |console|::Console::write("0")
+    }
+
+    machine format_u64_digits(
+        remaining: u64,
+        buf: @mutable [u8; 20],
+        pos: u64
+    ) -> u64
+        requires pos <= 20u64
+        ensures result <= 20u64
+        terminates by pos
+    {
+        transition remaining == 0u64 {
+            true ->
+                match pos == 20u64 {
+                    true -> {
+                        buf[19u64] = 48u8;
+                        19u64
+                    },
+                    false -> pos
+                },
+            false -> {
+                transition pos > 0u64 {
+                    false -> pos,
+                    true -> {
+                        buf[pos - 1u64] = 48u8 + ((remaining % 10u64) as u8);
+                        format_u64_digits(remaining / 10u64, buf, pos - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_accepted_unread_banner(
+    accepted_count: u64
+)
+    reaches |process|::StandardOutput
+{
+    match accepted_count > 0u64 {
+        false -> {},
+        true -> {
+            |console|::Console::write("--dangerously-accept-all: accepted ");
+            write_u64_decimal_console(accepted_count);
+            |console|::Console::write_line(" pending decisions unread");
+        }
+    };
+}
+
+machine write_review_paths_loop(
+    project_path: @[u8],
+    resolved_targets: @[u64; 32],
+    target_count: u64,
+    index: u64
+)
+    reaches |process|::StandardOutput
+    requires target_count <= 32u64
+    requires index <= target_count
+    terminates by target_count - index
+{
+    transition index < target_count {
+        false -> {},
+        true -> {
+            mutable path_buf: [u8; 512];
+            let formatted: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_document_display_path(
+                project_path,
+                resolved_targets[index],
+                @mutable path_buf[..]
+            );
+            match formatted.ok && formatted.written > 0u64 && formatted.written <= path_buf.length {
+                true -> {
+                    |console|::Console::write("review: ");
+                    |console|::Console::write_line(@path_buf[0u64..formatted.written]);
+                },
+                false -> {}
+            };
+            write_review_paths_loop(project_path, resolved_targets, target_count, index + 1u64)
+        }
+    }
 }
 
 machine complete_transaction(
     path: @[u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
+    profiles: @[u8],
     arguments: @|capture|::BuildArguments
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -1216,8 +1309,43 @@ machine complete_transaction(
     crashes? Abort
 {
     mutable manual_proposal_buf: [u8; 4096];
-    let result: |publication|::Outcome = blocks? |publication|::complete(path, request, selection, arguments, @mutable manual_proposal_buf[..]);
+    let result: |publication|::Outcome = blocks? |publication|::complete(path, request, selection, profiles, arguments, @mutable manual_proposal_buf[..]);
     transition result {
+        |publication|::Outcome::Published { package_count, target_count, accepted_count } -> {
+            write_accepted_unread_banner(accepted_count);
+            mutable footer_buf: [u8; 256];
+            let footer: |tx_driver|::PathWriteOutcome = |tx_driver|::format_published_footer(package_count, target_count, @mutable footer_buf[..]);
+            match footer.ok && footer.written > 1u64 && footer.written <= footer_buf.length {
+                true -> |console|::Console::write_line(@footer_buf[1u64..footer.written]),
+                false -> |console|::Console::write_line("Published build.omg and omega.lock.")
+            };
+        },
+        |publication|::Outcome::ReviewRequired { target_count, resolved_targets, accepted_count } -> {
+            write_accepted_unread_banner(accepted_count);
+            let footer: @[u8] = |tx_driver|::review_blocked_footer();
+            match footer.length > 1u64 {
+                true -> |console|::Console::write_line(@footer[1u64..footer.length]),
+                false -> {}
+            };
+            let bounded_count: u64 = match target_count <= 32u64 {
+                true -> target_count,
+                false -> 32u64
+            };
+            write_review_paths_loop(path, @resolved_targets, bounded_count, 0u64);
+            |process_exit|::ProcessExit::exit_process(3);
+        },
+        |publication|::Outcome::AdmissionError { status } -> {
+            |err|::ErrorConsole::write_line(|tx_driver|::admission_error_message(status));
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |publication|::Outcome::TargetResolveError { status } -> {
+            |err|::ErrorConsole::write_line(|tx_driver|::target_resolve_error_message(status));
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |publication|::Outcome::TransactionError { code } -> {
+            |err|::ErrorConsole::write_line(|tx_driver|::transaction_error_message(code));
+            |process_exit|::ProcessExit::exit_process(1);
+        },
         |publication|::Outcome::Planned { result as plan } -> {
             report_plan(plan, selection, arguments);
             |process_exit|::ProcessExit::exit_process(1);
@@ -1226,12 +1354,11 @@ machine complete_transaction(
             report_build_edit(edit_result, @manual_proposal_buf[..]);
             |process_exit|::ProcessExit::exit_process(1);
         },
-        |publication|::Outcome::Discarded ->
-            |console|::Console::write_line("Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back."),
-        |publication|::Outcome::NoReview -> |console|::Console::write_line("No pending package review to discard."),
+        |publication|::Outcome::Discarded -> |console|::Console::write_line(|tx_driver|::discard_report(true)),
+        |publication|::Outcome::NoReview -> |console|::Console::write_line(|tx_driver|::discard_report(false)),
         |publication|::Outcome::Recovered ->
             match request {
-                |recovery|::Request::Discard -> |console|::Console::write_line("No pending package review to discard."),
+                |recovery|::Request::Discard -> |console|::Console::write_line(|tx_driver|::discard_report(false)),
                 _ -> |console|::Console::write_line("Recovered the reviewed build.omg and omega.lock.")
             },
         _ -> {
@@ -1281,7 +1408,7 @@ machine report_build_edit(
         |build_edit|::BuildEditResult::InvalidAcceptedGraph ->
             |err|::ErrorConsole::write_line("cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed"),
         |build_edit|::BuildEditResult::Ready { .. } ->
-            |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler"),
+            |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction"),
         |build_edit|::BuildEditResult::Unavailable -> |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction")
     }
 }
@@ -1364,7 +1491,7 @@ machine report_plan(
             |err|::ErrorConsole::write_line(" was selected more than once");
         },
         |planning|::Plan::InvalidArguments -> |err|::ErrorConsole::write_line("omega packages: incomplete selection"),
-        _ -> |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler")
+        _ -> |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction")
     }
 }
 
@@ -1388,7 +1515,7 @@ machine review_error(
             "build.omg or omega.lock changed since the proposal; use --discard-review and start a fresh command",
         |admission|::ReviewState::ProposalMissingAcceptedGraph -> "selected package update has no accepted source graph",
         |admission|::ReviewState::ProposalRefreshSelectionDiffers -> "package update selection differs from the accepted source graph",
-        |admission|::ReviewState::ProposalReady -> "omega packages: install/update transaction execution is not yet available in the hosted compiler",
-        |admission|::ReviewState::NeedsPlanning -> "omega packages: install/update transaction execution is not yet available in the hosted compiler"
+        |admission|::ReviewState::ProposalReady -> "omega packages: could not verify or synchronize the package transaction",
+        |admission|::ReviewState::NeedsPlanning -> "omega packages: could not verify or synchronize the package transaction"
     }
 }
