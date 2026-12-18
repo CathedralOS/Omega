@@ -47,8 +47,8 @@ impl Demand {
         match candidate.domain {
             ElementDomain::Int {
                 elem_size: 1 | 2 | 4,
-            } => {}
-            ElementDomain::Float32 if !x86 => {}
+            }
+            | ElementDomain::Float32 => {}
             _ => return None,
         }
         // Last uses, not total DAG size, determine simultaneous results.
@@ -80,7 +80,7 @@ impl Demand {
             match *node {
                 VecDagNode::Load { lane_bytes, .. } => {
                     demand.loads += 1;
-                    if candidate.widening {
+                    if !x86 && candidate.widening {
                         match candidate.domain.elem_size() / lane_bytes {
                             1 => {}
                             2 => demand.half_loads += 1,
@@ -93,7 +93,7 @@ impl Demand {
                     use widening::{Extension, Operation};
                     let cost = match operation {
                         Operation::Extend(..) => {
-                            if operation.output_span(candidate.domain.elem_size()) == 2 {
+                            if !x86 && operation.output_span(candidate.domain.elem_size()) == 2 {
                                 demand.shared_extensions += 1;
                             }
                             profile.widen
@@ -102,6 +102,8 @@ impl Demand {
                         Operation::Product(Extension::SignedHalfword, _) => profile.mul_i32,
                         Operation::Accumulate(Extension::UnsignedByte, _) => profile.mla_i16,
                         Operation::Accumulate(Extension::SignedHalfword, _) => profile.mla_i32,
+                        Operation::Product(Extension::UnsignedByteToWord, _)
+                        | Operation::Accumulate(Extension::UnsignedByteToWord, _) => return None,
                     };
                     demand.arithmetic += 1;
                     demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
@@ -132,11 +134,27 @@ impl Demand {
                         }
                         VectorBinaryOp::MulI32x4 => profile.mul_i32,
                         VectorBinaryOp::Difference { operation, .. } => {
-                            if matches!(
-                                operation,
-                                absolute_difference::Operation::WrappedHalfwords
-                                    | absolute_difference::Operation::WrappedWords
-                            ) {
+                            if x86 && !x86::is_u8_sad(candidate, op) {
+                                if matches!(
+                                    operation,
+                                    absolute_difference::Operation::WrappedHalfwords
+                                        | absolute_difference::Operation::WrappedWords
+                                ) {
+                                    demand.arithmetic += 1;
+                                    demand.arithmetic_q4 +=
+                                        u32::from(profile.int_alu.recip_throughput_q4);
+                                } else {
+                                    demand.arithmetic += 2;
+                                    demand.arithmetic_q4 +=
+                                        2 * u32::from(profile.int_alu.recip_throughput_q4);
+                                }
+                            } else if !x86
+                                && matches!(
+                                    operation,
+                                    absolute_difference::Operation::WrappedHalfwords
+                                        | absolute_difference::Operation::WrappedWords
+                                )
+                            {
                                 demand.arithmetic += 1;
                                 demand.arithmetic_q4 +=
                                     u32::from(profile.int_alu.recip_throughput_q4);
@@ -178,7 +196,7 @@ impl Demand {
             // The seed survives the loop until the vector exit.
             demand.live_gprs = demand.live_gprs.saturating_add(1);
         }
-        if candidate.widening {
+        if !x86 && candidate.widening {
             demand.reused_addresses =
                 (demand.loads + 1).checked_sub(group.bases.entries.len() as u32)?;
         }
@@ -488,33 +506,118 @@ impl Emitter<'_> {
         &mut self,
         operation: VectorBinaryOp,
         result: VirtualRegisterId,
+        memory: VectorMemory,
         body: &mut Vec<SelectedInstruction>,
     ) -> Result<VirtualRegisterId, VectorizationError> {
-        if let VectorBinaryOp::Difference { operation, .. } = operation
-            && let Some((kind, key)) = operation.absolute(self.constraints)
-        {
-            let magnitude = self.scratch(result, 1)?;
-            body.push(self.instruction(kind, key, &[result, magnitude])?);
-            return Ok(magnitude);
+        if let VectorBinaryOp::Difference { operation, .. } = operation {
+            let abs_op = if memory.x86 {
+                x86::absolute_instruction(operation, memory.wide, self.constraints)
+            } else {
+                operation.absolute(self.constraints)
+            };
+            if let Some((kind, key)) = abs_op {
+                let magnitude = self.scratch(result, 1)?;
+                body.push(self.instruction(kind, key, &[result, magnitude])?);
+                return Ok(magnitude);
+            }
         }
         Ok(result)
     }
 
     fn accumulate(
         &mut self,
+        memory: VectorMemory,
         accumulator: VirtualRegisterId,
         input: VirtualRegisterId,
+        input_is_broadcast: bool,
         multiplier: Option<VirtualRegisterId>,
         pairs: Option<PackedDifferenceOp>,
-    ) -> Result<SelectedInstruction, VectorizationError> {
+        out: &mut Vec<SelectedInstruction>,
+    ) -> Result<(), VectorizationError> {
         let keys = &self.constraints.keys;
-        if let Some(op) = pairs {
+        if memory.x86 {
+            let term = if let Some(factor) = multiplier {
+                if memory.wide {
+                    let product = self.scratch(input, 2)?;
+                    out.push(
+                        self.instruction(
+                            SelectedInstructionKind::PackedMulI32x8Reg,
+                            keys.packed_add_f32x8_reg
+                                .ok_or(VectorizationError::MalformedLoop)?,
+                            &[input, factor, product],
+                        )?,
+                    );
+                    product
+                } else {
+                    let lhs = if input_is_broadcast {
+                        let scratch = self.scratch(input, 1)?;
+                        out.push(
+                            self.instruction(
+                                SelectedInstructionKind::PackedCopy128Reg,
+                                keys.packed_copy_128_reg
+                                    .ok_or(VectorizationError::MalformedLoop)?,
+                                &[input, scratch],
+                            )?,
+                        );
+                        scratch
+                    } else {
+                        input
+                    };
+                    let product = self.scratch(lhs, 2)?;
+                    out.push(self.instruction(
+                        SelectedInstructionKind::PackedSseBinary128Reg {
+                            operation:
+                                selected_instructions::instructions::SseIntegerOp::MulLowDoublewords,
+                        },
+                        keys.packed_binary_128_tied_left_reg
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[lhs, factor, product],
+                    )?);
+                    product
+                }
+            } else {
+                input
+            };
+            if memory.wide {
+                out.push(
+                    self.instruction(
+                        SelectedInstructionKind::PackedAddI32x8Reg,
+                        keys.packed_add_f32x8_reg
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[accumulator, term, accumulator],
+                    )?,
+                );
+            } else {
+                let next_acc = self.scratch(accumulator, 2)?;
+                out.push(
+                    self.instruction(
+                        SelectedInstructionKind::PackedSseBinary128Reg {
+                            operation:
+                                selected_instructions::instructions::SseIntegerOp::AddDoublewords,
+                        },
+                        keys.packed_binary_128_tied_left_reg
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[accumulator, term, next_acc],
+                    )?,
+                );
+                out.push(
+                    self.instruction(
+                        SelectedInstructionKind::PackedCopy128Reg,
+                        keys.packed_copy_128_reg
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[next_acc, accumulator],
+                    )?,
+                );
+            }
+            return Ok(());
+        }
+        let instruction = if let Some(op) = pairs {
             self.instruction(
                 SelectedInstructionKind::PackedDifferenceReg { op },
                 keys.packed_difference_reg
                     .ok_or(VectorizationError::MalformedLoop)?,
                 &[input, accumulator, accumulator],
-            )
+            )?
         } else if let Some(factor) = multiplier {
             // Integer MLA shares the four-register FMA constraint. The
             // destination is also the addend, so no copy is needed.
@@ -523,15 +626,17 @@ impl Emitter<'_> {
                 keys.packed_fma_f32x4_reg
                     .ok_or(VectorizationError::MalformedLoop)?,
                 &[input, factor, accumulator, accumulator],
-            )
+            )?
         } else {
             self.instruction(
                 SelectedInstructionKind::PackedAddU32x4Reg,
                 keys.packed_add_u32x4_reg
                     .ok_or(VectorizationError::MalformedLoop)?,
                 &[input, accumulator, accumulator],
-            )
-        }
+            )?
+        };
+        out.push(instruction);
+        Ok(())
     }
 
     pub(super) fn compare(
@@ -582,7 +687,7 @@ impl GroupLoop<'_> {
         // Widening counts output vectors. Other NEON loops count bytes
         // and x86 SIB addressing scales an element index.
         let lanes = self.candidate.domain.vector_lanes() * if self.memory.wide { 2 } else { 1 };
-        let mut step = if self.candidate.widening {
+        let mut step = if !self.memory.x86 && self.candidate.widening {
             1
         } else if self.memory.x86 {
             lanes
@@ -594,7 +699,7 @@ impl GroupLoop<'_> {
             LoopLimit::Register(_) => u64::MAX,
         };
         let layout = select(demand, max_vectors, pairs);
-        if self.candidate.widening && layout.vectors > 1 {
+        if !self.memory.x86 && self.candidate.widening && layout.vectors > 1 {
             // The cleanup remains legal even if the target lacks a high half
             // or the two-vector byte load.
             let missing_high = self.candidate.dag.iter().any(|node| {
@@ -653,7 +758,8 @@ impl GroupLoop<'_> {
         let mut instructions = Vec::new();
         // With a full Q of byte inputs, count elements so the Q load
         // encodes [base, index] directly. Smaller loops count vectors.
-        let element_index = self.candidate.widening
+        let element_index = !self.memory.x86
+            && self.candidate.widening
             && self.memory.indexed
             && layout.vectors == 4
             && demand.quarter_loads != 0;
@@ -700,7 +806,7 @@ impl GroupLoop<'_> {
                     keys.subtract_i64_immediate,
                     &[bound, cutoff],
                 )?);
-                let remaining = if self.candidate.widening {
+                let remaining = if !self.memory.x86 && self.candidate.widening {
                     // The preheader biases every base by start and initializes
                     // the vector counter to zero. The bound is already a distance.
                     bound
@@ -808,6 +914,9 @@ impl GroupLoop<'_> {
     }
 
     fn pair_accumulation(&self) -> Option<PackedDifferenceOp> {
+        if self.memory.x86 {
+            return None;
+        }
         match self.candidate.domain.elem_size() {
             1 => Some(PackedDifferenceOp::AccumulatePairsU8x16),
             2 if matches!(
@@ -838,12 +947,21 @@ impl GroupLoop<'_> {
         let keys = &emit.constraints.keys;
         let mut accumulators = Vec::with_capacity(layout.vectors as usize);
         let input = self.dag_vregs[self.candidate.root];
+        let (zero_kind, zero_key) = if self.memory.wide {
+            (
+                Kind::PackedMaterializeZero256,
+                keys.packed_materialize_zero_256,
+            )
+        } else if self.memory.x86 {
+            (Kind::PackedSseMaterializeZero, keys.packed_materialize_zero)
+        } else {
+            (Kind::PackedMaterializeZero, keys.packed_materialize_zero)
+        };
         for _ in 0..layout.vectors {
             let accumulator = emit.scratch(input, 0)?;
             let zero = emit.instruction(
-                Kind::PackedMaterializeZero,
-                keys.packed_materialize_zero
-                    .ok_or(VectorizationError::MalformedLoop)?,
+                zero_kind,
+                zero_key.ok_or(VectorizationError::MalformedLoop)?,
                 &[accumulator],
             )?;
             emit.function.blocks[self.preheader.0 as usize]
@@ -854,19 +972,42 @@ impl GroupLoop<'_> {
 
         // Even when a short range bypasses the grouped loop the preheader
         // dominates this update. Unused accumulators retain the identity.
-        let update = emit.accumulate(
+        let input_is_broadcast = matches!(
+            self.candidate.dag[self.candidate.root],
+            VecDagNode::Broadcast(_)
+        );
+        let mut tail_updates = Vec::with_capacity(3);
+        emit.accumulate(
+            self.memory,
             accumulators[0],
             input,
+            input_is_broadcast,
             sum.multiplier.map(|node| self.dag_vregs[node]),
             self.pair_accumulation(),
+            &mut tail_updates,
         )?;
-        emit.function.blocks[self.tail.0 as usize]
-            .instructions
-            .insert(self.tail_update, update);
+        let tail_insts = &mut emit.function.blocks[self.tail.0 as usize].instructions;
+        for (offset, inst) in tail_updates.into_iter().enumerate() {
+            tail_insts.insert(self.tail_update + offset, inst);
+        }
 
         // The byte batch bound applies across all accumulators together.
         // Even their final halfword sum fits before UADDLV widens it.
-        let (add, key, horizontal_op) = if self.candidate.domain.elem_size() == 1 {
+        let (add, key, horizontal_op) = if self.memory.wide {
+            (
+                Kind::PackedAddI32x8Reg,
+                keys.packed_add_f32x8_reg,
+                PackedIntReduceOp::AddI32x4,
+            )
+        } else if self.memory.x86 {
+            (
+                Kind::PackedSseBinary128Reg {
+                    operation: selected_instructions::instructions::SseIntegerOp::AddDoublewords,
+                },
+                keys.packed_binary_128_tied_left_reg,
+                PackedIntReduceOp::SseAddI32x4,
+            )
+        } else if self.candidate.domain.elem_size() == 1 {
             (
                 Kind::PackedAddI16x8Reg,
                 keys.packed_add_i16x8_reg,
@@ -882,7 +1023,7 @@ impl GroupLoop<'_> {
         let mut partials = [accumulators[0]; 4];
         let mut width = accumulators.len();
         partials[..width].copy_from_slice(&accumulators);
-        let mut epilogue = Vec::with_capacity(width + 2);
+        let mut epilogue = Vec::with_capacity(width + 6);
         while width > 1 {
             width /= 2;
             for position in 0..width {
@@ -896,14 +1037,78 @@ impl GroupLoop<'_> {
             }
         }
         let horizontal = emit.scratch(self.counter, 1)?;
-        epilogue.push(
-            emit.instruction(
-                Kind::PackedReduceIntReg { op: horizontal_op },
-                keys.packed_reduce_int_reg
+        if self.memory.wide {
+            let xmm_class = row(
+                emit.catalog,
+                keys.packed_load_128
                     .ok_or(VectorizationError::MalformedLoop)?,
-                &[partials[0], horizontal],
-            )?,
-        );
+            )?
+            .operands[1]
+                .class;
+            let vec128_ty = ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 128)
+                    .map_err(|_| VectorizationError::MalformedLoop)?,
+            );
+            let extract_key = keys
+                .packed_extract_128_of_256_reg
+                .ok_or(VectorizationError::MalformedLoop)?;
+            let low = push_vreg(
+                emit.function,
+                xmm_class,
+                vec128_ty,
+                SelectedInstructionId(*emit.next_id),
+                1,
+            )?;
+            epilogue.push(emit.instruction(
+                Kind::PackedExtractLow128Of256Reg,
+                extract_key,
+                &[partials[0], low],
+            )?);
+            let high = push_vreg(
+                emit.function,
+                xmm_class,
+                vec128_ty,
+                SelectedInstructionId(*emit.next_id),
+                1,
+            )?;
+            epilogue.push(emit.instruction(
+                Kind::PackedExtractHigh128Of256Reg,
+                extract_key,
+                &[partials[0], high],
+            )?);
+            let sum128 = push_vreg(
+                emit.function,
+                xmm_class,
+                vec128_ty,
+                SelectedInstructionId(*emit.next_id),
+                2,
+            )?;
+            epilogue.push(
+                emit.instruction(
+                    Kind::PackedAddU32x4Reg,
+                    keys.packed_add_u32x4_reg
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                    &[low, high, sum128],
+                )?,
+            );
+            epilogue.push(
+                emit.instruction(
+                    Kind::PackedReduceIntReg { op: horizontal_op },
+                    keys.packed_reduce_int_reg
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                    &[sum128, horizontal],
+                )?,
+            );
+        } else {
+            epilogue.push(
+                emit.instruction(
+                    Kind::PackedReduceIntReg { op: horizontal_op },
+                    keys.packed_reduce_int_reg
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                    &[partials[0], horizontal],
+                )?,
+            );
+        }
         let total = emit.scratch(self.counter, 2)?;
         epilogue.push(emit.instruction(
             Kind::WrappingAddI64,
@@ -937,19 +1142,36 @@ impl GroupLoop<'_> {
             match *node {
                 VecDagNode::Broadcast(_) => {}
                 VecDagNode::Widening(mut operation) => {
-                    let span = operation.output_span(self.candidate.domain.elem_size());
-                    for (part, slots) in values[..width].chunks_exact_mut(span).enumerate() {
-                        let (kind, key) = operation
-                            .half_instruction(emit.constraints, part % 2 != 0)
-                            .ok_or(VectorizationError::MalformedLoop)?;
-                        let inputs = operation.operands();
-                        let result = emit.scratch(slots[0], inputs.len() as u16)?;
-                        let mut operands = [result; 4];
-                        for (operand, &input) in operands.iter_mut().zip(inputs.iter()) {
-                            *operand = results[input][part * span];
+                    if self.memory.x86 {
+                        let widening::Operation::Extend(extension, input) = operation else {
+                            return Err(VectorizationError::MalformedLoop);
+                        };
+                        let (kind, key) =
+                            x86::widen_instruction(extension, self.memory.wide, emit.constraints)
+                                .ok_or(VectorizationError::MalformedLoop)?;
+                        for (copy, value) in values[..width].iter_mut().enumerate() {
+                            *value = emit.scratch(*value, 1)?;
+                            body.push(emit.instruction(
+                                kind,
+                                key,
+                                &[results[input][copy], *value],
+                            )?);
                         }
-                        body.push(emit.instruction(kind, key, &operands[..=inputs.len()])?);
-                        slots.fill(result);
+                    } else {
+                        let span = operation.output_span(self.candidate.domain.elem_size());
+                        for (part, slots) in values[..width].chunks_exact_mut(span).enumerate() {
+                            let (kind, key) = operation
+                                .half_instruction(emit.constraints, part % 2 != 0)
+                                .ok_or(VectorizationError::MalformedLoop)?;
+                            let inputs = operation.operands();
+                            let result = emit.scratch(slots[0], inputs.len() as u16)?;
+                            let mut operands = [result; 4];
+                            for (operand, &input) in operands.iter_mut().zip(inputs.iter()) {
+                                *operand = results[input][part * span];
+                            }
+                            body.push(emit.instruction(kind, key, &operands[..=inputs.len()])?);
+                            slots.fill(result);
+                        }
                     }
                 }
                 VecDagNode::Load {
@@ -958,7 +1180,7 @@ impl GroupLoop<'_> {
                     instruction,
                     lane_bytes,
                 } => {
-                    let span = if self.candidate.widening {
+                    let span = if !self.memory.x86 && self.candidate.widening {
                         usize::from(self.candidate.domain.elem_size() / lane_bytes).min(width)
                     } else {
                         1
@@ -991,6 +1213,143 @@ impl GroupLoop<'_> {
                     }
                 }
                 VecDagNode::Binary { op, lhs, rhs } => {
+                    if self.memory.x86 && x86::is_u8_sad(self.candidate, op) {
+                        let (kind, key) = if self.memory.wide {
+                            (
+                                SelectedInstructionKind::PackedSadU8x32Reg,
+                                emit.constraints
+                                    .keys
+                                    .packed_add_f32x8_reg
+                                    .ok_or(VectorizationError::MalformedLoop)?,
+                            )
+                        } else {
+                            (
+                                SelectedInstructionKind::PackedSseBinary128Reg {
+                                    operation:
+                                        selected_instructions::instructions::SseIntegerOp::SadUnsignedBytes,
+                                },
+                                emit.constraints
+                                    .keys
+                                    .packed_binary_128_tied_left_reg
+                                    .ok_or(VectorizationError::MalformedLoop)?,
+                            )
+                        };
+                        let (left, right, preserve) = if !self.memory.wide {
+                            x86::destructive_inputs(
+                                self.candidate,
+                                self.last_use,
+                                position,
+                                op,
+                                lhs,
+                                rhs,
+                            )
+                        } else {
+                            (lhs, rhs, false)
+                        };
+                        for (copy, value) in values[..width].iter_mut().enumerate() {
+                            let mut source = results[left][copy];
+                            if preserve {
+                                let scratch = emit.scratch(source, 1)?;
+                                body.push(
+                                    emit.instruction(
+                                        SelectedInstructionKind::PackedCopy128Reg,
+                                        emit.constraints
+                                            .keys
+                                            .packed_copy_128_reg
+                                            .ok_or(VectorizationError::MalformedLoop)?,
+                                        &[source, scratch],
+                                    )?,
+                                );
+                                source = scratch;
+                            }
+                            *value = emit.scratch(*value, 2)?;
+                            body.push(emit.instruction(
+                                kind,
+                                key,
+                                &[source, results[right][copy], *value],
+                            )?);
+                        }
+                        results.push(values);
+                        continue;
+                    }
+                    if self.memory.x86
+                        && let VectorBinaryOp::Difference { operation, .. } = op
+                        && let Some(((max_kind, max_key), (min_kind, min_key), (sub_kind, sub_key))) =
+                            x86::ordered_difference_ops(
+                                operation,
+                                self.memory.wide,
+                                emit.constraints,
+                            )
+                    {
+                        for (copy, value) in values[..width].iter_mut().enumerate() {
+                            let vlhs = results[lhs][copy];
+                            let vrhs = results[rhs][copy];
+                            let max_val = if self.memory.wide {
+                                let res = emit.scratch(*value, 2)?;
+                                body.push(emit.instruction(
+                                    max_kind,
+                                    max_key,
+                                    &[vlhs, vrhs, res],
+                                )?);
+                                res
+                            } else {
+                                let copy_reg = emit.scratch(vlhs, 1)?;
+                                body.push(
+                                    emit.instruction(
+                                        SelectedInstructionKind::PackedCopy128Reg,
+                                        emit.constraints
+                                            .keys
+                                            .packed_copy_128_reg
+                                            .ok_or(VectorizationError::MalformedLoop)?,
+                                        &[vlhs, copy_reg],
+                                    )?,
+                                );
+                                let res = emit.scratch(*value, 2)?;
+                                body.push(emit.instruction(
+                                    max_kind,
+                                    max_key,
+                                    &[copy_reg, vrhs, res],
+                                )?);
+                                res
+                            };
+                            let min_val = if self.memory.wide {
+                                let res = emit.scratch(*value, 2)?;
+                                body.push(emit.instruction(
+                                    min_kind,
+                                    min_key,
+                                    &[vlhs, vrhs, res],
+                                )?);
+                                res
+                            } else {
+                                let copy_reg = emit.scratch(vlhs, 1)?;
+                                body.push(
+                                    emit.instruction(
+                                        SelectedInstructionKind::PackedCopy128Reg,
+                                        emit.constraints
+                                            .keys
+                                            .packed_copy_128_reg
+                                            .ok_or(VectorizationError::MalformedLoop)?,
+                                        &[vlhs, copy_reg],
+                                    )?,
+                                );
+                                let res = emit.scratch(*value, 2)?;
+                                body.push(emit.instruction(
+                                    min_kind,
+                                    min_key,
+                                    &[copy_reg, vrhs, res],
+                                )?);
+                                res
+                            };
+                            *value = emit.scratch(*value, 2)?;
+                            body.push(emit.instruction(
+                                sub_kind,
+                                sub_key,
+                                &[max_val, min_val, *value],
+                            )?);
+                        }
+                        results.push(values);
+                        continue;
+                    }
                     let (kind, key) = self
                         .memory
                         .binary(op, emit.constraints)
@@ -1030,7 +1389,7 @@ impl GroupLoop<'_> {
                             key,
                             &[source, results[right][copy], *value],
                         )?);
-                        *value = emit.finish_binary(op, *value, &mut body)?;
+                        *value = emit.finish_binary(op, *value, self.memory, &mut body)?;
                     }
                 }
             }
@@ -1051,13 +1410,18 @@ impl GroupLoop<'_> {
                 true,
             )?,
             LoopOutput::Reduce(sum) => {
+                let input_is_broadcast =
+                    matches!(self.candidate.dag[root], VecDagNode::Broadcast(_));
                 for (copy, &accumulator) in accumulators.iter().enumerate() {
-                    body.push(emit.accumulate(
+                    emit.accumulate(
+                        self.memory,
                         accumulator,
                         results[root][copy],
+                        input_is_broadcast,
                         sum.multiplier.map(|node| results[node][copy]),
                         self.pair_accumulation(),
-                    )?);
+                        &mut body,
+                    )?;
                 }
             }
         }
@@ -1084,8 +1448,10 @@ impl GroupLoop<'_> {
             .get(&(base, lane_bytes))
             .ok_or(VectorizationError::MalformedLoop)?;
         if self.memory.x86 {
-            let scale = self.candidate.domain.elem_size();
-            let byte_count = if self.memory.wide { 32 } else { 16 };
+            let scale = lane_bytes;
+            let lanes =
+                self.candidate.domain.vector_lanes() as u32 * if self.memory.wide { 2 } else { 1 };
+            let byte_count = u32::from(lane_bytes) * lanes;
             let displacement = self
                 .place_index
                 .access(emit.function, original)
@@ -1094,24 +1460,42 @@ impl GroupLoop<'_> {
                 let delta = position as u32 * byte_count;
                 let byte_offset = base.sib_displacement() + delta as i32;
                 use SelectedInstructionKind as Kind;
-                let kind = match (self.memory.wide, store) {
-                    (false, false) => Kind::PackedLoad128Indexed { byte_offset, scale },
-                    (false, true) => Kind::PackedStore128Indexed { byte_offset, scale },
-                    (true, false) => Kind::PackedLoad256Indexed { byte_offset, scale },
-                    (true, true) => Kind::PackedStore256Indexed { byte_offset, scale },
+                let (kind, key) = match (byte_count, store) {
+                    (4, false) => (
+                        Kind::PackedLoad32ScaledIndexed { byte_offset, scale },
+                        keys.packed_load32_indexed
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                    ),
+                    (8, false) => (
+                        Kind::PackedLoad64ZeroExtendIndexed { byte_offset, scale },
+                        keys.packed_load64_zero_extend_indexed
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                    ),
+                    (16, false) => (
+                        Kind::PackedLoad128Indexed { byte_offset, scale },
+                        keys.packed_load32_indexed
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                    ),
+                    (16, true) => (
+                        Kind::PackedStore128Indexed { byte_offset, scale },
+                        keys.packed_store32_indexed
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                    ),
+                    (32, false) => (
+                        Kind::PackedLoad256Indexed { byte_offset, scale },
+                        self.memory.load,
+                    ),
+                    (32, true) => (
+                        Kind::PackedStore256Indexed { byte_offset, scale },
+                        self.memory.store,
+                    ),
+                    _ => return Err(VectorizationError::MalformedLoop),
                 };
                 if !store {
                     *value = emit.scratch(*value, 2)?;
                 }
-                let instruction = emit.instruction(
-                    kind,
-                    if store {
-                        self.memory.store
-                    } else {
-                        self.memory.load
-                    },
-                    &[base_register, self.counter, *value],
-                )?;
+                let instruction =
+                    emit.instruction(kind, key, &[base_register, self.counter, *value])?;
                 emit.function.memory_accesses.push(SelectedMemoryAccess {
                     instruction: instruction.id,
                     origin: SelectedMemoryAccessOrigin::Operation(self.candidate.owner_op),

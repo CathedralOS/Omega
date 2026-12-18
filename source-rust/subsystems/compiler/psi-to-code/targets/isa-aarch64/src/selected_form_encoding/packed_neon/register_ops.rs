@@ -2106,6 +2106,7 @@ pub(super) fn encode(
                 R::MinU16x8 => (0x6e71_a800_u32, 0x0e02_3c00_u32), // uminv h31, vs.8h
                 R::MaxU16x8 => (0x6e70_a800_u32, 0x0e02_3c00_u32), // umaxv h31, vs.8h
                 R::WidenAddU16x8 => (0x6e70_3800_u32, 0x1e26_0000_u32), // uaddlv s31, vs.8h; fmov wd, s31
+                R::SseAddI32x4 => return Err(Error::EncodedFormMismatch),
                 R::AddI32x4 => (0x4eb1_b800_u32, 0x1e26_0000_u32), // addv s31, vs.4s; fmov wd, s31
                 R::MinI32x4 => (0x4eb1_a800_u32, 0x1e26_0000_u32), // sminv s31, vs.4s
                 R::MaxI32x4 => (0x4eb0_a800_u32, 0x1e26_0000_u32), // smaxv s31, vs.4s

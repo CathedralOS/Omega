@@ -574,6 +574,15 @@ impl SelectedInstructionKind {
             | Self::PackedShiftLanesU16x8Reg
             | Self::PackedShiftLeftUniformI16x8Reg
             | Self::PackedSseBinary128Reg { .. }
+            | Self::PackedSseUnary128Reg { .. }
+            | Self::PackedSseMaterializeZero
+            | Self::PackedSadU8x32Reg
+            | Self::PackedAbsI16x16Reg
+            | Self::PackedAbsI32x8Reg
+            | Self::PackedMinU16x16Reg
+            | Self::PackedMaxU16x16Reg
+            | Self::PackedMinU32x8Reg
+            | Self::PackedMaxU32x8Reg
             | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedAbsF32x4Reg
             | Self::PackedAbsF64x2Reg
@@ -675,6 +684,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad64ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
+            | Self::PackedLoad32ScaledIndexed { .. }
             | Self::PackedLoad64ZeroExtendIndexed { .. }
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad256Indexed { .. }
@@ -1405,6 +1415,7 @@ impl SelectedInstructionKind {
             | Self::PackedConvertI32x4ToF32x4
             | Self::PackedConvertF32x4ToI32x4Saturating
             | Self::PackedLoad32ZeroExtendIndexed
+            | Self::PackedLoad32ScaledIndexed { .. }
             | Self::PackedStore32Indexed
             | Self::PackedLoad64ZeroExtendIndexed { .. }
             | Self::PackedLoad128Indexed { .. }
@@ -1654,6 +1665,15 @@ impl SelectedInstructionKind {
             | Self::PackedShiftLanesU16x8Reg
             | Self::PackedShiftLeftUniformI16x8Reg
             | Self::PackedSseBinary128Reg { .. }
+            | Self::PackedSseUnary128Reg { .. }
+            | Self::PackedSseMaterializeZero
+            | Self::PackedSadU8x32Reg
+            | Self::PackedAbsI16x16Reg
+            | Self::PackedAbsI32x8Reg
+            | Self::PackedMinU16x16Reg
+            | Self::PackedMaxU16x16Reg
+            | Self::PackedMinU32x8Reg
+            | Self::PackedMaxU32x8Reg
             | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedAbsF32x4Reg
             | Self::PackedAbsF64x2Reg

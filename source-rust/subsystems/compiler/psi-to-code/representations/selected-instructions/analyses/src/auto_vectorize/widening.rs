@@ -15,6 +15,7 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Extension {
     UnsignedByte,
+    UnsignedByteToWord,
     SignedHalfword,
 }
 
@@ -76,6 +77,9 @@ impl Operation {
             Self::Accumulate(SignedHalfword, _) => {
                 (Kind::PackedWidenMulAddHighI16x8ToI32x4Reg, key)
             }
+            Self::Extend(UnsignedByteToWord, _)
+            | Self::Product(UnsignedByteToWord, _)
+            | Self::Accumulate(UnsignedByteToWord, _) => return None,
         })
     }
 
@@ -90,6 +94,7 @@ impl Operation {
                 Kind::PackedWidenU8x8ToI16x8Reg,
                 keys.packed_widen_u8x8_to_i16x8_reg?,
             ),
+            Self::Extend(UnsignedByteToWord, _) => return None,
             Self::Extend(SignedHalfword, _) => (
                 Kind::PackedWidenI16x4ToI32x4Reg,
                 keys.packed_widen_i16x4_to_i32x4_reg?,
@@ -110,6 +115,9 @@ impl Operation {
                 Kind::PackedWidenMulAddI16x4ToI32x4Reg,
                 keys.packed_widen_mul_add_i16x4_to_i32x4_reg?,
             ),
+            Self::Product(UnsignedByteToWord, _) | Self::Accumulate(UnsignedByteToWord, _) => {
+                return None;
+            }
         })
     }
 }
@@ -221,17 +229,29 @@ pub(super) fn select(
     root: usize,
     width: u8,
     constraints: &SelectedSelectionConstraints,
+    allow_fused: bool,
 ) -> Option<usize> {
     let raw = |node: &VecDagNode| matches!(node, VecDagNode::Load { lane_bytes, .. } if *lane_bytes < width);
     if raw(&dag[root]) {
         return None;
     }
     for index in 0..dag.len() {
+        if !allow_fused
+            && let VecDagNode::Widening(Operation::Extend(Extension::SignedHalfword, halves)) =
+                dag[index]
+            && let VecDagNode::Widening(Operation::Extend(Extension::UnsignedByte, bytes)) =
+                dag[halves]
+        {
+            dag[index] =
+                VecDagNode::Widening(Operation::Extend(Extension::UnsignedByteToWord, bytes));
+            continue;
+        }
         if let VecDagNode::Binary { op, lhs, rhs } = dag[index] {
             if raw(&dag[lhs]) || raw(&dag[rhs]) {
                 return None;
             }
-            if let Some(operation) = fused(dag, op, lhs, rhs)
+            if allow_fused
+                && let Some(operation) = fused(dag, op, lhs, rhs)
                 && operation.instruction(constraints).is_some()
             {
                 dag[index] = VecDagNode::Widening(operation);

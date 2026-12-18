@@ -250,6 +250,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
         | SelectedInstructionKind::PackedStore32 { .. }
         | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+        | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
         | SelectedInstructionKind::PackedStore32Indexed
         | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
         | SelectedInstructionKind::PackedLoad128Indexed { .. }
@@ -503,6 +504,15 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedShiftLanesU16x8Reg
         | SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
         | SelectedInstructionKind::PackedSseBinary128Reg { .. }
+        | SelectedInstructionKind::PackedSseUnary128Reg { .. }
+        | SelectedInstructionKind::PackedSseMaterializeZero
+        | SelectedInstructionKind::PackedSadU8x32Reg
+        | SelectedInstructionKind::PackedAbsI16x16Reg
+        | SelectedInstructionKind::PackedAbsI32x8Reg
+        | SelectedInstructionKind::PackedMinU16x16Reg
+        | SelectedInstructionKind::PackedMaxU16x16Reg
+        | SelectedInstructionKind::PackedMinU32x8Reg
+        | SelectedInstructionKind::PackedMaxU32x8Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedAbsF32x4Reg
         | SelectedInstructionKind::PackedAbsF64x2Reg

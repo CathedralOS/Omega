@@ -559,6 +559,13 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedLoad128Indexed => {
                 return self.rows.packed_load32_indexed;
             }
+            MachineSemanticKind::PackedLoad32ScaledIndexed => {
+                return if self.rows.packed_binary_128_tied_left_reg.is_some() {
+                    self.rows.packed_load32_indexed
+                } else {
+                    None
+                };
+            }
             MachineSemanticKind::PackedStore32Indexed
             | MachineSemanticKind::PackedStore128Indexed => {
                 return self.rows.packed_store32_indexed;
@@ -1035,7 +1042,9 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedSllI16x16Reg
             | MachineSemanticKind::PackedConvertI32x8ToF32x8Reg
             | MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
-            | MachineSemanticKind::PackedWidenHighInLanesU8x32Reg => {
+            | MachineSemanticKind::PackedWidenHighInLanesU8x32Reg
+            | MachineSemanticKind::PackedAbsI16x16Reg
+            | MachineSemanticKind::PackedAbsI32x8Reg => {
                 return self.rows.packed_copy_256_reg;
             }
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg
@@ -1059,6 +1068,27 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedShiftLeftUniformI16x8Reg
             | MachineSemanticKind::PackedSseBinary128Reg => {
                 return self.rows.packed_binary_128_tied_left_reg;
+            }
+            MachineSemanticKind::PackedSseUnary128Reg => {
+                return if self.rows.packed_binary_128_tied_left_reg.is_some() {
+                    self.rows.packed_copy_128_reg
+                } else {
+                    None
+                };
+            }
+            MachineSemanticKind::PackedSseMaterializeZero => {
+                return if self.rows.packed_binary_128_tied_left_reg.is_some() {
+                    self.rows.packed_materialize_zero
+                } else {
+                    None
+                };
+            }
+            MachineSemanticKind::PackedSadU8x32Reg
+            | MachineSemanticKind::PackedMinU16x16Reg
+            | MachineSemanticKind::PackedMaxU16x16Reg
+            | MachineSemanticKind::PackedMinU32x8Reg
+            | MachineSemanticKind::PackedMaxU32x8Reg => {
+                return self.rows.packed_add_f32x8_reg;
             }
             MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
             | MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg

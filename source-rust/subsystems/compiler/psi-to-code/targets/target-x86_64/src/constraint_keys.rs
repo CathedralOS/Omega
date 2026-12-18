@@ -399,7 +399,7 @@ fn build_x86_64_selected_constraint_keys(
             load_float64_frame: Some(crate::X86_64_LOAD_FLOAT64_FRAME),
             store_float64_frame: Some(crate::X86_64_STORE_FLOAT64_FRAME),
             packed_load32_indexed: Some(crate::X86_64_PACKED_LOAD32_INDEXED),
-            packed_load64_zero_extend_indexed: None,
+            packed_load64_zero_extend_indexed: Some(crate::X86_64_PACKED_LOAD32_INDEXED),
             packed_store32_indexed: Some(crate::X86_64_PACKED_STORE32_INDEXED),
             packed_store64_indexed: Some(crate::X86_64_PACKED_STORE32_INDEXED),
             load64_pair: None,

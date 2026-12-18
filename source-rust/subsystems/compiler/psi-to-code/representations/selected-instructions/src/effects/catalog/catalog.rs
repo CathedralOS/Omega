@@ -160,6 +160,7 @@ machine_semantic_kinds! {
     { fixed PackedLoad32ZeroExtend },
     { fixed PackedStore32 },
     { fixed PackedLoad32ZeroExtendIndexed },
+    { fixed PackedLoad32ScaledIndexed },
     { fixed PackedStore32Indexed },
     { fixed PackedLoad64ZeroExtendIndexed },
     { fixed PackedLoad128Indexed },
@@ -526,6 +527,15 @@ machine_semantic_kinds! {
     { fixed PackedShiftLanesI16x8Reg },
     { fixed PackedShiftLeftUniformI16x8Reg },
     { fixed PackedSseBinary128Reg },
+    { fixed PackedSseUnary128Reg },
+    { fixed PackedSseMaterializeZero },
+    { fixed PackedSadU8x32Reg },
+    { fixed PackedAbsI16x16Reg },
+    { fixed PackedAbsI32x8Reg },
+    { fixed PackedMinU16x16Reg },
+    { fixed PackedMaxU16x16Reg },
+    { fixed PackedMinU32x8Reg },
+    { fixed PackedMaxU32x8Reg },
     { fixed PackedShiftLanesU16x8Reg },
     { fixed PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg },
     { fixed PackedAbsF32x4Reg },
@@ -898,6 +908,7 @@ pub enum MachineAlternativeFamily {
     PackedLoad32ZeroExtend,
     PackedStore32,
     PackedLoad32ZeroExtendIndexed,
+    PackedLoad32ScaledIndexed,
     PackedStore32Indexed,
     PackedLoad64ZeroExtendIndexed,
     PackedLoad128Indexed,
@@ -1264,6 +1275,15 @@ pub enum MachineAlternativeFamily {
     PackedShiftLanesI16x8Reg,
     PackedShiftLeftUniformI16x8Reg,
     PackedSseBinary128Reg,
+    PackedSseUnary128Reg,
+    PackedSseMaterializeZero,
+    PackedSadU8x32Reg,
+    PackedAbsI16x16Reg,
+    PackedAbsI32x8Reg,
+    PackedMinU16x16Reg,
+    PackedMaxU16x16Reg,
+    PackedMinU32x8Reg,
+    PackedMaxU32x8Reg,
     PackedShiftLanesU16x8Reg,
     PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
     PackedAbsF32x4Reg,
@@ -1544,6 +1564,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedLoad32ZeroExtendIndexed => {
                 Self::PackedLoad32ZeroExtendIndexed
             }
+            MachineSemanticKind::PackedLoad32ScaledIndexed => Self::PackedLoad32ScaledIndexed,
             MachineSemanticKind::PackedStore32Indexed => Self::PackedStore32Indexed,
             MachineSemanticKind::PackedLoad64ZeroExtendIndexed => {
                 Self::PackedLoad64ZeroExtendIndexed
@@ -2028,6 +2049,15 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSubHalvingU16x8Reg => Self::PackedSubHalvingU16x8Reg,
             MachineSemanticKind::PackedShiftLanesI16x8Reg => Self::PackedShiftLanesI16x8Reg,
             MachineSemanticKind::PackedSseBinary128Reg => Self::PackedSseBinary128Reg,
+            MachineSemanticKind::PackedSseUnary128Reg => Self::PackedSseUnary128Reg,
+            MachineSemanticKind::PackedSseMaterializeZero => Self::PackedSseMaterializeZero,
+            MachineSemanticKind::PackedSadU8x32Reg => Self::PackedSadU8x32Reg,
+            MachineSemanticKind::PackedAbsI16x16Reg => Self::PackedAbsI16x16Reg,
+            MachineSemanticKind::PackedAbsI32x8Reg => Self::PackedAbsI32x8Reg,
+            MachineSemanticKind::PackedMinU16x16Reg => Self::PackedMinU16x16Reg,
+            MachineSemanticKind::PackedMaxU16x16Reg => Self::PackedMaxU16x16Reg,
+            MachineSemanticKind::PackedMinU32x8Reg => Self::PackedMinU32x8Reg,
+            MachineSemanticKind::PackedMaxU32x8Reg => Self::PackedMaxU32x8Reg,
             MachineSemanticKind::PackedShiftLeftUniformI16x8Reg => {
                 Self::PackedShiftLeftUniformI16x8Reg
             }

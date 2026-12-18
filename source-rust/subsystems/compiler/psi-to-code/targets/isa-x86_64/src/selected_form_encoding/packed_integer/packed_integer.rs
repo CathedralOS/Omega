@@ -2597,6 +2597,20 @@ impl VectorTransfer {
             Kind::PackedLoad32ZeroExtendIndexed => {
                 (Family::PackedLoad32ZeroExtendIndexed, true, 4, Some(4), 0)
             }
+            Kind::PackedLoad32ScaledIndexed { byte_offset, scale } => (
+                Family::PackedLoad32ScaledIndexed,
+                true,
+                4,
+                Some(scale),
+                byte_offset,
+            ),
+            Kind::PackedLoad64ZeroExtendIndexed { byte_offset, scale } => (
+                Family::PackedLoad64ZeroExtendIndexed,
+                true,
+                8,
+                Some(scale),
+                byte_offset,
+            ),
             Kind::PackedStore32Indexed => (Family::PackedStore32Indexed, false, 4, Some(4), 0),
             Kind::PackedStore64Indexed { byte_offset, scale } => (
                 Family::PackedStore64Indexed,
@@ -2687,7 +2701,13 @@ fn encode_vector_transfer(
                 0x7e
             }
         }
-        8 => 0xd6,
+        8 => {
+            if is_load {
+                0x7e
+            } else {
+                0xd6
+            }
+        }
         _ => {
             if is_load {
                 0x6f
@@ -2696,9 +2716,15 @@ fn encode_vector_transfer(
             }
         }
     };
-    if matches!(byte_count, 8 | 16) {
-        // MOVQ and MOVDQU must also run without AVX.
-        bytes.push(if byte_count == 8 { 0x66 } else { 0xf3 });
+    let legacy_sse = matches!(byte_count, 8 | 16) || family == Family::PackedLoad32ScaledIndexed;
+    if legacy_sse {
+        // MOVD (scaled), MOVQ, and MOVDQU must also run without AVX.
+        bytes.push(match (byte_count, is_load) {
+            (4, _) => 0x66,
+            (8, true) => 0xf3,
+            (8, false) => 0x66,
+            _ => 0xf3,
+        });
         let prefix = rex(false, vector, index, base);
         if prefix != 0x40 {
             bytes.push(prefix);

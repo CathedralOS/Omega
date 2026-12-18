@@ -1,0 +1,806 @@
+use {omega}/language/core/math/nat.omg;
+
+public trait Wave2Simd {
+    machine check()
+        terminates?
+        crashes? Trap;
+}
+
+machine verify(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> fail()
+    }
+    machine done() {
+    }
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+// 1. Integer horizontal reductions & dot products (sum, dot, scaled sum).
+public machine i32_sum(
+    source: @[i32; 173],
+    start: u64,
+    count: u64,
+    seed: i32
+) -> i32
+    terminates?
+{
+    transition {
+        count > 173u64 -> seed,
+        _ -> walk(source, count, start, seed)
+    }
+    machine walk(
+        source: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(source, count, index, sum),
+            false -> sum
+        }
+    }
+    machine step(
+        source: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64, index < count
+        terminates?
+    {
+        transition {
+            _ -> walk(source, count, index + 1u64, sum +% source[index])
+        }
+    }
+}
+
+public machine i32_dot(
+    left: @[i32; 173],
+    right: @[i32; 173],
+    start: u64,
+    count: u64,
+    seed: i32
+) -> i32
+    terminates?
+{
+    transition {
+        count > 173u64 -> seed,
+        _ -> walk(left, right, count, start, seed)
+    }
+    machine walk(
+        left: @[i32; 173],
+        right: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+    machine step(
+        left: @[i32; 173],
+        right: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64, index < count
+        terminates?
+    {
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% (left[index] *% right[index]))
+        }
+    }
+}
+
+// 2. u8 SAD (psadbw/vpsadbw) and i32 abs-diff & SAD (pabsd/vpabsd & pmaxsd/pminsd).
+public machine u8_sad(
+    left: @[u8; 4144],
+    right: @[u8; 4144],
+    start: u64,
+    count: u64,
+    seed: u32
+) -> u32
+    terminates?
+{
+    transition {
+        count > 4144u64 -> seed,
+        _ -> walk(left, right, count, start, seed)
+    }
+    machine walk(
+        left: @[u8; 4144],
+        right: @[u8; 4144],
+        count: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires count <= 4144u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+    machine step(
+        left: @[u8; 4144],
+        right: @[u8; 4144],
+        count: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires count <= 4144u64, index < count
+        terminates?
+    {
+        let first: u8 = left[index];
+        let second: u8 = right[index];
+        let magnitude: u8 = match first >= second {
+            true -> first - second,
+            false -> second - first
+        };
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% (magnitude as u32))
+        }
+    }
+}
+
+public machine i32_wrapped_sad(
+    left: @[i32; 173],
+    right: @[i32; 173],
+    count: u64
+) -> i32
+    terminates?
+{
+    transition {
+        count > 173u64 -> 0i32,
+        _ -> walk(left, right, count, 0u64, 0i32)
+    }
+    machine walk(
+        left: @[i32; 173],
+        right: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+    machine step(
+        left: @[i32; 173],
+        right: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64, index < count
+        terminates?
+    {
+        let difference: i32 = left[index] -% right[index];
+        let magnitude: i32 = match difference < 0i32 {
+            true -> 0i32 -% difference,
+            false -> difference
+        };
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% magnitude)
+        }
+    }
+}
+
+public machine i32_ordered_sad(
+    left: @[i32; 173],
+    right: @[i32; 173],
+    count: u64
+) -> i32
+    terminates?
+{
+    transition {
+        count > 173u64 -> 0i32,
+        _ -> walk(left, right, count, 0u64, 0i32)
+    }
+    machine walk(
+        left: @[i32; 173],
+        right: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+    machine step(
+        left: @[i32; 173],
+        right: @[i32; 173],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 173u64, index < count
+        terminates?
+    {
+        let first: i32 = left[index];
+        let second: i32 = right[index];
+        let magnitude: i32 = match first >= second {
+            true -> first -% second,
+            false -> second -% first
+        };
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% magnitude)
+        }
+    }
+}
+
+// 3. Bit-exact IEEE-754 f32 elementwise (mul + add with broadcast, separate rounding).
+public machine f32_scale_bias(
+    left: @[f32; 173],
+    right: @[f32; 173],
+    output: @mutable [f32; 173],
+    scale: f32,
+    bias: f32
+) {
+    transition {
+        _ -> visit(left, right, output, scale, bias, 1u64)
+    }
+    machine visit(
+        left: @[f32; 173],
+        right: @[f32; 173],
+        output: @mutable [f32; 173],
+        scale: f32,
+        bias: f32,
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(left, right, output, scale, bias, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        left: @[f32; 173],
+        right: @[f32; 173],
+        output: @mutable [f32; 173],
+        scale: f32,
+        bias: f32,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        output[lane] = (left[lane] * scale) + (right[lane] - bias);
+        transition {
+            _ -> visit(left, right, output, scale, bias, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+// 4. Widening i16->i32 and u8->i32 loads & MAC.
+public machine widen_i16_mac(
+    left: @[i16; 173],
+    right: @[i16; 173],
+    output: @mutable [i32; 173]
+) {
+    transition {
+        _ -> visit(left, right, output, 1u64)
+    }
+    machine visit(
+        left: @[i16; 173],
+        right: @[i16; 173],
+        output: @mutable [i32; 173],
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(left, right, output, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        left: @[i16; 173],
+        right: @[i16; 173],
+        output: @mutable [i32; 173],
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        output[lane] = output[lane] +% ((left[lane] as i32) *% (right[lane] as i32));
+        transition {
+            _ -> visit(left, right, output, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+public machine widen_u8_mac(
+    left: @[u8; 173],
+    right: @[u8; 173],
+    output: @mutable [i32; 173]
+) {
+    transition {
+        _ -> visit(left, right, output, 1u64)
+    }
+    machine visit(
+        left: @[u8; 173],
+        right: @[u8; 173],
+        output: @mutable [i32; 173],
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(left, right, output, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        left: @[u8; 173],
+        right: @[u8; 173],
+        output: @mutable [i32; 173],
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        output[lane] = output[lane] +% ((left[lane] as i32) *% (right[lane] as i32));
+        transition {
+            _ -> visit(left, right, output, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+public machine check_reductions_and_sad()
+    satisfies Wave2Simd::check
+    terminates?
+    crashes? Trap
+{
+    mutable words_a: [i32; 173];
+    mutable words_b: [i32; 173];
+    seed_words(@mutable words_a, @mutable words_b, 0u64);
+    words_a[0] = 2147483647i32;
+    words_b[0] = -2147483648i32;
+    verify(i32_sum(@words_a, 1u64, 172u64, 19i32) == scalar_sum(@words_a, 1u64, 172u64, 19i32));
+    verify(i32_dot(@words_a, @words_b, 1u64, 172u64, -7i32) == scalar_dot(@words_a, @words_b, 1u64, 172u64, -7i32));
+    verify(i32_wrapped_sad(@words_a, @words_b, 173u64) == scalar_wrapped_sad(@words_a, @words_b, 173u64));
+    verify(i32_ordered_sad(@words_a, @words_b, 173u64) == scalar_ordered_sad(@words_a, @words_b, 173u64));
+
+    mutable bytes_a: [u8; 4144];
+    mutable bytes_b: [u8; 4144];
+    seed_bytes(@mutable bytes_a, @mutable bytes_b, 0u64);
+    verify(u8_sad(@bytes_a, @bytes_b, 0u64, 2080u64, 0u32) == 530400u32);
+    verify(u8_sad(@bytes_a, @bytes_b, 3u64, 4144u64, 4294967295u32) == 1055954u32);
+    verify(u8_sad(@bytes_a, @bytes_b, 1u64, 17u64, 41u32) == 4121u32);
+
+    machine seed_words(
+        a: @mutable [i32; 173],
+        b: @mutable [i32; 173],
+        lane: u64
+    )
+        terminates?
+    {
+        transition lane < 173u64 {
+            true -> write_word(a, b, lane),
+            false -> {}
+        }
+    }
+    machine write_word(
+        a: @mutable [i32; 173],
+        b: @mutable [i32; 173],
+        lane: u64
+    )
+        requires lane < 173u64
+        terminates?
+    {
+        a[lane] = (lane as i32) *% 131i32 -% 9000i32;
+        b[lane] = (lane as i32) *% -73i32 +% 4200i32;
+        transition {
+            _ -> seed_words(a, b, lane +% 1u64)
+        }
+    }
+    machine seed_bytes(
+        a: @mutable [u8; 4144],
+        b: @mutable [u8; 4144],
+        lane: u64
+    )
+        terminates?
+    {
+        transition lane < 4144u64 {
+            true -> write_byte(a, b, lane),
+            false -> {}
+        }
+    }
+    machine write_byte(
+        a: @mutable [u8; 4144],
+        b: @mutable [u8; 4144],
+        lane: u64
+    )
+        requires lane < 4144u64
+        terminates?
+    {
+        a[lane] = 255u8;
+        b[lane] = 0u8;
+        transition {
+            _ -> seed_bytes(a, b, lane +% 1u64)
+        }
+    }
+    machine scalar_sum(
+        s: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64
+        terminates?
+    {
+        transition i < n {
+            true -> step_sum(s, i, n, acc),
+            false -> acc
+        }
+    }
+    machine step_sum(
+        s: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64, i < n
+        terminates?
+    {
+        let next: i32 = match (i & 1u64) == 0u64 {
+            true -> acc +% s[i],
+            false -> acc +% s[i]
+        };
+        transition {
+            _ -> scalar_sum(s, i +% 1u64, n, next)
+        }
+    }
+    machine scalar_dot(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64
+        terminates?
+    {
+        transition i < n {
+            true -> step_dot(a, b, i, n, acc),
+            false -> acc
+        }
+    }
+    machine step_dot(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64, i < n
+        terminates?
+    {
+        let next: i32 = match (i & 1u64) == 0u64 {
+            true -> acc +% (a[i] *% b[i]),
+            false -> acc +% (a[i] *% b[i])
+        };
+        transition {
+            _ -> scalar_dot(a, b, i +% 1u64, n, next)
+        }
+    }
+    machine scalar_wrapped_sad(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        n: u64
+    ) -> i32
+        requires n <= 173u64
+        terminates?
+    {
+        walk_w(a, b, 0u64, n, 0i32)
+    }
+    machine walk_w(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64
+        terminates?
+    {
+        transition i < n {
+            true -> step_w(a, b, i, n, acc),
+            false -> acc
+        }
+    }
+    machine step_w(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64, i < n
+        terminates?
+    {
+        let d: i32 = a[i] -% b[i];
+        let m: i32 = match d < 0i32 {
+            true -> 0i32 -% d,
+            false -> d
+        };
+        let next: i32 = match (i & 1u64) == 0u64 {
+            true -> acc +% m,
+            false -> acc +% m
+        };
+        transition {
+            _ -> walk_w(a, b, i +% 1u64, n, next)
+        }
+    }
+    machine scalar_ordered_sad(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        n: u64
+    ) -> i32
+        requires n <= 173u64
+        terminates?
+    {
+        walk_o(a, b, 0u64, n, 0i32)
+    }
+    machine walk_o(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64
+        terminates?
+    {
+        transition i < n {
+            true -> step_o(a, b, i, n, acc),
+            false -> acc
+        }
+    }
+    machine step_o(
+        a: @[i32; 173],
+        b: @[i32; 173],
+        i: u64,
+        n: u64,
+        acc: i32
+    ) -> i32
+        requires n <= 173u64, i < n
+        terminates?
+    {
+        let m: i32 = match a[i] >= b[i] {
+            true -> a[i] -% b[i],
+            false -> b[i] -% a[i]
+        };
+        let next: i32 = match (i & 1u64) == 0u64 {
+            true -> acc +% m,
+            false -> acc +% m
+        };
+        transition {
+            _ -> walk_o(a, b, i +% 1u64, n, next)
+        }
+    }
+}
+
+public machine check_widening()
+    satisfies Wave2Simd::check
+    terminates?
+    crashes? Trap
+{
+    mutable ha: [i16; 173];
+    mutable hb: [i16; 173];
+    mutable ba: [u8; 173];
+    mutable bb: [u8; 173];
+    mutable out_i16: [i32; 173];
+    mutable out_u8: [i32; 173];
+    seed_narrow(@mutable ha, @mutable hb, @mutable ba, @mutable bb, @mutable out_i16, @mutable out_u8, 0u64);
+    widen_i16_mac(@ha, @hb, @mutable out_i16);
+    widen_u8_mac(@ba, @bb, @mutable out_u8);
+    verify(out_i16[0] == 100i32 && out_i16[172] == 100i32);
+    verify(out_u8[0] == 200i32 && out_u8[172] == 200i32);
+    verify_widening(@ha, @hb, @ba, @bb, @out_i16, @out_u8, 1u64);
+
+    machine seed_narrow(
+        ha: @mutable [i16; 173],
+        hb: @mutable [i16; 173],
+        ba: @mutable [u8; 173],
+        bb: @mutable [u8; 173],
+        oi: @mutable [i32; 173],
+        ou: @mutable [i32; 173],
+        i: u64
+    )
+        terminates?
+    {
+        transition i < 173u64 {
+            true -> write_narrow(ha, hb, ba, bb, oi, ou, i),
+            false -> {}
+        }
+    }
+    machine write_narrow(
+        ha: @mutable [i16; 173],
+        hb: @mutable [i16; 173],
+        ba: @mutable [u8; 173],
+        bb: @mutable [u8; 173],
+        oi: @mutable [i32; 173],
+        ou: @mutable [i32; 173],
+        i: u64
+    )
+        requires i < 173u64
+        terminates?
+    {
+        ha[i] = ((i as i16) *% 257i16) -% 15000i16;
+        hb[i] = ((i as i16) *% -131i16) +% 7000i16;
+        ba[i] = (i as u8) *% 3u8;
+        bb[i] = 255u8 -% (i as u8);
+        oi[i] = 100i32;
+        ou[i] = 200i32;
+        transition {
+            _ -> seed_narrow(ha, hb, ba, bb, oi, ou, i +% 1u64)
+        }
+    }
+    machine verify_widening(
+        ha: @[i16; 173],
+        hb: @[i16; 173],
+        ba: @[u8; 173],
+        bb: @[u8; 173],
+        oi: @[i32; 173],
+        ou: @[i32; 173],
+        i: u64
+    )
+        terminates?
+        crashes? Trap
+    {
+        transition i < 172u64 {
+            true -> check_one_widen(ha, hb, ba, bb, oi, ou, i),
+            false -> {}
+        }
+    }
+    machine check_one_widen(
+        ha: @[i16; 173],
+        hb: @[i16; 173],
+        ba: @[u8; 173],
+        bb: @[u8; 173],
+        oi: @[i32; 173],
+        ou: @[i32; 173],
+        i: u64
+    )
+        requires i < 172u64
+        terminates?
+        crashes? Trap
+    {
+        verify(oi[i] == 100i32 +% ((ha[i] as i32) *% (hb[i] as i32)));
+        verify(ou[i] == 200i32 +% ((ba[i] as i32) *% (bb[i] as i32)));
+        transition {
+            _ -> verify_widening(ha, hb, ba, bb, oi, ou, i +% 1u64)
+        }
+    }
+}
+
+public machine check_f32()
+    terminates?
+    crashes? Trap
+{
+    mutable fa: [f32; 173];
+    mutable fb: [f32; 173];
+    mutable fout: [f32; 173];
+    seed_f32(@mutable fa, @mutable fb, 0u64, -10.0f32, 3.125f32);
+    fout[0] = 7.5f32;
+    fout[172] = -3.25f32;
+    // Separate rounding check: 1.0 + 2^-24 rounds differently if fused.
+    fa[1] = 1.0000001f32;
+    fb[1] = -1.0000002f32;
+    f32_scale_bias(@fa, @fb, @mutable fout, 1.0000001f32, 0.25f32);
+    verify(fout[0] == 7.5f32 && fout[172] == -3.25f32);
+    verify_f32(@fa, @fb, @fout, 1.0000001f32, 0.25f32, 1u64);
+
+    machine seed_f32(
+        a: @mutable [f32; 173],
+        b: @mutable [f32; 173],
+        i: u64,
+        va: f32,
+        vb: f32
+    )
+        terminates?
+    {
+        transition i < 173u64 {
+            true -> write_f32(a, b, i, va, vb),
+            false -> {}
+        }
+    }
+    machine write_f32(
+        a: @mutable [f32; 173],
+        b: @mutable [f32; 173],
+        i: u64,
+        va: f32,
+        vb: f32
+    )
+        requires i < 173u64
+        terminates?
+    {
+        a[i] = va;
+        b[i] = vb;
+        transition {
+            _ -> seed_f32(a, b, i +% 1u64, va + 0.125f32, vb - 0.0625f32)
+        }
+    }
+    machine verify_f32(
+        a: @[f32; 173],
+        b: @[f32; 173],
+        out: @[f32; 173],
+        scale: f32,
+        bias: f32,
+        i: u64
+    )
+        terminates?
+        crashes? Trap
+    {
+        transition i < 172u64 {
+            true -> check_one_f32(a, b, out, scale, bias, i),
+            false -> {}
+        }
+    }
+    machine check_one_f32(
+        a: @[f32; 173],
+        b: @[f32; 173],
+        out: @[f32; 173],
+        scale: f32,
+        bias: f32,
+        i: u64
+    )
+        requires i < 172u64
+        terminates?
+        crashes? Trap
+    {
+        let expected: f32 = (a[i] * scale) + (b[i] - bias);
+        verify(out[i] == expected);
+        transition {
+            _ -> verify_f32(a, b, out, scale, bias, i +% 1u64)
+        }
+    }
+}
+
+public machine main()
+    terminates?
+    crashes? Trap
+{
+    check_reductions_and_sad();
+    check_widening();
+    check_f32();
+}

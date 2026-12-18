@@ -717,6 +717,60 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (2, 1, false, 0x3a) => (
+                        Self::VpminuwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x3e) => (
+                        Self::VpmaxuwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x3b) => (
+                        Self::VpminudYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x3f) => (
+                        Self::VpmaxudYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xf6) => (
+                        Self::VpsadbwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x1d) if vvvv == 0 => (
+                        Self::VpabswYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x1e) if vvvv == 0 => (
+                        Self::VpabsdYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0x65) => (
                         Self::VpcmpgtwYmm {
                             destination_ymm: reg,

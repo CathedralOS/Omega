@@ -21,8 +21,8 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
-/// Two-operand integer instructions that overwrite their left XMM input.
-/// Only doubleword multiplication requires SSE4.1. The others require SSE2.
+/// Two-operand SSE instructions that overwrite their left XMM input.
+/// Doubleword multiplication and min/max require SSE4.1. Float ops require SSE1; others require SSE2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SseIntegerOp {
     AddBytes,
@@ -36,6 +36,31 @@ pub enum SseIntegerOp {
     And,
     Or,
     Xor,
+    AddFloat32,
+    SubFloat32,
+    MulFloat32,
+    SadUnsignedBytes,
+    MinBytesUnsigned,
+    MaxBytesUnsigned,
+    MinWordsSigned,
+    MaxWordsSigned,
+    MinWordsUnsigned,
+    MaxWordsUnsigned,
+    MinDoublewordsSigned,
+    MaxDoublewordsSigned,
+    MinDoublewordsUnsigned,
+    MaxDoublewordsUnsigned,
+}
+
+/// Non-destructive legacy SSE unary instructions (`dst = op(src)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SseUnaryOp {
+    SplatFloat32,
+    AbsWords,
+    AbsDoublewords,
+    SignExtendWordsToDoublewords,
+    ZeroExtendBytesToWords,
+    ZeroExtendBytesToDoublewords,
 }
 
 /// Two vector operands and a vector result. Pair accumulation widens adjacent
@@ -68,6 +93,7 @@ pub enum PackedIntReduceOp {
     MinU32x4,
     MaxU32x4,
     WidenAddU16x8,
+    SseAddI32x4,
 }
 
 /// Parameterized horizontal IEEE-754 float lane reduction producing the scalar result in lane 0.
@@ -627,6 +653,10 @@ pub enum SelectedInstructionKind {
         byte_offset: u32,
     },
     PackedLoad32ZeroExtendIndexed,
+    PackedLoad32ScaledIndexed {
+        byte_offset: i32,
+        scale: u8,
+    },
     PackedStore32Indexed,
     PackedLoad64ZeroExtendIndexed {
         byte_offset: i32,
@@ -974,6 +1004,17 @@ pub enum SelectedInstructionKind {
     PackedSseBinary128Reg {
         operation: SseIntegerOp,
     },
+    PackedSseUnary128Reg {
+        operation: SseUnaryOp,
+    },
+    PackedSseMaterializeZero,
+    PackedSadU8x32Reg,
+    PackedAbsI16x16Reg,
+    PackedAbsI32x8Reg,
+    PackedMinU16x16Reg,
+    PackedMaxU16x16Reg,
+    PackedMinU32x8Reg,
+    PackedMaxU32x8Reg,
     PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
         count: u8,
     },
@@ -1616,6 +1657,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
             | $crate::SelectedInstructionKind::PackedStore32 { .. }
             | $crate::SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | $crate::SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
             | $crate::SelectedInstructionKind::PackedStore32Indexed
             | $crate::SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
             | $crate::SelectedInstructionKind::PackedLoad128Indexed { .. }
@@ -1882,6 +1924,15 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedShiftLanesU16x8Reg
             | $crate::SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
             | $crate::SelectedInstructionKind::PackedSseBinary128Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSseUnary128Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSseMaterializeZero
+            | $crate::SelectedInstructionKind::PackedSadU8x32Reg
+            | $crate::SelectedInstructionKind::PackedAbsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAbsI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMinU16x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxU16x16Reg
+            | $crate::SelectedInstructionKind::PackedMinU32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxU32x8Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | $crate::SelectedInstructionKind::PackedAbsF32x4Reg
             | $crate::SelectedInstructionKind::PackedAbsF64x2Reg

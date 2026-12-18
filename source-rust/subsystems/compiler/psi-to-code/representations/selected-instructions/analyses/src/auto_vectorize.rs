@@ -135,10 +135,10 @@ pub fn vectorize_scalar_loops(
         return Ok(());
     }
     let x86 = matches!(isa, LoopIsa::X86(_));
-    // Only NEON implements read-only reductions. All maps need an
+    // NEON and x86-64 implement read-only reductions. All maps need an
     // exclusive output, including those exposed after promotion.
     let may_reduce = || {
-        isa == LoopIsa::Neon
+        matches!(isa, LoopIsa::Neon | LoopIsa::X86(_))
             && function
                 .instructions()
                 .any(|inst| inst.kind == SelectedInstructionKind::WrappingAddI64)

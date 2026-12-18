@@ -1053,6 +1053,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedLoad32ZeroExtendIndexed => {
             MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         }
+        SelectedInstructionKind::PackedLoad32ScaledIndexed { .. } => {
+            MachineSemanticKind::PackedLoad32ScaledIndexed
+        }
         SelectedInstructionKind::PackedStore32Indexed => MachineSemanticKind::PackedStore32Indexed,
         SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. } => {
             MachineSemanticKind::PackedLoad64ZeroExtendIndexed
@@ -1576,6 +1579,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedShiftLeftUniformI16x8Reg
         }
         SelectedInstructionKind::PackedSseBinary128Reg { .. } => MachineSemanticKind::PackedSseBinary128Reg,
+        SelectedInstructionKind::PackedSseUnary128Reg { .. } => MachineSemanticKind::PackedSseUnary128Reg,
+        SelectedInstructionKind::PackedSseMaterializeZero => MachineSemanticKind::PackedSseMaterializeZero,
+        SelectedInstructionKind::PackedSadU8x32Reg => MachineSemanticKind::PackedSadU8x32Reg,
+        SelectedInstructionKind::PackedAbsI16x16Reg => MachineSemanticKind::PackedAbsI16x16Reg,
+        SelectedInstructionKind::PackedAbsI32x8Reg => MachineSemanticKind::PackedAbsI32x8Reg,
+        SelectedInstructionKind::PackedMinU16x16Reg => MachineSemanticKind::PackedMinU16x16Reg,
+        SelectedInstructionKind::PackedMaxU16x16Reg => MachineSemanticKind::PackedMaxU16x16Reg,
+        SelectedInstructionKind::PackedMinU32x8Reg => MachineSemanticKind::PackedMinU32x8Reg,
+        SelectedInstructionKind::PackedMaxU32x8Reg => MachineSemanticKind::PackedMaxU32x8Reg,
         SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
             ..
         } => MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
