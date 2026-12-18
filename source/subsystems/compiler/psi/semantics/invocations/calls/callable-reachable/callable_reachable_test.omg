@@ -448,3 +448,182 @@ public machine test_intrusive_dependent_registration_and_machine_inputs()
     );
     require_true(!corrupt_mach.ok && corrupt_mach.node_count == 1u64);
 }
+
+public machine test_solve_reachable_callables_unbounded_slices()
+    satisfies CallableReachableTests::run
+    crashes? Trap
+{
+    // 48 machines (> 32 MAX_MACHINES) and 49 call sites (> 32 MAX_SITES):
+    // - Site 0: machine 0 directly calls machine 1 passing ACTUAL_CONSTRUCTED(bit 47)
+    // - Sites 1..44: machine i directly calls machine i+1 forwarding ACTUAL_FORMAL
+    // - Site 44: machine 44 invokes TARGET_DYNAMIC_FORMAL (must resolve to machine 47!)
+    // - Site 48: machine 0 directly calls non-root machine 45 with ACTUAL_NONE
+    // - Sites 45..47: machine 45 <-> 46 cyclic formal-forwarding pair + dynamic formal call on 46 (bottom-promoted to ceiling!)
+    mutable sites: [|cr|::CallSiteDesc; 49] = zero_value::<[|cr|::CallSiteDesc; 49]>();
+    init_49_sites(@mutable sites[..], 0u64);
+
+    mutable out_sel: [u64; 49] = zero_value::<[u64; 49]>();
+    mutable out_unres: [bool; 49] = zero_value::<[bool; 49]>();
+    mutable f_desc: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable f_in: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable f_act: [bool; 48] = zero_value::<[bool; 48]>();
+    mutable f_ceil: [bool; 48] = zero_value::<[bool; 48]>();
+
+    // Single root machine 0; machine 45 is reached via site 48 without any concrete descriptor.
+    let roots: u64 = |cr|::bit_u64(0u64);
+    let res: |cr|::ReachSolveResult = |cr|::solve_reachable_callables_into(
+        48u64,
+        @sites[..],
+        roots,
+        @mutable out_sel[..],
+        @mutable out_unres[..],
+        @mutable f_desc[..],
+        @mutable f_in[..],
+        @mutable f_act[..],
+        @mutable f_ceil[..]
+    );
+    require_true(res.ok);
+    // Machine 47 must be reached via the 44-hop formal forwarding chain into dynamic site 44!
+    require_true((res.summary.reached_mask & |cr|::bit_u64(47u64)) != 0u64);
+    require_true(out_sel[44u64] == |cr|::bit_u64(47u64) && !out_unres[44u64]);
+    // Cyclic formal pair 45 <-> 46 has no concrete descriptor: bottom-promoted to ceiling and site 47 unresolved!
+    require_true((res.summary.formal_ceiling_mask & |cr|::bit_u64(45u64)) != 0u64);
+    require_true((res.summary.formal_ceiling_mask & |cr|::bit_u64(46u64)) != 0u64);
+    require_true(out_unres[47u64]);
+
+    // Fail-closed on undersized formal_desc slice (16 < 48) and num_machines > 64:
+    mutable tiny_desc: [u64; 16] = zero_value::<[u64; 16]>();
+    let bad_buf: |cr|::ReachSolveResult = |cr|::solve_reachable_callables_into(
+        48u64,
+        @sites[..],
+        roots,
+        @mutable out_sel[..],
+        @mutable out_unres[..],
+        @mutable tiny_desc[..],
+        @mutable f_in[..],
+        @mutable f_act[..],
+        @mutable f_ceil[..]
+    );
+    require_true(!bad_buf.ok);
+    let too_many: |cr|::ReachSolveResult = |cr|::solve_reachable_callables_into(
+        65u64,
+        @sites[..],
+        roots,
+        @mutable out_sel[..],
+        @mutable out_unres[..],
+        @mutable f_desc[..],
+        @mutable f_in[..],
+        @mutable f_act[..],
+        @mutable f_ceil[..]
+    );
+    require_true(!too_many.ok);
+
+    machine init_49_sites(
+        out: @mutable [|cr|::CallSiteDesc],
+        i: u64
+    )
+        requires out.length == 49u64 && i <= 49u64
+        terminates by 49u64 - i
+    {
+        transition i < 49u64 {
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        out[0u64] = |cr|::CallSiteDesc {
+                            caller: 0u64,
+                            target_kind: |cr|::TARGET_DIRECT,
+                            direct_callee: 1u64,
+                            constructed_mask: 0u64,
+                            actual_kind: |cr|::ACTUAL_CONSTRUCTED,
+                            actual_mask: |cr|::bit_u64(47u64),
+                            registrar_roots_mask: 0u64
+                        };
+                    },
+                    false ->
+                        match i < 44u64 {
+                            true -> {
+                                out[i] = |cr|::CallSiteDesc {
+                                    caller: i,
+                                    target_kind: |cr|::TARGET_DIRECT,
+                                    direct_callee: i + 1u64,
+                                    constructed_mask: 0u64,
+                                    actual_kind: |cr|::ACTUAL_FORMAL,
+                                    actual_mask: 0u64,
+                                    registrar_roots_mask: 0u64
+                                };
+                            },
+                            false ->
+                                match i == 44u64 {
+                                    true -> {
+                                        out[44u64] = |cr|::CallSiteDesc {
+                                            caller: 44u64,
+                                            target_kind: |cr|::TARGET_DYNAMIC_FORMAL,
+                                            direct_callee: 0u64,
+                                            constructed_mask: 0u64,
+                                            actual_kind: |cr|::ACTUAL_NONE,
+                                            actual_mask: 0u64,
+                                            registrar_roots_mask: 0u64
+                                        };
+                                    },
+                                    false ->
+                                        match i == 45u64 {
+                                            true -> {
+                                                out[45u64] = |cr|::CallSiteDesc {
+                                                    caller: 45u64,
+                                                    target_kind: |cr|::TARGET_DIRECT,
+                                                    direct_callee: 46u64,
+                                                    constructed_mask: 0u64,
+                                                    actual_kind: |cr|::ACTUAL_FORMAL,
+                                                    actual_mask: 0u64,
+                                                    registrar_roots_mask: 0u64
+                                                };
+                                            },
+                                            false ->
+                                                match i == 46u64 {
+                                                    true -> {
+                                                        out[46u64] = |cr|::CallSiteDesc {
+                                                            caller: 46u64,
+                                                            target_kind: |cr|::TARGET_DIRECT,
+                                                            direct_callee: 45u64,
+                                                            constructed_mask: 0u64,
+                                                            actual_kind: |cr|::ACTUAL_FORMAL,
+                                                            actual_mask: 0u64,
+                                                            registrar_roots_mask: 0u64
+                                                        };
+                                                    },
+                                                    false ->
+                                                        match i == 47u64 {
+                                                            true -> {
+                                                                out[47u64] = |cr|::CallSiteDesc {
+                                                                    caller: 46u64,
+                                                                    target_kind: |cr|::TARGET_DYNAMIC_FORMAL,
+                                                                    direct_callee: 0u64,
+                                                                    constructed_mask: 0u64,
+                                                                    actual_kind: |cr|::ACTUAL_NONE,
+                                                                    actual_mask: 0u64,
+                                                                    registrar_roots_mask: 0u64
+                                                                };
+                                                            },
+                                                            false -> {
+                                                                out[48u64] = |cr|::CallSiteDesc {
+                                                                    caller: 0u64,
+                                                                    target_kind: |cr|::TARGET_DIRECT,
+                                                                    direct_callee: 45u64,
+                                                                    constructed_mask: 0u64,
+                                                                    actual_kind: |cr|::ACTUAL_NONE,
+                                                                    actual_mask: 0u64,
+                                                                    registrar_roots_mask: 0u64
+                                                                };
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                };
+                init_49_sites(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
