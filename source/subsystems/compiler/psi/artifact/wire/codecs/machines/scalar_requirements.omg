@@ -136,9 +136,16 @@ public machine read(
 ) -> Comparison {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+    pos.offset = reader.offset;
+    comparison(bytes, row)
+}
+
+public machine comparison(
+    bytes: @[u8],
+    row: |proposition|::Statement
+) -> Comparison {
     let ty: u32 = row.operands.carrier >> 16;
     let width: u16 = (row.operands.carrier & 65535) as u16;
-    pos.offset = reader.offset;
     transition {
         row.status != |err|::CODEC_OK || row.rows != 1 || row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> Comparison { .. },
         (ty != 1 && ty != 2) || width == 0 || width > 64 -> Comparison { .. },
