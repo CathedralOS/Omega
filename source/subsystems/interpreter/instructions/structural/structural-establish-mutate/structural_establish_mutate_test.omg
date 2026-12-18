@@ -521,3 +521,17 @@ public machine test_unified_structural_establish_mutate_entrypoints()
     let second: |est|::EstablishOutcome = |entry|::establish_structural_local(first.state, 0u64, |est|::MULT_UNRESTRICTED);
     assert_true(second.status == |est|::EST_MALFORMED);
 }
+
+public machine test_borrowed_window_array_replacement_routing()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+{
+    // Borrowed subslice window (no whole structural backing) routes to indexed scalar writes.
+    assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, true, true, true, true, true) == |fm|::WINDOW_ARRAY_STORE_ROUTE_INDEXED);
+    // Whole structural backing bypasses the borrowed-window branch.
+    assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, true, true, true, true, true, true) == |fm|::WINDOW_ARRAY_STORE_NOT_APPLICABLE);
+    // Descriptor home or type mismatch fails closed.
+    assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, true, true, false, true, true) == |fm|::WINDOW_ARRAY_STORE_REJECT_MALFORMED);
+    assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, true, true, true, false, true) == |fm|::WINDOW_ARRAY_STORE_REJECT_MALFORMED);
+    assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, false, true, true, true, true) == |fm|::WINDOW_ARRAY_STORE_REJECT_MALFORMED);
+}

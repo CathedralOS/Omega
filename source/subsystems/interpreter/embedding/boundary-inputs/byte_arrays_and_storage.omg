@@ -215,6 +215,147 @@ public machine compute_frame_byte_array_window(
     }
 }
 
+public data RuntimeByteArrayReadWindowResult [copy] {
+    status: u8;
+    is_zeroed_view: bool;
+    window_length: u64;
+}
+
+public data RuntimeByteArrayWritePlan [copy] {
+    status: u8;
+    needs_lazy_materialization: bool;
+    materialize_byte_length: u64;
+}
+
+// Mirrors `storage.rs::runtime_byte_array_length` and `stored_byte_array_length`:
+// returns materialized length, else unmaterialized zeroed `[u8; N]` length, else 0 for initialized empty arrays.
+public machine resolve_runtime_byte_array_length(
+    has_materialized_storage: bool,
+    materialized_length: u64,
+    has_zeroed_byte_array: bool,
+    zeroed_length: u64,
+    is_initialized_empty: bool
+) -> ByteArrayLengthResult
+    reaches none
+{
+    match has_materialized_storage {
+        true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: materialized_length },
+        false ->
+            match has_zeroed_byte_array && zeroed_length > 0u64 {
+                true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: zeroed_length },
+                false ->
+                    match is_initialized_empty {
+                        true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: 0u64 },
+                        false -> ByteArrayLengthResult { status: BYTE_ARRAY_ERR_NOT_BYTE_ARRAY, byte_length: 0u64 }
+                    }
+            }
+    }
+}
+
+// Mirrors `storage.rs::stored_byte_array_read_view` for `ArrayStorageHome::Runtime`:
+// returns an O(1) zeroed read view when backed by `RepeatedZeroedElement` without materializing.
+public machine resolve_runtime_byte_array_read_window(
+    has_materialized_storage: bool,
+    materialized_length: u64,
+    has_zeroed_byte_array: bool,
+    zeroed_length: u64,
+    is_initialized_empty: bool,
+    start_offset: u64,
+    end_offset: u64
+) -> RuntimeByteArrayReadWindowResult
+    reaches none
+{
+    match start_offset > end_offset {
+        true -> RuntimeByteArrayReadWindowResult {
+                status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                is_zeroed_view: false,
+                window_length: 0u64
+            },
+        false -> {
+            let requested_length: u64 = end_offset - start_offset;
+            match has_materialized_storage {
+                true ->
+                    match end_offset > materialized_length {
+                        true -> RuntimeByteArrayReadWindowResult {
+                                status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                                is_zeroed_view: false,
+                                window_length: 0u64
+                            },
+                        false -> RuntimeByteArrayReadWindowResult {
+                                status: BYTE_ARRAY_OK,
+                                is_zeroed_view: false,
+                                window_length: requested_length
+                            }
+                    },
+                false ->
+                    match start_offset == 0u64 && end_offset == 0u64 && is_initialized_empty {
+                        true -> RuntimeByteArrayReadWindowResult {
+                                status: BYTE_ARRAY_OK,
+                                is_zeroed_view: false,
+                                window_length: 0u64
+                            },
+                        false ->
+                            match has_zeroed_byte_array && zeroed_length > 0u64 && end_offset <= zeroed_length {
+                                true -> RuntimeByteArrayReadWindowResult {
+                                        status: BYTE_ARRAY_OK,
+                                        is_zeroed_view: true,
+                                        window_length: requested_length
+                                    },
+                                false ->
+                                    RuntimeByteArrayReadWindowResult {
+                                        status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                                        is_zeroed_view: false,
+                                        window_length: 0u64
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `storage.rs::runtime_byte_array_mut` lazy materialization on write/borrow/promotion.
+public machine classify_runtime_byte_array_write_materialization(
+    has_materialized_storage: bool,
+    materialized_length: u64,
+    has_zeroed_byte_array: bool,
+    zeroed_length: u64,
+    write_index: u64
+) -> RuntimeByteArrayWritePlan
+    reaches none
+{
+    match has_materialized_storage {
+        true ->
+            match write_index < materialized_length {
+                true -> RuntimeByteArrayWritePlan {
+                        status: BYTE_ARRAY_OK,
+                        needs_lazy_materialization: false,
+                        materialize_byte_length: 0u64
+                    },
+                false ->
+                    RuntimeByteArrayWritePlan {
+                        status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                        needs_lazy_materialization: false,
+                        materialize_byte_length: 0u64
+                    }
+            },
+        false ->
+            match has_zeroed_byte_array && zeroed_length > 0u64 && write_index < zeroed_length {
+                true -> RuntimeByteArrayWritePlan {
+                        status: BYTE_ARRAY_OK,
+                        needs_lazy_materialization: true,
+                        materialize_byte_length: zeroed_length
+                    },
+                false ->
+                    RuntimeByteArrayWritePlan {
+                        status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                        needs_lazy_materialization: false,
+                        materialize_byte_length: 0u64
+                    }
+            }
+    }
+}
+
 // Collection storage, extent, and byte-sequence binding classifications for
 // `byte_arrays.rs::{loaned_byte_array_frame, establish_byte_array_binding, prepare_array_view_argument_staged, prepare_fixed_array_argument_staged}`.
 public const COLLECTION_STORAGE_BORROWED: u8 = 0u8;

@@ -369,6 +369,62 @@ public machine validate_capture_graph_reference_edge(
     }
 }
 
+public data ZeroedByteCellCaptureOutcome [copy] {
+    status: u32;
+    from_zeroed_array: bool;
+    captured_byte: u8;
+}
+
+// Mirrors `original_residence.rs` capturing a scalar byte cell from either
+// materialized `structural_byte_storage` or an unmaterialized `zero_byte_array`.
+public machine validate_runtime_byte_cell_capture(
+    has_materialized_storage: bool,
+    materialized_length: u64,
+    materialized_byte: u8,
+    has_zeroed_byte_array: bool,
+    zeroed_length: u64,
+    cell_index: u64,
+    selected_type_matches: bool,
+    encoding_matches_u8: bool
+) -> ZeroedByteCellCaptureOutcome {
+    match !selected_type_matches || !encoding_matches_u8 {
+        true -> ZeroedByteCellCaptureOutcome {
+                status: RESIDENCE_ERR_MALFORMED,
+                from_zeroed_array: false,
+                captured_byte: 0u8
+            },
+        false ->
+            match has_materialized_storage {
+                true ->
+                    match cell_index < materialized_length {
+                        true -> ZeroedByteCellCaptureOutcome {
+                                status: RESIDENCE_OK,
+                                from_zeroed_array: false,
+                                captured_byte: materialized_byte
+                            },
+                        false -> ZeroedByteCellCaptureOutcome {
+                                status: RESIDENCE_ERR_MALFORMED,
+                                from_zeroed_array: false,
+                                captured_byte: 0u8
+                            }
+                    },
+                false ->
+                    match has_zeroed_byte_array && cell_index < zeroed_length {
+                        true -> ZeroedByteCellCaptureOutcome {
+                                status: RESIDENCE_OK,
+                                from_zeroed_array: true,
+                                captured_byte: 0u8
+                            },
+                        false -> ZeroedByteCellCaptureOutcome {
+                                status: RESIDENCE_ERR_MALFORMED,
+                                from_zeroed_array: false,
+                                captured_byte: 0u8
+                            }
+                    }
+            }
+    }
+}
+
 public const ARRAY_HOME_COMPONENT: u32 = 0u32;
 public const ARRAY_HOME_FRAME: u32 = 1u32;
 public const ARRAY_HOME_RUNTIME: u32 = 2u32;

@@ -2948,3 +2948,38 @@ public machine test_wired_all_boundary_inputs_entrypoints()
     let no_segs: [|sc|::ContentsPathSegment; 0] = [];
     require_true(|bie|::bi_verify_contents_paths_strictly_sorted(@no_paths[..], 0u64, @no_segs[..]));
 }
+
+public machine test_lazy_zeroed_runtime_byte_array_and_residence_capture()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // Runtime byte-array length resolves materialized, then zeroed, then initialized-empty, else rejects.
+    let len_zeroed: |bas|::ByteArrayLengthResult = |bas|::resolve_runtime_byte_array_length(false, 0u64, true, 64u64, false);
+    require_true(len_zeroed.status == |bas|::BYTE_ARRAY_OK && len_zeroed.byte_length == 64u64);
+    let len_empty: |bas|::ByteArrayLengthResult = |bas|::resolve_runtime_byte_array_length(false, 0u64, false, 0u64, true);
+    require_true(len_empty.status == |bas|::BYTE_ARRAY_OK && len_empty.byte_length == 0u64);
+    let len_absent: |bas|::ByteArrayLengthResult = |bas|::resolve_runtime_byte_array_length(false, 0u64, false, 0u64, false);
+    require_true(len_absent.status == |bas|::BYTE_ARRAY_ERR_NOT_BYTE_ARRAY);
+
+    // O(1) zeroed read window succeeds in bounds without materialization; out-of-bounds fails closed.
+    let win_zeroed: |bas|::RuntimeByteArrayReadWindowResult = |bas|::resolve_runtime_byte_array_read_window(false, 0u64, true, 64u64, false, 4u64, 12u64);
+    require_true(win_zeroed.status == |bas|::BYTE_ARRAY_OK && win_zeroed.is_zeroed_view && win_zeroed.window_length == 8u64);
+    let win_oob: |bas|::RuntimeByteArrayReadWindowResult = |bas|::resolve_runtime_byte_array_read_window(false, 0u64, true, 64u64, false, 4u64, 65u64);
+    require_true(win_oob.status == |bas|::BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS);
+
+    // Writing to an unmaterialized zeroed byte array triggers lazy materialization; materialized writes do not.
+    let write_lazy: |bas|::RuntimeByteArrayWritePlan = |bas|::classify_runtime_byte_array_write_materialization(false, 0u64, true, 64u64, 7u64);
+    require_true(write_lazy.status == |bas|::BYTE_ARRAY_OK && write_lazy.needs_lazy_materialization && write_lazy.materialize_byte_length == 64u64);
+    let write_mat: |bas|::RuntimeByteArrayWritePlan = |bas|::classify_runtime_byte_array_write_materialization(true, 64u64, true, 64u64, 7u64);
+    require_true(write_mat.status == |bas|::BYTE_ARRAY_OK && !write_mat.needs_lazy_materialization);
+    let write_oob: |bas|::RuntimeByteArrayWritePlan = |bas|::classify_runtime_byte_array_write_materialization(false, 0u64, true, 64u64, 64u64);
+    require_true(write_oob.status == |bas|::BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS);
+
+    // Original residence scalar byte capture falls back to unmaterialized zeroed byte array.
+    let cap_zeroed: |orig|::ZeroedByteCellCaptureOutcome = |orig|::validate_runtime_byte_cell_capture(false, 0u64, 0u8, true, 64u64, 7u64, true, true);
+    require_true(cap_zeroed.status == |orig|::RESIDENCE_OK && cap_zeroed.from_zeroed_array && cap_zeroed.captured_byte == 0u8);
+    let cap_mat: |orig|::ZeroedByteCellCaptureOutcome = |orig|::validate_runtime_byte_cell_capture(true, 64u64, 171u8, true, 64u64, 7u64, true, true);
+    require_true(cap_mat.status == |orig|::RESIDENCE_OK && !cap_mat.from_zeroed_array && cap_mat.captured_byte == 171u8);
+    require_true(|orig|::validate_runtime_byte_cell_capture(false, 0u64, 0u8, true, 64u64, 64u64, true, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_runtime_byte_cell_capture(false, 0u64, 0u8, true, 64u64, 7u64, false, true).status == |orig|::RESIDENCE_ERR_MALFORMED);
+}

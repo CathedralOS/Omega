@@ -173,6 +173,64 @@ public machine is_zeroed_element(
     m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
 }
 
+public data ZeroByteArrayResult [copy] {
+    found: bool;
+    structural_type: u64;
+    byte_length: u64;
+}
+
+// Mirrors `ArrayInitialization::zero_byte_array`: resolves an unmaterialized
+// non-empty `[u8; N]` member inside a `RepeatedZeroedElement` array.
+public machine resolve_zero_byte_array(
+    table: InitTable,
+    home: InitPlace,
+    element_structural_type: u64,
+    is_byte_array: bool,
+    declared_byte_length: u64
+) -> ZeroByteArrayResult
+    requires table.len <= 8u64
+    requires home.len <= 8u64
+{
+    let zeroed: bool = is_zeroed_element(table, home);
+    transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
+        true -> ZeroByteArrayResult {
+                found: true,
+                structural_type: element_structural_type,
+                byte_length: declared_byte_length
+            },
+        false -> ZeroByteArrayResult { found: false, structural_type: 0u64, byte_length: 0u64 }
+    }
+}
+
+// Mirrors `ArrayInitialization::zero_primitive` guard: bytes inside a zeroed
+// `[u8; N]` array must never materialize as standalone primitive cells.
+public machine zero_primitive_allowed(
+    table: InitTable,
+    home: InitPlace,
+    last_segment_is_fixed_index: bool,
+    parent_is_byte_array: bool,
+    parent_byte_length: u64
+) -> bool
+    requires table.len <= 8u64
+    requires home.len <= 8u64
+{
+    transition (last_segment_is_fixed_index && home.len > 0u64) {
+        true -> {
+            let parent_place: InitPlace = InitPlace {
+                opaque_identity: home.opaque_identity,
+                len: home.len - 1u64,
+                segments: home.segments
+            };
+            let parent_bytes: ZeroByteArrayResult = resolve_zero_byte_array(table, parent_place, 0u64, parent_is_byte_array, parent_byte_length);
+            transition (parent_bytes.found) {
+                true -> false,
+                false -> is_zeroed_element(table, home)
+            }
+        },
+        false -> is_zeroed_element(table, home)
+    }
+}
+
 // Mirrors `ArrayInitialization::prepare_retirement` vacancy staging when a strict
 // initialized ancestor covers the retired root.
 public machine prepare_retirement_vacancy(

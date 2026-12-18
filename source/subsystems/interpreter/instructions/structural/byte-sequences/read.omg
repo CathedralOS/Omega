@@ -182,3 +182,147 @@ public machine validate_component_loan_window(
         }
     }
 }
+
+// O(1), zero-allocation read view over an unmaterialized zeroed byte array.
+// Mirrors `TerminalByteRead::zeroed(length)` and `ByteStorage::Zeroed(usize)`.
+public data ZeroedByteRead [copy] {
+    length: u64;
+}
+
+public machine zeroed_byte_read(
+    length: u64
+) -> ZeroedByteRead {
+    ZeroedByteRead { length: length }
+}
+
+public machine zeroed_read_byte(
+    view: ZeroedByteRead,
+    byte_index: u64
+) -> ByteGetResult {
+    transition (byte_index < view.length) {
+        true -> ByteGetResult { ok: true, byte: 0u8 },
+        false -> ByteGetResult { ok: false, byte: 0u8 }
+    }
+}
+
+machine zeroed_fill_loop(
+    destination: @mutable [u8],
+    byte_index: u64,
+    byte_length: u64
+) -> u8
+    requires byte_index <= byte_length
+    requires byte_length <= destination.length
+    terminates by byte_length - byte_index
+{
+    transition (byte_index >= byte_length) {
+        true -> |st|::BS_OK,
+        false -> {
+            destination[byte_index] = 0u8;
+            zeroed_fill_loop(destination, byte_index + 1u64, byte_length)
+        }
+    }
+}
+
+public machine zeroed_copy_to(
+    view: ZeroedByteRead,
+    destination: @mutable [u8]
+) -> u8 {
+    transition (destination.length != view.length) {
+        true -> |st|::BS_ERR_MALFORMED,
+        false -> zeroed_fill_loop(destination, 0u64, view.length)
+    }
+}
+
+public machine zeroed_equals_zeroed(
+    left: ZeroedByteRead,
+    right: ZeroedByteRead
+) -> bool {
+    left.length == right.length
+}
+
+machine all_contiguous_bytes_zero_loop(
+    bytes: @[u8],
+    start: u64,
+    byte_length: u64,
+    offset: u64
+) -> bool
+    requires offset <= byte_length
+    terminates by byte_length - offset
+{
+    transition (offset >= byte_length) {
+        true -> true,
+        false -> {
+            transition (start > |st|::U64_MAX_VALUE - offset) {
+                true -> false,
+                false -> {
+                    let position: u64 = start + offset;
+                    transition (position >= bytes.length) {
+                        true -> false,
+                        false -> {
+                            transition (bytes[position] != 0u8) {
+                                true -> false,
+                                false -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine zeroed_equals_contiguous(
+    view: ZeroedByteRead,
+    bytes: @[u8],
+    start: u64,
+    byte_length: u64
+) -> bool {
+    transition (view.length != byte_length || start > |st|::U64_MAX_VALUE - byte_length || start + byte_length > bytes.length) {
+        true -> false,
+        false -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, 0u64)
+    }
+}
+
+machine all_cells_zero_loop(
+    cells: @[ScalarByteCell],
+    start: u64,
+    cell_length: u64,
+    offset: u64
+) -> bool
+    requires offset <= cell_length
+    terminates by cell_length - offset
+{
+    transition (offset >= cell_length) {
+        true -> true,
+        false -> {
+            transition (start > |st|::U64_MAX_VALUE - offset) {
+                true -> false,
+                false -> {
+                    let position: u64 = start + offset;
+                    transition (position >= cells.length) {
+                        true -> false,
+                        false -> {
+                            let cell: ScalarByteCell = cells[position];
+                            transition (!cell.is_unsigned_u8 || cell.value != 0u64) {
+                                true -> false,
+                                false -> all_cells_zero_loop(cells, start, cell_length, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine zeroed_equals_cells(
+    view: ZeroedByteRead,
+    cells: @[ScalarByteCell],
+    start: u64,
+    cell_length: u64
+) -> bool {
+    transition (view.length != cell_length || start > |st|::U64_MAX_VALUE - cell_length || start + cell_length > cells.length) {
+        true -> false,
+        false -> all_cells_zero_loop(cells, start, cell_length, 0u64)
+    }
+}

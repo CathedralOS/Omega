@@ -374,3 +374,41 @@ public machine test_wired_all_byte_sequences_entrypoints()
     assert_true(|bs_ep|::bs_write_width_for_bits(true, false, 32u64) == 4u64);
     assert_true(|bs_ep|::bs_write_width_for_bits(false, false, 32u64) == 0u64);
 }
+
+public machine test_zeroed_byte_read_view_bounds_copy_and_equality()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+{
+    let view: |rd|::ZeroedByteRead = |rd|::zeroed_byte_read(4u64);
+    let in_bounds: |rd|::ByteGetResult = |rd|::zeroed_read_byte(view, 3u64);
+    let out_of_bounds: |rd|::ByteGetResult = |rd|::zeroed_read_byte(view, 4u64);
+    assert_true(in_bounds.ok && in_bounds.byte == 0u8);
+    assert_true(!out_of_bounds.ok);
+
+    mutable destination: [u8; 4] = [7u8, 8u8, 9u8, 10u8];
+    assert_true(|rd|::zeroed_copy_to(view, @mutable destination[..]) == |st|::BS_OK);
+    assert_true(destination[0u64] == 0u8 && destination[1u64] == 0u8 && destination[2u64] == 0u8 && destination[3u64] == 0u8);
+    mutable short_dest: [u8; 3] = [1u8, 2u8, 3u8];
+    assert_true(|rd|::zeroed_copy_to(view, @mutable short_dest[..]) == |st|::BS_ERR_MALFORMED);
+
+    assert_true(|rd|::zeroed_equals_zeroed(view, |rd|::zeroed_byte_read(4u64)));
+    assert_true(!|rd|::zeroed_equals_zeroed(view, |rd|::zeroed_byte_read(5u64)));
+
+    let all_zeros: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let nonzero: [u8; 4] = [0u8, 0u8, 1u8, 0u8];
+    assert_true(|rd|::zeroed_equals_contiguous(view, @all_zeros[..], 0u64, 4u64));
+    assert_true(!|rd|::zeroed_equals_contiguous(view, @nonzero[..], 0u64, 4u64));
+    assert_true(!|rd|::zeroed_equals_contiguous(view, @all_zeros[..], 0u64, 3u64));
+
+    let zero_cells: [|rd|::ScalarByteCell; 2] = [
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 }
+    ];
+    let bad_cells: [|rd|::ScalarByteCell; 2] = [
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 5u64 }
+    ];
+    let view2: |rd|::ZeroedByteRead = |rd|::zeroed_byte_read(2u64);
+    assert_true(|rd|::zeroed_equals_cells(view2, @zero_cells[..], 0u64, 2u64));
+    assert_true(!|rd|::zeroed_equals_cells(view2, @bad_cells[..], 0u64, 2u64));
+}

@@ -410,6 +410,17 @@ public machine test_unified_record_storage_bytes_entrypoints()
     assert_true(pl.opaque_identity == 42u64 && pl.len == 0u64);
     let step_ok: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step(0u64, 16u64, 4u64, 2u64);
     let step_oob: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step(0u64, 16u64, 4u64, 4u64);
-    assert_true(step_ok.valid && step_ok.start == 8u64 && step_ok.count == 4u64);
-    assert_true(!step_oob.valid);
+    assert_true(step_ok.ok && step_ok.start == 8u64 && step_ok.count == 4u64);
+    assert_true(!step_oob.ok);
+}
+
+public machine test_zeroed_byte_array_resident_materialization_guard()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+{
+    assert_true(|cs|::needs_zeroed_byte_array_resident_materialization(true, false, true, 64u64));
+    assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(false, false, true, 64u64));
+    assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(true, true, true, 64u64));
+    assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(true, false, false, 64u64));
+    assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(true, false, true, 0u64));
 }

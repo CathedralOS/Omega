@@ -1633,3 +1633,47 @@ public machine test_wired_all_instance_and_program_entrypoints()
     let closed_obs: |sobs|::ObservationRootAdmitResult = |iap_ep|::iap_admit_observation_root(true, 0u32, 0u32, false, @empty_idx[..], 0u32);
     require_true(closed_obs.status == |sobs|::OBS_ERR_CLOSED);
 }
+
+public machine test_storage_observation_zeroed_byte_array_support()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    let empty_owners: [|sobs|::LiveOwnerEntry; 0] = [];
+    let empty_ids: [u64; 0] = [];
+    let with_zeroed: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility_with_zeroed(
+        10u64,
+        10u64,
+        false,
+        true,
+        false,
+        1u64,
+        0u64,
+        @empty_owners[..],
+        0u64,
+        @empty_ids[..],
+        0u64,
+        true
+    );
+    require_true(with_zeroed.eligible && with_zeroed.root_has_byte_storage);
+
+    let without_zeroed: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility_with_zeroed(
+        10u64,
+        10u64,
+        false,
+        true,
+        false,
+        1u64,
+        0u64,
+        @empty_owners[..],
+        0u64,
+        @empty_ids[..],
+        0u64,
+        false
+    );
+    require_true(without_zeroed.eligible && !without_zeroed.root_has_byte_storage);
+
+    let leaf_zeroed: |sobs|::ByteLeafObservationOutcome = |sobs|::observe_byte_array_leaf_storage(false, 0u64, true, 64u64, false);
+    require_true(leaf_zeroed.status == |sobs|::OBS_OK && leaf_zeroed.is_zeroed_view && leaf_zeroed.byte_length == 64u64);
+    let leaf_opaque: |sobs|::ByteLeafObservationOutcome = |sobs|::observe_byte_array_leaf_storage(false, 0u64, false, 0u64, false);
+    require_true(leaf_opaque.status == |sobs|::OBS_ERR_OPAQUE_CONTENTS);
+}
