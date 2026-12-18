@@ -40,6 +40,35 @@ public machine sr_empty_bound(
     |rs|::empty_bound()
 }
 
+public machine sr_compute_flags_live_on_entry_into(
+    blocks: @[|rs|::FlagsLiveBlock],
+    live_on_entry: @mutable [bool]
+) {
+    |rs|::compute_flags_live_on_entry_into(blocks, live_on_entry);
+}
+
+public machine sr_propagate_single_def_copy_consts_csr(
+    vreg_count: u64,
+    def_counts: @[u8],
+    copy_edges: @[|rs|::CopyConstEdge],
+    has_const: @mutable [bool],
+    const_values: @mutable [u64],
+    copy_offsets: @mutable [u64],
+    copy_targets: @mutable [u64],
+    worklist: @mutable [u64]
+) -> u64
+    requires vreg_count <= 256u64
+    requires def_counts.length >= vreg_count
+    requires has_const.length >= vreg_count
+    requires const_values.length >= vreg_count
+    requires copy_offsets.length >= vreg_count + 1u64
+    requires copy_targets.length >= copy_edges.length
+    requires worklist.length >= vreg_count
+    ensures result <= vreg_count
+{
+    |rs|::propagate_single_def_copy_consts_csr(vreg_count, def_counts, copy_edges, has_const, const_values, copy_offsets, copy_targets, worklist)
+}
+
 // 5. shifted_word_and_flags.omg
 public machine sr_empty_word_fold(
 ) -> |swf|::WordFoldResult {

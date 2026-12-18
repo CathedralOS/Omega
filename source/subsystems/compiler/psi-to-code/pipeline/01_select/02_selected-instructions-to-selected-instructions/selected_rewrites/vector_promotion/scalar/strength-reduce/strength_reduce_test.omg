@@ -1029,7 +1029,7 @@ public machine test_single_def_copy_const_csr_propagation(
     mutable copy_targets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let total: u64 = |rs|::propagate_single_def_copy_consts_csr(
+    let total: u64 = |sre|::sr_propagate_single_def_copy_consts_csr(
         6u64,
         @def_counts[..],
         @copy_edges[..],
@@ -1045,6 +1045,21 @@ public machine test_single_def_copy_const_csr_propagation(
     require_true(has_const[3u64] && const_values[3u64] == 42u64);
     require_true(has_const[4u64] && const_values[4u64] == 42u64);
     require_true(!has_const[5u64]);
+
+    // Fail-closed / empty-seed twin: no initial constants yields 0 known constants.
+    mutable none_const: [bool; 6] = [false, false, false, false, false, false];
+    mutable none_vals: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_total: u64 = |sre|::sr_propagate_single_def_copy_consts_csr(
+        6u64,
+        @def_counts[..],
+        @copy_edges[..],
+        @mutable none_const[..],
+        @mutable none_vals[..],
+        @mutable copy_offsets[..],
+        @mutable copy_targets[..],
+        @mutable worklist[..]
+    );
+    require_true(zero_total == 0u64 && !none_const[1u64]);
 }
 
 public machine test_strength_reduce_word_flags_and_range_fail_closed(
@@ -1762,7 +1777,7 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
         }
     ];
     mutable live: [bool; 4];
-    |rs|::compute_flags_live_on_entry_into(@cfg[..], @mutable live[..]);
+    |sre|::sr_compute_flags_live_on_entry_into(@cfg[..], @mutable live[..]);
     require_true(live[0u64] && !live[1u64] && live[2u64] && live[3u64]);
 
     // Negative twin: non-dense block IDs fail closed (`true`).
@@ -1785,7 +1800,7 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
         }
     ];
     mutable sparse_live: [bool; 2];
-    |rs|::compute_flags_live_on_entry_into(@sparse_cfg[..], @mutable sparse_live[..]);
+    |sre|::sr_compute_flags_live_on_entry_into(@sparse_cfg[..], @mutable sparse_live[..]);
     require_true(sparse_live[0u64] && sparse_live[1u64]);
 }
 
