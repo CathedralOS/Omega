@@ -912,6 +912,103 @@ fn layout_queries_publish_through_a_transparent_record_alias() {
 }
 
 #[test]
+fn fixed_layout_recasts_require_writable_backing_and_exact_size() {
+    let source = r#"
+        public machine main() {
+            mutable words: [u32; 3] = [11u32, 23u32, 37u32];
+            let bytes: @mutable [u8; 4] = @mutable words[1..2] as @mutable [u8; 4];
+            bytes[0] = 0u8;
+        }
+    "#;
+    check_additive_pipeline(source).expect("one writable word holds four bytes");
+    for (from, to) in [
+        ("mutable words:", "let words:"),
+        ("@mutable words[", "@words["),
+        ("1..2", "1..3"),
+        ("1..2", "3..4"),
+        ("1..2", "2..1"),
+    ] {
+        assert!(
+            check_additive_pipeline(&source.replace(from, to)).is_err(),
+            "{to}"
+        );
+    }
+}
+
+#[test]
+fn fixed_layout_window_requires_the_payload_guard_before_lending() {
+    let source = r#"
+        data Packet [copy] requires self.count >= 42u32 { count: u32; }
+        machine consume(packet: @Packet) -> u32 { packet.count }
+        machine read_count(words: @mutable [u32; 3]) -> u32 {
+            let view: @mutable Packet = @mutable words[1..2] as @mutable Packet;
+            transition view.count >= 42u32 {
+                true -> consume(@$view),
+                false -> 0u32
+            }
+        }
+    "#;
+    check_additive_pipeline(source).expect("guard establishes the borrowed packet");
+    for guard in ["true", "view.count >= 41u32"] {
+        let unchecked = source.replace("view.count >= 42u32", guard);
+        let Err(errors) = check_additive_pipeline(&unchecked) else {
+            panic!("packet escaped with guard {guard}");
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("unestablished recast target")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_layout_field_casts_report_the_declared_predicate() {
+    for (carrier, predicate, required, valid, invalid) in [
+        (
+            "u64",
+            "self >= 42u64 && self <= 42u64",
+            "self >= 42 && self <= 42",
+            "42u64",
+            "41u64",
+        ),
+        (
+            "u3",
+            "self >= 5u3 && self <= 7u3",
+            "self >= 5 && self <= 7",
+            "5u3",
+            "4u3",
+        ),
+    ] {
+        let program = |literal: &str| {
+            format!(
+                r#"
+            public domain {carrier}::Delivered requires {predicate};
+            data Payload [copy] {{ field: {carrier} in Delivered; }}
+            machine make() -> Payload {{
+                mutable value: Payload;
+                value.field = {literal} as +Delivered;
+                value
+            }}
+        "#
+            )
+        };
+        check_additive_pipeline(&program(valid)).expect("field satisfies its declared bound");
+        let Err(errors) = check_additive_pipeline(&program(invalid)) else {
+            panic!("accepted {invalid} in {carrier}::Delivered");
+        };
+        let obligation = format!("domain `{carrier}::Delivered` requires `{required}`");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(&obligation)),
+            "{carrier} expected {obligation}, got {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn layout_storage_preserves_nested_copy_permission() {
     let root = repo_root();
     let library = root.join("source/library");
