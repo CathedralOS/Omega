@@ -30,6 +30,7 @@ public const CONTRACT_WASM32_WASI_P2: u8 = 9u8;
 public const CONTRACT_WASM64_WASI: u8 = 10u8;
 public const CONTRACT_WASM64_FREESTANDING: u8 = 11u8;
 public const CONTRACT_ALPHA_BOOTSTRAP: u8 = 12u8;
+public const CONTRACT_LINUX_RISCV64: u8 = 13u8;
 public const CONTRACT_COUNT: u64 = |installed|::ENTRY_PKG_COUNT;
 
 public const SUPPLIER_NONE: u8 = 0u8;
@@ -302,24 +303,25 @@ public machine select_product_entries(
     output.count = 0;
     output.mask = 0;
     match implicit_main || has_registered_tests {
-        true -> collect_defaults(output, 0),
+        true -> collect_defaults(output, @|targets|::PROFILE_ALL_ORDER[..], 0),
         false -> SEED_OK
     }
 
     machine collect_defaults(
         output: @mutable EntryContractSelection,
+        profiles: @[u8],
         index: u64
     ) -> u8
-        requires index <= 15
-        terminates by 15 - index
+        requires index <= profiles.length
+        terminates by profiles.length - index
     {
-        transition index == 15 {
+        transition index == profiles.length {
             true -> SEED_OK,
             false -> {
-                let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_ALL_ORDER[index]);
+                let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profiles[index]);
                 let status: u8 = select_entry_slot(output, slot, false);
                 transition status == SEED_OK {
-                    true -> collect_defaults(output, index + 1),
+                    true -> collect_defaults(output, profiles, index + 1),
                     false -> status
                 }
             }

@@ -60,6 +60,7 @@ machine rust_commitment(
         11 -> "\xdb\x8d\x68\x32\x09\xcd\x9f\x55\x77\x42\xf4\x52\x9a\x0f\x07\x4f\x5a\x66\xc2\x90\x5b\xaa\x3a\xa3\x1f\xb9\x14\xa5\xe9\xae\xc3\x77",
         12 -> "\x0b\x13\x55\x90\x09\x4d\x11\x71\xd7\x03\xb6\xe6\xbf\x39\x31\xef\x62\xa7\x4e\x4b\x0f\x07\xe9\xdb\x98\x81\x04\x53\x84\x1c\x48\x37",
         13 -> "\xf2\xbc\x1e\xee\xce\xcb\x1e\xfd\xad\x1d\xb0\xf4\x9d\x34\x78\x2d\x8e\x06\xd1\x8d\x84\xfc\x96\xf9\xcb\xf0\xcd\x16\x60\x7e\x52\xb7",
+        14 -> "\xa4\x92\x46\xc8\x0d\xa4\xa1\x54\x53\x62\xac\xcf\xb4\xa4\xc7\x51\xb2\x12\x0d\xb2\x3f\x19\xaf\x9b\x43\x1d\x4b\x6d\x60\x11\xe3\x09",
         _ -> {
             mutable absent: [u8; 32];
             absent
@@ -77,21 +78,22 @@ public machine default_product_contracts(
     require_true(|selection|::select_product_entries(true, false, @mutable selected) == |selection|::SEED_OK);
     let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(status == |selection|::SEED_OK && storage.bytes[0] == 57);
-    require_true(storage.sources.file_count == 21 && storage.sources.plan.toolchain_seeded_count == 13 && storage.sources.installed_mask == 8191);
-    check_profiles(storage, 0)
+    require_true(storage.sources.file_count == 22 && storage.sources.plan.toolchain_seeded_count == 14 && storage.sources.installed_mask == 16383);
+    check_profiles(storage, @|targets|::PROFILE_ALL_ORDER[..], 0)
 
     machine check_profiles(
         storage: @Storage,
+        profiles: @[u8],
         index: u64
     )
-        requires index <= 15
+        requires index <= profiles.length
         crashes? Trap
-        terminates by 15 - index
+        terminates by profiles.length - index
     {
-        transition index < 15 {
+        transition index < profiles.length {
             false -> {},
             true -> {
-                let profile: u8 = |targets|::PROFILE_ALL_ORDER[index];
+                let profile: u8 = profiles[index];
                 let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
                 let package: u8 = slot.physical_contract_package;
                 mutable projection: |driver|::SourceTargetProfile;
@@ -107,7 +109,7 @@ public machine default_product_contracts(
                     },
                     false -> {}
                 };
-                check_profiles(storage, index + 1)
+                check_profiles(storage, profiles, index + 1)
             }
         }
     }
