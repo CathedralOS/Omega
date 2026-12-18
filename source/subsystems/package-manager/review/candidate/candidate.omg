@@ -1,27 +1,19 @@
+// Entry point for `source/subsystems/package-manager/review/candidate`.
 // Two-pass candidate package review orchestration and pass-level review round.
-// Mirrors `source-rust/subsystems/package-manager/review/candidate/candidate.rs`
-// and `source-rust/subsystems/package-manager/review/candidate/occurrences.rs` 1:1.
 //
-// Composes:
-//   - `review_set.omg` (`CompilerIssuedPackageReviewSet`, `verify_selected_source_custody`)
-//   - `semantic_bindings.omg` (`semantic_bindings_by_consumer`, `candidate_semantic_binding_inputs`)
-//   - `occurrences.omg` (`reserve_retained_policy_bytes`, `validate_dependency_build_handoff`,
-//     `propagate_root_service_audits`)
-//   - `bundled_review_store.omg` (`RetainedReviewTable`, `retained_review_lookup`)
-//   - `{pm_candidate_review_and_roster}` (`derive_occurrence_roster`,
-//     `check_build_activation_admitted`, `verify_compiled_occurrence_invariants`,
-//     `decide_prior_occurrence_action`)
-//   - `{pm_candidate_errors_and_timings}` (`select_candidate_pass_plan`,
-//     `retain_source_reviews_for_pass`)
-//
-// Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+// Directory map:
+// - `candidate.omg` — package entry point, two-pass orchestration, and unified facade entrypoints
+// - `bundled_review_store.omg` — retained bundled review cache and verification store
+// - `records/` — occurrence policies, review sets, and consumer semantic bindings (`occurrences`, `review_set`, `semantic_bindings`)
+// - `candidate-errors-and-timings/`, `candidate-review-and-roster/` — child review subpackages
 
 use {pm_candidate_errors_and_timings}/candidate_errors_and_timings.omg as cand_err;
 use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
+use {wire}/hashes/sha256.omg as sha;
 use bundled_review_store.omg as brs;
-use occurrences.omg as occ;
-use review_set.omg as rs;
-use semantic_bindings.omg as sb;
+use records/occurrences.omg as occ;
+use records/review_set.omg as rs;
+use records/semantic_bindings.omg as sb;
 
 public const CAND_MAX_PACKAGES: u64 = 32u64;
 public const CAND_MAX_OCCURRENCES: u64 = 32u64;
@@ -2042,4 +2034,213 @@ public machine review_resolved_packages_two_pass(
     bufs.pass2_reviews.count = pass2_review_count;
     bufs.final_reviews.count = final_review_count;
     outcome
+}
+
+// Unified package entrypoints.
+
+public machine cand_has_non_empty_accounting(
+    receipt_count: u64
+) -> bool {
+    |cand_err|::has_non_empty_accounting(receipt_count)
+}
+
+public machine cand_build_activation_admitted_status(
+    has_execution_profile: bool,
+    masks: @[u8],
+    package_count: u64
+) -> u8
+    requires package_count <= masks.length
+{
+    let res: |cand_ros|::AdmitResult = |cand_ros|::check_build_activation_admitted(has_execution_profile, masks, package_count);
+    res.status
+}
+
+public machine cand_compute_bundled_review_key(
+    h: @mutable |sha|::Sha256,
+    inputs: @|brs|::ReviewKeyInputs,
+    toolchain_root: @[u8],
+    package_name: @[u8],
+    directory: @[u8],
+    checked_target_name: @[u8],
+    execution_profile_name: @[u8]
+) -> |brs|::ReviewKeyResult {
+    |brs|::compute_review_store_key(h, inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
+}
+
+public machine cand_encode_bundled_review_entry(
+    h: @mutable |sha|::Sha256,
+    key: @[u8; 32],
+    meta_bytes: @[u8],
+    policy_canonical_bytes: @[u8],
+    recorded_policy_bytes: u64,
+    recorded_policy_commitment: @[u8; 32],
+    out: @mutable [u8]
+) -> |brs|::ReviewEncodeResult {
+    |brs|::encode_verified_review_entry(h, key, meta_bytes, policy_canonical_bytes, recorded_policy_bytes, recorded_policy_commitment, out)
+}
+
+public machine cand_decode_bundled_review_entry(
+    h: @mutable |sha|::Sha256,
+    expected_key: @[u8; 32],
+    expected_policy_commitment: @[u8; 32],
+    verify_policy_commitment: bool,
+    bytes: @[u8]
+) -> |brs|::ReviewDecodeResult {
+    |brs|::decode_verified_review_entry(h, expected_key, expected_policy_commitment, verify_policy_commitment, bytes)
+}
+
+public machine cand_verify_native_operation_authority(
+    name: @[u8],
+    atom_mask: u8
+) -> u8
+    reaches none
+{
+    |brs|::verify_native_operation_authority(name, atom_mask)
+}
+
+public machine cand_matches_bundled_review_occurrence(
+    input: @|brs|::BundledReviewOccurrenceMatchInput,
+    record_package_name: @[u8],
+    occurrence_package_name: @[u8]
+) -> bool
+    reaches none
+{
+    |brs|::matches_bundled_review_occurrence(input, record_package_name, occurrence_package_name)
+}
+
+public machine cand_reserve_retained_policy_bytes(
+    current_bytes: u64,
+    additional_bytes: u64
+) -> |occ|::ReservePolicyBytesResult
+    reaches none
+{
+    |occ|::reserve_retained_policy_bytes(current_bytes, additional_bytes)
+}
+
+public machine cand_validate_dependency_build_handoff(
+    dependency_identity: u64,
+    required_purpose: u8,
+    consumer_checked_target: u64,
+    record: |occ|::DependencyHandoffRecord
+) -> |occ|::HandoffCheckVerdict
+    reaches none
+{
+    |occ|::validate_dependency_build_handoff(dependency_identity, required_purpose, consumer_checked_target, record)
+}
+
+public machine cand_is_eligible_bundled_review_context(
+    restricted_build_requests_empty: bool,
+    preparations_empty: bool,
+    snapshot_is_activation: bool,
+    is_bundled_lineage: bool,
+    is_bundled_resolution: bool
+) -> bool
+    reaches none
+{
+    |occ|::is_eligible_bundled_review_context(
+        restricted_build_requests_empty,
+        preparations_empty,
+        snapshot_is_activation,
+        is_bundled_lineage,
+        is_bundled_resolution
+    )
+}
+
+public machine cand_verify_selected_source_custody_slice(
+    entries: @[|rs|::SourceCustodyEntry],
+    count: u64,
+    compiling_package: u32,
+    scope_packages: @[u32],
+    phase: u8
+) -> |rs|::CustodyVerifyResult {
+    |rs|::verify_selected_source_custody_slice(entries, count, compiling_package, scope_packages, phase)
+}
+
+public machine cand_retained_review_lookup_slice(
+    slots: @[|brs|::RetainedReviewSlot],
+    count: u64,
+    key: @[u8; 32]
+) -> |brs|::RetainedLookupResult
+    reaches none
+{
+    |brs|::retained_review_lookup_slice(slots, count, key)
+}
+
+public machine cand_retained_review_insert_slice(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    count: u64,
+    slot: |brs|::RetainedReviewSlot
+) -> |brs|::RetainedInsertResult
+    reaches none
+{
+    |brs|::retained_review_insert_slice(slots, count, slot)
+}
+
+public machine cand_semantic_bindings_by_consumer_into(
+    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_count: u64,
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    roster: @[|sb|::OccurrenceRosterEntry],
+    inputs: @[|sb|::ConsumerScopedSemanticBindingReviewInput],
+    out_groups: @mutable [|sb|::ConsumerBindingGroup]
+) -> |sb|::SemanticBindingsSliceResult {
+    |sb|::semantic_bindings_by_consumer_into(
+        custody_entries,
+        custody_count,
+        target_profile_id,
+        has_execution_profile,
+        execution_profile_id,
+        roster,
+        inputs,
+        out_groups
+    )
+}
+
+public machine cand_candidate_semantic_binding_inputs_slice(
+    reviews: @[|rs|::CompilerIssuedPackageReview],
+    review_count: u64,
+    root_package_id: u32,
+    out: @mutable [|sb|::ConsumerScopedSemanticBindingReviewInput]
+) -> |sb|::CandidateInputsResult {
+    |sb|::candidate_semantic_binding_inputs_slice(reviews, review_count, root_package_id, out)
+}
+
+public machine cand_retained_review_build_sorted_slice(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    count: u64
+) -> |brs|::RetainedInsertResult
+    ensures result.count <= slots.length
+    reaches none
+{
+    |brs|::retained_review_build_sorted_slice(slots, count)
+}
+
+public machine cand_retained_review_merge_sorted_slice(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    current_count: u64,
+    additions: @[|brs|::RetainedReviewSlot]
+) -> |brs|::RetainedInsertResult
+    ensures result.count <= slots.length
+    reaches none
+{
+    |brs|::retained_review_merge_sorted_slice(slots, current_count, additions)
+}
+
+public machine cand_review_slice_count_for(
+    reviews: @[|rs|::CompilerIssuedPackageReview],
+    count: u64,
+    package_id: u32
+) -> u64 {
+    |rs|::review_slice_count_for(reviews, count, package_id)
+}
+
+public machine cand_review_slice_occurrence(
+    reviews: @[|rs|::CompilerIssuedPackageReview],
+    count: u64,
+    package_id: u32,
+    purpose: u8
+) -> |rs|::OptReviewIndex {
+    |rs|::review_slice_occurrence(reviews, count, package_id, purpose)
 }
