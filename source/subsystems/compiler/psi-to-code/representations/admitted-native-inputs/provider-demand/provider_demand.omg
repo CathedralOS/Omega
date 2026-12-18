@@ -584,49 +584,97 @@ machine expand_physical_arrival_iter(
     }
 }
 
-// Insertion sort + in-place dedup for u32 boundary IDs (skips when len <= 1).
-machine insert_u32_iter(
-    buf: @mutable [u32],
-    pos: u64,
-    key: u32
+// In-place O(N log N) binary heapsort + dedup for u32 boundary IDs (skips when len <= 1).
+machine heapsort_u32_prefix(
+    values: @mutable [u32],
+    count: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires count <= values.length
 {
-    transition (pos == 0u64) {
-        true -> {
-            buf[0u64] = key;
-        },
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            let prev: u32 = buf[pos - 1u64];
-            transition (prev <= key) {
-                true -> {
-                    buf[pos] = key;
-                },
-                false -> {
-                    buf[pos] = prev;
-                    insert_u32_iter(buf, pos - 1u64, key)
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [u32],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index] < heap[largest_child] {
+                            true -> {
+                                let saved: u32 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_u32_iter(
-    buf: @mutable [u32],
-    len: u64,
-    idx: u64
-)
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
-    transition (idx >= len) {
-        true -> {
-        },
-        false -> {
-            let key: u32 = buf[idx];
-            insert_u32_iter(buf, idx, key);
-            sort_u32_iter(buf, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: u32 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -665,7 +713,7 @@ public machine sort_and_dedup_boundaries(
     transition (len <= 1u64) {
         true -> len,
         false -> {
-            sort_u32_iter(buf, len, 1u64);
+            heapsort_u32_prefix(buf, len);
             dedup_sorted_u32_iter(buf, len, 1u64, 1u64)
         }
     }
