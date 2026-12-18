@@ -68,20 +68,26 @@ public machine fnv_recommended_buckets(
                 true -> FNV_MIN_BUCKET_CAPACITY,
                 false -> target
             };
-            next_pow2(FNV_MIN_BUCKET_CAPACITY, floored, 64u64)
+            next_pow2(FNV_MIN_BUCKET_CAPACITY, floored)
         }
     }
 
     machine next_pow2(
         current: u64,
-        target: u64,
-        steps_remaining: u64
+        target: u64
     ) -> u64
-        terminates by steps_remaining
+        requires current >= 1u64 && current <= target
+        terminates by target -current
     {
-        transition steps_remaining == 0u64 || current >= target || current >= 9223372036854775808u64 {
+        transition current >= target || current >= 9223372036854775808u64 {
             true -> current,
-            false -> next_pow2(current << 1u64, target, steps_remaining - 1u64)
+            false -> {
+                let doubled: u64 = current + current;
+                transition doubled >= target {
+                    true -> doubled,
+                    false -> next_pow2(doubled, target)
+                }
+            }
         }
     }
 }

@@ -882,7 +882,7 @@ public machine realized_service_permissions_new_slice(
         requires heap_size <= table.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_rows_heap_down(table, text_pool, heap_size, parent_index, 64u64);
+        sift_rows_heap_down(table, text_pool, heap_size, parent_index);
         match parent_index == 0u64 {
             true -> {},
             false -> build_rows_max_heap(table, text_pool, heap_size, parent_index - 1u64)
@@ -905,7 +905,7 @@ public machine realized_service_permissions_new_slice(
                 let largest_row: RealizedPermissionRow = table[0u64];
                 table[0u64] = table[swap_index];
                 table[swap_index] = largest_row;
-                sift_rows_heap_down(table, text_pool, swap_index, 0u64, 64u64);
+                sift_rows_heap_down(table, text_pool, swap_index, 0u64);
                 drain_rows_max_heap(table, text_pool, swap_index)
             }
         }
@@ -915,41 +915,36 @@ public machine realized_service_permissions_new_slice(
         table: @mutable [RealizedPermissionRow],
         text_pool: @[u8],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         reaches none
         requires heap_size <= table.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        match remaining_depth == 0u64 {
-            true -> {},
-            false -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match compare_realized_rows(table[left_child], table[right_child], text_pool) == ORDERING_LESS {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                match compare_realized_rows(table[root_index], table[largest_child], text_pool) == ORDERING_LESS && largest_child < heap_size
+                        && heap_size - largest_child < heap_size - root_index {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match compare_realized_rows(table[left_child], table[right_child], text_pool) == ORDERING_LESS {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match compare_realized_rows(table[root_index], table[largest_child], text_pool) == ORDERING_LESS {
-                            false -> {},
-                            true -> {
-                                let root_row: RealizedPermissionRow = table[root_index];
-                                table[root_index] = table[largest_child];
-                                table[largest_child] = root_row;
-                                sift_rows_heap_down(table, text_pool, heap_size, largest_child, remaining_depth - 1u64)
-                            }
-                        }
+                        let root_row: RealizedPermissionRow = table[root_index];
+                        table[root_index] = table[largest_child];
+                        table[largest_child] = root_row;
+                        sift_rows_heap_down(table, text_pool, heap_size, largest_child)
                     }
                 }
             }
@@ -1389,7 +1384,7 @@ public machine collect_component_assumptions_slice(
         requires heap_size <= list.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_assumptions_heap_down(list, heap_size, parent_index, 64u64);
+        sift_assumptions_heap_down(list, heap_size, parent_index);
         match parent_index == 0u64 {
             true -> {},
             false -> build_assumptions_max_heap(list, heap_size, parent_index - 1u64)
@@ -1411,7 +1406,7 @@ public machine collect_component_assumptions_slice(
                 let largest_row: PackagePolicyComponentAssumption = list[0u64];
                 list[0u64] = list[swap_index];
                 list[swap_index] = largest_row;
-                sift_assumptions_heap_down(list, swap_index, 0u64, 64u64);
+                sift_assumptions_heap_down(list, swap_index, 0u64);
                 drain_assumptions_max_heap(list, swap_index)
             }
         }
@@ -1420,41 +1415,35 @@ public machine collect_component_assumptions_slice(
     machine sift_assumptions_heap_down(
         list: @mutable [PackagePolicyComponentAssumption],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         reaches none
         requires heap_size <= list.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        match remaining_depth == 0u64 {
-            true -> {},
-            false -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match compare_component_assumptions(list[left_child], list[right_child]) == ORDERING_LESS {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                match compare_component_assumptions(list[root_index], list[largest_child]) == ORDERING_LESS && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match compare_component_assumptions(list[left_child], list[right_child]) == ORDERING_LESS {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match compare_component_assumptions(list[root_index], list[largest_child]) == ORDERING_LESS {
-                            false -> {},
-                            true -> {
-                                let root_row: PackagePolicyComponentAssumption = list[root_index];
-                                list[root_index] = list[largest_child];
-                                list[largest_child] = root_row;
-                                sift_assumptions_heap_down(list, heap_size, largest_child, remaining_depth - 1u64)
-                            }
-                        }
+                        let root_row: PackagePolicyComponentAssumption = list[root_index];
+                        list[root_index] = list[largest_child];
+                        list[largest_child] = root_row;
+                        sift_assumptions_heap_down(list, heap_size, largest_child)
                     }
                 }
             }

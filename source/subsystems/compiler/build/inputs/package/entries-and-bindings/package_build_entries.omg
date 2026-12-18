@@ -565,7 +565,7 @@ public machine package_build_entries_contains(
                                 1u8 -> true,
                                 2u8 -> {
                                     transition last_idx > 1u64 {
-                                        true -> search_entry(name_bytes, sorted_entries, target_path, 1u64, last_idx, last_idx - 1u64),
+                                        true -> search_entry(name_bytes, sorted_entries, target_path, 1u64, last_idx - 1u64),
                                         false -> false
                                     }
                                 },
@@ -583,25 +583,33 @@ public machine package_build_entries_contains(
         bytes: @[u8],
         entries: @[PackageBuildEntryRow],
         target: @[u8],
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        terminates by remaining_steps
+        requires low_index <= entries.length && remaining_span <= entries.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> false,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= entries.length {
-                    true -> false,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < entries.length - low_index {
+                    false -> false,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let candidate: PackageBuildEntryRow = entries[midpoint];
                         let ordering: u8 = compare_name_with_slice(bytes, candidate.name_start, candidate.name_length, target);
                         transition ordering {
                             1u8 -> true,
-                            0u8 -> search_entry(bytes, entries, target, midpoint + 1u64, high, remaining_steps - 1u64),
-                            2u8 -> search_entry(bytes, entries, target, low, midpoint, remaining_steps - 1u64),
+                            0u8 -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                    true -> search_entry(bytes, entries, target, next_low, next_span),
+                                    false -> false
+                                }
+                            },
+                            2u8 -> search_entry(bytes, entries, target, low_index, half_span),
                             _ -> false
                         }
                     }
