@@ -318,9 +318,23 @@ pub(super) fn recognize(
         .iter()
         .filter_map(|&id| function.block(id))
         .flat_map(|block| &block.instructions);
-    let lane = instructions
-        .clone()
-        .find_map(|instruction| load_width(instruction.kind))?;
+    let mut lane = None;
+    let mut has_select = false;
+    for instruction in instructions.clone() {
+        if lane.is_none() {
+            lane = load_width(instruction.kind);
+        }
+        if matches!(instruction.kind, Kind::SelectI64 { .. }) {
+            has_select = true;
+        }
+        if lane.is_some() && has_select {
+            break;
+        }
+    }
+    let lane = lane?;
+    if !has_select {
+        return None;
+    }
     let bytes = lane.bits / 8;
     let extent = u64::from(bytes);
     if matches!(limit, LoopLimit::Constant(end) if !(16 / extent..=u64::MAX / extent).contains(&end))
@@ -479,8 +493,8 @@ pub(super) fn recognize(
     {
         return None;
     }
-    let mut sources = Vec::new();
-    for read in &body.reads {
+    let mut source_places = [None; 2];
+    for (slot, read) in source_places.iter_mut().zip(&body.reads) {
         let VecDagNode::Load { base, place, .. } = *read else {
             return None;
         };
@@ -495,8 +509,9 @@ pub(super) fn recognize(
         {
             return None;
         }
-        sources.push(place);
+        *slot = Some(place);
     }
+    let sources = [source_places[0]?, source_places[1]?];
     if let LoopOutput::Store { base, place, .. } = output
         && (skipped(base.root_vreg())
             || body.values.contains_key(&base.root_vreg())
@@ -538,4 +553,46 @@ pub(super) fn recognize(
         narrow: None,
         widening: false,
     })
+}
+
+#[cfg(test)]
+mod operation_tests {
+    use super::*;
+
+    #[test]
+    fn operation_new_maps_all_supported_ordered_and_wrapped_forms() {
+        assert_eq!(
+            Operation::new(Difference::Ordered { signed: false }, 1),
+            Some(Operation::Ordered(PackedDifferenceOp::AbsDiffU8x16))
+        );
+        assert_eq!(
+            Operation::new(Difference::Ordered { signed: false }, 2),
+            Some(Operation::Ordered(PackedDifferenceOp::AbsDiffU16x8))
+        );
+        assert_eq!(
+            Operation::new(Difference::Ordered { signed: true }, 2),
+            Some(Operation::SignedHalfwords)
+        );
+        assert_eq!(
+            Operation::new(Difference::Ordered { signed: false }, 4),
+            Some(Operation::Ordered(PackedDifferenceOp::AbsDiffU32x4))
+        );
+        assert_eq!(
+            Operation::new(Difference::Ordered { signed: true }, 4),
+            Some(Operation::Ordered(PackedDifferenceOp::AbsDiffI32x4))
+        );
+        assert_eq!(
+            Operation::new(Difference::Wrapped, 2),
+            Some(Operation::WrappedHalfwords)
+        );
+        assert_eq!(
+            Operation::new(Difference::Wrapped, 4),
+            Some(Operation::WrappedWords)
+        );
+        assert_eq!(
+            Operation::new(Difference::Ordered { signed: true }, 1),
+            None
+        );
+        assert_eq!(Operation::new(Difference::Wrapped, 1), None);
+    }
 }

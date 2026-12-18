@@ -9,6 +9,7 @@ use auto_vectorize_widening.omg as avw;
 use auto_vectorize_saturating.omg as avs;
 use auto_vectorize_memory_index.omg as avm;
 use auto_vectorize_reduction.omg as avr;
+use auto_vectorize_abs_diff.omg as ava;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -2149,4 +2150,74 @@ public machine test_auto_vectorize_reduction_recurrence_and_finish(
     require_true(fin_ok.ok && fin_ok.input_idx == 0u64 && fin_ok.has_multiplier && fin_ok.multiplier_idx == 1u64 && fin_ok.new_dag_len == 2u64);
     let fin_conflict: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 15u32, @h_conflict[..], 2u64, 1u32);
     require_true(!fin_conflict.ok && fin_conflict.new_dag_len == 3u64);
+}
+
+public machine test_auto_vectorize_abs_diff_expression_and_accumulate(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    // 1. Operation::new mapping across ordered & wrapped lane widths.
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 1u8) == |ava|::ABS_OP_U8X16);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 2u8) == |ava|::ABS_OP_U16X8);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_SIGNED, 2u8) == |ava|::ABS_OP_SIGNED_HALFWORDS);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 4u8) == |ava|::ABS_OP_U32X4);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_SIGNED, 4u8) == |ava|::ABS_OP_I32X4);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_WRAPPED, 2u8) == |ava|::ABS_OP_WRAPPED_HALFWORDS);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_WRAPPED, 4u8) == |ava|::ABS_OP_WRAPPED_WORDS);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_SIGNED, 1u8) == |ava|::ABS_OP_NONE);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_WRAPPED, 1u8) == |ava|::ABS_OP_NONE);
+
+    // 2. Ordered subtraction select (mirroring `expression::tests::ordered_subtractions_must_use_the_compared_operands_and_order`).
+    let ext_s16: |ava|::AbsExtension = |ava|::AbsExtension { bits: 16u8, signed: true };
+    let ext_u16: |ava|::AbsExtension = |ava|::AbsExtension { bits: 16u8, signed: false };
+    let ext_s8: |ava|::AbsExtension = |ava|::AbsExtension { bits: 8u8, signed: true };
+    let left: |ava|::AbsDiffValue = |ava|::abs_val_input(0u8, @ext_s16);
+    let right: |ava|::AbsDiffValue = |ava|::abs_val_input(1u8, @ext_s16);
+    let fwd: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@left, @right);
+    let rev: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@right, @left);
+    let zero: |ava|::AbsDiffValue = |ava|::abs_val_zero();
+
+    let sel_ge: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_GE, @left, @right, @fwd, @rev, @ext_s16);
+    require_true(sel_ge.kind == |ava|::VAL_MAGNITUDE && sel_ge.diff_form == |ava|::DIFF_ORDERED_SIGNED && sel_ge.ext0.bits == 64u8);
+    let sel_lt_inv: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @left, @right, @rev, @fwd, @ext_s16);
+    require_true(sel_lt_inv.kind == |ava|::VAL_MAGNITUDE && sel_lt_inv.diff_form == |ava|::DIFF_ORDERED_SIGNED);
+    let sel_swap: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LE, @right, @left, @fwd, @rev, @ext_s16);
+    require_true(sel_swap.kind == |ava|::VAL_MAGNITUDE && sel_swap.diff_form == |ava|::DIFF_ORDERED_SIGNED);
+    // Negative twins: reversed select, duplicate branches, unsigned compare on signed input.
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_I64_GE, @left, @right, @rev, @fwd, @ext_s16).kind == |ava|::VAL_NONE);
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_I64_GE, @left, @right, @fwd, @fwd, @ext_s16).kind == |ava|::VAL_NONE);
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_U64_GT, @left, @right, @fwd, @rev, @ext_s16).kind == |ava|::VAL_NONE);
+
+    // 3. Sign test & narrow `-32768` negation guard (mirroring `sign_test_uses_the_effective_input_extension_and_the_actual_subtraction_width`).
+    let neg_full: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@zero, @fwd);
+    let sel_sign_full: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @fwd, @zero, @neg_full, @fwd, @ext_s16);
+    require_true(sel_sign_full.kind == |ava|::VAL_MAGNITUDE && sel_sign_full.diff_form == |ava|::DIFF_ORDERED_SIGNED && sel_sign_full.ext0.bits == 64u8);
+
+    let left_u: |ava|::AbsDiffValue = |ava|::abs_val_extend(@left, @ext_u16, 16u8);
+    let right_u: |ava|::AbsDiffValue = |ava|::abs_val_extend(@right, @ext_u16, 16u8);
+    let delta_u: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@left_u, @right_u);
+    let neg_u: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@zero, @delta_u);
+    let sel_sign_u: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @delta_u, @zero, @neg_u, @delta_u, @ext_s16);
+    require_true(sel_sign_u.kind == |ava|::VAL_MAGNITUDE && sel_sign_u.diff_form == |ava|::DIFF_ORDERED_UNSIGNED);
+
+    let narrow: |ava|::AbsDiffValue = |ava|::abs_val_extend(@fwd, @ext_s16, 16u8);
+    let neg_narrow_raw: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@zero, @narrow);
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @narrow, @zero, @neg_narrow_raw, @narrow, @ext_s16).kind == |ava|::VAL_NONE);
+    let neg_narrow_ext: |ava|::AbsDiffValue = |ava|::abs_val_extend(@neg_narrow_raw, @ext_s16, 16u8);
+    let sel_wrapped: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @narrow, @zero, @neg_narrow_ext, @narrow, @ext_s16);
+    require_true(sel_wrapped.kind == |ava|::VAL_MAGNITUDE && sel_wrapped.diff_form == |ava|::DIFF_WRAPPED && sel_wrapped.ext0.bits == 16u8);
+    require_true(|ava|::abs_val_extend(@fwd, @ext_s8, 16u8).kind == |ava|::VAL_NONE);
+
+    // 4. `accumulate::plan` for x86 vs aarch64.
+    let all_caps: u32 = 63u32;
+    let p_arm_u8: |ava|::AbsAccumulatePlanResult = |ae|::an_abs_diff_accumulate_plan(5u32, 1u8, false, true, all_caps, false);
+    require_true(p_arm_u8.ok && p_arm_u8.accumulator == 5u32 && p_arm_u8.normalize_signed);
+    require_true(!|ae|::an_abs_diff_accumulate_plan(5u32, 1u8, true, true, all_caps, false).ok);
+    require_true(!|ae|::an_abs_diff_accumulate_plan(5u32, 2u8, false, false, all_caps, true).ok);
+    require_true(|ae|::an_abs_diff_accumulate_plan(5u32, 4u8, true, false, 7u32, true).ok);
+    require_true(|ava|::BYTE_BATCH == 2048u64);
 }

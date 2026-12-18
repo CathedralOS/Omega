@@ -1,0 +1,498 @@
+// Absolute-difference expression value algebra, select/sign-test classification,
+// operation dispatch, and batch accumulation planning for auto-vectorization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/absolute_difference.rs`,
+// `absolute_difference/expression.rs`, and `absolute_difference/accumulate.rs` 1:1.
+
+public const BYTE_BATCH: u64 = 2048u64;
+
+// Difference tags.
+public const DIFF_NONE: u8 = 0u8;
+public const DIFF_ORDERED_UNSIGNED: u8 = 1u8;
+public const DIFF_ORDERED_SIGNED: u8 = 2u8;
+public const DIFF_WRAPPED: u8 = 3u8;
+
+// AbsDiff operation tags.
+public const ABS_OP_NONE: u8 = 0u8;
+public const ABS_OP_U8X16: u8 = 1u8;
+public const ABS_OP_U16X8: u8 = 2u8;
+public const ABS_OP_SIGNED_HALFWORDS: u8 = 3u8;
+public const ABS_OP_U32X4: u8 = 4u8;
+public const ABS_OP_I32X4: u8 = 5u8;
+public const ABS_OP_WRAPPED_HALFWORDS: u8 = 6u8;
+public const ABS_OP_WRAPPED_WORDS: u8 = 7u8;
+
+// Select condition tags.
+public const ABS_COND_OTHER: u8 = 0u8;
+public const ABS_COND_U64_GE: u8 = 1u8;
+public const ABS_COND_U64_GT: u8 = 2u8;
+public const ABS_COND_U64_LT: u8 = 3u8;
+public const ABS_COND_U64_LE: u8 = 4u8;
+public const ABS_COND_I64_GE: u8 = 5u8;
+public const ABS_COND_I64_GT: u8 = 6u8;
+public const ABS_COND_I64_LT: u8 = 7u8;
+public const ABS_COND_I64_LE: u8 = 8u8;
+
+// Value algebra tags.
+public const VAL_NONE: u8 = 0u8;
+public const VAL_INVARIANT: u8 = 1u8;
+public const VAL_INDEX: u8 = 2u8;
+public const VAL_NEXT: u8 = 3u8;
+public const VAL_ZERO: u8 = 4u8;
+public const VAL_ONE: u8 = 5u8;
+public const VAL_INPUT: u8 = 6u8;
+public const VAL_DELTA: u8 = 7u8;
+public const VAL_NEGATED: u8 = 8u8;
+public const VAL_MAGNITUDE: u8 = 9u8;
+public const VAL_SUM: u8 = 10u8;
+
+// Capability bitmask flags for `abs_diff_accumulate_plan`.
+public const CAP_ABS_MAT_ZERO: u32 = 1u32;
+public const CAP_ABS_REDUCE_INT: u32 = 2u32;
+public const CAP_ABS_ADD_U32X4: u32 = 4u32;
+public const CAP_ABS_DIFFERENCE: u32 = 8u32;
+public const CAP_ABS_SELECT_I64: u32 = 16u32;
+public const CAP_ABS_ADD_I16X8: u32 = 32u32;
+
+public data AbsExtension {
+    bits: u8;
+    signed: bool;
+}
+
+public data AbsExtensionResult {
+    ok: bool;
+    ext: AbsExtension;
+}
+
+public data AbsDiffValue {
+    kind: u8;
+    vreg: u32;
+    side: u8;
+    diff_form: u8;
+    ext0: AbsExtension;
+    ext1: AbsExtension;
+    has_norm: bool;
+    norm: AbsExtension;
+}
+
+public data AbsAccumulatePlanResult {
+    ok: bool;
+    accumulator: u32;
+    normalize_signed: bool;
+}
+
+public machine ext_full(
+) -> AbsExtension {
+    AbsExtension { bits: 64u8, signed: true }
+}
+
+machine ext_zero(
+) -> AbsExtension {
+    AbsExtension { bits: 0u8, signed: false }
+}
+
+public machine ext_eq(
+    a: @AbsExtension,
+    b: @AbsExtension
+) -> bool {
+    a.bits == b.bits && a.signed == b.signed
+}
+
+public machine ext_then(
+    inner: @AbsExtension,
+    outer: @AbsExtension
+) -> AbsExtensionResult {
+    match outer.bits <= inner.bits {
+        true -> AbsExtensionResult {
+                ok: true,
+                ext: AbsExtension { bits: outer.bits, signed: outer.signed }
+            },
+        false ->
+            match !inner.signed || outer.signed {
+                true -> AbsExtensionResult {
+                        ok: true,
+                        ext: AbsExtension { bits: inner.bits, signed: inner.signed }
+                    },
+                false -> AbsExtensionResult { ok: false, ext: ext_zero() }
+            }
+    }
+}
+
+public machine abs_diff_operation_new(
+    diff_form: u8,
+    bytes: u8
+) -> u8 {
+    match diff_form == DIFF_ORDERED_UNSIGNED {
+        true ->
+            match bytes == 1u8 {
+                true -> ABS_OP_U8X16,
+                false ->
+                    match bytes == 2u8 {
+                        true -> ABS_OP_U16X8,
+                        false ->
+                            match bytes == 4u8 {
+                                true -> ABS_OP_U32X4,
+                                false -> ABS_OP_NONE
+                            }
+                    }
+            },
+        false ->
+            match diff_form == DIFF_ORDERED_SIGNED {
+                true ->
+                    match bytes == 2u8 {
+                        true -> ABS_OP_SIGNED_HALFWORDS,
+                        false ->
+                            match bytes == 4u8 {
+                                true -> ABS_OP_I32X4,
+                                false -> ABS_OP_NONE
+                            }
+                    },
+                false ->
+                    match diff_form == DIFF_WRAPPED {
+                        true ->
+                            match bytes == 2u8 {
+                                true -> ABS_OP_WRAPPED_HALFWORDS,
+                                false ->
+                                    match bytes == 4u8 {
+                                        true -> ABS_OP_WRAPPED_WORDS,
+                                        false -> ABS_OP_NONE
+                                    }
+                            },
+                        false -> ABS_OP_NONE
+                    }
+            }
+    }
+}
+
+public machine abs_val_none(
+) -> AbsDiffValue {
+    AbsDiffValue {
+        kind: VAL_NONE,
+        vreg: 0u32,
+        side: 0u8,
+        diff_form: DIFF_NONE,
+        ext0: ext_zero(),
+        ext1: ext_zero(),
+        has_norm: false,
+        norm: ext_zero()
+    }
+}
+
+public machine abs_val_zero(
+) -> AbsDiffValue {
+    AbsDiffValue {
+        kind: VAL_ZERO,
+        vreg: 0u32,
+        side: 0u8,
+        diff_form: DIFF_NONE,
+        ext0: ext_zero(),
+        ext1: ext_zero(),
+        has_norm: false,
+        norm: ext_zero()
+    }
+}
+
+public machine abs_val_input(
+    side: u8,
+    ext: @AbsExtension
+) -> AbsDiffValue {
+    AbsDiffValue {
+        kind: VAL_INPUT,
+        vreg: 0u32,
+        side: side,
+        diff_form: DIFF_NONE,
+        ext0: AbsExtension { bits: ext.bits, signed: ext.signed },
+        ext1: ext_zero(),
+        has_norm: false,
+        norm: ext_zero()
+    }
+}
+
+public machine abs_val_extend(
+    val: @AbsDiffValue,
+    outer: @AbsExtension,
+    lane_bits: u8
+) -> AbsDiffValue {
+    match outer.bits < lane_bits {
+        true -> abs_val_none(),
+        false ->
+            match val.kind == VAL_INPUT {
+                true -> {
+                    let r: AbsExtensionResult = ext_then(@val.ext0, outer);
+                    match r.ok {
+                        true -> abs_val_input(val.side, @r.ext),
+                        false -> abs_val_none()
+                    }
+                },
+                false ->
+                    match val.kind == VAL_DELTA {
+                        true -> {
+                            let r: AbsExtensionResult = ext_then(@val.ext1, outer);
+                            match r.ok {
+                                true ->
+                                    AbsDiffValue {
+                                        kind: VAL_DELTA,
+                                        vreg: 0u32,
+                                        side: val.side,
+                                        diff_form: DIFF_NONE,
+                                        ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
+                                        ext1: r.ext,
+                                        has_norm: false,
+                                        norm: ext_zero()
+                                    },
+                                false -> abs_val_none()
+                            }
+                        },
+                        false ->
+                            match val.kind == VAL_NEGATED && outer.bits <= val.ext1.bits {
+                                true ->
+                                    AbsDiffValue {
+                                        kind: VAL_DELTA,
+                                        vreg: 0u32,
+                                        side: val.side,
+                                        diff_form: DIFF_NONE,
+                                        ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
+                                        ext1: AbsExtension { bits: outer.bits, signed: outer.signed },
+                                        has_norm: false,
+                                        norm: ext_zero()
+                                    },
+                                false ->
+                                    match val.kind == VAL_MAGNITUDE {
+                                        true -> {
+                                            let r: AbsExtensionResult = ext_then(@val.ext0, outer);
+                                            match r.ok {
+                                                true ->
+                                                    AbsDiffValue {
+                                                        kind: VAL_MAGNITUDE,
+                                                        vreg: 0u32,
+                                                        side: 0u8,
+                                                        diff_form: val.diff_form,
+                                                        ext0: r.ext,
+                                                        ext1: ext_zero(),
+                                                        has_norm: false,
+                                                        norm: ext_zero()
+                                                    },
+                                                false -> abs_val_none()
+                                            }
+                                        },
+                                        false ->
+                                            match val.kind == VAL_SUM && !val.has_norm && outer.bits == 32u8 {
+                                                true ->
+                                                    AbsDiffValue {
+                                                        kind: VAL_SUM,
+                                                        vreg: val.vreg,
+                                                        side: 0u8,
+                                                        diff_form: val.diff_form,
+                                                        ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
+                                                        ext1: ext_zero(),
+                                                        has_norm: true,
+                                                        norm: AbsExtension { bits: outer.bits, signed: outer.signed }
+                                                    },
+                                                false ->
+                                                    match val.kind == VAL_ZERO || val.kind == VAL_ONE {
+                                                        true ->
+                                                            AbsDiffValue {
+                                                                kind: val.kind,
+                                                                vreg: val.vreg,
+                                                                side: val.side,
+                                                                diff_form: val.diff_form,
+                                                                ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
+                                                                ext1: AbsExtension { bits: val.ext1.bits, signed: val.ext1.signed },
+                                                                has_norm: val.has_norm,
+                                                                norm: AbsExtension { bits: val.norm.bits, signed: val.norm.signed }
+                                                            },
+                                                        false -> abs_val_none()
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine abs_val_subtract(
+    lhs: @AbsDiffValue,
+    rhs: @AbsDiffValue
+) -> AbsDiffValue {
+    match lhs.kind == VAL_INPUT && rhs.kind == VAL_INPUT && lhs.side != rhs.side && ext_eq(@lhs.ext0, @rhs.ext0) {
+        true ->
+            AbsDiffValue {
+                kind: VAL_DELTA,
+                vreg: 0u32,
+                side: lhs.side,
+                diff_form: DIFF_NONE,
+                ext0: AbsExtension { bits: lhs.ext0.bits, signed: lhs.ext0.signed },
+                ext1: ext_full(),
+                has_norm: false,
+                norm: ext_zero()
+            },
+        false ->
+            match lhs.kind == VAL_ZERO && rhs.kind == VAL_DELTA && rhs.side <= 1u8 {
+                true -> {
+                    let flipped: u8 = match rhs.side == 0u8 {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let full: AbsExtension = ext_full();
+                    match ext_eq(@rhs.ext1, @full) {
+                        true ->
+                            AbsDiffValue {
+                                kind: VAL_DELTA,
+                                vreg: 0u32,
+                                side: flipped,
+                                diff_form: DIFF_NONE,
+                                ext0: AbsExtension { bits: rhs.ext0.bits, signed: rhs.ext0.signed },
+                                ext1: full,
+                                has_norm: false,
+                                norm: ext_zero()
+                            },
+                        false ->
+                            match rhs.ext1.signed {
+                                true ->
+                                    AbsDiffValue {
+                                        kind: VAL_NEGATED,
+                                        vreg: 0u32,
+                                        side: flipped,
+                                        diff_form: DIFF_NONE,
+                                        ext0: AbsExtension { bits: rhs.ext0.bits, signed: rhs.ext0.signed },
+                                        ext1: AbsExtension { bits: rhs.ext1.bits, signed: rhs.ext1.signed },
+                                        has_norm: false,
+                                        norm: ext_zero()
+                                    },
+                                false -> abs_val_none()
+                            }
+                    }
+                },
+                false -> abs_val_none()
+            }
+    }
+}
+
+machine select_ordered_diff_form(
+    signed: bool
+) -> u8 {
+    match signed {
+        true -> DIFF_ORDERED_SIGNED,
+        false -> DIFF_ORDERED_UNSIGNED
+    }
+}
+
+machine select_with_ordered_pair(
+    signed_compare: bool,
+    cmp_left: @AbsDiffValue,
+    cmp_right: @AbsDiffValue,
+    positive: @AbsDiffValue,
+    negative: @AbsDiffValue,
+    lane: @AbsExtension
+) -> AbsDiffValue {
+    let deltas_ok: bool = positive.kind == VAL_DELTA && negative.kind == VAL_DELTA && positive.side != negative.side && ext_eq(@positive.ext1, @negative.ext1)
+        && ext_eq(@positive.ext0, @negative.ext0) && positive.ext0.bits == lane.bits;
+    match !deltas_ok {
+        true -> abs_val_none(),
+        false -> {
+            let ordered_inputs: bool = cmp_left.kind == VAL_INPUT && cmp_right.kind == VAL_INPUT && cmp_left.side == positive.side && cmp_right.side == negative.side
+                && ext_eq(@cmp_left.ext0, @positive.ext0) && ext_eq(@cmp_right.ext0, @positive.ext0) && (signed_compare || !positive.ext0.signed);
+            match ordered_inputs {
+                true ->
+                    AbsDiffValue {
+                        kind: VAL_MAGNITUDE,
+                        vreg: 0u32,
+                        side: 0u8,
+                        diff_form: select_ordered_diff_form(positive.ext0.signed),
+                        ext0: AbsExtension { bits: positive.ext1.bits, signed: positive.ext1.signed },
+                        ext1: ext_zero(),
+                        has_norm: false,
+                        norm: ext_zero()
+                    },
+                false -> {
+                    let cmp_d_zero: bool = cmp_left.kind == VAL_DELTA && cmp_right.kind == VAL_ZERO;
+                    let cmp_zero_d: bool = cmp_left.kind == VAL_ZERO && cmp_right.kind == VAL_DELTA;
+                    match signed_compare && (cmp_d_zero || cmp_zero_d) {
+                        false -> abs_val_none(),
+                        true -> {
+                            let tested_side: u8 = match cmp_d_zero {
+                                true -> cmp_left.side,
+                                false -> cmp_right.side
+                            };
+                            let tested_src_ok: bool = match cmp_d_zero {
+                                true -> ext_eq(@cmp_left.ext0, @positive.ext0) && ext_eq(@cmp_left.ext1, @positive.ext1) && cmp_left.ext1.signed,
+                                false -> ext_eq(@cmp_right.ext0, @positive.ext0) && ext_eq(@cmp_right.ext1, @positive.ext1) && cmp_right.ext1.signed
+                            };
+                            let subtract_from: u8 = match cmp_zero_d {
+                                true -> negative.side,
+                                false -> positive.side
+                            };
+                            match !tested_src_ok || tested_side != subtract_from {
+                                true -> abs_val_none(),
+                                false -> {
+                                    let form: u8 = match positive.ext1.bits == lane.bits {
+                                        true -> DIFF_WRAPPED,
+                                        false -> select_ordered_diff_form(positive.ext0.signed)
+                                    };
+                                    AbsDiffValue {
+                                        kind: VAL_MAGNITUDE,
+                                        vreg: 0u32,
+                                        side: 0u8,
+                                        diff_form: form,
+                                        ext0: AbsExtension { bits: positive.ext1.bits, signed: positive.ext1.signed },
+                                        ext1: ext_zero(),
+                                        has_norm: false,
+                                        norm: ext_zero()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine abs_diff_select(
+    condition: u8,
+    cmp_left: @AbsDiffValue,
+    cmp_right: @AbsDiffValue,
+    when_true: @AbsDiffValue,
+    when_false: @AbsDiffValue,
+    lane: @AbsExtension
+) -> AbsDiffValue {
+    let is_ge_gt: bool = condition == ABS_COND_U64_GE || condition == ABS_COND_U64_GT || condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT;
+    let is_lt_le: bool = condition == ABS_COND_U64_LT || condition == ABS_COND_U64_LE || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
+    let signed_compare: bool = condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
+    match is_ge_gt {
+        true -> select_with_ordered_pair(signed_compare, cmp_left, cmp_right, when_true, when_false, lane),
+        false ->
+            match is_lt_le {
+                true -> select_with_ordered_pair(signed_compare, cmp_left, cmp_right, when_false, when_true, lane),
+                false -> abs_val_none()
+            }
+    }
+}
+
+public machine abs_diff_accumulate_plan(
+    accumulator: u32,
+    bytes: u8,
+    signed_lane: bool,
+    normalize_signed: bool,
+    caps: u32,
+    x86: bool
+) -> AbsAccumulatePlanResult {
+    let base_ok: bool = (caps & CAP_ABS_MAT_ZERO) != 0u32 && (caps & CAP_ABS_REDUCE_INT) != 0u32 && (caps & CAP_ABS_ADD_U32X4) != 0u32;
+    let arch_ok: bool = match x86 {
+        true -> !(bytes == 2u8 || (bytes == 1u8 && signed_lane)),
+        false -> {
+            let diff_ok: bool = bytes >= 4u8 || (caps & CAP_ABS_DIFFERENCE) != 0u32;
+            let byte_ok: bool = bytes != 1u8 || (!signed_lane && (caps & CAP_ABS_SELECT_I64) != 0u32 && (caps & CAP_ABS_ADD_I16X8) != 0u32);
+            diff_ok && byte_ok
+        }
+    };
+    match base_ok && arch_ok {
+        true -> AbsAccumulatePlanResult {
+                ok: true,
+                accumulator: accumulator,
+                normalize_signed: normalize_signed
+            },
+        false -> AbsAccumulatePlanResult { ok: false, accumulator: 0u32, normalize_signed: false }
+    }
+}

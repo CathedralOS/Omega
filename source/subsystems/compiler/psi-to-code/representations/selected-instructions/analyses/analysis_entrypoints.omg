@@ -20,6 +20,7 @@ use auto_vectorize_widening.omg as avw;
 use auto_vectorize_saturating.omg as avs;
 use auto_vectorize_memory_index.omg as avm;
 use auto_vectorize_reduction.omg as avr;
+use auto_vectorize_abs_diff.omg as ava;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -396,4 +397,33 @@ public machine an_finish_reduction_into(
     requires dag_len <= dag.length && root < dag_len
 {
     |avr|::finish_reduction_into(dag, dag_len, root, caps, header_defs, reloads, accumulator)
+}
+
+public machine an_abs_diff_operation_new(
+    diff_form: u8,
+    bytes: u8
+) -> u8 {
+    |ava|::abs_diff_operation_new(diff_form, bytes)
+}
+
+public machine an_abs_diff_select(
+    condition: u8,
+    cmp_left: @|ava|::AbsDiffValue,
+    cmp_right: @|ava|::AbsDiffValue,
+    when_true: @|ava|::AbsDiffValue,
+    when_false: @|ava|::AbsDiffValue,
+    lane: @|ava|::AbsExtension
+) -> |ava|::AbsDiffValue {
+    |ava|::abs_diff_select(condition, cmp_left, cmp_right, when_true, when_false, lane)
+}
+
+public machine an_abs_diff_accumulate_plan(
+    accumulator: u32,
+    bytes: u8,
+    signed_lane: bool,
+    normalize_signed: bool,
+    caps: u32,
+    x86: bool
+) -> |ava|::AbsAccumulatePlanResult {
+    |ava|::abs_diff_accumulate_plan(accumulator, bytes, signed_lane, normalize_signed, caps, x86)
 }
