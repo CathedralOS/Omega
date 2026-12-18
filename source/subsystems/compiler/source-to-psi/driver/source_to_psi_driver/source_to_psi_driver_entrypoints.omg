@@ -1,8 +1,41 @@
 use {source_admission}/custody.omg;
+use {source_to_psi_demands_and_frontier}/demands.omg;
 use {symbol_table}/source_selection.omg as sources;
+use {compiler_driver_advisories}/advisories.omg;
+use {compiler_driver_authored_requests}/authored_requests.omg;
+use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as deferred_imports;
+use {compiler_driver_build_imports_and_source_activation}/source_activation.omg;
 use {compiler_driver_compile_build}/compile_build.omg;
+use {compiler_driver_compile_product}/compile_product.omg;
+use {compiler_driver_declaration_usage_and_native_exports}/declaration_usage.omg;
+use {compiler_driver_declaration_usage_and_native_exports}/native_exports.omg;
+use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg;
+use {compiler_driver_entry_roots_and_product_roster}/product_roster.omg;
+use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg;
+use {compiler_driver_entry_targets_and_contracts}/entry_shapes.omg;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg;
 use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as judge_lowered;
+use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as layout_scopes;
+use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as native_binding_decls;
+use {compiler_driver_opaque_representations_and_root_grants}/opaque_representations.omg;
+use {compiler_driver_opaque_representations_and_root_grants}/root_grants.omg;
+use {compiler_driver_parsed_files}/parsed_files.omg;
+use {compiler_driver_policy_exclusions_and_retained_applications}/behavior_exclusions.omg;
+use {compiler_driver_policy_exclusions_and_retained_applications}/retained_application.omg;
+use {compiler_driver_product_declarations}/product_declarations.omg;
+use {compiler_driver_provider_choices}/provider_choices.omg;
+use {compiler_driver_provider_declarations}/provider_form_and_record.omg as provider_form;
+use {compiler_driver_provider_declarations}/provider_requests_and_retained.omg as provider_retained;
+use {compiler_driver_provider_requests_and_preparation}/provider_requests.omg;
+use {compiler_driver_provider_requests_and_preparation}/stage_and_preparation.omg as stage_preparation;
+use {compiler_driver_provider_settlement}/provider_settlement.omg;
 use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
+use {compiler_driver_resolve_and_type}/resolve_and_type.omg;
+use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg;
+use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg;
+use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg;
+use {compiler_driver_stage_source_and_native_bindings}/stage_source_and_completions.omg as stage_completions;
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use driver_compile_and_handoff.omg as compile_phase;
 use driver_providers_and_policy.omg as policy_phase;
 use driver_request_and_staging.omg as request_phase;
@@ -101,6 +134,278 @@ public machine evaluate_lowered_source_judgment(
         failing_witness_indices,
         prior_closure_instructions,
         total_closure_instructions
+    )
+}
+
+public machine admit_request_and_stage_sources_into(
+    summary: |request_phase|::RequestAdmissionSummary,
+    request_occurrences: @[|authored_requests|::OccurrenceRow],
+    declared_requests: @[|authored_requests|::DeclaredRequestRow],
+    all_targets: @[|source_targets|::SourceTargetProfile],
+    entry_slot_bindings: @[|entry_contracts|::RootSlotBindingInput],
+    entry_contract_input: @[u8],
+    entry_contract_files: @[|source_targets|::EntryContractSourceFile],
+    boundary_trait_candidates: @[|entry_contracts|::BoundaryTraitCandidate],
+    arrival_requirements: @[|entry_shapes|::ArrivalRequirementDescriptor],
+    target_policies: @[|product_roster|::TargetPolicyProfile],
+    exported_machines: @[|entry_roots|::EntrySymbolKey],
+    inspection_candidates: @[|product_roster|::InspectionMachineCandidate],
+    declared_operations: @[u8],
+    executed_operations: @[u8],
+    authored_formations: @[|product_declarations|::AuthoredFormationRow],
+    service_audit_events: @[|product_declarations|::ExecutedDeclarationEvent],
+    test_group_events: @[|product_declarations|::ExecutedDeclarationEvent],
+    service_reach_nodes: @[|product_declarations|::ServiceReachNode],
+    service_parent_ids: @[u64],
+    pending_import_decl_counts: @[u64],
+    deferred_import_links: @[|deferred_imports|::DeclarationImportLink],
+    required_import_decls: @[|deferred_imports|::DeclarationSpanKey],
+    snapshot_candidates: @[|source_activation|::RetainedSnapshotCandidate],
+    parsed_file_occurrences: @[|parsed_files|::ParsedFileOccurrence],
+    batch_retained_flags: @[bool],
+    layout_root_bindings: @[|layout_scopes|::RootBinding],
+    layout_providers: @[|layout_scopes|::LayoutProvider],
+    layout_chosen_defaults: @[|layout_scopes|::LayoutProvider],
+    layout_claimed_native: @[|layout_scopes|::NativeBindingSelection],
+    layout_target_flags: @[bool],
+    layout_checked_targets: @[u64],
+    core_header_bytes: @[u8],
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64],
+    reach_seen: @mutable [bool],
+    admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
+) -> |request_phase|::RequestStagingOutcome
+    reaches none
+{
+    |request_phase|::admit_request_and_stage_sources_into(
+        summary,
+        request_occurrences,
+        declared_requests,
+        all_targets,
+        entry_slot_bindings,
+        entry_contract_input,
+        entry_contract_files,
+        boundary_trait_candidates,
+        arrival_requirements,
+        target_policies,
+        exported_machines,
+        inspection_candidates,
+        declared_operations,
+        executed_operations,
+        authored_formations,
+        service_audit_events,
+        test_group_events,
+        service_reach_nodes,
+        service_parent_ids,
+        pending_import_decl_counts,
+        deferred_import_links,
+        required_import_decls,
+        snapshot_candidates,
+        parsed_file_occurrences,
+        batch_retained_flags,
+        layout_root_bindings,
+        layout_providers,
+        layout_chosen_defaults,
+        layout_claimed_native,
+        layout_target_flags,
+        layout_checked_targets,
+        core_header_bytes,
+        u64_scratch_a,
+        u64_scratch_b,
+        reach_seen,
+        admitted_groups
+    )
+}
+
+public machine settle_providers_bindings_and_policy_into(
+    summary: |policy_phase|::ProviderPolicySummary,
+    default_statements: @[|authored_defaults|::AuthoredDefaultStatement],
+    root_binding_requests: @[|root_bindings|::RootBindingRequest],
+    root_binding_candidates: @[|root_bindings|::MachineBindingCandidate],
+    provider_impl_rows: @[|provider_form|::ImplementationRowLifetimeInfo],
+    saved_operator_coords: @[|provider_retained|::OperatorCoordinateSnapshot],
+    actual_operator_coords: @[|provider_retained|::OperatorCoordinateSnapshot],
+    declared_provider_requests: @[|provider_requests|::DeclaredRequestSummary],
+    selection_occurrences: @[|provider_requests|::SelectionOccurrenceRow],
+    stage_root_source_ids: @[u64],
+    stage_selected_source_ids: @[u64],
+    scope_provider_rows: @[|stage_preparation|::SelectedDeclarationRow],
+    override_provider_rows: @[|stage_preparation|::SelectedDeclarationRow],
+    default_provider_rows: @[|stage_preparation|::SelectedDeclarationRow],
+    entry_application_ids: @[u64],
+    available_choice_slots: @[|provider_choices|::SlotKey],
+    choice_candidates: @[|provider_choices|::SourceCandidateRow],
+    choice_selected_indices: @[u64],
+    settlement_initial_reached: @[u64],
+    settlement_requirements: @[u64],
+    settlement_build_providers: @[|provider_settlement|::ProviderSelectionDescriptor],
+    settlement_native_slots: @[|provider_settlement|::NativeSupplySlot],
+    settlement_default_providers: @[|provider_settlement|::ProviderSelectionDescriptor],
+    settlement_prepared_layouts: @[|provider_settlement|::ChosenDefaultLayoutRow],
+    declared_native_bindings: @[|native_binding_decls|::DeclaredNativeBindingRow],
+    executed_native_bindings: @[|native_binding_decls|::ExecutedNativeBindingEvent],
+    product_initial_roots: @[u64],
+    staged_selected_files: @[|stage_completions|::SelectedSourceFileDescriptor],
+    policy_source_ids: @[u64],
+    described_binding_source_ids: @[u64],
+    attached_native_selection_ids: @[u64],
+    native_export_candidates: @[|native_exports|::NativeExportCandidate],
+    foreign_callable_crash_causes: @[u8],
+    opaque_carrier_nodes: @[|opaque_representations|::CarrierTypeNode],
+    grant_selection_targets: @[|root_grants|::ProviderSelectionTargetRow],
+    enum_exclusion_occurrences: @[|behavior_exclusions|::EnumExclusionOccurrenceKey],
+    enum_exclusion_events: @[|behavior_exclusions|::ExecutedEnumExclusionEvent],
+    service_exclusion_candidates: @[|behavior_exclusions|::ServiceExclusionCandidate],
+    service_exclusion_events: @[|behavior_exclusions|::ExecutedServiceExclusionEvent],
+    ambient_application_files: @[|retained_application|::SourceFileDescriptor],
+    application_anchor_spans: @[|retained_application|::AnchorSpan],
+    receiving_application_files: @[|retained_application|::SourceFileDescriptor],
+    left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
+    right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
+    selected_defaults_scratch: @mutable [bool],
+    predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
+) -> |policy_phase|::ProviderPolicyOutcome
+    reaches none
+{
+    |policy_phase|::settle_providers_bindings_and_policy_into(
+        summary,
+        default_statements,
+        root_binding_requests,
+        root_binding_candidates,
+        provider_impl_rows,
+        saved_operator_coords,
+        actual_operator_coords,
+        declared_provider_requests,
+        selection_occurrences,
+        stage_root_source_ids,
+        stage_selected_source_ids,
+        scope_provider_rows,
+        override_provider_rows,
+        default_provider_rows,
+        entry_application_ids,
+        available_choice_slots,
+        choice_candidates,
+        choice_selected_indices,
+        settlement_initial_reached,
+        settlement_requirements,
+        settlement_build_providers,
+        settlement_native_slots,
+        settlement_default_providers,
+        settlement_prepared_layouts,
+        declared_native_bindings,
+        executed_native_bindings,
+        product_initial_roots,
+        staged_selected_files,
+        policy_source_ids,
+        described_binding_source_ids,
+        attached_native_selection_ids,
+        native_export_candidates,
+        foreign_callable_crash_causes,
+        opaque_carrier_nodes,
+        grant_selection_targets,
+        enum_exclusion_occurrences,
+        enum_exclusion_events,
+        service_exclusion_candidates,
+        service_exclusion_events,
+        ambient_application_files,
+        application_anchor_spans,
+        receiving_application_files,
+        left_usage_advisories,
+        right_usage_advisories,
+        selected_defaults_scratch,
+        predicted_rows
+    )
+}
+
+public machine orchestrate_compile_judge_and_handoff_into(
+    summary: |compile_phase|::CompileHandoffSummary,
+    build_calling_targets: @[u64],
+    build_files: @[|custody|::SourceFile],
+    build_bytes: @[u8],
+    build_selection: @|sources|::SourceSelection,
+    build_override_choices: @[|compile_build|::BuildProviderChoice],
+    build_default_choices: @[|compile_build|::BuildProviderChoice],
+    build_override_provider_ids: @[u64],
+    build_default_provider_ids: @[u64],
+    build_frontier_sources: @[u64],
+    review_supplies: @[|compile_product|::ReviewNativeSupply],
+    review_requirements: @[|compile_product|::BoundaryRequirementRow],
+    roster_selected_symbols: @[u64],
+    exported_machine_symbols: @[u64],
+    deferred_service_edges: @[|compile_product|::DependencyServiceEdge],
+    deferred_path_ids: @[u64],
+    deferred_resolutions: @[|compile_product|::ServiceSpan],
+    deferred_identities: @[u64],
+    source_partitions: @[|resolve_and_type|::SourcePartitionEntry],
+    initial_pending_batch: @[|resolve_and_type|::PendingMachineRow],
+    all_pending_machines: @[|resolve_and_type|::PendingMachineRow],
+    failing_witness_indices: @[u64],
+    rewrite_edits: @[|rewrite_analysis|::EditDelta],
+    rewrite_effect_nodes: @[|rewrite_analysis|::MachineEffectNode],
+    rewrite_call_edges: @[|rewrite_analysis|::CallEdge],
+    incoming_advisories: @[|advisories|::AdvisoryEntry],
+    deferred_advisory_spans: @[u64],
+    completed_advisory_spans: @[u64],
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    test_selectors: @[|roster|::Selector],
+    test_subjects: @[|demands|::SubjectDeclarationMetadata],
+    test_selection: |demands|::DeclarationSelectionOutcome,
+    test_closure: @[|demands|::SymbolKey],
+    handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
+    handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
+    sorted_handoff_build_paths: @[u64],
+    resolved_edges: @mutable [|compile_product|::ResolvedDependencyEdge],
+    u64_scratch: @mutable [u64],
+    effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
+    advisory_entries: @mutable [|advisories|::AdvisoryEntry]
+) -> |compile_phase|::CompileHandoffOutcome
+    reaches none
+{
+    |compile_phase|::orchestrate_compile_judge_and_handoff_into(
+        summary,
+        build_calling_targets,
+        build_files,
+        build_bytes,
+        build_selection,
+        build_override_choices,
+        build_default_choices,
+        build_override_provider_ids,
+        build_default_provider_ids,
+        build_frontier_sources,
+        review_supplies,
+        review_requirements,
+        roster_selected_symbols,
+        exported_machine_symbols,
+        deferred_service_edges,
+        deferred_path_ids,
+        deferred_resolutions,
+        deferred_identities,
+        source_partitions,
+        initial_pending_batch,
+        all_pending_machines,
+        failing_witness_indices,
+        rewrite_edits,
+        rewrite_effect_nodes,
+        rewrite_call_edges,
+        incoming_advisories,
+        deferred_advisory_spans,
+        completed_advisory_spans,
+        test_text,
+        test_groups,
+        test_tags,
+        test_selectors,
+        test_subjects,
+        test_selection,
+        test_closure,
+        handoff_overrides,
+        handoff_defaults,
+        sorted_handoff_build_paths,
+        resolved_edges,
+        u64_scratch,
+        effect_nodes_scratch,
+        advisory_entries
     )
 }
 

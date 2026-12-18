@@ -139,17 +139,103 @@ public machine admit_request_and_stage_sources(
 ) -> RequestStagingOutcome
     reaches none
 {
+    mutable u64_scratch_a: [u64; 16];
+    mutable u64_scratch_b: [u64; 16];
+    mutable reach_seen: [bool; 16];
+    mutable admitted_groups: [|product_declarations|::AdmittedTestGroupRow; 16];
+    admit_request_and_stage_sources_into(
+        summary,
+        request_occurrences,
+        declared_requests,
+        all_targets,
+        entry_slot_bindings,
+        entry_contract_input,
+        entry_contract_files,
+        boundary_trait_candidates,
+        arrival_requirements,
+        target_policies,
+        exported_machines,
+        inspection_candidates,
+        declared_operations,
+        executed_operations,
+        authored_formations,
+        service_audit_events,
+        test_group_events,
+        service_reach_nodes,
+        service_parent_ids,
+        pending_import_decl_counts,
+        deferred_import_links,
+        required_import_decls,
+        snapshot_candidates,
+        parsed_file_occurrences,
+        batch_retained_flags,
+        layout_root_bindings,
+        layout_providers,
+        layout_chosen_defaults,
+        layout_claimed_native,
+        layout_target_flags,
+        layout_checked_targets,
+        core_header_bytes,
+        @mutable u64_scratch_a[..],
+        @mutable u64_scratch_b[..],
+        @mutable reach_seen[..],
+        @mutable admitted_groups[..]
+    )
+}
+
+// Caller-owned scratch-slice variant of `admit_request_and_stage_sources`,
+// lifting all ten legacy 16-entry stack buffers while failing closed when any
+// caller-supplied scratch slice is undersized.
+public machine admit_request_and_stage_sources_into(
+    summary: RequestAdmissionSummary,
+    request_occurrences: @[|authored_requests|::OccurrenceRow],
+    declared_requests: @[|authored_requests|::DeclaredRequestRow],
+    all_targets: @[|source_targets|::SourceTargetProfile],
+    entry_slot_bindings: @[|entry_contracts|::RootSlotBindingInput],
+    entry_contract_input: @[u8],
+    entry_contract_files: @[|source_targets|::EntryContractSourceFile],
+    boundary_trait_candidates: @[|entry_contracts|::BoundaryTraitCandidate],
+    arrival_requirements: @[|entry_shapes|::ArrivalRequirementDescriptor],
+    target_policies: @[|product_roster|::TargetPolicyProfile],
+    exported_machines: @[|entry_roots|::EntrySymbolKey],
+    inspection_candidates: @[|product_roster|::InspectionMachineCandidate],
+    declared_operations: @[u8],
+    executed_operations: @[u8],
+    authored_formations: @[|product_declarations|::AuthoredFormationRow],
+    service_audit_events: @[|product_declarations|::ExecutedDeclarationEvent],
+    test_group_events: @[|product_declarations|::ExecutedDeclarationEvent],
+    service_reach_nodes: @[|product_declarations|::ServiceReachNode],
+    service_parent_ids: @[u64],
+    pending_import_decl_counts: @[u64],
+    deferred_import_links: @[|deferred_imports|::DeclarationImportLink],
+    required_import_decls: @[|deferred_imports|::DeclarationSpanKey],
+    snapshot_candidates: @[|source_activation|::RetainedSnapshotCandidate],
+    parsed_file_occurrences: @[|parsed_files|::ParsedFileOccurrence],
+    batch_retained_flags: @[bool],
+    layout_root_bindings: @[|layout_scopes|::RootBinding],
+    layout_providers: @[|layout_scopes|::LayoutProvider],
+    layout_chosen_defaults: @[|layout_scopes|::LayoutProvider],
+    layout_claimed_native: @[|layout_scopes|::NativeBindingSelection],
+    layout_target_flags: @[bool],
+    layout_checked_targets: @[u64],
+    core_header_bytes: @[u8],
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64],
+    reach_seen: @mutable [bool],
+    admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
+) -> RequestStagingOutcome
+    reaches none
+{
     let paging_fits: bool = |batch_paging|::page_directory_fits(summary.first_page, summary.page_count);
-    match !paging_fits || summary.worker_count == 0u64 || batch_retained_flags.length > 16u64 {
+    match !paging_fits || summary.worker_count == 0u64 || batch_retained_flags.length > u64_scratch_a.length {
         true -> failure_outcome(REQUEST_STAGE_ERR_PAGING, 1u64),
         false -> {
-            mutable split_ends_scratch: [u64; 16];
             let page_plan: |batch_paging|::PageEnds = |batch_paging|::page_ends(
                 summary.batch_file_count,
                 |batch_paging|::Layout::Shared,
                 batch_retained_flags,
                 summary.worker_count,
-                @mutable split_ends_scratch[..]
+                u64_scratch_a
             );
             let unit_table_reset: bool = |parsed_unit_table|::reset_for_batch(summary.batch_file_count, summary.unit_table_misses);
             let has_product_app: bool = |authored_requests|::request_has_product_application(summary.request_operation_kind, summary.has_application_operand);
@@ -207,7 +293,11 @@ public machine admit_request_and_stage_sources(
                                 match_outcome.matched_row_index,
                                 has_product_app,
                                 page_plan.page_count,
-                                unit_table_reset
+                                unit_table_reset,
+                                u64_scratch_a,
+                                u64_scratch_b,
+                                reach_seen,
+                                admitted_groups
                             )
                     }
                 }
@@ -250,7 +340,11 @@ machine admit_targets_and_roster(
     matched_request_row: u64,
     request_has_application: bool,
     planned_page_count: u64,
-    unit_table_reset: bool
+    unit_table_reset: bool,
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64],
+    reach_seen: @mutable [bool],
+    admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
     reaches none
 {
@@ -339,7 +433,11 @@ machine admit_targets_and_roster(
                                         slot_selection.selected_ordinal,
                                         schema_selection.schema_symbol_id,
                                         uses_arrival,
-                                        projected_shape.arrival_description_kind
+                                        projected_shape.arrival_description_kind,
+                                        u64_scratch_a,
+                                        u64_scratch_b,
+                                        reach_seen,
+                                        admitted_groups
                                     )
                                 }
                             }
@@ -384,7 +482,11 @@ machine admit_roster_and_declarations(
     selected_entry_ordinal: u64,
     selected_schema_symbol_id: u64,
     entry_uses_target_arrival: bool,
-    projected_arrival_kind: u8
+    projected_arrival_kind: u8,
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64],
+    reach_seen: @mutable [bool],
+    admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
     reaches none
 {
@@ -494,7 +596,11 @@ machine admit_roster_and_declarations(
                                                 policy_summary.policy_count,
                                                 policy_summary.address_bits,
                                                 selected_frontier.count,
-                                                inspection_result.selected.arena_index
+                                                inspection_result.selected.arena_index,
+                                                u64_scratch_a,
+                                                u64_scratch_b,
+                                                reach_seen,
+                                                admitted_groups
                                             )
                                         }
                                     }
@@ -546,7 +652,11 @@ machine admit_declarations_and_stage(
     target_policy_count: u64,
     target_address_bits: u64,
     selected_frontier_count: u64,
-    inspection_root_index: u64
+    inspection_root_index: u64,
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64],
+    reach_seen: @mutable [bool],
+    admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
     reaches none
 {
@@ -554,30 +664,26 @@ machine admit_declarations_and_stage(
     match alignment_status != |product_declarations|::DECL_OK {
         true -> failure_outcome(REQUEST_STAGE_ERR_PRODUCT_DECLARATION, alignment_status as u64),
         false -> {
-            mutable service_symbol_ids: [u64; 16];
             let audit_admission: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
                 summary.activation_valid,
                 authored_formations,
                 service_audit_events,
-                @mutable service_symbol_ids[..]
+                u64_scratch_a
             );
             match audit_admission.status != |product_declarations|::DECL_OK {
                 true -> failure_outcome(REQUEST_STAGE_ERR_PRODUCT_DECLARATION, 100u64 + (audit_admission.status as u64)),
                 false -> {
-                    mutable admitted_groups: [|product_declarations|::AdmittedTestGroupRow; 16];
                     let group_admission: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
                         summary.activation_valid,
                         authored_formations,
                         test_group_events,
-                        @mutable admitted_groups[..]
+                        admitted_groups
                     );
                     match group_admission.status != |product_declarations|::DECL_OK {
                         true -> failure_outcome(REQUEST_STAGE_ERR_PRODUCT_DECLARATION, 200u64 + (group_admission.status as u64)),
                         false -> {
-                            mutable reach_seen: [bool; 16];
-                            mutable deferred_identities: [u64; 16];
-                            let first_service_symbol: u64 = match audit_admission.count > 0u64 {
-                                true -> service_symbol_ids[0u64],
+                            let first_service_symbol: u64 = match audit_admission.count > 0u64 && u64_scratch_a.length > 0u64 {
+                                true -> u64_scratch_a[0u64],
                                 false -> 0u64
                             };
                             let deferred_outcome: |product_declarations|::DeferredServiceIdentities = match first_service_symbol > 0u64 && service_reach_nodes.length > 0u64 {
@@ -587,8 +693,8 @@ machine admit_declarations_and_stage(
                                         1u64,
                                         service_reach_nodes,
                                         service_parent_ids,
-                                        @mutable reach_seen[..],
-                                        @mutable deferred_identities[..]
+                                        reach_seen,
+                                        u64_scratch_a
                                     ),
                                 false ->
                                     |product_declarations|::DeferredServiceIdentities {
@@ -634,7 +740,9 @@ machine admit_declarations_and_stage(
                                         inspection_root_index,
                                         audit_admission.count,
                                         group_admission.count,
-                                        deferred_outcome.identity_count
+                                        deferred_outcome.identity_count,
+                                        u64_scratch_a,
+                                        u64_scratch_b
                                     )
                             }
                         }
@@ -679,7 +787,9 @@ machine stage_imports_files_layouts_and_core(
     inspection_root_index: u64,
     admitted_service_audit_count: u64,
     admitted_test_group_count: u64,
-    deferred_service_identity_count: u64
+    deferred_service_identity_count: u64,
+    u64_scratch_a: @mutable [u64],
+    u64_scratch_b: @mutable [u64]
 ) -> RequestStagingOutcome
     reaches none
 {
@@ -697,22 +807,19 @@ machine stage_imports_files_layouts_and_core(
             match summary.require_retained_snapshot && !activation_choice.found {
                 true -> failure_outcome(REQUEST_STAGE_ERR_BUILD_IMPORTS, 200u64),
                 false -> {
-                    match parsed_file_occurrences.length > 16u64 {
+                    match parsed_file_occurrences.length > u64_scratch_a.length || parsed_file_occurrences.length > u64_scratch_b.length {
                         true -> failure_outcome(REQUEST_STAGE_ERR_PARSED_FILES, 1u64),
                         false -> {
-                            mutable seen_sources: [u64; 16];
-                            mutable selected_order: [u64; 16];
                             let file_count: u64 = parsed_file_occurrences.length;
                             let selection_status: |parsed_files|::SelectionStatus = |parsed_files|::take_selected_items(
                                 parsed_file_occurrences,
                                 summary.expected_selected_files,
-                                @mutable seen_sources[0..file_count],
-                                @mutable selected_order[0..file_count]
+                                @mutable u64_scratch_a[0..file_count],
+                                @mutable u64_scratch_b[0..file_count]
                             );
                             match !(selection_status in |parsed_files|::SelectionStatus::Selected) {
                                 true -> failure_outcome(REQUEST_STAGE_ERR_PARSED_FILES, 2u64),
                                 false -> {
-                                    mutable profile_ids: [u64; 16];
                                     let layout_profiles: |layout_scopes|::LayoutList = |layout_scopes|::layout_target_scopes(
                                         layout_root_bindings,
                                         layout_providers,
@@ -720,25 +827,23 @@ machine stage_imports_files_layouts_and_core(
                                         layout_claimed_native,
                                         layout_target_flags,
                                         layout_checked_targets,
-                                        @mutable profile_ids[..]
+                                        u64_scratch_a
                                     );
                                     match !(layout_profiles.status in |layout_scopes|::LayoutStatus::Complete) || summary.primary_layout_profile == 0u64 {
                                         true -> failure_outcome(REQUEST_STAGE_ERR_LAYOUT_SCOPES, 1u64),
                                         false -> {
-                                            mutable entry_decl_ids: [u64; 16];
                                             let layout_entries: |layout_scopes|::LayoutList = |layout_scopes|::collect_profile_entry_declarations(
                                                 summary.primary_layout_profile,
                                                 summary.layout_checks_subject,
                                                 layout_root_bindings,
                                                 layout_claimed_native,
-                                                @mutable entry_decl_ids[..]
+                                                u64_scratch_a
                                             );
-                                            mutable provider_decl_ids: [u64; 16];
                                             let layout_provider_decls: |layout_scopes|::LayoutList = |layout_scopes|::collect_profile_provider_declarations(
                                                 summary.primary_layout_profile,
                                                 layout_providers,
                                                 layout_chosen_defaults,
-                                                @mutable provider_decl_ids[..]
+                                                u64_scratch_b
                                             );
                                             let lists_complete: bool = (layout_entries.status in |layout_scopes|::LayoutStatus::Complete) && (layout_provider_decls.status in |layout_scopes|::LayoutStatus::Complete);
                                             match !lists_complete {
