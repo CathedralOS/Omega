@@ -10,7 +10,7 @@ pub(crate) fn static_atomic_geometry(
     path: &[terminal_psi::StructuralPathSegment],
     expected: ScalarType,
     declarations: &StructuralLayouts<'_>,
-) -> Result<(u32, u32), LoweringError> {
+) -> Result<(u32, u32, Vec<super::RuntimeIndex>), LoweringError> {
     let invalid = || LoweringError::UnknownStructuralType(root);
     let cell = terminal_semantics::atomic_cell_type(declarations.values().copied(), root, path)
         .filter(|cell| cell.scalar_type() == expected)
@@ -27,16 +27,58 @@ pub(crate) fn static_atomic_geometry(
             path,
         )
         .ok_or_else(invalid)?;
-        return static_field_geometry(root, prefix, field.id, expected, declarations);
+        if field.field_type.scalar_type() != Some(expected)
+            || matches!(
+                field.storage.as_ref(),
+                Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
+            )
+        {
+            return Err(invalid());
+        }
+        let (carrier_prefix, selected_case) = match prefix.split_last() {
+            Some((terminal_psi::StructuralPathSegment::Case(case), rest)) => (rest, Some(*case)),
+            _ => (prefix, None),
+        };
+        let (carrier, _, offset, indices) =
+            super::runtime_projection(root, carrier_prefix, declarations)?;
+        let (displacement, bytes) = if let Some(case) = selected_case {
+            let Some(cases) = declarations
+                .get(carrier)
+                .ok_or_else(invalid)?
+                .shape
+                .sum_cases()
+            else {
+                return Err(invalid());
+            };
+            let case_position = cases
+                .iter()
+                .position(|candidate| candidate.id == case)
+                .ok_or_else(invalid)?;
+            let field_position = cases[case_position]
+                .fields
+                .iter()
+                .filter(|candidate| !candidate.relevance.is_erased())
+                .position(|candidate| candidate.id == field.id)
+                .ok_or_else(invalid)?;
+            let layout = super::structural_sum_layout(carrier, declarations)?;
+            let placed = layout.cases[case_position].fields[field_position];
+            (placed.byte_offset, placed.shape.byte_size)
+        } else {
+            direct_scalar_field_geometry(carrier, field.id, expected, declarations)?
+        };
+        return Ok((
+            offset.checked_add(displacement).ok_or_else(invalid)?,
+            bytes,
+            indices,
+        ));
     }
     let (selected, shape, offset, indexes) = super::runtime_projection(root, path, declarations)?;
-    if !indexes.is_empty()
-        || !matches!(declarations.get(selected).map(|row| &row.shape),
+    if !matches!(declarations.get(selected).map(|row| &row.shape),
         Some(StructuralTypeShape::AtomicCell(cell)) if cell.scalar_type() == expected)
     {
         return Err(invalid());
     }
-    Ok((offset, shape.byte_size))
+    Ok((offset, shape.byte_size, indexes))
 }
 
 pub(crate) fn static_field_geometry(

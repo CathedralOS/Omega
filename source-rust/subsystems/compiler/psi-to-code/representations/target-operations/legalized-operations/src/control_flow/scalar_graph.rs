@@ -66,6 +66,41 @@ impl LegalizedScalarFunction {
         self.blocks.iter().flat_map(|block| &block.instructions)
     }
 
+    fn atomic_access_is_boolean(&self, location: &terminal_psi::StructuralArgument) -> bool {
+        let Some(signature) = self.structural.as_ref() else {
+            return false;
+        };
+        let Some(root) = signature
+            .parameters
+            .iter()
+            .find(|parameter| parameter.semantic.place == location.place)
+            .map(|parameter| parameter.semantic.structural_type)
+            .or_else(|| {
+                self.blocks
+                    .iter()
+                    .find_map(|block| block.structural_parameter(location.place))
+                    .map(|parameter| parameter.structural_type)
+            })
+            .or_else(|| {
+                self.instructions().find_map(|instruction| {
+                    instruction
+                        .kind
+                        .get_structural_result()
+                        .filter(|result| result.place == location.place)
+                        .map(|result| result.structural_type)
+                })
+            })
+        else {
+            return false;
+        };
+        terminal_semantics::atomic_cell_type(
+            signature.structural_types.iter(),
+            root,
+            &location.path,
+        )
+        .is_some_and(|cell| cell.scalar_type() == semantic_vocabulary::ScalarType::Boolean)
+    }
+
     /// Visits every closed scalar type referenced in this function (parameters,
     /// block args, case payloads, instruction operands/results, and returns)
     /// so validators can verify each belongs to the accepted module.
@@ -83,8 +118,21 @@ impl LegalizedScalarFunction {
                     visit(result.scalar_type);
                 }
                 match &instruction.kind {
-                    LegalizedScalarInstructionKind::AtomicAccess { scalar_type, .. }
-                    | LegalizedScalarInstructionKind::IntegerWiden {
+                    LegalizedScalarInstructionKind::AtomicAccess {
+                        location,
+                        scalar_type,
+                        ..
+                    } => {
+                        if scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                            && scalar_type.bits() == 8
+                            && self.atomic_access_is_boolean(location)
+                        {
+                            visit(ClosedScalarType::Boolean);
+                        } else {
+                            visit(ClosedScalarType::Integer(*scalar_type));
+                        }
+                    }
+                    LegalizedScalarInstructionKind::IntegerWiden {
                         source_type: scalar_type,
                         ..
                     }
@@ -505,7 +553,10 @@ impl LegalizedScalarInstruction {
                     visit(input)?;
                 }
             }
-            LegalizedScalarInstructionKind::AtomicAccess { event, .. } => {
+            LegalizedScalarInstructionKind::AtomicAccess { indices, event, .. } => {
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
                 for operand in event.operands() {
                     visit(operand)?;
                 }
@@ -805,6 +856,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     AtomicAccess {
         location: terminal_psi::StructuralArgument,
+        indices: Vec<LegalizedRuntimeIndexOperand>,
         scalar_type: ClosedIntegerType,
         field_byte_offset: u32,
         event: terminal_psi::AtomicAccessEvent,

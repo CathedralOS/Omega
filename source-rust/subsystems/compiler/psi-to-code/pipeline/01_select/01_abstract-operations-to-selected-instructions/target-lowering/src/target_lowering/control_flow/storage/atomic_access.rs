@@ -122,24 +122,28 @@ pub(crate) fn lower(
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
     let regions = reference_projection_regions(root, &location.path, types)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    if !regions.readable
-        || regions
-            .pointer_slots
-            .iter()
-            .any(|slot| !slot.indices.is_empty())
-    {
+    if !regions.readable {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let (field_byte_offset, bytes) =
+    let (field_byte_offset, bytes, leaf_indices) =
         crate::target_lowering::structural_layout::static_atomic_geometry(
             regions.root,
             regions.path,
             scalar_type,
             types,
         )?;
-    if bytes != u32::from(integer.bits() / 8) || field_byte_offset % bytes != 0 {
+    if bytes != u32::from(integer.bits() / 8)
+        || field_byte_offset % bytes != 0
+        || leaf_indices.iter().any(|index| index.stride % bytes != 0)
+    {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    let indices = super::scalar_sources::runtime_indices(
+        regions.selector_runs(leaf_indices),
+        function,
+        &super::scalar_sources::ScalarSources::from(&*live),
+        types,
+    )?;
     let operands = access
         .operands()
         .into_iter()
@@ -199,6 +203,7 @@ pub(crate) fn lower(
             access: root_access,
             path: location.path.clone(),
         },
+        indices,
         scalar_type: integer,
         field_byte_offset,
         event: access,

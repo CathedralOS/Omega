@@ -17,11 +17,11 @@ pub fn atomic_cell_geometry(
     terminal_semantics::atomic_cell_type(declarations.iter(), root, path)
         .filter(|cell| cell.scalar_type() == scalar)?;
     let regions = storage_projection_regions(root, path, declarations)?;
-    if !regions.readable || !regions.elements.is_empty() {
+    if !regions.readable {
         return None;
     }
     let suffix = &path[regions.segment_start..];
-    let (byte_offset, byte_size, elements) =
+    let (byte_offset, byte_size, leaf_elements) =
         if let Some((StructuralPathSegment::Field(_), prefix)) = suffix.split_last() {
             let field = terminal_semantics::runtime_structural_field(
                 declarations.iter(),
@@ -40,9 +40,8 @@ pub fn atomic_cell_geometry(
             }
             (offset, shape(selected, declarations)?.byte_size, elements)
         };
-    if !elements.is_empty() {
-        return None;
-    }
+    let mut elements = regions.elements;
+    elements.extend(leaf_elements);
     Some(PrimitiveAccessGeometry {
         byte_offset,
         byte_size,
