@@ -383,36 +383,36 @@ machine sort_companion_sites(
     machine sift_down(
         buffer: @mutable [BuildCompanionSite],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match companion_site_is_less(buffer[root], buffer[left]) {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match companion_site_is_less(buffer[root], buffer[left]) {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match companion_site_is_less(buffer[best_left], buffer[right]) {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match companion_site_is_less(buffer[best_left], buffer[right]) {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: BuildCompanionSite = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -432,7 +432,7 @@ machine sort_companion_sites(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down(buffer, parent, limit, 64u64);
+                sift_down(buffer, parent, limit);
                 heapify(buffer, parent, limit)
             },
             false -> {}
@@ -452,7 +452,7 @@ machine sort_companion_sites(
                 let tmp: BuildCompanionSite = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down(buffer, 0u64, last, 64u64);
+                sift_down(buffer, 0u64, last);
                 extract(buffer, last)
             },
             false -> {}
@@ -576,26 +576,37 @@ machine binary_search_companion_site(
     machine search_loop(
         sites: @[BuildCompanionSite],
         target_site: BuildCompanionSite,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        upper_bound: u64,
+        remaining_span: u64
     ) -> bool
-        terminates by remaining_steps
+        requires upper_bound <= sites.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> false,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= sites.length {
-                    true -> false,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> false,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let entry: BuildCompanionSite = sites[midpoint];
                         transition companion_site_equals(entry, target_site) {
                             true -> true,
                             false -> {
                                 transition companion_site_is_less(entry, target_site) {
-                                    true -> search_loop(sites, target_site, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> search_loop(sites, target_site, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                        match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                            true -> search_loop(sites, target_site, next_low, upper_bound, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> search_loop(sites, target_site, low_index, upper_bound, half_span)
                                 }
                             }
                         }

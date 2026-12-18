@@ -117,31 +117,40 @@ machine find_structural_type_slot(
     target_type_id: u32
 ) -> u64 {
     let total_types: u64 = sorted_types.length;
-    search_loop(sorted_types, target_type_id, 0u64, total_types, total_types)
+    search_loop(sorted_types, target_type_id, 0u64, total_types)
 
     machine search_loop(
         rows: @[StructuralTypeDescriptor],
         type_id: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= rows.length
+        requires remaining_span <= rows.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> rows.length,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= rows.length {
-                    true -> rows.length,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= rows.length - low_index {
+                    false -> rows.length,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: StructuralTypeDescriptor = rows[midpoint];
                         transition row.structural_type_id == type_id {
                             true -> midpoint,
                             false -> {
                                 transition row.structural_type_id < type_id {
-                                    true -> search_loop(rows, type_id, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> search_loop(rows, type_id, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                        match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                            true -> search_loop(rows, type_id, next_low, next_span),
+                                            false -> rows.length
+                                        }
+                                    },
+                                    false -> search_loop(rows, type_id, low_index, half_span)
                                 }
                             }
                         }

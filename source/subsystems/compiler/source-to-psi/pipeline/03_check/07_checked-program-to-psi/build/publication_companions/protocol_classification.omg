@@ -561,26 +561,35 @@ public machine consume_and_verify_designated_operands(
         operands: @[DesignatedOperandSite],
         machine_id: u32,
         operation_id: u32,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        terminates by remaining_steps
+        requires low_index <= operands.length
+        requires remaining_span <= operands.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
+        transition remaining_span == 0u64 {
             true -> operands.length,
             false -> {
-                let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= operands.length {
-                    true -> operands.length,
-                    false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= operands.length - low_index {
+                    false -> operands.length,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
                         let row: DesignatedOperandSite = operands[midpoint];
                         transition row.machine_id == machine_id && row.operation_id == operation_id {
                             true -> midpoint,
                             false -> {
                                 transition site_pair_is_less(row.machine_id, row.operation_id, machine_id, operation_id) {
-                                    true -> find_operand_slot(operands, machine_id, operation_id, midpoint + 1u64, high, remaining_steps - 1u64),
-                                    false -> find_operand_slot(operands, machine_id, operation_id, low, midpoint, remaining_steps - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                        match next_low <= operands.length && next_span <= operands.length - next_low && next_span < remaining_span {
+                                            true -> find_operand_slot(operands, machine_id, operation_id, next_low, next_span),
+                                            false -> operands.length
+                                        }
+                                    },
+                                    false -> find_operand_slot(operands, machine_id, operation_id, low_index, half_span)
                                 }
                             }
                         }
@@ -603,7 +612,7 @@ public machine consume_and_verify_designated_operands(
             false -> {
                 let call: SelectionCallSite = calls[call_index];
                 let operand_count: u64 = operands.length;
-                let slot: u64 = find_operand_slot(operands, call.machine_id, call.operation_id, 0u64, operand_count, operand_count);
+                let slot: u64 = find_operand_slot(operands, call.machine_id, call.operation_id, 0u64, operand_count);
                 transition slot >= operands.length {
                     true -> COMPANION_ERR_DESIGNATED_OPERAND_MISSING,
                     false -> {
