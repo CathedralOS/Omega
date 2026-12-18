@@ -49,6 +49,24 @@ public data EncodedMechanismBytes [copy] {
     bytes: [u8; 160];
 }
 
+public data TerminalMechanismHeader [copy] {
+    kind: u8;
+    target_profile: u8;
+    primary_digest: [u8; 32];
+    secondary_digest: [u8; 32];
+    contract_digest: [u8; 32];
+    sub_kind: u8;
+    port: u16;
+    number_or_offset: u32;
+    table_operand: u32;
+    dispatch_only: bool;
+}
+
+public data EncodedMechanismSlice [copy] {
+    ok: bool;
+    len: u64;
+}
+
 public machine zero_digest32(
 ) -> [u8; 32] {
     [
@@ -333,6 +351,39 @@ machine zero_mech_buf(
         0u8,
         0u8
     ]
+}
+
+public machine mechanism_header_from_identity(
+    mech: TerminalMechanismIdentity
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
+        kind: mech.kind,
+        target_profile: mech.target_profile,
+        primary_digest: mech.primary_digest,
+        secondary_digest: mech.secondary_digest,
+        contract_digest: mech.contract_digest,
+        sub_kind: mech.sub_kind,
+        port: mech.port,
+        number_or_offset: mech.number_or_offset,
+        table_operand: mech.table_operand,
+        dispatch_only: mech.dispatch_only
+    }
+}
+
+public machine mechanism_header_compiler_intrinsic(
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
+        kind: MECH_KIND_COMPILER_INTRINSIC,
+        target_profile: 0u8,
+        primary_digest: zero_digest32(),
+        secondary_digest: zero_digest32(),
+        contract_digest: zero_digest32(),
+        sub_kind: 0u8,
+        port: 0u16,
+        number_or_offset: 0u32,
+        table_operand: 0u32,
+        dispatch_only: false
+    }
 }
 
 public machine digest32_is_zero(
@@ -621,6 +672,14 @@ machine put_be_u32(
     p3 + 1u64
 }
 
+machine dde_be_u16(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    v: u16
+) {
+    let b: [u8; 2] = [((v >> 8u16) & 255u16) as u8, (v & 255u16) as u8];
+    |dde|::dde_raw(enc, @b[..]);
+}
+
 public machine dde_be_u32(
     enc: @mutable |dde|::DomainDigestEncoder,
     v: u32
@@ -651,22 +710,26 @@ public machine dde_be_u64(
     |dde|::dde_raw(enc, @b[..]);
 }
 
-// Encodes `mech` into a stack-allocated canonical byte buffer matching Rust
-// `terminal_mechanism_identity_bytes` byte-for-byte.
-public machine encode_terminal_mechanism_identity(
-    mech: TerminalMechanismIdentity
-) -> EncodedMechanismBytes {
-    mutable out: [u8; 160] = zero_mech_buf();
+// Encodes `mech` with caller-owned `intrinsic_bytes` directly into caller-owned
+// `out`, lifting both `MAX_INTRINSIC_IDENTITY_BYTES` (76) and
+// `MAX_MECHANISM_IDENTITY_BYTES` (160). Fails closed when `out` is too short or
+// any tag/profile is invalid.
+public machine encode_terminal_mechanism_identity_into(
+    mech: TerminalMechanismHeader,
+    intrinsic_bytes: @[u8],
+    out: @mutable [u8]
+) -> EncodedMechanismSlice
+    ensures result.len <= out.length
+{
     transition mech.kind {
         0u8 -> {
-            let ilen: u64 = mech.intrinsic_len as u64;
-            transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
+            transition out.length >= 1u64 && intrinsic_bytes.length <= out.length - 1u64 {
                 true -> {
                     out[0u64] = 0u8;
-                    let end: u64 = copy_bytes_at(@mutable out[..], 1u64, @mech.intrinsic_bytes[0u64..ilen], 0u64);
-                    EncodedMechanismBytes { ok: true, len: end, bytes: out }
+                    let end: u64 = copy_bytes_at(out, 1u64, intrinsic_bytes, 0u64);
+                    EncodedMechanismSlice { ok: true, len: end }
                 },
-                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         1u8 -> {
@@ -676,81 +739,189 @@ public machine encode_terminal_mechanism_identity(
                 true -> 33u64,
                 _ -> 0u64
             };
-            transition sub_ok && target_id.length > 0u64 && target_id.length <= 58u64 {
+            let fixed_bytes: u64 = 69u64 + extra;
+            transition sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= fixed_bytes && target_id.length <= out.length - fixed_bytes {
                 true -> {
                     out[0u64] = 1u8;
-                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
-                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
-                    let p3: u64 = copy_bytes_at(@mutable out[..], p2, @mech.primary_digest[..], 0u64);
-                    let p4: u64 = copy_bytes_at(@mutable out[..], p3, @mech.secondary_digest[..], 0u64);
+                    let p1: u64 = put_be_u32(out, 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(out, p1, target_id, 0u64);
+                    let p3: u64 = copy_bytes_at(out, p2, @mech.primary_digest[..], 0u64);
+                    let p4: u64 = copy_bytes_at(out, p3, @mech.secondary_digest[..], 0u64);
                     transition extra == 33u64 {
                         true -> {
                             out[p4] = 1u8;
-                            let p5: u64 = copy_bytes_at(@mutable out[..], p4 + 1u64, @mech.contract_digest[..], 0u64);
-                            EncodedMechanismBytes { ok: true, len: p5, bytes: out }
+                            let p5: u64 = copy_bytes_at(out, p4 + 1u64, @mech.contract_digest[..], 0u64);
+                            EncodedMechanismSlice { ok: true, len: p5 }
                         },
-                        _ -> EncodedMechanismBytes { ok: true, len: p4, bytes: out }
+                        _ -> EncodedMechanismSlice { ok: true, len: p4 }
                     }
                 },
-                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         2u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 150u64 {
+            transition mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 8u64
+                    && target_id.length <= out.length - 8u64 {
                 true -> {
                     out[0u64] = 2u8;
-                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
-                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
+                    let p1: u64 = put_be_u32(out, 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(out, p1, target_id, 0u64);
                     out[p2] = 0u8;
-                    let p3: u64 = put_be_u16(@mutable out[..], p2 + 1u64, mech.port);
-                    EncodedMechanismBytes { ok: true, len: p3, bytes: out }
+                    let p3: u64 = put_be_u16(out, p2 + 1u64, mech.port);
+                    EncodedMechanismSlice { ok: true, len: p3 }
                 },
-                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         3u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition target_id.length > 0u64 && target_id.length <= 118u64 {
+            transition target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 41u64 && target_id.length <= out.length - 41u64 {
                 true -> {
                     out[0u64] = 3u8;
-                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
-                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
-                    let p3: u64 = put_be_u32(@mutable out[..], p2, mech.number_or_offset);
-                    let p4: u64 = copy_bytes_at(@mutable out[..], p3, @mech.contract_digest[..], 0u64);
-                    EncodedMechanismBytes { ok: true, len: p4, bytes: out }
+                    let p1: u64 = put_be_u32(out, 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(out, p1, target_id, 0u64);
+                    let p3: u64 = put_be_u32(out, p2, mech.number_or_offset);
+                    let p4: u64 = copy_bytes_at(out, p3, @mech.contract_digest[..], 0u64);
+                    EncodedMechanismSlice { ok: true, len: p4 }
                 },
-                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         4u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
             let auth_ok: bool = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
-            transition auth_ok && target_id.length > 0u64 && target_id.length <= 80u64 {
+            transition auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 79u64 && target_id.length <= out.length - 79u64 {
                 true -> {
                     out[0u64] = 4u8;
-                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
-                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
+                    let p1: u64 = put_be_u32(out, 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(out, p1, target_id, 0u64);
                     let auth_tag: u8 = match mech.sub_kind == TABLE_AUTH_BUILD {
                         true -> 1u8,
                         _ -> 0u8
                     };
                     out[p2] = auth_tag;
-                    let p3: u64 = copy_bytes_at(@mutable out[..], p2 + 1u64, @mech.primary_digest[..], 0u64);
-                    let p4: u64 = copy_bytes_at(@mutable out[..], p3, @mech.secondary_digest[..], 0u64);
-                    let p5: u64 = put_be_u32(@mutable out[..], p4, mech.number_or_offset);
-                    let p6: u64 = put_be_u32(@mutable out[..], p5, mech.table_operand);
+                    let p3: u64 = copy_bytes_at(out, p2 + 1u64, @mech.primary_digest[..], 0u64);
+                    let p4: u64 = copy_bytes_at(out, p3, @mech.secondary_digest[..], 0u64);
+                    let p5: u64 = put_be_u32(out, p4, mech.number_or_offset);
+                    let p6: u64 = put_be_u32(out, p5, mech.table_operand);
                     let disp_byte: u8 = match mech.dispatch_only {
                         true -> 1u8,
                         _ -> 0u8
                     };
                     out[p6] = disp_byte;
-                    EncodedMechanismBytes { ok: true, len: p6 + 1u64, bytes: out }
+                    EncodedMechanismSlice { ok: true, len: p6 + 1u64 }
+                },
+                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+            }
+        },
+        _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+    }
+}
+
+// Encodes `mech` into a stack-allocated canonical byte buffer matching Rust
+// `terminal_mechanism_identity_bytes` byte-for-byte.
+public machine encode_terminal_mechanism_identity(
+    mech: TerminalMechanismIdentity
+) -> EncodedMechanismBytes {
+    mutable out: [u8; 160] = zero_mech_buf();
+    let header: TerminalMechanismHeader = mechanism_header_from_identity(mech);
+    let ilen: u64 = mech.intrinsic_len as u64;
+    transition mech.kind == 0u8 {
+        true -> {
+            transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
+                true -> {
+                    let res: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(header, @mech.intrinsic_bytes[0u64..ilen], @mutable out[..]);
+                    EncodedMechanismBytes { ok: res.ok, len: res.len, bytes: out }
                 },
                 _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
             }
         },
-        _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+        _ -> {
+            let res: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(header, @mech.intrinsic_bytes[0u64..0u64], @mutable out[..]);
+            EncodedMechanismBytes { ok: res.ok, len: res.len, bytes: out }
+        }
+    }
+}
+
+machine cmp_u8_local(
+    a: u8,
+    b: u8
+) -> i8 {
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine cmp_u32_local(
+    a: u32,
+    b: u32
+) -> i8 {
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine compare_invalid_mechanism_headers(
+    a: TerminalMechanismHeader,
+    b: TerminalMechanismHeader
+) -> i8 {
+    let c0: i8 = cmp_u8_local(a.kind, b.kind);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            let c1: i8 = cmp_u8_local(a.sub_kind, b.sub_kind);
+            transition c1 != 0i8 {
+                true -> c1,
+                _ -> {
+                    let c2: i8 = cmp_u8_local(a.target_profile, b.target_profile);
+                    transition c2 != 0i8 {
+                        true -> c2,
+                        _ -> cmp_u32_local(a.number_or_offset, b.number_or_offset)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compares two mechanism identities using caller-owned encoding scratch slices,
+// supporting arbitrary intrinsic payload lengths without stack buffer caps.
+public machine compare_mechanism_identities_slices(
+    left: TerminalMechanismHeader,
+    left_intrinsic: @[u8],
+    right: TerminalMechanismHeader,
+    right_intrinsic: @[u8],
+    left_buf: @mutable [u8],
+    right_buf: @mutable [u8]
+) -> i8 {
+    let le: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(left, left_intrinsic, left_buf);
+    let re: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(right, right_intrinsic, right_buf);
+    transition le.ok && re.ok {
+        true -> bytes_cmp(@left_buf[0u64..le.len], @right_buf[0u64..re.len]),
+        _ -> {
+            transition !le.ok && !re.ok {
+                true -> compare_invalid_mechanism_headers(left, right),
+                _ -> {
+                    transition !le.ok {
+                        true -> -1i8,
+                        _ -> 1i8
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -766,7 +937,7 @@ public machine compare_mechanism_identities(
         true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
         _ -> {
             transition !l_ok && !r_ok {
-                true -> compare_invalid_mechanisms(left, right),
+                true -> compare_invalid_mechanism_headers(mechanism_header_from_identity(left), mechanism_header_from_identity(right)),
                 _ -> {
                     transition !l_ok {
                         true -> -1i8,
@@ -776,58 +947,119 @@ public machine compare_mechanism_identities(
             }
         }
     }
+}
 
-    machine cmp_u8_local(
-        a: u8,
-        b: u8
-    ) -> i8 {
-        transition a < b {
-            true -> -1i8,
-            _ -> {
-                transition a > b {
-                    true -> 1i8,
-                    _ -> 0i8
-                }
+// Streams length-prefixed canonical mechanism identity bytes directly into
+// `DomainDigestEncoder` with zero intermediate stack buffer and no byte cap.
+public machine encode_mechanism_to_digest_slices(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    mech: TerminalMechanismHeader,
+    intrinsic_bytes: @[u8]
+) -> bool {
+    transition mech.kind {
+        0u8 -> {
+            transition intrinsic_bytes.length < 18446744073709551615u64 {
+                true -> {
+                    let wire_len: u64 = 1u64 + intrinsic_bytes.length;
+                    let tag: [u8; 1] = [0u8];
+                    dde_be_u64(enc, wire_len);
+                    |dde|::dde_raw(enc, @tag[..]);
+                    |dde|::dde_raw(enc, intrinsic_bytes);
+                    true
+                },
+                _ -> false
             }
-        }
-    }
-
-    machine cmp_u32_local(
-        a: u32,
-        b: u32
-    ) -> i8 {
-        transition a < b {
-            true -> -1i8,
-            _ -> {
-                transition a > b {
-                    true -> 1i8,
-                    _ -> 0i8
-                }
-            }
-        }
-    }
-
-    machine compare_invalid_mechanisms(
-        a: TerminalMechanismIdentity,
-        b: TerminalMechanismIdentity
-    ) -> i8 {
-        let c0: i8 = cmp_u8_local(a.kind, b.kind);
-        transition c0 != 0i8 {
-            true -> c0,
-            _ -> {
-                let c1: i8 = cmp_u8_local(a.sub_kind, b.sub_kind);
-                transition c1 != 0i8 {
-                    true -> c1,
-                    _ -> {
-                        let c2: i8 = cmp_u8_local(a.target_profile, b.target_profile);
-                        transition c2 != 0i8 {
-                            true -> c2,
-                            _ -> cmp_u32_local(a.number_or_offset, b.number_or_offset)
-                        }
+        },
+        1u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            let sub_ok: bool = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
+            let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
+                true -> 33u64,
+                _ -> 0u64
+            };
+            transition sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+                true -> {
+                    let wire_len: u64 = 69u64 + extra + target_id.length;
+                    let tag: [u8; 1] = [1u8];
+                    dde_be_u64(enc, wire_len);
+                    |dde|::dde_raw(enc, @tag[..]);
+                    dde_be_u32(enc, target_id.length as u32);
+                    |dde|::dde_raw(enc, target_id);
+                    |dde|::dde_raw(enc, @mech.primary_digest[..]);
+                    |dde|::dde_raw(enc, @mech.secondary_digest[..]);
+                    transition extra == 33u64 {
+                        true -> {
+                            let one: [u8; 1] = [1u8];
+                            |dde|::dde_raw(enc, @one[..]);
+                            |dde|::dde_raw(enc, @mech.contract_digest[..]);
+                            true
+                        },
+                        _ -> true
                     }
-                }
+                },
+                _ -> false
             }
-        }
+        },
+        2u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            transition mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+                true -> {
+                    let wire_len: u64 = 8u64 + target_id.length;
+                    let tag: [u8; 1] = [2u8];
+                    let zero: [u8; 1] = [0u8];
+                    dde_be_u64(enc, wire_len);
+                    |dde|::dde_raw(enc, @tag[..]);
+                    dde_be_u32(enc, target_id.length as u32);
+                    |dde|::dde_raw(enc, target_id);
+                    |dde|::dde_raw(enc, @zero[..]);
+                    dde_be_u16(enc, mech.port);
+                    true
+                },
+                _ -> false
+            }
+        },
+        3u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            transition target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+                true -> {
+                    let wire_len: u64 = 41u64 + target_id.length;
+                    let tag: [u8; 1] = [3u8];
+                    dde_be_u64(enc, wire_len);
+                    |dde|::dde_raw(enc, @tag[..]);
+                    dde_be_u32(enc, target_id.length as u32);
+                    |dde|::dde_raw(enc, target_id);
+                    dde_be_u32(enc, mech.number_or_offset);
+                    |dde|::dde_raw(enc, @mech.contract_digest[..]);
+                    true
+                },
+                _ -> false
+            }
+        },
+        4u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            let auth_ok: bool = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
+            transition auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+                true -> {
+                    let wire_len: u64 = 79u64 + target_id.length;
+                    let tag: [u8; 1] = [4u8];
+                    let auth_tag: [u8; 1] = [match mech.sub_kind == TABLE_AUTH_BUILD { true -> 1u8, _ -> 0u8 }];
+                    let disp_byte: [u8; 1] = [match mech.dispatch_only { true -> 1u8, _ -> 0u8 }];
+                    dde_be_u64(enc, wire_len);
+                    |dde|::dde_raw(enc, @tag[..]);
+                    dde_be_u32(enc, target_id.length as u32);
+                    |dde|::dde_raw(enc, target_id);
+                    |dde|::dde_raw(enc, @auth_tag[..]);
+                    |dde|::dde_raw(enc, @mech.primary_digest[..]);
+                    |dde|::dde_raw(enc, @mech.secondary_digest[..]);
+                    dde_be_u32(enc, mech.number_or_offset);
+                    dde_be_u32(enc, mech.table_operand);
+                    |dde|::dde_raw(enc, @disp_byte[..]);
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 
@@ -835,14 +1067,16 @@ public machine encode_mechanism_to_digest_checked(
     enc: @mutable |dde|::DomainDigestEncoder,
     mech: TerminalMechanismIdentity
 ) -> bool {
-    let encoded: EncodedMechanismBytes = encode_terminal_mechanism_identity(mech);
-    transition encoded.ok && encoded.len <= MAX_MECHANISM_IDENTITY_BYTES {
+    let header: TerminalMechanismHeader = mechanism_header_from_identity(mech);
+    let ilen: u64 = mech.intrinsic_len as u64;
+    transition mech.kind == 0u8 {
         true -> {
-            dde_be_u64(enc, encoded.len);
-            |dde|::dde_raw(enc, @encoded.bytes[0u64..encoded.len]);
-            true
+            transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
+                true -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..ilen]),
+                _ -> false
+            }
         },
-        _ -> false
+        _ -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..0u64])
     }
 }
 

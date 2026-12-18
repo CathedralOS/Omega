@@ -1,4 +1,5 @@
 use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as tap;
+use {wire}/hashes/digest_encoder.omg as dde;
 use authority.omg as auth_orch;
 use mechanisms.omg as mech;
 use permission_policy_and_handle_release.omg as pphr;
@@ -17,6 +18,35 @@ public machine authority_digest32_is_zero(
     d: @[u8; 32]
 ) -> bool {
     |mech|::digest32_is_zero(d)
+}
+
+public machine authority_encode_mechanism_identity_into(
+    header: |mech|::TerminalMechanismHeader,
+    intrinsic_bytes: @[u8],
+    out: @mutable [u8]
+) -> |mech|::EncodedMechanismSlice
+    ensures result.len <= out.length
+{
+    |mech|::encode_terminal_mechanism_identity_into(header, intrinsic_bytes, out)
+}
+
+public machine authority_compare_mechanism_identities_slices(
+    left: |mech|::TerminalMechanismHeader,
+    left_intrinsic: @[u8],
+    right: |mech|::TerminalMechanismHeader,
+    right_intrinsic: @[u8],
+    left_buf: @mutable [u8],
+    right_buf: @mutable [u8]
+) -> i8 {
+    |mech|::compare_mechanism_identities_slices(left, left_intrinsic, right, right_intrinsic, left_buf, right_buf)
+}
+
+public machine authority_encode_mechanism_to_digest_slices(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: |mech|::TerminalMechanismHeader,
+    intrinsic_bytes: @[u8]
+) -> bool {
+    |mech|::encode_mechanism_to_digest_slices(enc, header, intrinsic_bytes)
 }
 
 public machine authority_validate_package_permission_custody(
