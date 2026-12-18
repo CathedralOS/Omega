@@ -1,3 +1,4 @@
+use {wire}/codec_bytes.omg as cb;
 use {encoding_admission_jump_threading}/jump_threading.omg as jt;
 use {encoding_admission_layout_relaxation}/layout_relaxation.omg as lr;
 use {encoding_admission_layout_validation}/layout_validation.omg as lv;
@@ -17,6 +18,33 @@ public machine encoding_admission_aarch64_cond_branch_in_range(
     displacement: i64
 ) -> bool {
     |lg|::aarch64_cond_branch_in_range(displacement)
+}
+
+public machine encoding_admission_resolve_trampolines_and_elide_into(
+    out_exits: @mutable [|lg|::TrampolineExit],
+    next_indices: @mutable [u64],
+    exit_block_indices: @mutable [u64],
+    path_scratch: @mutable [u64],
+    blocks: @[|lg|::TrampolineBlock]
+) -> bool {
+    |lg|::resolve_trampolines_and_elide_into(out_exits, next_indices, exit_block_indices, path_scratch, blocks)
+}
+
+public machine encoding_admission_insert_block_offset_into(
+    entries: @mutable [|lg|::BlockOffsetEntry],
+    entry_count: u64,
+    block_id: u32,
+    offset: u64
+) -> |lg|::BlockOffsetInsertOutcome {
+    |lg|::insert_block_offset_into(entries, entry_count, block_id, offset)
+}
+
+public machine encoding_admission_lookup_block_offset_slice(
+    entries: @[|lg|::BlockOffsetEntry],
+    entry_count: u64,
+    block_id: u32
+) -> |cb|::OptU64 {
+    |lg|::lookup_block_offset_slice(entries, entry_count, block_id)
 }
 
 public machine encoding_admission_admit_resolved_layout_optimization(

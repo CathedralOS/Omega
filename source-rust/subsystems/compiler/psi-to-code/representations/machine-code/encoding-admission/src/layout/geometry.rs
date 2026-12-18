@@ -400,46 +400,78 @@ pub fn resolve_baseline_branches(
     blocks: &[&EncodedLayoutBlock],
     pre_rows: &InstructionRows<SelectedFormEncodingRow>,
 ) -> Result<BaselineBranchTargets, Error> {
-    let count = blocks.len();
-    let mut positions: Vec<(SelectedBlockId, usize)> = blocks
-        .iter()
-        .enumerate()
-        .map(|(block_index, block)| (block.id, block_index))
-        .collect();
-    if !positions.is_sorted_by_key(|(id, _)| *id) {
-        positions.sort_unstable_by_key(|(id, _)| *id);
+    const NO_BLOCK_INDEX: u32 = u32::MAX;
+
+    enum BlockPositions<'a> {
+        Direct(&'a [&'a EncodedLayoutBlock]),
+        Sorted(Vec<(SelectedBlockId, u32)>),
     }
-    let find_block_index = |id: SelectedBlockId| -> Option<usize> {
-        let direct_index = id.0 as usize;
-        if let Some(&(block_id, block_index)) = positions.get(direct_index)
-            && block_id == id
-        {
-            return Some(block_index);
+
+    impl<'a> BlockPositions<'a> {
+        fn new(blocks: &'a [&'a EncodedLayoutBlock]) -> Self {
+            if blocks.is_sorted_by_key(|block| block.id) {
+                return Self::Direct(blocks);
+            }
+            let mut positions: Vec<(SelectedBlockId, u32)> = blocks
+                .iter()
+                .enumerate()
+                .map(|(block_index, block)| (block.id, block_index as u32))
+                .collect();
+            positions.sort_unstable_by_key(|(id, _)| *id);
+            Self::Sorted(positions)
         }
-        positions
-            .binary_search_by_key(&id, |(block_id, _)| *block_id)
-            .ok()
-            .map(|block_lookup_index| positions[block_lookup_index].1)
-    };
+
+        #[inline]
+        fn find(&self, id: SelectedBlockId) -> Option<u32> {
+            let direct_index = id.0 as usize;
+            match self {
+                Self::Direct(blocks) => {
+                    if let Some(block) = blocks.get(direct_index)
+                        && block.id == id
+                    {
+                        return Some(direct_index as u32);
+                    }
+                    blocks
+                        .binary_search_by_key(&id, |block| block.id)
+                        .ok()
+                        .map(|index| index as u32)
+                }
+                Self::Sorted(positions) => {
+                    if let Some(&(block_id, block_index)) = positions.get(direct_index)
+                        && block_id == id
+                    {
+                        return Some(block_index);
+                    }
+                    positions
+                        .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                        .ok()
+                        .map(|lookup_index| positions[lookup_index].1)
+                }
+            }
+        }
+    }
 
     #[derive(Clone, Copy)]
     enum State {
-        Forward(usize),
+        Forward(u32),
         Visiting,
         Cycle,
-        End(usize, SelectedBlockId),
+        End(u32, SelectedBlockId),
     }
 
+    let count = blocks.len();
+    let positions = BlockPositions::new(blocks);
     let empty_widened = WidenedBranches::new();
     let mut zero_body = vec![false; count];
-    let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId, Option<usize>)>> =
+    let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId, u32)>> =
         vec![None; count];
     let mut states: Vec<State> = blocks
         .iter()
         .enumerate()
-        .map(|(block_index, block)| State::End(block_index, block.id))
+        .map(|(block_index, block)| State::End(block_index as u32, block.id))
         .collect();
 
+    let mut has_forward = false;
     for (block_index, block) in blocks.iter().enumerate() {
         let mut body_is_zero = true;
         for instruction in &block.instructions {
@@ -472,47 +504,55 @@ pub fn resolve_baseline_branches(
                     ..
                 }
             ) {
-                let next_block_index = find_block_index(successor.block);
+                let next_block_index = positions.find(successor.block).unwrap_or(NO_BLOCK_INDEX);
                 deferred_jump[block_index] = Some((jump.id, successor.block, next_block_index));
                 if body_is_zero
                     && successor.block != block.id
-                    && let Some(next_block_index) = next_block_index
-                    && next_block_index != block_index
+                    && next_block_index != NO_BLOCK_INDEX
+                    && next_block_index as usize != block_index
                 {
                     states[block_index] = State::Forward(next_block_index);
+                    has_forward = true;
                 }
             }
         }
     }
-    let mut path = Vec::new();
-    for start_block_index in 0..count {
-        let mut current_block_index = start_block_index;
-        let exit = loop {
-            match states[current_block_index] {
-                State::Forward(next) => {
-                    path.push(current_block_index);
-                    states[current_block_index] = State::Visiting;
-                    current_block_index = next;
-                }
-                State::Visiting => break State::Cycle,
-                known => break known,
+    if has_forward {
+        let mut path: Vec<u32> = Vec::new();
+        for start_block_index in 0..count {
+            if !matches!(states[start_block_index], State::Forward(_)) {
+                continue;
             }
-        };
-        for visited_block_index in path.drain(..) {
-            states[visited_block_index] = exit;
+            let mut current_block_index = start_block_index;
+            let exit = loop {
+                match states[current_block_index] {
+                    State::Forward(next) => {
+                        path.push(current_block_index as u32);
+                        states[current_block_index] = State::Visiting;
+                        current_block_index = next as usize;
+                    }
+                    State::Visiting => break State::Cycle,
+                    known => break known,
+                }
+            };
+            for visited_block_index in path.drain(..) {
+                states[visited_block_index as usize] = exit;
+            }
         }
     }
 
     let mut resolved: Vec<(SelectedBlockId, SelectedBlockId)> = Vec::new();
-    for (block_index, block) in blocks.iter().enumerate() {
-        if let State::End(_, target) = states[block_index]
-            && target != block.id
-        {
-            resolved.push((block.id, target));
+    if has_forward {
+        for (block_index, block) in blocks.iter().enumerate() {
+            if let State::End(_, target) = states[block_index]
+                && target != block.id
+            {
+                resolved.push((block.id, target));
+            }
         }
-    }
-    if !resolved.is_sorted_by_key(|(id, _)| *id) {
-        resolved.sort_unstable_by_key(|(id, _)| *id);
+        if !resolved.is_sorted_by_key(|(id, _)| *id) {
+            resolved.sort_unstable_by_key(|(id, _)| *id);
+        }
     }
 
     // Walk backward in emission order: a deferred jump whose resolved destination
@@ -526,10 +566,13 @@ pub fn resolve_baseline_branches(
     let mut at_end_limit: usize = count;
     for block_index in (0..count).rev() {
         let mut elided_target = None;
-        if let Some((jump_id, successor, Some(succ_index))) = deferred_jump[block_index] {
-            if let State::End(resolved_index, resolved_target) = states[succ_index]
-                && resolved_index > block_index
-                && resolved_index < at_end_limit
+        if let Some((jump_id, successor, succ_index_u32)) = deferred_jump[block_index]
+            && succ_index_u32 != NO_BLOCK_INDEX
+        {
+            let succ_index = succ_index_u32 as usize;
+            if let State::End(resolved_index_u32, resolved_target) = states[succ_index]
+                && (resolved_index_u32 as usize) > block_index
+                && (resolved_index_u32 as usize) < at_end_limit
             {
                 elided_target = Some((jump_id, resolved_target));
             } else if succ_index > block_index && succ_index < at_end_limit {
@@ -568,12 +611,12 @@ pub fn derive_plan(
         if architecture != Architecture::Aarch64 {
             return Ok(plan);
         }
-        let mut grown = widened;
+        let mut grew = false;
         for block in blocks {
             let Some(descriptor) = conditional_branch_descriptor(block) else {
                 continue;
             };
-            if grown.contains(descriptor.terminator.id) {
+            if widened.contains(descriptor.terminator.id) {
                 continue;
             }
             let missing = || Error::MissingInstruction(descriptor.terminator.id);
@@ -589,13 +632,13 @@ pub fn derive_plan(
                 .ok_or_else(missing)?;
             let displacement = byte_displacement(taken_offset, instruction_offset)?;
             if !isa_aarch64::AARCH64_CONDITIONAL_BRANCH_BYTE_REACH.contains(&displacement) {
-                grown.insert(descriptor.terminator.id);
+                widened.insert(descriptor.terminator.id);
+                grew = true;
             }
         }
-        if grown == plan.widened_branches {
+        if !grew {
             return Ok(plan);
         }
-        widened = grown;
     }
 }
 
@@ -1224,5 +1267,163 @@ mod tests {
         assert!(!forward.contains(SelectedInstructionId(9_999)));
         reverse.insert(SelectedInstructionId(9_999));
         assert_ne!(forward, reverse);
+    }
+
+    #[test]
+    fn resolve_baseline_branches_handles_large_sorted_and_unsorted_trampoline_chains() {
+        use machine_code::{
+            DeferredControlEncodingReason, SelectedFormEncodingRow, SelectedFormEncodingState,
+            SelectedFormMachineDisposition,
+        };
+        use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey};
+        use semantic_vocabulary::EdgeId;
+
+        let encoded_row = |id: u32, byte_count: u32| SelectedFormEncodingRow {
+            instruction: SelectedInstructionId(id),
+            alternative: MachineAlternativeKey {
+                family: MachineAlternativeFamily::WrappingAddI64,
+                variant: 0,
+            },
+            machine_disposition: SelectedFormMachineDisposition::RetainedV1,
+            state: SelectedFormEncodingState::Encoded,
+            address: None,
+            code: machine_code::SelectedFormEncodedByteSpan {
+                offset: 0,
+                byte_count,
+            },
+            footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
+        };
+        let jump_row = |id: u32| SelectedFormEncodingRow {
+            instruction: SelectedInstructionId(id),
+            alternative: MachineAlternativeKey {
+                family: MachineAlternativeFamily::Jump,
+                variant: 0,
+            },
+            machine_disposition: SelectedFormMachineDisposition::RetainedV1,
+            state: SelectedFormEncodingState::DeferredControl {
+                reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+                alternatives: std::sync::Arc::new(machine_code::EncodedControlAlternatives {
+                    baseline: machine_code::EncodedBranchAlternative {
+                        alternative: MachineAlternativeKey {
+                            family: MachineAlternativeFamily::Jump,
+                            variant: 0,
+                        },
+                        bytes: vec![0, 0, 0, 0],
+                        field: machine_code::BranchDisplacementField::Aarch64Branch26,
+                        field_offset: 0,
+                        reference_offset: 0,
+                        footprint: machine_code::SelectedFormDecodedFootprint {
+                            register_reads: Vec::new(),
+                            register_writes: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            implicit_clobbers: Vec::new(),
+                            encoded: selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                                Vec::new(),
+                                Vec::new(),
+                            ),
+                        },
+                    },
+                    widened: None,
+                    shortened: None,
+                }),
+            },
+            address: None,
+            code: machine_code::SelectedFormEncodedByteSpan::default(),
+            footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
+        };
+
+        // 48 blocks (> 32): 0..40 form a 40-hop trampoline chain ending at 40 (work),
+        // 41..42 form a 2-cycle of empty trampolines, 43..47 are non-trampoline returns.
+        let mut owned_blocks = Vec::with_capacity(48);
+        let mut rows = Vec::with_capacity(96);
+        for index in 0..48u32 {
+            let body_id = index * 2;
+            let term_id = index * 2 + 1;
+            let (body_size, terminator, term_row) = if index < 40 {
+                (
+                    0,
+                    EncodedLayoutTerminator::Jump {
+                        instruction: EncodedLayoutRow {
+                            id: SelectedInstructionId(term_id),
+                            kind: EncodedLayoutOperation::Ordinary,
+                        },
+                        successor: EncodedLayoutSuccessor {
+                            psi_edge: Some(EdgeId::new(u64::from(index + 1)).unwrap()),
+                            block: SelectedBlockId(index + 1),
+                        },
+                    },
+                    jump_row(term_id),
+                )
+            } else if index == 41 || index == 42 {
+                let target = if index == 41 { 42 } else { 41 };
+                (
+                    0,
+                    EncodedLayoutTerminator::Jump {
+                        instruction: EncodedLayoutRow {
+                            id: SelectedInstructionId(term_id),
+                            kind: EncodedLayoutOperation::Ordinary,
+                        },
+                        successor: EncodedLayoutSuccessor {
+                            psi_edge: Some(EdgeId::new(u64::from(index + 1)).unwrap()),
+                            block: SelectedBlockId(target),
+                        },
+                    },
+                    jump_row(term_id),
+                )
+            } else {
+                (
+                    4,
+                    EncodedLayoutTerminator::Return {
+                        instruction: EncodedLayoutRow {
+                            id: SelectedInstructionId(term_id),
+                            kind: EncodedLayoutOperation::Ordinary,
+                        },
+                    },
+                    encoded_row(term_id, 4),
+                )
+            };
+            owned_blocks.push(EncodedLayoutBlock {
+                id: SelectedBlockId(index),
+                instructions: vec![EncodedLayoutRow {
+                    id: SelectedInstructionId(body_id),
+                    kind: EncodedLayoutOperation::Ordinary,
+                }],
+                terminator,
+            });
+            rows.push((
+                SelectedInstructionId(body_id),
+                encoded_row(body_id, body_size),
+            ));
+            rows.push((SelectedInstructionId(term_id), term_row));
+        }
+        let pre_rows = InstructionRows::new(rows.iter().map(|(id, row)| (*id, row))).unwrap();
+
+        // Sorted order exercises BlockPositions::Direct (zero allocation).
+        let sorted_refs: Vec<&EncodedLayoutBlock> = owned_blocks.iter().collect();
+        let sorted =
+            resolve_baseline_branches(Architecture::Aarch64, &sorted_refs, &pre_rows).unwrap();
+        for index in 0..40u32 {
+            assert_eq!(sorted.resolve(SelectedBlockId(index)), SelectedBlockId(40));
+            assert_eq!(
+                sorted.elided_jump_target(SelectedInstructionId(index * 2 + 1)),
+                Some(SelectedBlockId(40))
+            );
+        }
+        assert_eq!(sorted.resolve(SelectedBlockId(41)), SelectedBlockId(41));
+        assert_eq!(sorted.resolve(SelectedBlockId(42)), SelectedBlockId(42));
+        assert!(!sorted.is_elided(SelectedInstructionId(42 * 2 + 1)));
+
+        // Reversed order exercises BlockPositions::Sorted (`u32` index table).
+        let reversed_refs: Vec<&EncodedLayoutBlock> = owned_blocks.iter().rev().collect();
+        let reversed =
+            resolve_baseline_branches(Architecture::Aarch64, &reversed_refs, &pre_rows).unwrap();
+        for index in 0..40u32 {
+            assert_eq!(
+                reversed.resolve(SelectedBlockId(index)),
+                SelectedBlockId(40)
+            );
+        }
+        assert_eq!(reversed.resolve(SelectedBlockId(41)), SelectedBlockId(41));
+        assert_eq!(reversed.resolve(SelectedBlockId(42)), SelectedBlockId(42));
     }
 }
