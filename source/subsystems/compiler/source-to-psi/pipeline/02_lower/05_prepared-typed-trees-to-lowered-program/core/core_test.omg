@@ -384,3 +384,75 @@ public machine test_wired_lowering_core_entrypoints()
     require_true(|entrypoints|::is_valid_family(|uns|::FAMILY_MACHINE));
     require_true(!|entrypoints|::is_valid_family(255u8));
 }
+
+public machine test_canonical_clauses_with_scratch_stable_and_fail_closed()
+    satisfies Stage05LoweringCoreTests::run
+    crashes? Trap
+{
+    let zero: |canon|::AssociatedClause = |canon|::AssociatedClause {
+        order_key: 0u64,
+        proposition_id: 0u32,
+        associated_id: 0u32
+    };
+    mutable scratch: [|canon|::AssociatedClause; 9] = [zero, zero, zero, zero, zero, zero, zero, zero, zero];
+    mutable rows: [|canon|::AssociatedClause; 9] = [
+        |canon|::AssociatedClause { order_key: 40u64, proposition_id: 1u32, associated_id: 101u32 },
+        |canon|::AssociatedClause { order_key: 20u64, proposition_id: 2u32, associated_id: 102u32 },
+        |canon|::AssociatedClause { order_key: 50u64, proposition_id: 3u32, associated_id: 103u32 },
+        |canon|::AssociatedClause { order_key: 20u64, proposition_id: 4u32, associated_id: 202u32 },
+        |canon|::AssociatedClause { order_key: 10u64, proposition_id: 5u32, associated_id: 105u32 },
+        |canon|::AssociatedClause { order_key: 40u64, proposition_id: 6u32, associated_id: 201u32 },
+        |canon|::AssociatedClause { order_key: 30u64, proposition_id: 7u32, associated_id: 107u32 },
+        |canon|::AssociatedClause { order_key: 10u64, proposition_id: 8u32, associated_id: 205u32 },
+        |canon|::AssociatedClause { order_key: 20u64, proposition_id: 9u32, associated_id: 302u32 }
+    ];
+
+    // Negative twin: undersized scratch fails closed when sorting is needed.
+    mutable small_scratch: [|canon|::AssociatedClause; 4] = [zero, zero, zero, zero];
+    let too_small: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses_with_scratch(
+        @mutable rows[..],
+        9u64,
+        |canon|::REPEATED_DEDUP,
+        @mutable small_scratch[..]
+    );
+    require_true(too_small.status == |canon|::CANON_ERR_SCRATCH_CAPACITY && too_small.out_len == 0u64);
+
+    // Positive: O(N log N) stable mergesort keeps first associated_id for every duplicate key.
+    let deduped: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses_with_scratch(
+        @mutable rows[..],
+        9u64,
+        |canon|::REPEATED_DEDUP,
+        @mutable scratch[..]
+    );
+    require_true(deduped.status == |canon|::CANON_OK && deduped.out_len == 5u64);
+    require_true(rows[0].order_key == 10u64 && rows[0].associated_id == 105u32);
+    require_true(rows[1].order_key == 20u64 && rows[1].associated_id == 102u32);
+    require_true(rows[2].order_key == 30u64 && rows[2].associated_id == 107u32);
+    require_true(rows[3].order_key == 40u64 && rows[3].associated_id == 101u32);
+    require_true(rows[4].order_key == 50u64 && rows[4].associated_id == 103u32);
+
+    // Already-sorted fast path works even when scratch is smaller than count.
+    let presorted_ok: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses_with_scratch(
+        @mutable rows[..],
+        5u64,
+        |canon|::REPEATED_REFUSE,
+        @mutable small_scratch[..]
+    );
+    require_true(presorted_ok.status == |canon|::CANON_OK && presorted_ok.out_len == 5u64);
+
+    // Refuse mode rejects duplicate keys after O(N log N) mergesort.
+    mutable dup_rows: [|canon|::AssociatedClause; 5] = [
+        |canon|::AssociatedClause { order_key: 9u64, proposition_id: 1u32, associated_id: 1u32 },
+        |canon|::AssociatedClause { order_key: 3u64, proposition_id: 2u32, associated_id: 2u32 },
+        |canon|::AssociatedClause { order_key: 7u64, proposition_id: 3u32, associated_id: 3u32 },
+        |canon|::AssociatedClause { order_key: 1u64, proposition_id: 4u32, associated_id: 4u32 },
+        |canon|::AssociatedClause { order_key: 7u64, proposition_id: 5u32, associated_id: 5u32 }
+    ];
+    let refused: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses_with_scratch(
+        @mutable dup_rows[..],
+        5u64,
+        |canon|::REPEATED_REFUSE,
+        @mutable scratch[..]
+    );
+    require_true(refused.status == |canon|::CANON_ERR_DUPLICATE && refused.out_len == 0u64);
+}
