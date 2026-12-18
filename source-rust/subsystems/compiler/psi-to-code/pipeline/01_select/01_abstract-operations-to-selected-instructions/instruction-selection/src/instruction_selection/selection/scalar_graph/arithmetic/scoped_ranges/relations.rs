@@ -296,12 +296,12 @@ pub(super) struct ComparisonFacts<'a> {
     pub machine: MachineId,
     pub contracts: Option<&'a ProvedValueRanges>,
     pub guards: &'a GuardComparisons,
-    pub incoming_offsets: &'a [usize],
-    pub incoming_edges: &'a [(usize, usize)],
+    pub incoming_offsets: &'a [u32],
+    pub incoming_edges: &'a [(u32, u32)],
     pub outgoing_edges: &'a [OutgoingEdge],
     pub edge_bindings: &'a [(ValueId, ValueId)],
     pub loop_headers: &'a [bool],
-    pub entry: usize,
+    pub entry: u32,
 }
 
 fn ordering(predicate: LegalizedScalarComparison) -> ValueOrder {
@@ -348,7 +348,7 @@ impl ComparisonFacts<'_> {
 
     fn possible_order(
         &self,
-        block: usize,
+        block: u32,
         left: ValueId,
         right: ValueId,
         remaining: &mut usize,
@@ -360,21 +360,24 @@ impl ComparisonFacts<'_> {
             .contracts
             .and_then(|contracts| contracts.comparison_order(self.machine, left, right))
             .unwrap_or(ValueOrder::ANY);
-        if block == self.entry || self.loop_headers[block] {
+        let block_idx = block as usize;
+        if block == self.entry || self.loop_headers[block_idx] {
             return entry_order;
         }
-        if block + 1 >= self.incoming_offsets.len() {
+        if block_idx + 1 >= self.incoming_offsets.len() {
             return entry_order;
         }
-        let predecessors =
-            &self.incoming_edges[self.incoming_offsets[block]..self.incoming_offsets[block + 1]];
+        let start = self.incoming_offsets[block_idx] as usize;
+        let end = self.incoming_offsets[block_idx + 1] as usize;
+        let predecessors = &self.incoming_edges[start..end];
         if predecessors.is_empty() {
             return entry_order;
         }
         let mut arrivals: Option<ValueOrder> = None;
         for &(predecessor, flat_edge) in predecessors {
-            let edge = &self.outgoing_edges[flat_edge];
-            let bindings = &self.edge_bindings[edge.binding_start..edge.binding_end];
+            let edge = &self.outgoing_edges[flat_edge as usize];
+            let bindings =
+                &self.edge_bindings[edge.binding_start as usize..edge.binding_end as usize];
             let guard = &edge.guard;
             let Some(budget) = remaining.checked_sub(1 + bindings.len()) else {
                 return entry_order;
@@ -441,8 +444,8 @@ mod tests {
                 right,
             },
         )];
-        let incoming_offsets = [0usize, 0, 2];
-        let incoming_edges = [(0usize, 0usize), (0, 1)];
+        let incoming_offsets = [0u32, 0, 2];
+        let incoming_edges = [(0u32, 0u32), (0, 1)];
         let mut guards = GuardComparisons::default();
         let outgoing_edges = [
             OutgoingEdge {
@@ -476,8 +479,8 @@ mod tests {
         );
 
         // A header's initial entry condition need not hold after a back edge.
-        let initial_offsets = [0usize, 0, 1];
-        let initial_edges = [(0usize, 0usize)];
+        let initial_offsets = [0u32, 0, 1];
+        let initial_edges = [(0u32, 0u32)];
         facts.incoming_offsets = &initial_offsets;
         facts.incoming_edges = &initial_edges;
         let mut remaining = 32;

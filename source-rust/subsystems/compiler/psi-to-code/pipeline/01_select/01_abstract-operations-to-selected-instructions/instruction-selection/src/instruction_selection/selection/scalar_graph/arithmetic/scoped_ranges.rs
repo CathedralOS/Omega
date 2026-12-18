@@ -54,7 +54,7 @@ const MAX_NARROW_ITERS: usize = 2;
 enum ConditionDef {
     BooleanEquality(BooleanGuard),
     Compare {
-        block: usize,
+        block: u32,
         predicate: LegalizedScalarComparison,
         left: ValueId,
         right: ValueId,
@@ -65,9 +65,9 @@ enum ConditionDef {
 }
 
 struct OutgoingEdge {
-    target: usize,
-    binding_start: usize,
-    binding_end: usize,
+    target: u32,
+    binding_start: u32,
+    binding_end: u32,
     guard: EdgeGuard,
 }
 
@@ -80,10 +80,10 @@ pub(crate) struct ScopedValueRanges {
     def_ranges: Vec<(ValueId, ValueRange)>,
     /// Flat CSR per-block strictly narrower branch-guard refinements (empty
     /// when no block carries refinements; each block slice sorted by `ValueId`).
-    block_refinement_offsets: Vec<usize>,
+    block_refinement_offsets: Vec<u32>,
     block_refinement_entries: Vec<(ValueId, ValueRange)>,
     /// Sorted map from `OperationId` to its owning block index in `source.blocks`.
-    op_blocks: Vec<(OperationId, usize)>,
+    op_blocks: Vec<(OperationId, u32)>,
     sealed_comparisons: Vec<(
         ValueId,
         bool,
@@ -98,12 +98,13 @@ impl ScopedValueRanges {
         all_proved_ranges: Option<&ProvedValueRanges>,
     ) -> Self {
         let num_blocks = source.blocks.len();
-        if num_blocks == 0 {
+        if num_blocks == 0 || num_blocks >= u32::MAX as usize {
             return Self::default();
         }
         let Some(entry_idx) = source.block_index(source.entry_block) else {
             return Self::default();
         };
+        let entry_u32 = entry_idx as u32;
 
         let boolean_guards = BooleanGuards::analyze(source);
 
@@ -118,7 +119,8 @@ impl ScopedValueRanges {
             .unwrap_or_default();
         let mut analysis = Self::default();
         let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
-        for &b_idx in &rpo {
+        for &b_u32 in &rpo {
+            let b_idx = b_u32 as usize;
             let mut access = relations::CheckedAccess::default();
             let instructions = &source.blocks[b_idx].instructions;
             for (position, inst) in instructions.iter().enumerate() {
@@ -153,7 +155,7 @@ impl ScopedValueRanges {
                         cond_defs.push((
                             result.value,
                             ConditionDef::Compare {
-                                block: b_idx,
+                                block: b_u32,
                                 predicate,
                                 left,
                                 right,
@@ -197,8 +199,8 @@ impl ScopedValueRanges {
                 value_carriers.push((value, range));
             }
         }
-        for &b_idx in &rpo {
-            let block = &source.blocks[b_idx];
+        for &b_u32 in &rpo {
+            let block = &source.blocks[b_u32 as usize];
             for param in &block.parameters {
                 if let Some(carrier) = carrier_range(param.scalar_type) {
                     value_carriers.push((param.value, carrier));
@@ -226,6 +228,9 @@ impl ScopedValueRanges {
         }
         value_carriers.dedup_by_key(|(id, _)| *id);
         let value_slots = ValueSlotTable::new(value_carriers);
+        if value_slots.len() >= u32::MAX as usize {
+            return Self::default();
+        }
 
         // `def_slots[slot]` holds `Option<ValueRange>` (None = bottom / not yet
         // visited, Some = current sound interval).
@@ -257,9 +262,9 @@ impl ScopedValueRanges {
                 def_slots[slot] = Some(value_slots.carrier(slot));
             }
         }
-        for &b_idx in &rpo {
+        for &b_u32 in &rpo {
             if let LegalizedScalarTerminator::StructuralCase { cases, .. } =
-                &source.blocks[b_idx].terminator
+                &source.blocks[b_u32 as usize].terminator
             {
                 for case in cases {
                     for payload in &case.payloads {
@@ -283,7 +288,7 @@ impl ScopedValueRanges {
                 outgoing_edges: &[],
                 edge_bindings: &[],
                 loop_headers: &is_loop_header,
-                entry: entry_idx,
+                entry: entry_u32,
             }
             .decisions(&analysis, cond_defs);
             for inst in &source.blocks[entry_idx].instructions {
@@ -314,12 +319,12 @@ impl ScopedValueRanges {
 
         // Build flat CSR outgoing/incoming edge tables and flat edge bindings.
         let mut guards = GuardComparisons::default();
-        let mut outgoing_offsets: Vec<usize> = Vec::with_capacity(num_blocks + 1);
+        let mut outgoing_offsets: Vec<u32> = Vec::with_capacity(num_blocks + 1);
         outgoing_offsets.push(0);
         let mut outgoing_edges: Vec<OutgoingEdge> =
             Vec::with_capacity(num_blocks.saturating_mul(2));
         let mut edge_bindings: Vec<(ValueId, ValueId)> = Vec::new();
-        let mut incoming_offsets: Vec<usize> = vec![0usize; num_blocks + 1];
+        let mut incoming_offsets: Vec<u32> = vec![0u32; num_blocks + 1];
         let mut any_edge_guard = false;
 
         for (b_idx, block) in source.blocks.iter().enumerate() {
@@ -327,18 +332,25 @@ impl ScopedValueRanges {
                 match &block.terminator {
                     LegalizedScalarTerminator::Jump { successor, .. } => {
                         if let Some(target) = source.block_index(successor.target) {
-                            let binding_start = edge_bindings.len();
+                            let Ok(binding_start) = u32::try_from(edge_bindings.len()) else {
+                                return Self::default();
+                            };
                             for binding in &successor.bindings {
                                 edge_bindings.push((binding.parameter, binding.argument));
                             }
-                            let binding_end = edge_bindings.len();
+                            let Ok(binding_end) = u32::try_from(edge_bindings.len()) else {
+                                return Self::default();
+                            };
                             outgoing_edges.push(OutgoingEdge {
-                                target,
+                                target: target as u32,
                                 binding_start,
                                 binding_end,
                                 guard: EdgeGuard::default(),
                             });
-                            incoming_offsets[target + 1] += 1;
+                            let Some(next_in) = incoming_offsets[target + 1].checked_add(1) else {
+                                return Self::default();
+                            };
+                            incoming_offsets[target + 1] = next_in;
                         }
                     }
                     LegalizedScalarTerminator::Conditional {
@@ -349,11 +361,15 @@ impl ScopedValueRanges {
                     } => {
                         for (succ, expected) in [(when_true, true), (when_false, false)] {
                             if let Some(target) = source.block_index(succ.target) {
-                                let binding_start = edge_bindings.len();
+                                let Ok(binding_start) = u32::try_from(edge_bindings.len()) else {
+                                    return Self::default();
+                                };
                                 for binding in &succ.bindings {
                                     edge_bindings.push((binding.parameter, binding.argument));
                                 }
-                                let binding_end = edge_bindings.len();
+                                let Ok(binding_end) = u32::try_from(edge_bindings.len()) else {
+                                    return Self::default();
+                                };
                                 let guard = guards.record(*condition, expected, &cond_defs);
                                 if !guards.outcomes(&guard).is_empty()
                                     || !guards.get(&guard).is_empty()
@@ -361,50 +377,70 @@ impl ScopedValueRanges {
                                     any_edge_guard = true;
                                 }
                                 outgoing_edges.push(OutgoingEdge {
-                                    target,
+                                    target: target as u32,
                                     binding_start,
                                     binding_end,
                                     guard,
                                 });
-                                incoming_offsets[target + 1] += 1;
+                                let Some(next_in) = incoming_offsets[target + 1].checked_add(1)
+                                else {
+                                    return Self::default();
+                                };
+                                incoming_offsets[target + 1] = next_in;
                             }
                         }
                     }
                     LegalizedScalarTerminator::StructuralCase { cases, .. } => {
                         for case in cases {
                             if let Some(target) = source.block_index(case.target) {
-                                let binding_start = edge_bindings.len();
+                                let Ok(binding_start) = u32::try_from(edge_bindings.len()) else {
+                                    return Self::default();
+                                };
                                 outgoing_edges.push(OutgoingEdge {
-                                    target,
+                                    target: target as u32,
                                     binding_start,
                                     binding_end: binding_start,
                                     guard: EdgeGuard::default(),
                                 });
-                                incoming_offsets[target + 1] += 1;
+                                let Some(next_in) = incoming_offsets[target + 1].checked_add(1)
+                                else {
+                                    return Self::default();
+                                };
+                                incoming_offsets[target + 1] = next_in;
                             }
                         }
                     }
                     _ => {}
                 }
             }
-            outgoing_offsets.push(outgoing_edges.len());
+            let Ok(edge_offset) = u32::try_from(outgoing_edges.len()) else {
+                return Self::default();
+            };
+            outgoing_offsets.push(edge_offset);
         }
 
         let total_edges = outgoing_edges.len();
         for block_pos in 0..num_blocks {
-            incoming_offsets[block_pos + 1] += incoming_offsets[block_pos];
+            let Some(sum) =
+                incoming_offsets[block_pos + 1].checked_add(incoming_offsets[block_pos])
+            else {
+                return Self::default();
+            };
+            incoming_offsets[block_pos + 1] = sum;
         }
         // Scatter incoming edges `(pred_block, flat_edge_index)` in RPO predecessor order.
-        let mut incoming_edges: Vec<(usize, usize)> = vec![(0, 0); total_edges];
+        let mut incoming_edges: Vec<(u32, u32)> = vec![(0, 0); total_edges];
         let mut incoming_write = incoming_offsets[..num_blocks].to_vec();
-        for &b_idx in &rpo {
-            let edge_start = outgoing_offsets[b_idx];
-            let edge_end = outgoing_offsets[b_idx + 1];
+        for &b_u32 in &rpo {
+            let b_idx = b_u32 as usize;
+            let edge_start = outgoing_offsets[b_idx] as usize;
+            let edge_end = outgoing_offsets[b_idx + 1] as usize;
             for (offset, edge) in outgoing_edges[edge_start..edge_end].iter().enumerate() {
-                let flat_edge = edge_start + offset;
-                let slot = incoming_write[edge.target];
-                incoming_edges[slot] = (b_idx, flat_edge);
-                incoming_write[edge.target] = slot + 1;
+                let flat_edge = (edge_start + offset) as u32;
+                let target_idx = edge.target as usize;
+                let slot = incoming_write[target_idx];
+                incoming_edges[slot as usize] = (b_u32, flat_edge);
+                incoming_write[target_idx] = slot + 1;
             }
         }
 
@@ -417,7 +453,7 @@ impl ScopedValueRanges {
             outgoing_edges: &outgoing_edges,
             edge_bindings: &edge_bindings,
             loop_headers: &is_loop_header,
-            entry: entry_idx,
+            entry: entry_u32,
         }
         .decisions(&analysis, cond_defs);
 
@@ -446,19 +482,20 @@ impl ScopedValueRanges {
         // Phase-2 narrowing only revisit blocks affected by changed values or
         // changed incoming edges.
         let mut converged = false;
-        let mut rpo_position: Vec<usize> = Vec::new();
+        let mut rpo_position: Vec<u32> = Vec::new();
         let mut slot_user_blocks = SlotUserBlocks::default();
         let mut worklist = RpoPassWorklist::default();
         let mut touched_after_init: Vec<bool> = Vec::new();
-        let mut changed_slots: Vec<usize> = Vec::new();
-        let mut changed_targets: Vec<usize> = Vec::new();
+        let mut changed_slots: Vec<u32> = Vec::new();
+        let mut changed_targets: Vec<u32> = Vec::new();
 
         if !any_loop_header {
-            for &b_idx in &rpo {
+            for &b_u32 in &rpo {
+                let b_idx = b_u32 as usize;
                 let block = &source.blocks[b_idx];
                 if b_idx != entry_idx {
-                    let incoming_slice =
-                        &incoming_edges[incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
+                    let incoming_slice = &incoming_edges
+                        [incoming_offsets[b_idx] as usize..incoming_offsets[b_idx + 1] as usize];
                     let current_refinements = if any_edge_guard {
                         Some(&mut block_refinements[b_idx])
                     } else {
@@ -499,8 +536,8 @@ impl ScopedValueRanges {
                     );
                 }
 
-                let edge_start = outgoing_offsets[b_idx];
-                let edge_end = outgoing_offsets[b_idx + 1];
+                let edge_start = outgoing_offsets[b_idx] as usize;
+                let edge_end = outgoing_offsets[b_idx + 1] as usize;
                 if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                     update_outgoing_edges(
                         &outgoing_edges[edge_start..edge_end],
@@ -524,9 +561,9 @@ impl ScopedValueRanges {
             }
             converged = true;
         } else {
-            rpo_position = vec![usize::MAX; num_blocks];
-            for (rpo_index, &block_index) in rpo.iter().enumerate() {
-                rpo_position[block_index] = rpo_index;
+            rpo_position = vec![u32::MAX; num_blocks];
+            for (rpo_index, &block_u32) in rpo.iter().enumerate() {
+                rpo_position[block_u32 as usize] = rpo_index as u32;
             }
             slot_user_blocks = SlotUserBlocks::build(
                 source,
@@ -542,13 +579,15 @@ impl ScopedValueRanges {
 
             // Iteration 0: full RPO sweep; schedule back-edge / earlier-RPO
             // dependents into `next_pass` for iteration 1.
-            for (cur_rpo_pos, &b_idx) in rpo.iter().enumerate() {
+            for (cur_rpo_pos, &b_u32) in rpo.iter().enumerate() {
+                let cur_rpo_u32 = cur_rpo_pos as u32;
+                let b_idx = b_u32 as usize;
                 changed_slots.clear();
                 changed_targets.clear();
                 let block = &source.blocks[b_idx];
                 if b_idx != entry_idx {
-                    let incoming_slice =
-                        &incoming_edges[incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
+                    let incoming_slice = &incoming_edges
+                        [incoming_offsets[b_idx] as usize..incoming_offsets[b_idx + 1] as usize];
                     let current_refinements = if any_edge_guard {
                         Some(&mut block_refinements[b_idx])
                     } else {
@@ -587,12 +626,12 @@ impl ScopedValueRanges {
                         all_proved_ranges,
                         &order_decisions,
                     ) {
-                        changed_slots.push(updated_slot);
+                        changed_slots.push(updated_slot as u32);
                     }
                 }
 
-                let edge_start = outgoing_offsets[b_idx];
-                let edge_end = outgoing_offsets[b_idx + 1];
+                let edge_start = outgoing_offsets[b_idx] as usize;
+                let edge_end = outgoing_offsets[b_idx + 1] as usize;
                 if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                     update_outgoing_edges(
                         &outgoing_edges[edge_start..edge_end],
@@ -614,14 +653,14 @@ impl ScopedValueRanges {
 
                 visited_block[b_idx] = true;
                 for &slot in &changed_slots {
-                    for &user_block in slot_user_blocks.blocks_for(slot) {
-                        if user_block != b_idx {
-                            worklist.schedule_block(user_block, cur_rpo_pos, &rpo_position, false);
+                    for &user_block in slot_user_blocks.blocks_for(slot as usize) {
+                        if user_block != b_u32 {
+                            worklist.schedule_block(user_block, cur_rpo_u32, &rpo_position, false);
                         }
                     }
                 }
                 for edge in &outgoing_edges[edge_start..edge_end] {
-                    worklist.schedule_block(edge.target, cur_rpo_pos, &rpo_position, false);
+                    worklist.schedule_block(edge.target, cur_rpo_u32, &rpo_position, false);
                 }
             }
 
@@ -630,16 +669,17 @@ impl ScopedValueRanges {
             } else {
                 for _iter in 1..MAX_WIDEN_ITERS {
                     worklist.advance_pass();
-                    while let Some(cur_rpo_pos) = worklist.pop_current() {
-                        let b_idx = rpo[cur_rpo_pos];
+                    while let Some(cur_rpo_u32) = worklist.pop_current() {
+                        let b_u32 = rpo[cur_rpo_u32 as usize];
+                        let b_idx = b_u32 as usize;
                         touched_after_init[b_idx] = true;
                         changed_slots.clear();
                         changed_targets.clear();
                         let block = &source.blocks[b_idx];
                         if b_idx != entry_idx {
                             let widen_here = is_loop_header[b_idx];
-                            let incoming_slice = &incoming_edges
-                                [incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
+                            let incoming_slice = &incoming_edges[incoming_offsets[b_idx] as usize
+                                ..incoming_offsets[b_idx + 1] as usize];
                             let current_refinements = if any_edge_guard {
                                 Some(&mut block_refinements[b_idx])
                             } else {
@@ -678,12 +718,12 @@ impl ScopedValueRanges {
                                 all_proved_ranges,
                                 &order_decisions,
                             ) {
-                                changed_slots.push(updated_slot);
+                                changed_slots.push(updated_slot as u32);
                             }
                         }
 
-                        let edge_start = outgoing_offsets[b_idx];
-                        let edge_end = outgoing_offsets[b_idx + 1];
+                        let edge_start = outgoing_offsets[b_idx] as usize;
+                        let edge_end = outgoing_offsets[b_idx + 1] as usize;
                         if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                             update_outgoing_edges(
                                 &outgoing_edges[edge_start..edge_end],
@@ -704,11 +744,11 @@ impl ScopedValueRanges {
                         }
 
                         for &slot in &changed_slots {
-                            for &user_block in slot_user_blocks.blocks_for(slot) {
-                                if user_block != b_idx {
+                            for &user_block in slot_user_blocks.blocks_for(slot as usize) {
+                                if user_block != b_u32 {
                                     worklist.schedule_block(
                                         user_block,
-                                        cur_rpo_pos,
+                                        cur_rpo_u32,
                                         &rpo_position,
                                         true,
                                     );
@@ -716,7 +756,7 @@ impl ScopedValueRanges {
                             }
                         }
                         for &target_block in &changed_targets {
-                            worklist.schedule_block(target_block, cur_rpo_pos, &rpo_position, true);
+                            worklist.schedule_block(target_block, cur_rpo_u32, &rpo_position, true);
                         }
                     }
                     if !worklist.has_next_pass() {
@@ -731,7 +771,8 @@ impl ScopedValueRanges {
         // `MAX_WIDEN_ITERS`: widen all loop-header parameters to full carrier
         // and clear loop-header refinements, then do one final sound pass.
         if !converged {
-            for &b_idx in &rpo {
+            for &b_u32 in &rpo {
+                let b_idx = b_u32 as usize;
                 if is_loop_header[b_idx] {
                     if any_edge_guard {
                         block_refinements[b_idx].clear();
@@ -743,11 +784,12 @@ impl ScopedValueRanges {
                     }
                 }
             }
-            for &b_idx in &rpo {
+            for &b_u32 in &rpo {
+                let b_idx = b_u32 as usize;
                 let block = &source.blocks[b_idx];
                 if b_idx != entry_idx && !is_loop_header[b_idx] {
-                    let incoming_slice =
-                        &incoming_edges[incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
+                    let incoming_slice = &incoming_edges
+                        [incoming_offsets[b_idx] as usize..incoming_offsets[b_idx + 1] as usize];
                     let current_refinements = if any_edge_guard {
                         Some(&mut block_refinements[b_idx])
                     } else {
@@ -789,8 +831,8 @@ impl ScopedValueRanges {
                 // Widening invalidates every outgoing fact that depended on a
                 // narrower header parameter. Publish the refreshed bindings
                 // before later blocks in reverse postorder consume them.
-                let edge_start = outgoing_offsets[b_idx];
-                let edge_end = outgoing_offsets[b_idx + 1];
+                let edge_start = outgoing_offsets[b_idx] as usize;
+                let edge_end = outgoing_offsets[b_idx + 1] as usize;
                 if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                     update_outgoing_edges(
                         &outgoing_edges[edge_start..edge_end],
@@ -817,23 +859,24 @@ impl ScopedValueRanges {
             // Seed only blocks touched during widening iterations (including
             // all loop headers); blocks untouched after pass 0 already hold
             // their exact fixed point.
-            for (rpo_index, &b_idx) in rpo.iter().enumerate() {
-                if touched_after_init[b_idx] {
-                    worklist.enqueue_next(rpo_index);
+            for (rpo_index, &b_u32) in rpo.iter().enumerate() {
+                if touched_after_init[b_u32 as usize] {
+                    worklist.enqueue_next(rpo_index as u32);
                 }
             }
             for _ in 0..MAX_NARROW_ITERS {
                 if !worklist.advance_pass() {
                     break;
                 }
-                while let Some(cur_rpo_pos) = worklist.pop_current() {
-                    let b_idx = rpo[cur_rpo_pos];
+                while let Some(cur_rpo_u32) = worklist.pop_current() {
+                    let b_u32 = rpo[cur_rpo_u32 as usize];
+                    let b_idx = b_u32 as usize;
                     changed_slots.clear();
                     changed_targets.clear();
                     let block = &source.blocks[b_idx];
                     if b_idx != entry_idx {
-                        let incoming_slice =
-                            &incoming_edges[incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
+                        let incoming_slice = &incoming_edges[incoming_offsets[b_idx] as usize
+                            ..incoming_offsets[b_idx + 1] as usize];
                         let current_refinements = if any_edge_guard {
                             Some(&mut block_refinements[b_idx])
                         } else {
@@ -871,11 +914,11 @@ impl ScopedValueRanges {
                             all_proved_ranges,
                             &order_decisions,
                         ) {
-                            changed_slots.push(updated_slot);
+                            changed_slots.push(updated_slot as u32);
                         }
                     }
-                    let edge_start = outgoing_offsets[b_idx];
-                    let edge_end = outgoing_offsets[b_idx + 1];
+                    let edge_start = outgoing_offsets[b_idx] as usize;
+                    let edge_end = outgoing_offsets[b_idx + 1] as usize;
                     if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                         update_outgoing_edges(
                             &outgoing_edges[edge_start..edge_end],
@@ -895,11 +938,11 @@ impl ScopedValueRanges {
                         );
                     }
                     for &slot in &changed_slots {
-                        for &user_block in slot_user_blocks.blocks_for(slot) {
-                            if user_block != b_idx {
+                        for &user_block in slot_user_blocks.blocks_for(slot as usize) {
+                            if user_block != b_u32 {
                                 worklist.schedule_block(
                                     user_block,
-                                    cur_rpo_pos,
+                                    cur_rpo_u32,
                                     &rpo_position,
                                     true,
                                 );
@@ -907,7 +950,7 @@ impl ScopedValueRanges {
                         }
                     }
                     for &target_block in &changed_targets {
-                        worklist.schedule_block(target_block, cur_rpo_pos, &rpo_position, true);
+                        worklist.schedule_block(target_block, cur_rpo_u32, &rpo_position, true);
                     }
                 }
             }
@@ -941,20 +984,21 @@ impl ScopedValueRanges {
             }
         }
         let (block_refinement_offsets, block_refinement_entries, op_blocks) =
-            if total_refinement_entries > 0 {
-                let mut refinement_offsets = Vec::with_capacity(num_blocks + 1);
+            if total_refinement_entries > 0 && total_refinement_entries <= u32::MAX as usize {
+                let mut refinement_offsets: Vec<u32> = Vec::with_capacity(num_blocks + 1);
                 let mut refinement_entries = Vec::with_capacity(total_refinement_entries);
-                let mut op_blocks = Vec::with_capacity(refined_op_count);
+                let mut op_blocks: Vec<(OperationId, u32)> = Vec::with_capacity(refined_op_count);
                 refinement_offsets.push(0);
                 for (block_idx, block) in source.blocks.iter().enumerate() {
                     let entries = block_refinements[block_idx].as_slice();
                     if !entries.is_empty() {
                         refinement_entries.extend_from_slice(entries);
+                        let block_u32 = block_idx as u32;
                         for inst in &block.instructions {
-                            op_blocks.push((inst.operation, block_idx));
+                            op_blocks.push((inst.operation, block_u32));
                         }
                     }
-                    refinement_offsets.push(refinement_entries.len());
+                    refinement_offsets.push(refinement_entries.len() as u32);
                 }
                 if op_blocks.len() > 1 && !op_blocks.is_sorted_by_key(|(op, _)| *op) {
                     op_blocks.sort_unstable_by_key(|(op, _)| *op);
@@ -983,8 +1027,8 @@ impl ScopedValueRanges {
 
     fn range_at_block(&self, block_idx: usize, value: ValueId) -> Option<ValueRange> {
         if block_idx + 1 < self.block_refinement_offsets.len() {
-            let start = self.block_refinement_offsets[block_idx];
-            let end = self.block_refinement_offsets[block_idx + 1];
+            let start = self.block_refinement_offsets[block_idx] as usize;
+            let end = self.block_refinement_offsets[block_idx + 1] as usize;
             let refined = &self.block_refinement_entries[start..end];
             if !refined.is_empty()
                 && let Ok(idx) = refined.binary_search_by_key(&value, |(id, _)| *id)
@@ -1001,7 +1045,7 @@ impl ScopedValueRanges {
                 .op_blocks
                 .binary_search_by_key(&operation, |(candidate, _)| *candidate)
         {
-            return self.range_at_block(self.op_blocks[index].1, value);
+            return self.range_at_block(self.op_blocks[index].1 as usize, value);
         }
         self.def_range(value)
     }
@@ -1019,8 +1063,8 @@ impl ScopedValueRanges {
 
     pub(crate) fn block_refinements(&self, block_index: usize) -> &[(ValueId, ValueRange)] {
         if block_index + 1 < self.block_refinement_offsets.len() {
-            let start = self.block_refinement_offsets[block_index];
-            let end = self.block_refinement_offsets[block_index + 1];
+            let start = self.block_refinement_offsets[block_index] as usize;
+            let end = self.block_refinement_offsets[block_index + 1] as usize;
             &self.block_refinement_entries[start..end]
         } else {
             &[]
@@ -1163,15 +1207,15 @@ impl InlineRefinements {
 
 #[derive(Default)]
 struct SlotUserBlocks {
-    offsets: Vec<usize>,
-    blocks: Vec<usize>,
+    offsets: Vec<u32>,
+    blocks: Vec<u32>,
 }
 
 impl SlotUserBlocks {
     fn build(
         source: &LegalizedScalarFunction,
-        rpo: &[usize],
-        outgoing_offsets: &[usize],
+        rpo: &[u32],
+        outgoing_offsets: &[u32],
         outgoing_edges: &[OutgoingEdge],
         edge_bindings: &[(ValueId, ValueId)],
         guards: &GuardComparisons,
@@ -1181,20 +1225,20 @@ impl SlotUserBlocks {
         if slot_count == 0 {
             return Self::default();
         }
-        let mut counts = vec![0usize; slot_count];
-        let mut last_seen_block = vec![usize::MAX; slot_count];
-        for &block_index in rpo {
+        let mut write_cursor = vec![0u32; slot_count];
+        let mut last_seen_block = vec![u32::MAX; slot_count];
+        for &block_u32 in rpo {
             let mut record_read = |value: ValueId| {
                 if let Some(slot) = value_slots.slot_of(value)
-                    && last_seen_block[slot] != block_index
+                    && last_seen_block[slot] != block_u32
                 {
-                    last_seen_block[slot] = block_index;
-                    counts[slot] += 1;
+                    last_seen_block[slot] = block_u32;
+                    write_cursor[slot] += 1;
                 }
             };
             visit_block_value_reads(
                 source,
-                block_index,
+                block_u32 as usize,
                 outgoing_offsets,
                 outgoing_edges,
                 edge_bindings,
@@ -1204,30 +1248,34 @@ impl SlotUserBlocks {
         }
 
         let mut offsets = Vec::with_capacity(slot_count + 1);
-        let mut total = 0usize;
+        let mut total = 0u32;
         offsets.push(0);
-        for &count in &counts {
-            total += count;
+        for slot in &mut write_cursor {
+            let count = *slot;
+            *slot = total;
+            let Some(next) = total.checked_add(count) else {
+                return Self::default();
+            };
+            total = next;
             offsets.push(total);
         }
 
-        let mut blocks = vec![0usize; total];
-        let mut write_cursor = offsets[..slot_count].to_vec();
-        last_seen_block.fill(usize::MAX);
-        for &block_index in rpo {
+        let mut blocks = vec![0u32; total as usize];
+        last_seen_block.fill(u32::MAX);
+        for &block_u32 in rpo {
             let mut record_read = |value: ValueId| {
                 if let Some(slot) = value_slots.slot_of(value)
-                    && last_seen_block[slot] != block_index
+                    && last_seen_block[slot] != block_u32
                 {
-                    last_seen_block[slot] = block_index;
+                    last_seen_block[slot] = block_u32;
                     let position = write_cursor[slot];
-                    blocks[position] = block_index;
+                    blocks[position as usize] = block_u32;
                     write_cursor[slot] = position + 1;
                 }
             };
             visit_block_value_reads(
                 source,
-                block_index,
+                block_u32 as usize,
                 outgoing_offsets,
                 outgoing_edges,
                 edge_bindings,
@@ -1239,18 +1287,20 @@ impl SlotUserBlocks {
         Self { offsets, blocks }
     }
 
-    fn blocks_for(&self, slot: usize) -> &[usize] {
+    fn blocks_for(&self, slot: usize) -> &[u32] {
         if slot + 1 >= self.offsets.len() {
             return &[];
         }
-        &self.blocks[self.offsets[slot]..self.offsets[slot + 1]]
+        let start = self.offsets[slot] as usize;
+        let end = self.offsets[slot + 1] as usize;
+        &self.blocks[start..end]
     }
 }
 
 fn visit_block_value_reads(
     source: &LegalizedScalarFunction,
     block_index: usize,
-    outgoing_offsets: &[usize],
+    outgoing_offsets: &[u32],
     outgoing_edges: &[OutgoingEdge],
     edge_bindings: &[(ValueId, ValueId)],
     guards: &GuardComparisons,
@@ -1288,10 +1338,11 @@ fn visit_block_value_reads(
             _ => {}
         }
     }
-    let edge_start = outgoing_offsets[block_index];
-    let edge_end = outgoing_offsets[block_index + 1];
+    let edge_start = outgoing_offsets[block_index] as usize;
+    let edge_end = outgoing_offsets[block_index + 1] as usize;
     for edge in &outgoing_edges[edge_start..edge_end] {
-        for &(_, argument) in &edge_bindings[edge.binding_start..edge.binding_end] {
+        for &(_, argument) in &edge_bindings[edge.binding_start as usize..edge.binding_end as usize]
+        {
             on_value(argument);
         }
         for &(value, _) in guards.outcomes(&edge.guard) {
@@ -1306,49 +1357,52 @@ fn visit_block_value_reads(
     }
 }
 
+const WORKLIST_IN_CURRENT_PASS: u8 = 1 << 0;
+const WORKLIST_IN_NEXT_PASS: u8 = 1 << 1;
+
 #[derive(Default)]
 struct RpoPassWorklist {
-    current_pass: BinaryHeap<Reverse<usize>>,
-    in_current_pass: Vec<bool>,
-    next_pass: Vec<usize>,
-    in_next_pass: Vec<bool>,
+    current_pass: BinaryHeap<Reverse<u32>>,
+    next_pass: Vec<u32>,
+    flags: Vec<u8>,
 }
 
 impl RpoPassWorklist {
     fn new(rpo_len: usize) -> Self {
         Self {
             current_pass: BinaryHeap::with_capacity(rpo_len),
-            in_current_pass: vec![false; rpo_len],
             next_pass: Vec::with_capacity(rpo_len),
-            in_next_pass: vec![false; rpo_len],
+            flags: vec![0u8; rpo_len],
         }
     }
 
     fn schedule_block(
         &mut self,
-        block_index: usize,
-        cur_rpo_pos: usize,
-        rpo_position: &[usize],
+        block_index: u32,
+        cur_rpo_pos: u32,
+        rpo_position: &[u32],
         current_pass_active: bool,
     ) {
-        let target_pos = rpo_position[block_index];
-        if target_pos == usize::MAX {
+        let target_pos = rpo_position[block_index as usize];
+        if target_pos == u32::MAX {
             return;
         }
+        let slot = target_pos as usize;
         if target_pos > cur_rpo_pos {
-            if current_pass_active && !self.in_current_pass[target_pos] {
-                self.in_current_pass[target_pos] = true;
+            if current_pass_active && (self.flags[slot] & WORKLIST_IN_CURRENT_PASS) == 0 {
+                self.flags[slot] |= WORKLIST_IN_CURRENT_PASS;
                 self.current_pass.push(Reverse(target_pos));
             }
-        } else if !self.in_next_pass[target_pos] {
-            self.in_next_pass[target_pos] = true;
+        } else if (self.flags[slot] & WORKLIST_IN_NEXT_PASS) == 0 {
+            self.flags[slot] |= WORKLIST_IN_NEXT_PASS;
             self.next_pass.push(target_pos);
         }
     }
 
-    fn enqueue_next(&mut self, rpo_pos: usize) {
-        if !self.in_next_pass[rpo_pos] {
-            self.in_next_pass[rpo_pos] = true;
+    fn enqueue_next(&mut self, rpo_pos: u32) {
+        let slot = rpo_pos as usize;
+        if (self.flags[slot] & WORKLIST_IN_NEXT_PASS) == 0 {
+            self.flags[slot] |= WORKLIST_IN_NEXT_PASS;
             self.next_pass.push(rpo_pos);
         }
     }
@@ -1362,18 +1416,19 @@ impl RpoPassWorklist {
             return false;
         }
         for pos in self.next_pass.drain(..) {
-            self.in_next_pass[pos] = false;
-            if !self.in_current_pass[pos] {
-                self.in_current_pass[pos] = true;
+            let slot = pos as usize;
+            self.flags[slot] &= !WORKLIST_IN_NEXT_PASS;
+            if (self.flags[slot] & WORKLIST_IN_CURRENT_PASS) == 0 {
+                self.flags[slot] |= WORKLIST_IN_CURRENT_PASS;
                 self.current_pass.push(Reverse(pos));
             }
         }
         true
     }
 
-    fn pop_current(&mut self) -> Option<usize> {
+    fn pop_current(&mut self) -> Option<u32> {
         let Reverse(pos) = self.current_pass.pop()?;
-        self.in_current_pass[pos] = false;
+        self.flags[pos as usize] &= !WORKLIST_IN_CURRENT_PASS;
         Some(pos)
     }
 }
@@ -1388,7 +1443,7 @@ fn update_outgoing_edges(
     edge_refinements: &mut [InlineRefinements],
     edge_binding_ranges: &mut [Option<ValueRange>],
     refined_scratch: &mut Vec<(ValueId, ValueRange)>,
-    mut changed_targets: Option<&mut Vec<usize>>,
+    mut changed_targets: Option<&mut Vec<u32>>,
 ) -> bool {
     let mut changed = false;
     let track_refinements = !edge_refinements.is_empty();
@@ -1414,7 +1469,7 @@ fn update_outgoing_edges(
             &[]
         };
         if track_params {
-            for binding_slot in edge.binding_start..edge.binding_end {
+            for binding_slot in edge.binding_start as usize..edge.binding_end as usize {
                 let (_, arg) = edge_bindings[binding_slot];
                 let next_range = lookup_effective(arg, active_refinements, value_slots, def_slots);
                 if edge_binding_ranges[binding_slot] != next_range {
@@ -1436,7 +1491,7 @@ fn update_outgoing_edges(
 fn next_successor_block(
     source: &LegalizedScalarFunction,
     block_index: usize,
-    edge_cursor: &mut usize,
+    edge_cursor: &mut u32,
 ) -> Option<usize> {
     match &source.blocks[block_index].terminator {
         LegalizedScalarTerminator::Jump { successor, .. } => {
@@ -1466,8 +1521,8 @@ fn next_successor_block(
             None
         }
         LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-            while *edge_cursor < cases.len() {
-                let target_block = cases[*edge_cursor].target;
+            while (*edge_cursor as usize) < cases.len() {
+                let target_block = cases[*edge_cursor as usize].target;
                 *edge_cursor += 1;
                 if let Some(target_index) = source.block_index(target_block) {
                     return Some(target_index);
@@ -1482,10 +1537,11 @@ fn next_successor_block(
 fn compute_cfg_order(
     source: &LegalizedScalarFunction,
     entry_idx: usize,
-) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
+) -> (Vec<u32>, Vec<bool>, Vec<bool>) {
     let block_count = source.blocks.len();
+    let entry_u32 = entry_idx as u32;
     if block_count == 1 {
-        let mut cursor = 0usize;
+        let mut cursor = 0u32;
         let mut self_loop = false;
         while let Some(target_index) = next_successor_block(source, entry_idx, &mut cursor) {
             if target_index == entry_idx {
@@ -1493,22 +1549,23 @@ fn compute_cfg_order(
                 break;
             }
         }
-        return (vec![entry_idx], vec![true], vec![self_loop]);
+        return (vec![entry_u32], vec![true], vec![self_loop]);
     }
     let mut state = vec![0u8; block_count]; // 0 = unvisited, 1 = on stack, 2 = finished
-    let mut postorder = Vec::with_capacity(block_count);
+    let mut postorder: Vec<u32> = Vec::with_capacity(block_count);
     let mut is_loop_header = vec![false; block_count];
-    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(block_count);
+    let mut stack: Vec<(u32, u32)> = Vec::with_capacity(block_count);
 
     state[entry_idx] = 1;
-    stack.push((entry_idx, 0));
+    stack.push((entry_u32, 0));
     while let Some((node, edge_cursor)) = stack.last_mut() {
-        let current_node = *node;
+        let current_u32 = *node;
+        let current_node = current_u32 as usize;
         if let Some(target) = next_successor_block(source, current_node, edge_cursor) {
             match state[target] {
                 0 => {
                     state[target] = 1;
-                    stack.push((target, 0));
+                    stack.push((target as u32, 0));
                 }
                 1 => {
                     is_loop_header[target] = true;
@@ -1517,7 +1574,7 @@ fn compute_cfg_order(
             }
         } else {
             state[current_node] = 2;
-            postorder.push(current_node);
+            postorder.push(current_u32);
             stack.pop();
         }
     }
@@ -1530,7 +1587,7 @@ fn compute_cfg_order(
 fn join_block_entry(
     _b_idx: usize,
     block: &legalized_operations::LegalizedScalarBlock,
-    incoming: &[(usize, usize)],
+    incoming: &[(u32, u32)],
     outgoing_edges: &[OutgoingEdge],
     edge_bindings: &[(ValueId, ValueId)],
     visited_block: &[bool],
@@ -1542,7 +1599,7 @@ fn join_block_entry(
     next_refinements: &mut Vec<(ValueId, ValueRange)>,
     widen_here: bool,
     narrow_only: bool,
-    mut changed_slots: Option<&mut Vec<usize>>,
+    mut changed_slots: Option<&mut Vec<u32>>,
 ) -> bool {
     let mut changed = false;
 
@@ -1556,13 +1613,15 @@ fn join_block_entry(
         let mut joined: Option<ValueRange> = None;
         let mut missing_edge_arg = false;
         let mut saw_visited_edge = false;
-        for &(pred_idx, flat_edge) in incoming {
-            if !visited_block[pred_idx] {
+        for &(pred_u32, flat_edge_u32) in incoming {
+            if !visited_block[pred_u32 as usize] {
                 continue;
             }
             saw_visited_edge = true;
-            let edge = &outgoing_edges[flat_edge];
-            let bindings = &edge_bindings[edge.binding_start..edge.binding_end];
+            let edge = &outgoing_edges[flat_edge_u32 as usize];
+            let binding_start = edge.binding_start as usize;
+            let binding_end = edge.binding_end as usize;
+            let bindings = &edge_bindings[binding_start..binding_end];
             let binding_pos = if bindings
                 .get(param_index)
                 .is_some_and(|&(bound_param, _)| bound_param == param.value)
@@ -1574,7 +1633,7 @@ fn join_block_entry(
                     .position(|&(bound_param, _)| bound_param == param.value)
             };
             if let Some(pos) = binding_pos
-                && let Some(arg_range) = edge_binding_ranges[edge.binding_start + pos]
+                && let Some(arg_range) = edge_binding_ranges[binding_start + pos]
             {
                 joined = Some(match joined {
                     Some(acc) => acc.union(arg_range),
@@ -1609,7 +1668,7 @@ fn join_block_entry(
             def_slots[slot] = Some(updated);
             changed = true;
             if let Some(slots) = changed_slots.as_deref_mut() {
-                slots.push(slot);
+                slots.push(slot as u32);
             }
         }
     }
@@ -1623,11 +1682,11 @@ fn join_block_entry(
     //    it, and its joined range is the convex hull (`union`) of those edges.
     let mut first_edge: Option<&[(ValueId, ValueRange)]> = None;
     let mut any_empty_edge = false;
-    for &(pred_idx, flat_edge) in incoming {
-        if !visited_block[pred_idx] {
+    for &(pred_u32, flat_edge_u32) in incoming {
+        if !visited_block[pred_u32 as usize] {
             continue;
         }
-        let edge_ref = edge_refinements[flat_edge].as_slice();
+        let edge_ref = edge_refinements[flat_edge_u32 as usize].as_slice();
         if edge_ref.is_empty() {
             any_empty_edge = true;
             break;
@@ -1643,15 +1702,15 @@ fn join_block_entry(
             let mut joined = r0;
             let mut present_on_all = true;
             let mut skipped_first = false;
-            for &(pred_idx, flat_edge) in incoming {
-                if !visited_block[pred_idx] {
+            for &(pred_u32, flat_edge_u32) in incoming {
+                if !visited_block[pred_u32 as usize] {
                     continue;
                 }
                 if !skipped_first {
                     skipped_first = true;
                     continue;
                 }
-                let other = edge_refinements[flat_edge].as_slice();
+                let other = edge_refinements[flat_edge_u32 as usize].as_slice();
                 if let Ok(idx) = other.binary_search_by_key(&val, |(id, _)| *id) {
                     joined = joined.union(other[idx].1);
                 } else {
@@ -1995,7 +2054,7 @@ mod worklist_tests {
 
     #[test]
     fn rpo_pass_worklist_splits_same_pass_and_next_pass_and_deduplicates() {
-        let rpo_position = [0usize, 1, 2, 3, usize::MAX];
+        let rpo_position = [0u32, 1, 2, 3, u32::MAX];
         let mut worklist = RpoPassWorklist::new(4);
 
         // Pass 0 (`current_pass_active = false`): only <= cur_rpo_pos enters `next_pass`.
