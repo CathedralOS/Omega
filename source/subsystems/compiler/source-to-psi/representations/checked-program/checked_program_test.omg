@@ -1,5 +1,6 @@
 // Unit tests for checked_program mirroring Rust invariants.
 
+use checked_facts.omg as cf;
 use checked_program.omg as cp;
 use checked_program_verdict.omg as cpv;
 use checked_program_entrypoints.omg as ep;
@@ -244,4 +245,106 @@ public machine test_wired_all_checked_program_entrypoints(
     let iv_bad: |cpv|::Interval = |ep|::unsigned_interval(10u64, 2u64);
     assert_true(iv_ok.known && iv_ok.minimum == 2i128 && iv_ok.maximum == 10i128);
     assert_true(!iv_bad.known);
+
+    // PublicationPurpose::PackageReview refuses invocation code.
+    assert_true(|ep|::publish_invocation_status_for_purpose(|cp|::PUB_PURPOSE_PROGRAM, false) == |cp|::PUB_OK);
+    assert_true(|ep|::publish_invocation_status_for_purpose(|cp|::PUB_PURPOSE_PROGRAM, true) == |cp|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
+    assert_true(|ep|::publish_invocation_status_for_purpose(|cp|::PUB_PURPOSE_PACKAGE_REVIEW, false) == |cp|::PUB_ERR_SEMANTIC);
+}
+
+public machine test_checked_facts_publication_boundary_accounting_twins(
+    _bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+{
+    mutable digest_good: [u8; 32];
+    digest_good[0u64] = 60u8;
+    digest_good[31u64] = 90u8;
+    mutable digest_bad: [u8; 32];
+    digest_bad[0u64] = 119u8;
+
+    mutable facts: [|cf|::CheckedFact; 3];
+    facts[0u64] = |cf|::CheckedFact {
+        machine_id: 1u32,
+        has_obligation: true,
+        obligation_id: 2u64,
+        fact_family: 1u8,
+        evidence_kind: 1u8,
+        fingerprint: digest_good,
+        transport_kind: |cf|::TRANSPORT_PUBLISHED_GUARANTEE,
+        closed_disposition: 0u8
+    };
+    facts[1u64] = |cf|::CheckedFact {
+        machine_id: 1u32,
+        has_obligation: true,
+        obligation_id: 1u64,
+        fact_family: 0u8,
+        evidence_kind: 1u8,
+        fingerprint: digest_good,
+        transport_kind: |cf|::TRANSPORT_CLOSED_AT_CHECK,
+        closed_disposition: |cf|::DISPOSITION_DISCHARGED
+    };
+    facts[2u64] = |cf|::CheckedFact {
+        machine_id: 1u32,
+        has_obligation: true,
+        obligation_id: 9u64,
+        fact_family: 8u8,
+        evidence_kind: |cf|::EVIDENCE_SEALED_OBLIGATION,
+        fingerprint: digest_good,
+        transport_kind: |cf|::TRANSPORT_SEALED,
+        closed_disposition: 0u8
+    };
+    |ep|::sort_checked_facts_by_machine(@mutable facts[..]);
+    assert_true(facts[0u64].obligation_id == 1u64 && facts[1u64].obligation_id == 2u64 && facts[2u64].obligation_id == 9u64);
+
+    mutable withheld: [|cf|::WithheldGuaranteeFact; 2];
+    withheld[0u64] = |cf|::WithheldGuaranteeFact { machine_id: 1u32, obligation_id: 2u64 };
+    withheld[1u64] = |cf|::WithheldGuaranteeFact { machine_id: 1u32, obligation_id: 2u64 };
+    let unique_withheld: u64 = |ep|::sort_and_dedup_withheld_guarantees(@mutable withheld[..]);
+    assert_true(unique_withheld == 1u64);
+
+    mutable seals: [|cf|::PublishedSealView; 1];
+    seals[0u64] = |cf|::PublishedSealView {
+        machine_id: 1u32,
+        obligation_id: 9u64,
+        fingerprint: digest_good
+    };
+    mutable guarantees: [|cf|::PublishedGuaranteeView; 0];
+    mutable unresolved: [|cf|::UnresolvedCheckedFact; 0];
+
+    // Positive twin: closed-at-check + withheld guarantee + matching PSIOEVD seal -> clean.
+    let clean_summary: |cf|::BoundaryAccountingSummary = |ep|::account_machine_publication_boundary(
+        1u32,
+        @facts[..],
+        @unresolved[..],
+        @seals[..],
+        @guarantees[..],
+        @withheld[0u64..unique_withheld]
+    );
+    assert_true(clean_summary.is_clean && clean_summary.preserved == 1u64 && clean_summary.discharged == 2u64 && clean_summary.unexplained_loss == 0u64);
+
+    // Negative twin 1: mismatched seal fingerprint fails closed with unexplained_loss.
+    seals[0u64].fingerprint = digest_bad;
+    let bad_seal: |cf|::BoundaryAccountingSummary = |ep|::account_machine_publication_boundary(
+        1u32,
+        @facts[..],
+        @unresolved[..],
+        @seals[..],
+        @guarantees[..],
+        @withheld[0u64..unique_withheld]
+    );
+    assert_true(!bad_seal.is_clean && bad_seal.unexplained_loss == 1u64);
+
+    // Negative twin 2: unpublished guarantee without withheld record fails closed.
+    seals[0u64].fingerprint = digest_good;
+    let missing_withheld: |cf|::BoundaryAccountingSummary = |ep|::account_machine_publication_boundary(
+        1u32,
+        @facts[..],
+        @unresolved[..],
+        @seals[..],
+        @guarantees[..],
+        @withheld[0u64..0u64]
+    );
+    assert_true(!missing_withheld.is_clean && missing_withheld.unexplained_loss == 1u64);
 }

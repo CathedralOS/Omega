@@ -10,6 +10,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/types/types.omg;
@@ -1991,5 +1992,124 @@ public machine layout_builtin(
             let name: u32 = resolved.symbol_name[index - 1];
             name_equals(@resolved.names, name, "size_of") || name_equals(@resolved.names, name, "align_of")
         }
+    }
+}
+
+// --- BuildCall & CoreObservation parity (`symbol-resolved-trees/side_table.rs`) ---
+
+public const BUILD_CALL_BIND: u8 = 0u8;
+public const BUILD_CALL_SERVICE: u8 = 1u8;
+public const BUILD_CALL_SELECT_PROVIDER: u8 = 2u8;
+public const BUILD_CALL_BIND_NATIVE: u8 = 3u8;
+public const BUILD_CALL_EXPORT_NATIVE: u8 = 4u8;
+public const BUILD_CALL_SELECT_REPRESENTATION: u8 = 5u8;
+public const BUILD_CALL_ACCEPT_BOUNDARY: u8 = 6u8;
+public const BUILD_CALL_EXCLUDE_SERVICE: u8 = 7u8;
+public const BUILD_CALL_ENABLE_UNSAFE: u8 = 8u8;
+public const BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY: u8 = 9u8;
+public const BUILD_CALL_AUDIT_SERVICE: u8 = 10u8;
+public const BUILD_CALL_UNSUPPORTED: u8 = 11u8;
+
+public data BuildCallResult [copy] {
+    found: bool;
+    call_kind: u8;
+}
+
+public const CORE_OBS_BYTES: u8 = 0u8;
+public const CORE_OBS_LOAD_LE: u8 = 1u8;
+public const CORE_OBS_STORE_LE: u8 = 2u8;
+public const CORE_OBS_STORE_STREAM_U8X16: u8 = 3u8;
+public const CORE_OBS_STORE_STREAM_F32X8: u8 = 4u8;
+public const CORE_OBS_TRAILING_ZEROS: u8 = 5u8;
+public const CORE_OBS_LEADING_ZEROS: u8 = 6u8;
+public const CORE_OBS_SWAP_BYTES: u8 = 7u8;
+
+public data CoreObservation [copy] {
+    kind: u8;
+    bit_width: u16;
+    byte_predicate: u8;
+}
+
+machine member_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    match left.length == right.length {
+        false -> false,
+        true -> compare_bytes(left, right, 0u64)
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        reaches none
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            false -> true,
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    true -> compare_bytes(left, right, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Mirrors `symbol-resolved-trees/side_table.rs::BuildCall::from_member`.
+public machine build_call_from_member(
+    member_name: @[u8]
+) -> BuildCallResult
+    reaches none
+{
+    transition {
+        member_bytes_equal(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
+        member_bytes_equal(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
+        member_bytes_equal(member_name, "select_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_PROVIDER },
+        member_bytes_equal(member_name, "bind_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND_NATIVE },
+        member_bytes_equal(member_name, "export_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_NATIVE },
+        member_bytes_equal(member_name, "select_representation") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_REPRESENTATION },
+        member_bytes_equal(member_name, "accept_boundary") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ACCEPT_BOUNDARY },
+        member_bytes_equal(member_name, "exclude_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_SERVICE },
+        member_bytes_equal(member_name, "enable_unsafe") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ENABLE_UNSAFE },
+        member_bytes_equal(member_name, "require_wire_compatibility") -> BuildCallResult {
+                found: true,
+                call_kind: BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY
+            },
+        member_bytes_equal(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
+        member_bytes_equal(member_name, "await_provider") || member_bytes_equal(member_name, "export_provider") ->
+            BuildCallResult { found: true, call_kind: BUILD_CALL_UNSUPPORTED },
+        _ -> BuildCallResult { found: false, call_kind: 0u8 }
+    }
+}
+
+// Mirrors `symbol-resolved-trees/side_table.rs::BuildCall::selection`.
+public machine build_call_selection_operation(
+    call_kind: u8
+) -> |build_ops|::BuildOperationResult
+    reaches none
+{
+    match call_kind {
+        2u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_SELECTION },
+        3u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_BINDING },
+        4u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_EXPORT },
+        1u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_DESCRIPTION },
+        5u8 -> |build_ops|::BuildOperationResult {
+                found: true,
+                op: |build_ops|::BUILD_OP_REPRESENTATION_SELECTION
+            },
+        7u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_EXCLUSION },
+        10u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_AUDIT },
+        6u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE },
+        9u8 -> |build_ops|::BuildOperationResult {
+                found: true,
+                op: |build_ops|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST
+            },
+        _ -> |build_ops|::BuildOperationResult { found: false, op: 0u8 }
     }
 }

@@ -50,3 +50,52 @@ public machine prepared_source_symbol_key_eq(
 ) -> bool {
     |val|::symbol_key_eq(a, b)
 }
+
+public machine prepared_source_encode_spec_const_value(
+    const_value_id: u32
+) -> u32 {
+    |pst|::encode_spec_const_value(const_value_id)
+}
+
+public machine prepared_source_decode_spec_const_value(
+    raw_argument: u32
+) -> |pst|::DecodedSpecArg {
+    |pst|::decode_spec_const_value(raw_argument)
+}
+
+public machine prepared_source_encode_spec_symbol(
+    symbol_id: u32
+) -> |pst|::DecodedSpecArg {
+    |pst|::encode_spec_symbol(symbol_id)
+}
+
+public machine prepared_source_decode_spec_symbol(
+    raw_argument: u32
+) -> |pst|::DecodedSpecArg {
+    |pst|::decode_spec_symbol(raw_argument)
+}
+
+public machine prepared_source_encode_spec_callable(
+    target_spec_id: u32
+) -> |pst|::DecodedSpecArg {
+    |pst|::encode_spec_callable(target_spec_id)
+}
+
+public machine prepared_source_decode_spec_callable(
+    raw_argument: u32
+) -> |pst|::DecodedSpecArg {
+    |pst|::decode_spec_callable(raw_argument)
+}
+
+public machine prepared_source_encode_conformance_method_symbol(
+    conformance_symbol_id: u32,
+    member_index: u32
+) -> u32 {
+    |pst|::encode_conformance_method_symbol(conformance_symbol_id, member_index)
+}
+
+public machine prepared_source_decode_conformance_method_symbol(
+    symbol_id: u32
+) -> |pst|::DecodedConformanceMethodSymbol {
+    |pst|::decode_conformance_method_symbol(symbol_id)
+}

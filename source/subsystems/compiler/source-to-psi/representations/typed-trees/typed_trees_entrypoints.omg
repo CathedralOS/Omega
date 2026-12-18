@@ -7,6 +7,7 @@ use definitions/domains/domain_aliases.omg as da;
 use definitions/machine_parameter_scope.omg as mps;
 use expressions/pattern_components.omg as pc;
 use package_openings.omg as po;
+use plan_laid_schema.omg as pls;
 use proofs/refinement_ceilings.omg as rc;
 use selection/deferred_refusals.omg as dr;
 use selection/live_application_retention.omg as lr;
@@ -117,6 +118,27 @@ public machine tte_rebinding_insert_execution(
     target: u64
 ) -> u64 {
     |srb|::rebinding_insert_execution(rb, source, target)
+}
+
+// 13. plan_laid_schema.omg
+public machine tte_resolve_plan_laid_record_storage(
+    field: |pls|::PlanLaidSchemaField,
+    field_name_id: u32,
+    entries: @[|pls|::LayoutPlacementEntry]
+) -> |pls|::RecordStorageResolution {
+    |pls|::resolve_plan_laid_record_storage(field, field_name_id, entries)
+}
+
+public machine tte_fixed_storage_plan_require_record(
+    plan: |pls|::FixedStoragePlanHeader
+) -> u8 {
+    |pls|::fixed_storage_plan_require_record(plan)
+}
+
+public machine tte_fixed_storage_plan_extent(
+    plan: |pls|::FixedStoragePlanHeader
+) -> |pls|::StorageGeometry {
+    |pls|::fixed_storage_plan_extent(plan)
 }
 
 // 12. type_records/type_occurrences.omg

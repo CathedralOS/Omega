@@ -472,4 +472,13 @@ public machine test_wired_all_symbol_table_entrypoints(
     // 7. resolved_syntax_side_table.omg
     require_true(|ste|::symt_call_route_is_selection(|side|::CallRoute { kind: |side|::CALL_PRODUCT, operation: 0u8 }));
     require_true(!|ste|::symt_call_route_is_selection(|side|::CallRoute { kind: |side|::CALL_ORDINARY, operation: 0u8 }));
+
+    // BuildCall::from_member and BuildCall::selection parity (positive + negative twins).
+    let bc_sel: |side|::BuildCallResult = |ste|::symt_build_call_from_member("select_provider");
+    require_true(bc_sel.found && bc_sel.call_kind == |side|::BUILD_CALL_SELECT_PROVIDER);
+    require_true(|ste|::symt_build_call_selection_operation(bc_sel.call_kind).found);
+    let bc_unsup: |side|::BuildCallResult = |ste|::symt_build_call_from_member("await_provider");
+    require_true(bc_unsup.found && bc_unsup.call_kind == |side|::BUILD_CALL_UNSUPPORTED);
+    require_true(!|ste|::symt_build_call_selection_operation(bc_unsup.call_kind).found);
+    require_true(!|ste|::symt_build_call_from_member("unknown_member").found);
 }

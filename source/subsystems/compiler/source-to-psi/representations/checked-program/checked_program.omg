@@ -4,7 +4,10 @@
 
 const MAX_POOL_LEN: u64 = 1048576u64;
 
-// --- PublicationError tags --------------------------------------------------
+// --- PublicationPurpose & PublicationError tags -----------------------------
+
+public const PUB_PURPOSE_PROGRAM: u8 = 0u8;
+public const PUB_PURPOSE_PACKAGE_REVIEW: u8 = 1u8;
 
 public const PUB_OK: u8 = 0u8;
 public const PUB_ERR_INSTALLATION_REACH_REFINEMENT: u8 = 1u8;
@@ -88,16 +91,30 @@ public machine checked_publication_obligation_count(
 }
 
 // Mirrors `CheckedPublicationModule::publish_invocation`:
-// executed Psi optimizations require their portable publication record.
+// package review cannot issue invocation code, and executed Psi optimizations
+// require their portable publication record.
+public machine publish_invocation_status_for_purpose(
+    purpose: u8,
+    has_optimization: bool
+) -> u8
+    reaches none
+{
+    match purpose == PUB_PURPOSE_PROGRAM {
+        false -> PUB_ERR_SEMANTIC,
+        true ->
+            match has_optimization {
+                true -> PUB_ERR_OPTIMIZATION_WITHOUT_RECORD,
+                false -> PUB_OK
+            }
+    }
+}
+
 public machine publish_invocation_status(
     has_optimization: bool
 ) -> u8
     reaches none
 {
-    match has_optimization {
-        true -> PUB_ERR_OPTIMIZATION_WITHOUT_RECORD,
-        false -> PUB_OK
-    }
+    publish_invocation_status_for_purpose(PUB_PURPOSE_PROGRAM, has_optimization)
 }
 
 // --- DeclarationIdentity portability & withhold_unpublishable_guarantees ----

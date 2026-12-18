@@ -64,6 +64,43 @@ public const PREP_REFUSAL_BINDER_CONTRACT: u8 = 12u8;
 public const PREP_REFUSAL_DOMAIN_APPLICATION: u8 = 13u8;
 public const PREP_REFUSAL_TEMPLATE_INVALID: u8 = 14u8;
 public const PREP_REFUSAL_UNSUPPORTED_MEASURE: u8 = 15u8;
+public const PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING: u8 = 16u8;
+public const PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT: u8 = 17u8;
+
+// Provider binding kinds resolved during Stage 04 preparation
+// (mirrors `prepared-source/side_table.rs::ProviderBindingKind`).
+public const PROVIDER_BINDING_CAPABILITY: u8 = 0u8;
+public const PROVIDER_BINDING_EXTERN_MACHINE: u8 = 1u8;
+public const PROVIDER_BINDING_HOST_SERVICE: u8 = 2u8;
+public const PROVIDER_BINDING_TARGET_CONSTANT: u8 = 3u8;
+public const PROVIDER_BINDING_BOUNDARY_REQUIREMENT: u8 = 4u8;
+
+// Tag bits for specialization argument encoding and synthesized conformance
+// method symbol IDs (mirrors `prepared-source/side_table.rs:163-238`).
+public const SPEC_ARG_CONST_VALUE_TAG: u32 = 2147483648u32;
+public const SPEC_ARG_SYMBOL_TAG: u32 = 1073741824u32;
+public const SPEC_ARG_CALLABLE_TAG: u32 = 3221225472u32;
+public const CONFORMANCE_METHOD_SYMBOL_TAG: u32 = 2147483648u32;
+
+public data ProviderBindingEntry [copy] {
+    requirement_symbol_id: u32;
+    has_specialization: bool;
+    specialization: u32;
+    provider_symbol_id: u32;
+    kind: u8;
+    binding_slot: u32;
+}
+
+public data DecodedSpecArg [copy] {
+    found: bool;
+    value: u32;
+}
+
+public data DecodedConformanceMethodSymbol [copy] {
+    found: bool;
+    conformance_symbol_id: u32;
+    member_index: u32;
+}
 
 public data ConstValue [copy] {
     kind: u8;
@@ -89,6 +126,7 @@ public data PreparedMetrics [copy] {
     projection_folded_count: u32;
     call_sites_bound_count: u32;
     generic_specs_count: u32;
+    provider_bindings_count: u32;
     conformance_checks_count: u32;
     domain_checks_count: u32;
     binder_checks_count: u32;
@@ -1765,5 +1803,119 @@ public machine next_open_call_for_caller(
     transition open_call_index_ready(prepared) && id_u64 > 0u64 && id_u64 <= (prepared.open_count as u64) && id_u64 <= MAX_SPEC_ARGS {
         false -> 0u32,
         true -> prepared.open_call_next[id_u64 - 1u64] as u32
+    }
+}
+
+// Encodes a 1-based `const_value_id` for storage in a specialization argument
+// slice (mirrors `prepared-source/side_table.rs::encode_spec_const_value`).
+public machine encode_spec_const_value(
+    const_value_id: u32
+) -> u32
+    reaches none
+{
+    match const_value_id == 0u32 || const_value_id > 1073741823u32 {
+        true -> 0u32,
+        false -> SPEC_ARG_CONST_VALUE_TAG | (const_value_id & 1073741823u32)
+    }
+}
+
+public machine decode_spec_const_value(
+    raw_argument: u32
+) -> DecodedSpecArg
+    reaches none
+{
+    match (raw_argument & 3221225472u32) == SPEC_ARG_CONST_VALUE_TAG {
+        false -> DecodedSpecArg { found: false, value: 0u32 },
+        true -> {
+            let value_id: u32 = raw_argument & 1073741823u32;
+            match value_id == 0u32 {
+                true -> DecodedSpecArg { found: false, value: 0u32 },
+                false -> DecodedSpecArg { found: true, value: value_id }
+            }
+        }
+    }
+}
+
+// Encodes a 1-based static declaration symbol in `1..0x2000_0000`
+// (mirrors `prepared-source/side_table.rs::encode_spec_symbol`).
+public machine encode_spec_symbol(
+    symbol_id: u32
+) -> DecodedSpecArg
+    reaches none
+{
+    match symbol_id >= 1u32 && symbol_id < 536870912u32 {
+        true -> DecodedSpecArg { found: true, value: SPEC_ARG_SYMBOL_TAG | symbol_id },
+        false -> DecodedSpecArg { found: false, value: 0u32 }
+    }
+}
+
+public machine decode_spec_symbol(
+    raw_argument: u32
+) -> DecodedSpecArg
+    reaches none
+{
+    match raw_argument >= 1073741825u32 && raw_argument < 1610612736u32 {
+        true -> DecodedSpecArg { found: true, value: raw_argument & 536870911u32 },
+        false -> DecodedSpecArg { found: false, value: 0u32 }
+    }
+}
+
+// Encodes a 1-based applied callable `SpecId` in the `0xc000_0000` namespace
+// (mirrors `prepared-source/side_table.rs::encode_spec_callable`).
+public machine encode_spec_callable(
+    target_spec_id: u32
+) -> DecodedSpecArg
+    reaches none
+{
+    match target_spec_id == 0u32 || (target_spec_id & SPEC_ARG_CALLABLE_TAG) != 0u32 {
+        true -> DecodedSpecArg { found: false, value: 0u32 },
+        false -> DecodedSpecArg { found: true, value: SPEC_ARG_CALLABLE_TAG | target_spec_id }
+    }
+}
+
+public machine decode_spec_callable(
+    raw_argument: u32
+) -> DecodedSpecArg
+    reaches none
+{
+    match (raw_argument & SPEC_ARG_CALLABLE_TAG) == SPEC_ARG_CALLABLE_TAG {
+        false -> DecodedSpecArg { found: false, value: 0u32 },
+        true -> {
+            let target_spec_id: u32 = raw_argument & 1073741823u32;
+            match target_spec_id == 0u32 {
+                true -> DecodedSpecArg { found: false, value: 0u32 },
+                false -> DecodedSpecArg { found: true, value: target_spec_id }
+            }
+        }
+    }
+}
+
+// Encodes `(conformance_symbol_id, member_index)` into a deterministic
+// synthesized machine symbol ID (`prepared-source/side_table.rs:220-238`).
+public machine encode_conformance_method_symbol(
+    conformance_symbol_id: u32,
+    member_index: u32
+) -> u32
+    reaches none
+{
+    CONFORMANCE_METHOD_SYMBOL_TAG | ((conformance_symbol_id & 1048575u32) << 10u32) | (member_index & 1023u32)
+}
+
+public machine decode_conformance_method_symbol(
+    symbol_id: u32
+) -> DecodedConformanceMethodSymbol
+    reaches none
+{
+    match (symbol_id & CONFORMANCE_METHOD_SYMBOL_TAG) == 0u32 {
+        true -> DecodedConformanceMethodSymbol {
+                found: false,
+                conformance_symbol_id: 0u32,
+                member_index: 0u32
+            },
+        false -> DecodedConformanceMethodSymbol {
+                found: true,
+                conformance_symbol_id: (symbol_id >> 10u32) & 1048575u32,
+                member_index: symbol_id & 1023u32
+            }
     }
 }

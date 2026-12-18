@@ -2,6 +2,7 @@
 // `indices`, `module_path_and_scope_index`, `owner_rows`,
 // `resolved_syntax_side_table`, `source_selection`, `source_tables`, and `storage`.
 
+use {compiler_foundation}/language-core/build_ops.omg;
 use indices.omg as idx;
 use module_path_and_scope_index.omg as mpsi;
 use owner_rows.omg as osr;
@@ -65,4 +66,16 @@ public machine symt_call_route_is_selection(
     route: |side|::CallRoute
 ) -> bool {
     |side|::is_selection(route)
+}
+
+public machine symt_build_call_from_member(
+    member_name: @[u8]
+) -> |side|::BuildCallResult {
+    |side|::build_call_from_member(member_name)
+}
+
+public machine symt_build_call_selection_operation(
+    call_kind: u8
+) -> |build_ops|::BuildOperationResult {
+    |side|::build_call_selection_operation(call_kind)
 }
