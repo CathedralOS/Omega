@@ -605,3 +605,7 @@ path = "tests/runtime/system/prism_runtime_io.rs"
 [[test]]
 name = "ieee754_float_torture"
 path = "tests/language/numbers/arithmetic/ieee754_float_torture.rs"
+
+[[test]]
+name = "red_team_stage06_soundness"
+path = "tests/language/ownership/red_team_stage06_soundness/main.rs"
