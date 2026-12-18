@@ -5,7 +5,7 @@
 // shortlist (retaining at most 2 distinct nonzero-block regions per machine
 // across the first 8 machines).
 
-use trial.omg as tr;
+use model/trial_model.omg as tr;
 
 public const CHAIN_LIMIT: u64 = 8u64;
 public const CHAIN_CAPACITY: u64 = 16u64;

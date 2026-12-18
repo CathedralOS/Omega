@@ -1,9 +1,9 @@
-use trial.omg as tr;
-use chain.omg as ch;
-use screen.omg as sc;
-use context.omg as ctx;
-use reuse.omg as ru;
-use aegraph_trial_entrypoints.omg as entry;
+use model/trial_model.omg as tr;
+use passes/chain.omg as ch;
+use passes/screen.omg as sc;
+use model/context.omg as ctx;
+use passes/reuse.omg as ru;
+use trial.omg as entry;
 
 public trait AegraphTrialTests {
     machine run()
