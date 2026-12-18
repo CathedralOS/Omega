@@ -304,9 +304,7 @@ public machine validate_and_size_call_packet(
     incarnation_era: u64,
     installed_home_count: u64,
     arguments: @[CallArgumentSummary]
-) -> CallPacketSizingResult
-    requires arguments.length <= 256u64
-{
+) -> CallPacketSizingResult {
     accumulate(incarnation_era, installed_home_count, arguments, 0u64, 16u64)
 
     machine accumulate(
@@ -379,9 +377,7 @@ public data QuarantineSummary [copy] {
 // only unreaped incarnations remain charged to the host.
 public machine summarize_unreaped_quarantine(
     entries: @[QuarantinedProviderEntry]
-) -> QuarantineSummary
-    requires entries.length <= 1024u64
-{
+) -> QuarantineSummary {
     accumulate(entries, 0u64, 0u64, 0u64)
 
     machine accumulate(
@@ -390,7 +386,6 @@ public machine summarize_unreaped_quarantine(
         retained_incarnations: u64,
         retained_bytes: u64
     ) -> QuarantineSummary
-        requires entries.length <= 1024u64
         requires entry_index <= entries.length
         requires retained_incarnations <= entry_index
         terminates by entries.length - entry_index
