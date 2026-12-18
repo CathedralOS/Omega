@@ -63,19 +63,25 @@ impl BlockHeldBuckets {
         }
     }
 
+    #[cfg(test)]
     fn sorted_entries(&self, block: usize) -> Vec<(LockResource, SpinCondition)> {
+        let mut out = Vec::new();
+        self.load_sorted_entries_into(block, &mut out);
+        out
+    }
+
+    fn load_sorted_entries_into(&self, block: usize, out: &mut Vec<(LockResource, SpinCondition)>) {
+        out.clear();
         let mut cursor = self.heads[block];
         if cursor == BUCKET_EMPTY {
-            return Vec::new();
+            return;
         }
-        let mut out = Vec::new();
         while cursor != BUCKET_EMPTY {
             let (ref resource, condition, next) = self.nodes[cursor as usize];
             out.push((resource.clone(), condition));
             cursor = next;
         }
         out.sort_unstable();
-        out
     }
 
     fn union(&mut self, block: usize, incoming: &[(LockResource, SpinCondition)]) -> bool {
@@ -202,6 +208,157 @@ impl transfer::BlockStoresTable for BlockOptSliceTable<(LockResource, Scalar)> {
                 .get(src_cursor)
                 .is_some_and(|(r, val)| *r == entry.0 && *val == entry.1)
         })
+    }
+}
+
+/// Dense `BlockId -> block_idx` lookup with `O(1)` contiguous-ID fast path
+/// (zero allocation) and `O(log B)` sorted binary-search fallback, replacing
+/// `Facts<BlockId, usize>` sorted-vector insertion.
+struct BlockIndexTable {
+    contiguous_base: Option<u64>,
+    block_count: usize,
+    index: Vec<(BlockId, u32)>,
+}
+
+impl BlockIndexTable {
+    fn from_machine(machine: &TerminalMachine) -> Self {
+        Self::from_block_ids(machine.blocks.iter().map(|block| block.id))
+    }
+
+    fn from_block_ids<I>(ids: I) -> Self
+    where
+        I: ExactSizeIterator<Item = BlockId> + Clone,
+    {
+        let block_count = ids.len();
+        let mut iter = ids.clone();
+        let contiguous_base = iter.next().and_then(|first| {
+            let base = first.get();
+            iter.enumerate()
+                .all(|(offset, id)| base.checked_add(offset as u64 + 1) == Some(id.get()))
+                .then_some(base)
+        });
+        let index = if contiguous_base.is_some() || block_count == 0 {
+            Vec::new()
+        } else {
+            let mut rows: Vec<(BlockId, u32)> =
+                ids.enumerate().map(|(idx, id)| (id, idx as u32)).collect();
+            rows.sort_unstable_by_key(|&(id, _)| id);
+            rows
+        };
+        Self {
+            contiguous_base,
+            block_count,
+            index,
+        }
+    }
+
+    #[inline]
+    fn get(&self, id: BlockId) -> Option<usize> {
+        if let Some(base) = self.contiguous_base {
+            let offset = id.get().checked_sub(base)?;
+            let idx = usize::try_from(offset).ok()?;
+            (idx < self.block_count).then_some(idx)
+        } else {
+            self.index
+                .binary_search_by_key(&id, |&(bid, _)| bid)
+                .ok()
+                .map(|pos| self.index[pos].1 as usize)
+        }
+    }
+}
+
+/// Flat 2-allocation storage replacing `Vec<Facts<PlaceId, LockBinding>>`
+/// (`block_places`) with per-block `(start, end)` ranges over one contiguous
+/// pool plus an internal scratch `Facts` for zero-allocation joins.
+struct BlockBindingsPool {
+    ranges: Vec<(u32, u32)>,
+    pool: Vec<(PlaceId, LockBinding)>,
+    join_scratch: Facts<PlaceId, LockBinding>,
+}
+
+impl BlockBindingsPool {
+    fn new(block_count: usize) -> Self {
+        Self {
+            ranges: vec![(0u32, 0u32); block_count],
+            pool: Vec::new(),
+            join_scratch: Facts::default(),
+        }
+    }
+
+    #[inline]
+    fn slice(&self, block: usize) -> &[(PlaceId, LockBinding)] {
+        let (start, end) = self.ranges[block];
+        &self.pool[start as usize..end as usize]
+    }
+
+    fn load_into(&self, block: usize, out: &mut Facts<PlaceId, LockBinding>) {
+        let rows = out.rows_mut();
+        rows.clear();
+        rows.extend_from_slice(self.slice(block));
+    }
+
+    fn write_slice(&mut self, block: usize, incoming: &[(PlaceId, LockBinding)]) {
+        if incoming.is_empty() {
+            self.ranges[block] = (0, 0);
+            return;
+        }
+        let (cur_start, cur_end) = self.ranges[block];
+        let cur_len = (cur_end - cur_start) as usize;
+        if incoming.len() <= cur_len {
+            let start = cur_start as usize;
+            for (dst, src) in self.pool[start..start + incoming.len()]
+                .iter_mut()
+                .zip(incoming.iter())
+            {
+                dst.clone_from(src);
+            }
+            self.ranges[block] = (cur_start, cur_start + incoming.len() as u32);
+        } else {
+            let start = u32::try_from(self.pool.len()).expect("block bindings pool fits in u32");
+            self.pool.extend_from_slice(incoming);
+            let end = u32::try_from(self.pool.len()).expect("block bindings pool fits in u32");
+            self.ranges[block] = (start, end);
+        }
+    }
+}
+
+impl transfer::BlockBindingsTable for BlockBindingsPool {
+    fn set_bindings(&mut self, block: usize, incoming: &Facts<PlaceId, LockBinding>) {
+        self.write_slice(block, incoming.as_slice());
+    }
+
+    fn replace_bindings_if_changed(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+    ) -> bool {
+        let inc = incoming.as_slice();
+        if self.slice(block) == inc {
+            false
+        } else {
+            self.write_slice(block, inc);
+            true
+        }
+    }
+
+    fn join_bindings_with(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+        edge: &JoinEdge,
+    ) -> bool {
+        let (start, end) = self.ranges[block];
+        let rows = self.join_scratch.rows_mut();
+        rows.clear();
+        rows.extend_from_slice(&self.pool[start as usize..end as usize]);
+        let changed = transfer::join_places(&mut self.join_scratch, incoming, edge);
+        if changed {
+            let mut updated = std::mem::take(&mut self.join_scratch);
+            self.write_slice(block, updated.as_slice());
+            updated.clear();
+            self.join_scratch = updated;
+        }
+        changed
     }
 }
 
@@ -615,12 +772,9 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             return None;
         }
 
-        // Map BlockId -> dense block index for flat Vec storage.
-        let mut block_indices: Facts<BlockId, usize> = Facts::default();
-        for (idx, block) in machine.blocks.iter().enumerate() {
-            block_indices.insert(block.id, idx);
-        }
-        let entry_idx = *block_indices.get(&machine.entry)?;
+        // Map BlockId -> dense block index with O(1) contiguous fast path.
+        let block_indices = BlockIndexTable::from_machine(machine);
+        let entry_idx = block_indices.get(machine.entry)?;
 
         // All three graph walks must agree on which lock operations can execute.
         let scalar_index = std::cell::OnceCell::new();
@@ -652,7 +806,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             mut successors,
         } = rpo_reachable_blocks(block_count, entry_idx, |source| {
             crate::control_graph::feasible_bindings(&machine.blocks[source], conditions[source])
-                .map(|edge| block_indices.get(&edge.target).copied())
+                .map(|edge| block_indices.get(edge.target))
         });
         let mut visit_order = vec![0; block_count];
         for (position, &block) in rpo_order.iter().enumerate() {
@@ -696,8 +850,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         let mut block_stores: BlockOptSliceTable<(LockResource, Scalar)> =
             BlockOptSliceTable::new(block_count);
         let mut block_mask: Vec<Option<MaskState>> = vec![None; block_count];
-        let mut block_places: Vec<Facts<PlaceId, LockBinding>> =
-            vec![Facts::default(); block_count];
+        let mut block_places = BlockBindingsPool::new(block_count);
         let mut block_event_ranges: Vec<(u32, u32)> = vec![(0u32, 0u32); block_count];
         let mut block_event_pool: Vec<Option<ProtocolEvent<LockResource>>> = Vec::new();
         let mut block_async_backed: BlockOptSliceTable<AsyncBackedField<LockResource>> =
@@ -720,7 +873,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         block_flags[entry_idx] |= BLOCK_REACHABLE | BLOCK_SAW_UNMASKED_SET | BLOCK_IN_QUEUE;
         block_stores.init_empty(entry_idx);
         block_mask[entry_idx] = Some(entry_mask);
-        block_places[entry_idx] = entry_places;
+        block_places.write_slice(entry_idx, entry_places.as_slice());
         block_async_backed.init_empty(entry_idx);
         block_guaranteed_writes.init_empty(entry_idx);
         block_path_writes.init_empty(entry_idx);
@@ -815,6 +968,9 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         let mut block_worker_pool: Vec<Option<PreparedWorker>> = Vec::new();
         let mut prepared_workers_scratch: Vec<PreparedWorker> = Vec::new();
         let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
+        let mut held: Vec<(LockResource, SpinCondition)> = Vec::new();
+        let mut places: Facts<PlaceId, LockBinding> = Facts::default();
+        let mut scalars: Facts<ValueId, Scalar> = Facts::default();
         let mut def_stores: Vec<(LockResource, Scalar)> = Vec::new();
         let mut async_backed: Vec<AsyncBackedField<LockResource>> = Vec::new();
         let mut guaranteed_writes: Vec<LockResource> = Vec::new();
@@ -827,10 +983,10 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             let block = &machine.blocks[b_idx];
             let prepared_workers = &mut prepared_workers_scratch;
             prepared_workers.clear();
-            let mut held = block_held.sorted_entries(b_idx);
+            block_held.load_sorted_entries_into(b_idx, &mut held);
             block_stores.clone_into(b_idx, &mut def_stores);
             let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
-            let mut places = block_places[b_idx].clone();
+            block_places.load_into(b_idx, &mut places);
             block_async_backed.clone_into(b_idx, &mut async_backed);
             block_guaranteed_writes.clone_into(b_idx, &mut guaranteed_writes);
             block_path_writes.clone_into(b_idx, &mut path_writes);
@@ -839,7 +995,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             let mut saw_must_unmasked_path = (block_flags[b_idx]
                 & (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL))
                 == (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL);
-            let mut scalars: Facts<ValueId, Scalar> = Facts::default();
+            scalars.clear();
             events.clear();
             let mut may_have_crashed = (block_flags[b_idx] & BLOCK_MAY_HAVE_CRASHED) != 0;
             let alloc_base = next_alloc_base[b_idx];
@@ -2826,5 +2982,58 @@ mod bucket_tests {
         }));
         table.clone_into(1, &mut scratch);
         assert_eq!(scratch, vec![10, 35, 40]);
+    }
+
+    #[test]
+    fn block_index_table_contiguous_and_sparse_lookup() {
+        let bid = |v: u64| BlockId::new(v).expect("non-zero block id");
+        let mut ids: Vec<BlockId> = (5..15).map(bid).collect();
+        let contig = BlockIndexTable::from_block_ids(ids.iter().copied());
+        assert_eq!(contig.contiguous_base, Some(5));
+        assert!(contig.index.is_empty());
+        assert_eq!(contig.get(bid(5)), Some(0));
+        assert_eq!(contig.get(bid(14)), Some(9));
+        assert_eq!(contig.get(bid(4)), None);
+        assert_eq!(contig.get(bid(15)), None);
+
+        ids[3] = bid(999);
+        let sparse = BlockIndexTable::from_block_ids(ids.iter().copied());
+        assert_eq!(sparse.contiguous_base, None);
+        assert_eq!(sparse.get(bid(999)), Some(3));
+        assert_eq!(sparse.get(bid(8)), None);
+    }
+
+    #[test]
+    fn block_bindings_pool_replaces_in_place_and_grows() {
+        use super::transfer::BlockBindingsTable;
+        let pid = |v: u64| PlaceId::new(v).expect("non-zero place id");
+        let b0 = LockBinding::Resource(LockTargets::One(LockResource::formal(0, Vec::new())));
+        let b1 = LockBinding::Resource(LockTargets::One(LockResource::formal(1, Vec::new())));
+        let b2 = LockBinding::Resource(LockTargets::One(LockResource::formal(2, Vec::new())));
+
+        let mut pool = BlockBindingsPool::new(2);
+        let mut inc: Facts<PlaceId, LockBinding> = Facts::default();
+        inc.insert(pid(1), b0.clone());
+        inc.insert(pid(2), b1.clone());
+
+        pool.set_bindings(0, &inc);
+        assert_eq!(pool.pool.len(), 2);
+        assert!(!pool.replace_bindings_if_changed(0, &inc));
+
+        // Shrink in-place reuses existing pool slice without appending.
+        let mut smaller: Facts<PlaceId, LockBinding> = Facts::default();
+        smaller.insert(pid(1), b2.clone());
+        assert!(pool.replace_bindings_if_changed(0, &smaller));
+        assert_eq!(pool.pool.len(), 2);
+        let mut loaded: Facts<PlaceId, LockBinding> = Facts::default();
+        pool.load_into(0, &mut loaded);
+        assert!(loaded.as_slice() == [(pid(1), b2.clone())]);
+
+        // Growing past current range appends cleanly.
+        inc.insert(pid(3), b2.clone());
+        assert!(pool.replace_bindings_if_changed(0, &inc));
+        assert_eq!(pool.pool.len(), 5);
+        pool.load_into(0, &mut loaded);
+        assert!(loaded.as_slice() == inc.as_slice());
     }
 }
