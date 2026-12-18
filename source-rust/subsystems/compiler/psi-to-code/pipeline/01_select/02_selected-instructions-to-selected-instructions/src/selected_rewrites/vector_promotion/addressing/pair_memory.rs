@@ -631,7 +631,9 @@ fn propagate_local_slot_ptr_edges_worklist(
     if worklist.is_empty() || edges.is_empty() {
         return;
     }
-    edges.sort_by_key(|edge| edge.0.0);
+    if !edges.is_sorted_by_key(|edge| edge.0.0) {
+        edges.sort_by_key(|edge| edge.0.0);
+    }
     let mut head_index = 0usize;
     while head_index < worklist.len() {
         let src_vreg = worklist[head_index];
@@ -761,15 +763,6 @@ pub(super) fn pair_aarch64_loads_and_stores(
     }
     protected_address_ops.dedup();
 
-    let mut protected_structural_obs = StampSet::new();
-    let mut has_protected_structural_obs = false;
-    for r in &function.virtual_registers {
-        if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = r.origin {
-            protected_structural_obs.insert(instruction.0);
-            has_protected_structural_obs = true;
-        }
-    }
-
     let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> =
         if function.normalized_foreign_calls.is_empty() {
             Vec::new()
@@ -780,21 +773,40 @@ pub(super) fn pair_aarch64_loads_and_stores(
                 .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
                 .collect()
         };
-    if !protected_foreign_places.is_sorted() {
-        protected_foreign_places.sort_unstable();
+    if protected_foreign_places.len() > 1 {
+        if !protected_foreign_places.is_sorted() {
+            protected_foreign_places.sort_unstable();
+        }
+        protected_foreign_places.dedup();
     }
-    protected_foreign_places.dedup();
 
+    let mut protected_structural_obs = StampSet::new();
+    let mut has_protected_structural_obs = false;
     let mut protected_abi_vregs = StampSet::new();
     let mut has_protected_abi_vregs = false;
-    if !protected_foreign_places.is_empty() {
-        for r in &function.virtual_registers {
-            if let VirtualRegisterOrigin::AbiTransport { place, .. } = r.origin
-                && protected_foreign_places.binary_search(&place).is_ok()
+    let has_protected_foreign_places = !protected_foreign_places.is_empty();
+    for r in &function.virtual_registers {
+        match r.origin {
+            VirtualRegisterOrigin::StructuralObservation { instruction, .. } => {
+                protected_structural_obs.insert(instruction.0);
+                has_protected_structural_obs = true;
+            }
+            VirtualRegisterOrigin::AbiTransport { place, .. }
+                if has_protected_foreign_places
+                    && protected_foreign_places.binary_search(&place).is_ok() =>
             {
                 protected_abi_vregs.insert(r.id.0);
                 has_protected_abi_vregs = true;
             }
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
 

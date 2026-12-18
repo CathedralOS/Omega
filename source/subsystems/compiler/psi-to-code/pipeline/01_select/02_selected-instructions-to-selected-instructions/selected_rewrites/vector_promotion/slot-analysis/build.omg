@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "slot_analysis" };
-    _ = builder.tests.group::<|test|::SlotAnalysisTests::run>();
+    _ = builder.tests.group::<|test|::SlotAnalysisTests::run, |test|::run_slot_analysis_test>();
 }

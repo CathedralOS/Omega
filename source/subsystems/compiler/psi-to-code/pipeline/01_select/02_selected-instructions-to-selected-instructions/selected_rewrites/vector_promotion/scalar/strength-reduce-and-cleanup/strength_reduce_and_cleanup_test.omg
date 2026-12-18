@@ -8,6 +8,14 @@ public trait StrengthReduceAndCleanupTests {
         crashes? Trap;
 }
 
+public data StrengthReduceAndCleanupTestFn = machine() crashes? Trap;
+
+public machine run_strength_reduce_and_cleanup_test<const Test: StrengthReduceAndCleanupTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )

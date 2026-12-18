@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoded_scalar_specialization" };
-    _ = builder.tests.group::<|test|::EncodedScalarSpecializationTests::run>();
+    _ = builder.tests.group::<|test|::EncodedScalarSpecializationTests::run, |test|::run_encoded_scalar_specialization_test>();
 }

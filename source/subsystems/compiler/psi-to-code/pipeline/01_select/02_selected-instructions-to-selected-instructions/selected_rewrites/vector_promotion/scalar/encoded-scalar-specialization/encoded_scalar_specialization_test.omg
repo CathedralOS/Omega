@@ -5,6 +5,14 @@ public trait EncodedScalarSpecializationTests {
         crashes? Trap;
 }
 
+public data EncodedScalarSpecializationTestFn = machine() crashes? Trap;
+
+public machine run_encoded_scalar_specialization_test<const Test: EncodedScalarSpecializationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

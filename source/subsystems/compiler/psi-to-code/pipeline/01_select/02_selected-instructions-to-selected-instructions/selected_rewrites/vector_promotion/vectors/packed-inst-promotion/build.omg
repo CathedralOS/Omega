@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "packed_inst_promotion" };
-    _ = builder.tests.group::<|test|::PackedInstPromotionTests::run>();
+    _ = builder.tests.group::<|test|::PackedInstPromotionTests::run, |test|::run_packed_inst_promotion_test>();
 }

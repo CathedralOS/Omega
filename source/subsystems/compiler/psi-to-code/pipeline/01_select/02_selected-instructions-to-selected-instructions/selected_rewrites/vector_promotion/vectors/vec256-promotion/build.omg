@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "vec256_promotion" };
-    _ = builder.tests.group::<|test|::Vec256PromotionTests::run>();
+    _ = builder.tests.group::<|test|::Vec256PromotionTests::run, |test|::run_vec256_promotion_test>();
 }

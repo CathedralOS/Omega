@@ -7,6 +7,14 @@ public trait PackedInstPromotionTests {
         crashes? Trap;
 }
 
+public data PackedInstPromotionTestFn = machine() crashes? Trap;
+
+public machine run_packed_inst_promotion_test<const Test: PackedInstPromotionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
