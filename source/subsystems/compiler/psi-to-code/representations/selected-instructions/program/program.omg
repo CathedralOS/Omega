@@ -1,13 +1,19 @@
-// Canonical entrypoint facade for `selected_instructions_program`, wiring all
-// 6 direct modules (`program_contracts`, `provenance`, `selected_functions`,
-// `sparse_bitset`, `structural_case`, and `value_ranges`).
+// Entry point and directory map for `selected_instruction_program`:
+//
+// Root program storage:
+//   - `selected_functions.omg` : selected function and block storage
+//   - `structural_case.omg`    : structural case dispatch descriptors
+//
+// Sub-rooms:
+//   - `contracts/`       : function ABI contracts and instruction provenance
+//   - `ranges_and_sets/` : scalar value ranges and sparse bitsets
 
-use program_contracts.omg as sp_pc;
-use provenance.omg as sp_prov;
+use contracts/program_contracts.omg as sp_pc;
+use contracts/provenance.omg as sp_prov;
 use selected_functions.omg as sp_sf;
-use sparse_bitset.omg as sp_sb;
+use ranges_and_sets/sparse_bitset.omg as sp_sb;
 use structural_case.omg as sp_sc;
-use value_ranges.omg as sp_vr;
+use ranges_and_sets/value_ranges.omg as sp_vr;
 
 public machine prog_is_valid_scalar_storage_codec_word(
     word: u64

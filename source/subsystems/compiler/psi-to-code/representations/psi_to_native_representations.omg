@@ -41,7 +41,7 @@ use {native_selected_instructions}/compaction_and_catalog.omg as rep_39;
 use {selected_instruction_effects}/encoded_effects.omg as rep_40;
 use {normalized_foreign_call_plan}/admit_foreign_call.omg as rep_41;
 use {physical_recipes}/bridges_and_entry.omg as rep_42;
-use {selected_instruction_program}/program_contracts.omg as rep_43;
+use {selected_instruction_program}/contracts/program_contracts.omg as rep_43;
 use {backend_selected_body}/published.omg as rep_44;
 use {backend_selected_analysis_facts}/history.omg as rep_45;
 use {backend_selected_instruction_body}/selection.omg as rep_46;

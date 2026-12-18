@@ -1,11 +1,11 @@
 // Unit & parity tests for `program_contracts.omg`.
 
-use program_contracts.omg as pc;
-use provenance.omg as prov;
+use contracts/program_contracts.omg as pc;
+use contracts/provenance.omg as prov;
 use selected_functions.omg as sf;
 use structural_case.omg as sc;
-use value_ranges.omg as vr;
-use program_entrypoints.omg as prog_ep;
+use ranges_and_sets/value_ranges.omg as vr;
+use program.omg as prog_ep;
 
 public data ProgramContractsTestBufs {
     input: |pc|::ProgramContractInput;

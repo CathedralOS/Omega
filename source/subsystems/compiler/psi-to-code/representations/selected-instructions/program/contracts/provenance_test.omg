@@ -1,7 +1,7 @@
 // Unit & parity tests for `provenance.omg`.
 
-use program_entrypoints.omg as prog_ep;
-use provenance.omg as prov;
+use program.omg as prog_ep;
+use contracts/provenance.omg as prov;
 
 public data ProvenanceTestBufs {
     p: |prov|::SelectedInstructionProvenance;
