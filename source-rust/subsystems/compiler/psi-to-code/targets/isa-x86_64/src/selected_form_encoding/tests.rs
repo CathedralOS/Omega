@@ -1486,6 +1486,34 @@ fn system_call_conformance_and_callback_field_vectors() {
         .into_iter()
         .map(|k| catalog.constraint(k).unwrap())
         .collect();
+    let operands: Vec<_> = rows[0]
+        .operands
+        .iter()
+        .map(|operand| operand.fixed_view.unwrap())
+        .collect();
+    let accesses: Vec<_> = rows[0]
+        .operands
+        .iter()
+        .map(|operand| operand.access)
+        .collect();
+    for (number, length) in [(0, 4), (1, 7), (i64::from(u32::MAX), 7), (1_i64 << 32, 12)] {
+        let encoded = system_call::encode_x86_64_selected_system_call_form(
+            target, p, kind, key, &operands, &accesses, number,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes().len(), length);
+        if length < 12 {
+            let mut overlong = vec![0x48, 0xb8];
+            overlong.extend(number.to_le_bytes());
+            overlong.extend([0x0f, 0x05]);
+            assert!(
+                system_call::validate_x86_64_selected_system_call_form(
+                    target, p, kind, key, &operands, &accesses, number, &overlong
+                )
+                .is_err()
+            );
+        }
+    }
     isa_conformance::system_call::conformance(
         &rows,
         p.model().view_named("rsp").unwrap().id,
@@ -4306,5 +4334,38 @@ fn high_multiply_preserves_both_results() {
         assert_every_bit_flip_rejected(encoding.bytes(), |bytes| {
             validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes).is_err()
         });
+    }
+}
+
+#[test]
+fn hosted_exit_omits_only_the_edi_identity_copy() {
+    let physical = phys();
+    let kind = Kind::HostedExitProcessI32;
+    let key = Key {
+        family: Family::HostedExitProcessI32,
+        variant: 0,
+    };
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_x64()] {
+        let operands = views(physical, &["rdi"]);
+        let encoded = hosted_exit_process::encode_x86_64_selected_hosted_exit_process_form(
+            target, physical, kind, key, &operands,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes().len(), 9);
+        let validate = |register, bytes: &[u8]| {
+            hosted_exit_process::validate_x86_64_selected_hosted_exit_process_form(
+                target,
+                physical,
+                kind,
+                key,
+                &views(physical, &[register]),
+                bytes,
+            )
+        };
+        assert_eq!(validate("rdi", encoded.bytes()).unwrap(), encoded);
+        assert!(validate("r15", encoded.bytes()).is_err());
+        let mut redundant = vec![0x40, 0x89, 0xff];
+        redundant.extend(encoded.bytes());
+        assert!(validate("rdi", &redundant).is_err());
     }
 }

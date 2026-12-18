@@ -55,6 +55,22 @@ pub(super) fn declaration(
         .catalog()
         .constraint(constraint)
         .expect("canonical x86-64 catalog contains its scalar-call constraint");
+    if semantic == MachineSemanticKind::NormalizedForeignCall
+        && constraint.family == register_model::RegisterConstraintFamily::SystemCall
+    {
+        let mut declaration = MachineEffectDeclaration::single(
+            semantic,
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            MachineBarrier::Call,
+            selected_instructions::MachineAlternativeFamily::NormalizedForeignCall,
+            crate::encoder_resolved(4, Some(12)),
+            MachineEncodedEffects::supervisor_call_v1(row),
+        );
+        declaration.call = MachineCallEffect::SupervisorNormalReturnV1;
+        return declaration;
+    }
     let stack_pointer = super::cached_units().rsp_view;
     let effects = if semantic == MachineSemanticKind::TailCall {
         user_direct_tail_call_effects(row)
@@ -138,8 +154,13 @@ pub fn x86_64_normalized_foreign_call_declaration(
     let variant = u32::from(register_destinations != 0)
         | (u32::from(field_destinations != 0) << 1)
         | (u32::from(stack_destinations != 0) << 2);
-    let byte_count = if supervisor {
-        12
+    let byte_count = if let Some(binding) = record.call.binding.system_call() {
+        match binding.number {
+            ..0 => return None,
+            0 => 4,
+            number if u32::try_from(number).is_ok() => 7,
+            _ => 12,
+        }
     } else if table.is_some() {
         10
     } else {
