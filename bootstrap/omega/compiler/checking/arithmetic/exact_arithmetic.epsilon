@@ -866,6 +866,25 @@ machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8],
     machine diff_readd_next(retry: i32) {
         transition retry {
             1 -> diff_readd(right, left, 0)
+            _ -> split_conservation()
+        }
+    }
+    machine split_conservation() {
+        transition width {
+            64 -> split_conservation_check(-1, -1)
+            32 -> split_conservation_check(-1, 0)
+            _ -> split_conservation_narrow()
+        }
+    }
+    machine split_conservation_narrow() {
+        transition (width > 0) && (width < 32) {
+            true -> split_conservation_check(omega_subword_ceiling(width), 0)
+            _ -> split_guard()
+        }
+    }
+    machine split_conservation_check(cap_low: i32, cap_high: i32) {
+        transition self.prove_sum_split_conservation(source, state, before, left, right, cap_low, cap_high, guard, truth) {
+            1 -> 1
             _ -> split_guard()
         }
     }

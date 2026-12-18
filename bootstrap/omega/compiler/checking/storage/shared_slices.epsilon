@@ -895,12 +895,14 @@ machine OmegaScalarCompiler::parameter_order(
         let is_bool: i32 = row.minimum < 0;
         let is_ne: i32 = (1 - is_bool) * flag_want;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
-        transition (bound_strict >= need) && (row.field < 0) && (row.right_field < 0) &&
+        let gfield: i32 = row.maximum;
+        let goff: i32 = (gfield >= 0) * row.ceiling_high;
+        transition (bound_strict >= need) && (row.right_field < 0) &&
             (row.root == left) && (row.offset == left_offset) &&
             (row.right == right) && (row.right_offset == offset) &&
-            (self.preserve_entry_place(state_index, before, flag_slot, 0) == 1) &&
-            (self.place_cond_guard_discharged(state_index, before, flag_slot, 0, -1,
-                self.parameter_types[flag_slot], is_ne, gval, guard, truth) == 1) {
+            (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
             true -> 1
             _ -> bound(index + 1, need)
         }

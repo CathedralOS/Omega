@@ -1354,6 +1354,23 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_flag(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
+        transition bound.maximum >= 0 {
+            true -> conditional_order_record_flag(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+            _ -> conditional_order_plain_flag(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_record_flag(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
+        let is_bool: i32 = bound.minimum < 0;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        transition self.record_arg_satisfies_cond(source, state_index, before, flag_arg,
+            bound.maximum, bound.ceiling_high, is_bool, flag_want, gval, guard, truth, 4) {
+            1 -> requirement(index + 1)
+            _ -> conditional_order_direct(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_plain_flag(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
         transition bound.minimum < 0 {
             true -> conditional_order_bool_flag(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
             _ -> conditional_order_scalar_flag(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
@@ -1379,6 +1396,21 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine conditional_order_direct(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
+        transition bound.field >= 0 {
+            true -> conditional_order_direct_field(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+            _ -> conditional_order_direct_scalar(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_direct_field(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
+        transition (bound.right_offset == 8) &&
+            (self.prove_record_field_slice_order(source, state_index, before, x_arg, bound, limit_arg, guard, truth, bound_strict) == 1) {
+            true -> requirement(index + 1)
+            _ -> conditional_order_inherited(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_direct_scalar(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
         transition ((bound.right_offset == 0) &&
                 (self.prove_actual_scalar_order(source, state_index, before, x_arg, limit_arg, guard, truth, bound_strict) == 1)) ||
@@ -1411,15 +1443,15 @@ machine OmegaScalarCompiler::prove_call_bounds(
         let is_bool: i32 = bound.minimum < 0;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         transition (limit_slot >= 0) &&
-            (self.entry_implies_conditional_order_target(state_index, before, flag_arg,
-                is_bool, flag_want, gval, x_arg, limit_slot, bound.right_offset, bound_strict) == 1) {
+            (self.entry_implies_conditional_order_target(state_index, before, flag_arg, bound.maximum,
+                is_bool, flag_want, gval, x_arg, bound.field, limit_slot, bound.right_offset, bound_strict) == 1) {
             true -> requirement(index + 1)
             _ -> conditional_order_assumed(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
         }
     }
     machine conditional_order_assumed(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
-        transition (bound.minimum < 0) && (self.pure_value(flag_arg) == 1) {
+        transition (bound.maximum < 0) && (bound.field < 0) && (bound.minimum < 0) && (self.pure_value(flag_arg) == 1) {
             true -> conditional_order_branch(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
             _ -> unsupported()
         }
@@ -2505,17 +2537,106 @@ machine OmegaScalarCompiler::decode_literal_disjunction(
     }
 }
 
+data OmegaEntryParamField {
+    case Absent;
+    case Match(slot: i32, field: i32, offset: i32, kind: i32);
+}
+
 data OmegaEntryCondGuard {
     case Absent;
-    case Match(slot: i32, flag_want: i32, value: i32);
+    case Match(slot: i32, field: i32, offset: i32, flag_want: i32, value: i32);
+}
+
+machine OmegaScalarCompiler::cond_guard_place_type(@mutable self, slot: i32, fld: i32) -> i32 {
+    transition fld >= 0 {
+        true -> self.field_types[fld]
+        _ -> self.parameter_types[slot]
+    }
+}
+
+// Read-only resolution of `param.field` on an immutable by-value record or
+// shared record-reference formal parameter without mutating compiler status.
+machine OmegaScalarCompiler::resolve_entry_param_field(
+    @mutable self, source: @[u8], state_index: i32, expr: i32
+) -> OmegaEntryParamField {
+    transition expr >= 0 {
+        true -> kind(self.parser.expressions[expr])
+        _ -> OmegaEntryParamField::Absent()
+    }
+    machine kind(node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Path -> path_kind(node)
+            OmegaExpressionKind::Projection -> proj_base(node, self.parser.expressions[node.payload0])
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine path_kind(node: OmegaExpressionSyntax) {
+        transition node.path_kind {
+            OmegaPathExpressionKind::Member -> path_members(node)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine path_members(node: OmegaExpressionSyntax) {
+        let head: OmegaRelativeSpan = self.parser.members[node.payload0];
+        let leaf: OmegaRelativeSpan = self.parser.members[node.payload0 + 1];
+        transition (node.payload1 == 2) && (node.payload2 == 0) && (node.payload3 == 1) {
+            true -> check_slot(self.value_cell(source, state_index, 0, head.start, head.end), leaf.start, leaf.end)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine proj_base(node: OmegaExpressionSyntax, base: OmegaExpressionSyntax) {
+        transition base.kind {
+            OmegaExpressionKind::Path -> proj_path(node, base)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine proj_path(node: OmegaExpressionSyntax, base: OmegaExpressionSyntax) {
+        let head: OmegaRelativeSpan = self.parser.members[base.payload0];
+        transition (base.payload1 == 1) && (base.payload2 == 0) && (base.payload3 == 1) {
+            true -> check_slot(self.value_cell(source, state_index, 0, head.start, head.end), node.payload1, node.payload2)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine check_slot(slot: i32, fstart: i32, fend: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
+            true -> check_type(slot, self.parameter_types[slot], fstart, fend)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine check_type(slot: i32, ptype: i32, fstart: i32, fend: i32) {
+        transition (ptype >= 100000) && (ptype < 104096) {
+            true -> check_decl(slot, ptype - 100000, fstart, fend)
+            _ -> check_shared_ref(slot, ptype, fstart, fend)
+        }
+    }
+    machine check_shared_ref(slot: i32, ptype: i32, fstart: i32, fend: i32) {
+        transition (ptype >= 400000) && (ptype < 404096) && (omega_slice_element(ptype) == 0) {
+            true -> check_decl(slot, ptype - 400000, fstart, fend)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine check_decl(slot: i32, decl: i32, fstart: i32, fend: i32) {
+        transition (self.parser.data_items[decl].case_count == 0) &&
+            (self.type_size(source, 100000 + decl) > 0) {
+            true -> check_field(slot, self.resolve_field(source, decl, fstart, fend))
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine check_field(slot: i32, fld: i32) {
+        transition fld >= 0 {
+            true -> OmegaEntryParamField::Match(slot, fld, self.field_offsets[fld], self.field_types[fld])
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
 }
 
 // Decode a guarded entry bound of the form `(!flag || x </<= y)`,
-// `(flag || x </<= y)`, `(p == C || x </<= y)`, or `(p != C || x </<= y)`
-// (in either operand order) where `flag` is an immutable `bool` formal or
-// `p` is an immutable unsigned formal compared against a non-negative constant
-// and `x </<= y` compares an immutable unsigned formal against a same-width
-// unsigned formal or a slice `.length`.
+// `(flag || x </<= y)`, `(p[.f] == C || x </<= y)`, or `(p[.f] != C || x </<= y)`
+// (in either operand order) where `flag` / `p[.f]` is an immutable formal or
+// record-parameter field and `x </<= y` compares an immutable unsigned formal
+// or record-parameter field against a same-width unsigned formal or a slice `.length`.
 machine OmegaScalarCompiler::decode_conditional_order(
     @mutable self, source: @[u8], state_index: i32, row: OmegaBinaryExpressionSyntax, site: i32
 ) -> i32 {
@@ -2525,89 +2646,111 @@ machine OmegaScalarCompiler::decode_conditional_order(
     }
     machine try_left(found: OmegaEntryCondGuard) {
         transition found {
-            OmegaEntryCondGuard::Match{slot, flag_want, value} ->
-                parse_cmp(slot, flag_want, value, row.right)
+            OmegaEntryCondGuard::Match{slot, field, offset, flag_want, value} ->
+                parse_cmp(slot, field, offset, flag_want, value, row.right)
             _ -> try_right(self.resolve_entry_cond_guard(source, state_index, row.right, 1))
         }
     }
     machine try_right(found: OmegaEntryCondGuard) {
         transition found {
-            OmegaEntryCondGuard::Match{slot, flag_want, value} ->
-                parse_cmp(slot, flag_want, value, row.left)
+            OmegaEntryCondGuard::Match{slot, field, offset, flag_want, value} ->
+                parse_cmp(slot, field, offset, flag_want, value, row.left)
             _ -> 0
         }
     }
-    machine parse_cmp(flag_slot: i32, flag_want: i32, guard_val: i32, expr: i32) {
+    machine parse_cmp(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32, expr: i32) {
         transition expr >= 0 {
-            true -> cmp_kind(flag_slot, flag_want, guard_val, self.parser.expressions[expr])
+            true -> cmp_kind(flag_slot, gfield, goff, flag_want, guard_val, self.parser.expressions[expr])
             _ -> 0
         }
     }
-    machine cmp_kind(flag_slot: i32, flag_want: i32, guard_val: i32, node: OmegaExpressionSyntax) {
+    machine cmp_kind(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32, node: OmegaExpressionSyntax) {
         transition node.kind {
-            OmegaExpressionKind::Binary -> cmp_op(flag_slot, flag_want, guard_val,
+            OmegaExpressionKind::Binary -> cmp_op(flag_slot, gfield, goff, flag_want, guard_val,
                 self.parser.binary_expressions[node.payload0])
             _ -> 0
         }
     }
-    machine cmp_op(flag_slot: i32, flag_want: i32, guard_val: i32, cmp: OmegaBinaryExpressionSyntax) {
+    machine cmp_op(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32, cmp: OmegaBinaryExpressionSyntax) {
         transition cmp.operator {
-            OmegaBinaryOperatorKind::Less -> pair(flag_slot, flag_want, guard_val, cmp.left, cmp.right, 1)
-            OmegaBinaryOperatorKind::LessEqual -> pair(flag_slot, flag_want, guard_val, cmp.left, cmp.right, 0)
-            OmegaBinaryOperatorKind::Greater -> pair(flag_slot, flag_want, guard_val, cmp.right, cmp.left, 1)
-            OmegaBinaryOperatorKind::GreaterEqual -> pair(flag_slot, flag_want, guard_val, cmp.right, cmp.left, 0)
+            OmegaBinaryOperatorKind::Less -> pair(flag_slot, gfield, goff, flag_want, guard_val, cmp.left, cmp.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> pair(flag_slot, gfield, goff, flag_want, guard_val, cmp.left, cmp.right, 0)
+            OmegaBinaryOperatorKind::Greater -> pair(flag_slot, gfield, goff, flag_want, guard_val, cmp.right, cmp.left, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> pair(flag_slot, gfield, goff, flag_want, guard_val, cmp.right, cmp.left, 0)
             _ -> 0
         }
     }
-    machine pair(flag_slot: i32, flag_want: i32, guard_val: i32, lhs: i32, rhs: i32, strict: i32) {
+    machine pair(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32, lhs: i32, rhs: i32, strict: i32) {
         transition true {
-            true -> check_slice(flag_slot, flag_want, guard_val, lhs, rhs, strict,
+            true -> check_slice(flag_slot, gfield, goff, flag_want, guard_val, lhs, rhs, strict,
                 self.slice_length_cell(source, state_index, 0, rhs))
         }
     }
-    machine check_slice(flag_slot: i32, flag_want: i32, guard_val: i32, lhs: i32, rhs: i32, strict: i32, slice: i32) {
+    machine check_slice(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        lhs: i32, rhs: i32, strict: i32, slice: i32) {
         transition slice >= 0 {
-            true -> slice_lhs(flag_slot, flag_want, guard_val, slice, strict,
+            true -> slice_lhs(flag_slot, gfield, goff, flag_want, guard_val, lhs, slice, strict,
                 self.u64_index_parameter(source, state_index, 0, lhs))
-            _ -> scalar_pair(flag_slot, flag_want, guard_val, strict,
+            _ -> scalar_pair(flag_slot, gfield, goff, flag_want, guard_val, strict,
                 self.unsigned_formal(source, state_index, 0, lhs, 1),
                 self.unsigned_formal(source, state_index, 0, rhs, 1))
         }
     }
-    machine slice_lhs(flag_slot: i32, flag_want: i32, guard_val: i32, slice: i32, strict: i32, x_slot: i32) {
+    machine slice_lhs(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        lhs: i32, slice: i32, strict: i32, x_slot: i32) {
         transition x_slot >= 0 {
-            true -> retain(flag_slot, flag_want, guard_val, strict, x_slot, slice, 8)
+            true -> retain(flag_slot, gfield, goff, flag_want, guard_val, strict, x_slot, 0, -1, slice, 8)
+            _ -> slice_lhs_field(flag_slot, gfield, goff, flag_want, guard_val, slice, strict,
+                self.resolve_entry_param_field(source, state_index, lhs))
+        }
+    }
+    machine slice_lhs_field(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        slice: i32, strict: i32, pf: OmegaEntryParamField) {
+        transition pf {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                slice_lhs_field_ok(flag_slot, gfield, goff, flag_want, guard_val, slice, strict, slot, field, offset, kind)
             _ -> 0
         }
     }
-    machine scalar_pair(flag_slot: i32, flag_want: i32, guard_val: i32, strict: i32, x_slot: i32, y_slot: i32) {
+    machine slice_lhs_field_ok(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        slice: i32, strict: i32, x_slot: i32, x_field: i32, x_off: i32, x_kind: i32) {
+        transition x_kind == 64 {
+            true -> retain(flag_slot, gfield, goff, flag_want, guard_val, strict, x_slot, x_off, x_field, slice, 8)
+            _ -> 0
+        }
+    }
+    machine scalar_pair(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32, strict: i32,
+        x_slot: i32, y_slot: i32) {
         transition (x_slot >= 0) && (y_slot >= 0) &&
             (omega_integer_policy_carrier(self.parameter_types[x_slot]) ==
              omega_integer_policy_carrier(self.parameter_types[y_slot])) {
-            true -> retain(flag_slot, flag_want, guard_val, strict, x_slot, y_slot, 0)
+            true -> retain(flag_slot, gfield, goff, flag_want, guard_val, strict, x_slot, 0, -1, y_slot, 0)
             _ -> 0
         }
     }
-    machine retain(flag_slot: i32, flag_want: i32, guard_val: i32, strict: i32, x_slot: i32, y_slot: i32, y_off: i32) {
+    machine retain(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32, strict: i32,
+        x_slot: i32, x_off: i32, x_field: i32, y_slot: i32, y_off: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::ConditionalOrder(flag_slot, flag_want, strict);
         self.entry_bounds[self.bound_total].root = x_slot;
-        self.entry_bounds[self.bound_total].offset = 0;
-        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].offset = x_off;
+        self.entry_bounds[self.bound_total].field = x_field;
         self.entry_bounds[self.bound_total].right = y_slot;
         self.entry_bounds[self.bound_total].right_offset = y_off;
         self.entry_bounds[self.bound_total].right_field = -1;
         self.entry_bounds[self.bound_total].minimum = guard_val;
-        self.entry_bounds[self.bound_total].maximum = -1;
+        self.entry_bounds[self.bound_total].maximum = gfield;
+        self.entry_bounds[self.bound_total].ceiling_high = goff;
         self.bound_total = self.bound_total + 1;
         return 1;
     }
 }
 
-// Resolve a conditional entry guard on an immutable formal parameter:
+// Resolve a conditional entry guard on an immutable formal parameter or
+// immutable record-parameter field:
 // - `flag` (`flag_want = 1, value = -1`), `!flag` (`flag_want = 0, value = -1`),
-//   or `flag ==/!= bool_lit` on an immutable `bool` formal;
-// - `p == C` (`flag_want = 0, value = C`) or `p != C` (`flag_want = 1, value = C`),
-//   in either operand order, on an immutable unsigned formal with non-negative i32 `C`.
+//   or `flag ==/!= bool_lit` on an immutable `bool` formal or field;
+// - `p[.f] == C` (`flag_want = 0, value = C`) or `p[.f] != C` (`flag_want = 1, value = C`),
+//   in either operand order, on an immutable unsigned formal or field with non-negative i32 `C`.
 machine OmegaScalarCompiler::resolve_entry_cond_guard(
     @mutable self, source: @[u8], state_index: i32, expr: i32, want: i32
 ) -> OmegaEntryCondGuard {
@@ -2618,6 +2761,7 @@ machine OmegaScalarCompiler::resolve_entry_cond_guard(
     machine kind(node: OmegaExpressionSyntax) {
         transition node.kind {
             OmegaExpressionKind::Path -> path(node)
+            OmegaExpressionKind::Projection -> field_bool()
             OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[node.payload0])
             OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[node.payload0])
             _ -> OmegaEntryCondGuard::Absent()
@@ -2664,20 +2808,46 @@ machine OmegaScalarCompiler::resolve_entry_cond_guard(
     }
     machine scalar_left(left: i32, right: i32, is_ne: i32, slot: i32) {
         transition slot >= 0 {
-            true -> scalar_const(slot, right, is_ne, left, 1)
+            true -> scalar_const(slot, -1, 0, self.parameter_types[slot], right, is_ne, left, 1)
+            _ -> field_left(left, right, is_ne, self.resolve_entry_param_field(source, state_index, left))
+        }
+    }
+    machine field_left(left: i32, right: i32, is_ne: i32, pf: OmegaEntryParamField) {
+        transition pf {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                field_left_unsigned(left, right, is_ne, slot, field, offset, kind)
+            _ -> scalar_right(left, right, is_ne, self.unsigned_formal(source, state_index, 0, right, 1))
+        }
+    }
+    machine field_left_unsigned(left: i32, right: i32, is_ne: i32, slot: i32, field: i32, offset: i32, kind: i32) {
+        transition omega_unsigned_width(kind) > 0 {
+            true -> scalar_const(slot, field, offset, kind, right, is_ne, left, 1)
             _ -> scalar_right(left, right, is_ne, self.unsigned_formal(source, state_index, 0, right, 1))
         }
     }
     machine scalar_right(left: i32, right: i32, is_ne: i32, slot: i32) {
         transition slot >= 0 {
-            true -> scalar_const(slot, left, is_ne, right, 0)
+            true -> scalar_const(slot, -1, 0, self.parameter_types[slot], left, is_ne, right, 0)
+            _ -> field_right(left, right, is_ne, self.resolve_entry_param_field(source, state_index, right))
+        }
+    }
+    machine field_right(left: i32, right: i32, is_ne: i32, pf: OmegaEntryParamField) {
+        transition pf {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                field_right_unsigned(left, right, is_ne, slot, field, offset, kind)
             _ -> OmegaEntryCondGuard::Absent()
         }
     }
-    machine scalar_const(slot: i32, cexpr: i32, is_ne: i32, other: i32, retry: i32) {
-        transition (self.resolve_exit_const_word(source, state_index, cexpr, self.parameter_types[slot]) == 1) &&
+    machine field_right_unsigned(left: i32, right: i32, is_ne: i32, slot: i32, field: i32, offset: i32, kind: i32) {
+        transition omega_unsigned_width(kind) > 0 {
+            true -> scalar_const(slot, field, offset, kind, left, is_ne, right, 0)
+            _ -> OmegaEntryCondGuard::Absent()
+        }
+    }
+    machine scalar_const(slot: i32, field: i32, offset: i32, kind: i32, cexpr: i32, is_ne: i32, other: i32, retry: i32) {
+        transition (self.resolve_exit_const_word(source, state_index, cexpr, kind) == 1) &&
             (self.literal_high == 0) && (self.literal_value >= 0) {
-            true -> OmegaEntryCondGuard::Match(slot, is_ne, self.literal_value)
+            true -> OmegaEntryCondGuard::Match(slot, field, offset, is_ne, self.literal_value)
             _ -> scalar_retry(other, cexpr, is_ne, retry)
         }
     }
@@ -2696,6 +2866,18 @@ machine OmegaScalarCompiler::resolve_entry_cond_guard(
     machine path(node: OmegaExpressionSyntax) {
         transition (node.payload1 == 1) && (node.payload2 == 0) && (node.payload3 == 1) {
             true -> resolve(self.parser.members[node.payload0])
+            _ -> field_bool()
+        }
+    }
+    machine field_bool() {
+        transition self.resolve_entry_param_field(source, state_index, expr) {
+            OmegaEntryParamField::Match{slot, field, offset, kind} -> field_bool_ok(slot, field, offset, kind)
+            _ -> OmegaEntryCondGuard::Absent()
+        }
+    }
+    machine field_bool_ok(slot: i32, field: i32, offset: i32, kind: i32) {
+        transition kind == 1 {
+            true -> OmegaEntryCondGuard::Match(slot, field, offset, want, -1)
             _ -> OmegaEntryCondGuard::Absent()
         }
     }
@@ -2709,8 +2891,98 @@ machine OmegaScalarCompiler::resolve_entry_cond_guard(
         transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) &&
             (self.parameter_types[slot] == 1) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
-            true -> OmegaEntryCondGuard::Match(slot, want, -1)
+            true -> OmegaEntryCondGuard::Match(slot, -1, 0, want, -1)
             _ -> OmegaEntryCondGuard::Absent()
+        }
+    }
+}
+
+// Check whether a record argument's `gfield` (at byte offset `goff`) satisfies
+// the guard disjunct of a ConditionalOrder at a call site.
+machine OmegaScalarCompiler::record_arg_satisfies_cond(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    arg: i32, gfield: i32, goff: i32, is_bool: i32, is_ne: i32, gval: i32,
+    guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (arg >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::RecordLiteral -> struct_scan(self.parser.struct_literals[self.parser.expressions[arg].payload0], 0)
+            OmegaCheckedValueKind::ForwardedReference -> check_place(self.value_payloads[arg], goff, 0)
+            OmegaCheckedValueKind::Borrow -> borrow_place(self.value_payloads[arg])
+            OmegaCheckedValueKind::Place -> direct_place()
+            _ -> 0
+        }
+    }
+    machine struct_scan(row: OmegaStructLiteralSyntax, idx: i32) {
+        transition idx < row.field_count {
+            true -> struct_field(row, idx)
+            _ -> 0
+        }
+    }
+    machine struct_field(row: OmegaStructLiteralSyntax, idx: i32) {
+        transition self.struct_field_slots[row.first_field + idx] == gfield {
+            true -> check_expr(self.parser.struct_literal_fields[row.first_field + idx].value)
+            _ -> struct_scan(row, idx + 1)
+        }
+    }
+    machine check_expr(fexpr: i32) {
+        transition is_bool {
+            1 -> (self.prove_expr_exact_const(source, state_index, before, fexpr, gval, 0, 4) == 1) ||
+                (self.expr_guard_satisfies_cond(state_index, before, fexpr, 1, 0, gval, guard, truth) == 1)
+            _ -> ((is_ne == 0) && (self.prove_expr_exact_const(source, state_index, before, fexpr, gval, 0, 4) == 1)) ||
+                ((is_ne == 1) && (self.prove_expr_not_equal_const(source, state_index, before, fexpr, gval, 4) == 1)) ||
+                (self.expr_guard_satisfies_cond(state_index, before, fexpr, 0, is_ne, gval, guard, truth) == 1)
+        }
+    }
+    machine borrow_place(place: i32) {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
+            true -> check_place(self.place_roots[place], self.place_offsets[place] + goff, 1)
+            _ -> 0
+        }
+    }
+    machine direct_place() {
+        transition (self.place_indirect[arg] == 0) && (self.place_offsets[arg] >= 0) {
+            true -> check_place(self.place_roots[arg], self.place_offsets[arg] + goff, 1)
+            _ -> 0
+        }
+    }
+    machine check_place(root: i32, off: i32, try_local: i32) {
+        let gkind: i32 = self.field_types[gfield];
+        transition is_bool {
+            1 -> check_place_bool(root, off, gkind, try_local)
+            _ -> check_place_scalar(root, off, gkind, try_local)
+        }
+    }
+    machine check_place_bool(root: i32, off: i32, gkind: i32, try_local: i32) {
+        transition (gkind == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, root, off, gfield, 1, 0, 1 - gval, guard, truth) == 1) {
+            true -> 1
+            _ -> maybe_local(root, try_local)
+        }
+    }
+    machine check_place_scalar(root: i32, off: i32, gkind: i32, try_local: i32) {
+        transition (omega_unsigned_width(gkind) > 0) &&
+            (self.place_cond_guard_discharged(state_index, before, root, off, gfield, gkind, 1 - is_ne, gval, guard, truth) == 1) {
+            true -> 1
+            _ -> maybe_local(root, try_local)
+        }
+    }
+    machine maybe_local(root: i32, try_local: i32) {
+        transition (try_local == 1) && (root >= 65536) && (root < 81920) {
+            true -> local_row(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> 0
+        }
+    }
+    machine local_row(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> self.record_arg_satisfies_cond(source, state_index, self.local_befores[lslot],
+                lrow.initial_value, gfield, goff, is_bool, is_ne, gval,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], depth - 1)
+            _ -> 0
         }
     }
 }
@@ -2755,10 +3027,10 @@ machine OmegaScalarCompiler::expr_guard_satisfies_cond(
 }
 
 // Check whether `state_index` has an entry ConditionalOrder bound that directly
-// proves `(flag_expr satisfies guard) || (x_expr </<= target_slot[.length])`.
+// proves `(flag_expr[.gfield] satisfies guard) || (x_expr[.xfield] </<= target_slot[.length])`.
 machine OmegaScalarCompiler::entry_implies_conditional_order_target(
-    @mutable self, state_index: i32, before: i32, flag_expr: i32,
-    is_bool: i32, guard_is_ne: i32, guard_val: i32, x_expr: i32,
+    @mutable self, state_index: i32, before: i32, flag_expr: i32, gfield: i32,
+    is_bool: i32, guard_is_ne: i32, guard_val: i32, x_expr: i32, xfield: i32,
     target_slot: i32, target_offset: i32, strict: i32
 ) -> i32 {
     let fsrc: i32 = self.immutable_value_source(flag_expr);
@@ -2770,26 +3042,54 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
     machine f_kind(fsrc: i32, xsrc: i32) {
         transition self.value_kinds[fsrc] {
             OmegaCheckedValueKind::Place -> x_kind(fsrc, xsrc)
+            OmegaCheckedValueKind::ForwardedReference -> f_ref(self.value_payloads[fsrc], xsrc)
+            _ -> 0
+        }
+    }
+    machine f_ref(fslot: i32, xsrc: i32) {
+        transition self.value_kinds[xsrc] {
+            OmegaCheckedValueKind::ForwardedReference -> slots(fslot, self.value_payloads[xsrc])
+            OmegaCheckedValueKind::Place -> x_place_with_fslot(fslot, xsrc)
+            _ -> 0
+        }
+    }
+    machine x_place_with_fslot(fslot: i32, xsrc: i32) {
+        transition (self.place_indirect[xsrc] == 0) && (self.place_fields[xsrc] < 0) && (self.place_offsets[xsrc] == 0) {
+            true -> slots(fslot, self.place_roots[xsrc])
             _ -> 0
         }
     }
     machine x_kind(fsrc: i32, xsrc: i32) {
         transition self.value_kinds[xsrc] {
             OmegaCheckedValueKind::Place -> places(fsrc, xsrc)
+            OmegaCheckedValueKind::ForwardedReference -> f_place_with_xslot(fsrc, self.value_payloads[xsrc])
+            _ -> 0
+        }
+    }
+    machine f_place_with_xslot(fsrc: i32, xslot: i32) {
+        transition (self.place_indirect[fsrc] == 0) && (self.place_fields[fsrc] < 0) && (self.place_offsets[fsrc] == 0) {
+            true -> slots(self.place_roots[fsrc], xslot)
             _ -> 0
         }
     }
     machine places(fsrc: i32, xsrc: i32) {
+        transition (self.place_indirect[fsrc] == 0) && (self.place_fields[fsrc] < 0) && (self.place_offsets[fsrc] == 0) &&
+            (self.place_indirect[xsrc] == 0) && (self.place_fields[xsrc] < 0) && (self.place_offsets[xsrc] == 0) {
+            true -> slots(self.place_roots[fsrc], self.place_roots[xsrc])
+            _ -> 0
+        }
+    }
+    machine slots(fslot: i32, xslot: i32) {
         let first: i32 = self.state_first_parameter(state_index);
         let end: i32 = first + self.state_parameter_count(state_index);
-        transition (self.place_indirect[fsrc] == 0) && (self.place_fields[fsrc] < 0) && (self.place_offsets[fsrc] == 0) &&
-            (self.place_indirect[xsrc] == 0) && (self.place_fields[xsrc] < 0) && (self.place_offsets[xsrc] == 0) &&
-            (self.place_roots[fsrc] >= first) && (self.place_roots[fsrc] < end) &&
-            (self.place_roots[xsrc] >= first) && (self.place_roots[xsrc] < end) &&
-            (self.preserve_entry_place(state_index, before, self.place_roots[fsrc], 0) == 1) &&
-            (self.preserve_entry_place(state_index, before, self.place_roots[xsrc], 0) == 1) &&
+        let fo: i32 = self.cond_field_offset(gfield);
+        let xo: i32 = self.cond_field_offset(xfield);
+        transition (fslot >= first) && (fslot < end) &&
+            (xslot >= first) && (xslot < end) &&
+            (self.preserve_entry_place(state_index, before, fslot, fo) == 1) &&
+            (self.preserve_entry_place(state_index, before, xslot, xo) == 1) &&
             (self.preserve_entry_place(state_index, before, target_slot, target_offset) == 1) {
-            true -> scan(self.place_roots[fsrc], self.place_roots[xsrc], 0)
+            true -> scan(fslot, xslot, 0)
             _ -> 0
         }
     }
@@ -2802,22 +3102,31 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
     machine check_row(fslot: i32, xslot: i32, idx: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
-                matches(fslot, xslot, idx, row, flag_slot, flag_want, bound_strict)
+                check_match(fslot, xslot, idx,
+                    (flag_slot == fslot) && (row.maximum == gfield) &&
+                    ((gfield < 0) || (row.ceiling_high == self.cond_field_offset(gfield))) &&
+                    (((is_bool == 1) && (row.minimum < 0) && (flag_want == guard_val)) ||
+                     ((is_bool == 0) && (row.minimum >= 0) && (flag_want == guard_is_ne) && (row.minimum == guard_val))) &&
+                    (bound_strict >= strict) &&
+                    (row.root == xslot) && (row.offset == self.cond_field_offset(xfield)) && (row.field == xfield) &&
+                    (row.right_field < 0) && (row.right_offset == target_offset) &&
+                    ((row.right == target_slot) ||
+                     (self.entry_order_path(state_index, row.right, target_offset, target_slot, target_offset, -1, 0) == 1)))
             _ -> scan(fslot, xslot, idx + 1)
         }
     }
-    machine matches(fslot: i32, xslot: i32, idx: i32, row: OmegaEntryBound,
-        flag_slot: i32, flag_want: i32, bound_strict: i32) {
-        let guard_ok: i32 = ((is_bool == 1) && (row.minimum < 0) && (flag_want == guard_val)) ||
-            ((is_bool == 0) && (row.minimum >= 0) && (flag_want == guard_is_ne) && (row.minimum == guard_val));
-        transition (flag_slot == fslot) && guard_ok && (bound_strict >= strict) &&
-            (row.root == xslot) && (row.offset == 0) && (row.field < 0) &&
-            (row.right_field < 0) && (row.right_offset == target_offset) &&
-            (((row.right == target_slot)) ||
-             (self.entry_order_path(state_index, row.right, target_offset, target_slot, target_offset, -1, 0) == 1)) {
-            true -> 1
+    machine check_match(fslot: i32, xslot: i32, idx: i32, ok: i32) {
+        transition ok {
+            1 -> 1
             _ -> scan(fslot, xslot, idx + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::cond_field_offset(@mutable self, fld: i32) -> i32 {
+    transition fld >= 0 {
+        true -> self.field_offsets[fld]
+        _ -> 0
     }
 }
 

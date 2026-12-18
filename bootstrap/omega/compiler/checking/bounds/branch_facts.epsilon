@@ -1272,6 +1272,12 @@ machine OmegaScalarCompiler::statement_arm_place_pair_goal(
     machine fallback(first_statement: i32, imm_a: i32, imm_b: i32, edge: i32, prev_state: i32, prev_before: i32) {
         transition edge < 0 {
             true -> inspect(first_statement, imm_a, imm_b, -1 - edge, 0, prev_state, prev_before)
+            _ -> outer_guard(imm_a, imm_b, prev_state, prev_before)
+        }
+    }
+    machine outer_guard(imm_a: i32, imm_b: i32, prev_state: i32, prev_before: i32) {
+        transition (prev_state < 0) && (imm_a == 1) && (imm_b == 1) {
+            true -> finish(self.active_guard_with_arm_goal(state, before, goal), prev_state, prev_before)
             _ -> finish(0, prev_state, prev_before)
         }
     }
@@ -1315,7 +1321,13 @@ machine OmegaScalarCompiler::statement_arm_walk(
         transition edge > 0 { true -> inspect(edge - 1, 1, prev_state, prev_before) _ -> fallback(edge, prev_state, prev_before) }
     }
     machine fallback(edge: i32, prev_state: i32, prev_before: i32) {
-        transition edge < 0 { true -> inspect(-1 - edge, 0, prev_state, prev_before) _ -> finish(0, prev_state, prev_before) }
+        transition edge < 0 { true -> inspect(-1 - edge, 0, prev_state, prev_before) _ -> outer_guard(prev_state, prev_before) }
+    }
+    machine outer_guard(prev_state: i32, prev_before: i32) {
+        transition (prev_state < 0) && (immutable == 1) {
+            true -> finish(self.active_guard_with_arm_goal(state, before, goal), prev_state, prev_before)
+            _ -> finish(0, prev_state, prev_before)
+        }
     }
     machine inspect(test: i32, truth: i32, prev_state: i32, prev_before: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
@@ -1333,6 +1345,49 @@ machine OmegaScalarCompiler::statement_arm_walk(
     }
     machine outer(test: i32, prev_state: i32, prev_before: i32) {
         transition true { true -> next(self.enclosing_match_edges[test], prev_state, prev_before) }
+    }
+}
+
+// When checking the current statement inside a statement-match arm, an outer
+// transition/match guard in `value_guard`/`operand_facts` can combine with
+// inner enclosing `MatchTest` arms (e.g. outer `a < b || c < d` narrowed by an
+// inner `!(a < b)` match arm). Only query when `(state, before)` matches the
+// statement currently being checked so outer guards never leak backward into
+// earlier local initializers.
+machine OmegaScalarCompiler::active_guard_with_arm_goal(
+    @mutable self, state: i32, before: i32, goal: OmegaGuardGoal
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (state == self.active_stmt_state) && (before == self.active_stmt_before) &&
+        (before >= 0) && (before < body.statement_count) &&
+        (self.enclosing_match_edges[body.first_statement + before] != 0) &&
+        ((self.value_guard.condition >= 0) || (self.operand_fact_count > self.first_operand_fact)) {
+        true -> check_guard(self.value_guard.condition)
+        _ -> 0
+    }
+    machine check_guard(cond: i32) {
+        transition (cond >= 0) && (self.value_states[cond] == state) &&
+            (self.stable_predicate(state, cond) == 1) &&
+            (self.predicate_implies_in_scope(goal, cond, self.value_guard.truth, cond, self.value_guard.truth,
+                self.guard_goal_depth(goal), 1, 1) == 1) {
+            true -> 1
+            _ -> scan(self.operand_fact_count)
+        }
+    }
+    machine scan(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> 0
+        }
+    }
+    machine check_fact(idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) && (self.value_states[row.condition] == state) &&
+            (self.stable_predicate(state, row.condition) == 1) &&
+            (self.predicate_implies_in_scope(goal, row.condition, row.truth, row.condition, row.truth,
+                self.guard_goal_depth(goal), 1, 1) == 1) {
+            true -> 1
+            _ -> scan(idx)
+        }
     }
 }
 
@@ -1367,7 +1422,13 @@ machine OmegaScalarCompiler::statement_arm_stable_goal(
         transition edge > 0 { true -> inspect(edge - 1, 1, prev_state, prev_before) _ -> fallback(edge, prev_state, prev_before) }
     }
     machine fallback(edge: i32, prev_state: i32, prev_before: i32) {
-        transition edge < 0 { true -> inspect(-1 - edge, 0, prev_state, prev_before) _ -> finish(0, prev_state, prev_before) }
+        transition edge < 0 { true -> inspect(-1 - edge, 0, prev_state, prev_before) _ -> outer_guard(prev_state, prev_before) }
+    }
+    machine outer_guard(prev_state: i32, prev_before: i32) {
+        transition prev_state < 0 {
+            true -> finish(self.active_guard_with_arm_goal(state, before, goal), prev_state, prev_before)
+            _ -> finish(0, prev_state, prev_before)
+        }
     }
     machine inspect(test: i32, truth: i32, prev_state: i32, prev_before: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
