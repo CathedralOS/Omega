@@ -434,17 +434,14 @@ mod tests {
         let scratch = Scratch(path);
         let root = scratch.0.canonicalize().unwrap();
         let base = root.join("source/subsystems");
+        // The captured source records the requested path as well as the
+        // canonical directory. Give both roots the identical request so
+        // both the parent and its leaf can be reused on each target.
+        let shared = base.join("interpreter/instructions/structural/byte-sequences");
+        let shared_path = shared.to_str().unwrap().replace('\\', "/");
         for (folder, name, paths) in [
-            (
-                "interpreter/first",
-                "first",
-                vec!["../instructions/structural/byte-sequences"],
-            ),
-            (
-                "interpreter/second",
-                "second",
-                vec!["../instructions/structural/byte-sequences"],
-            ),
+            ("interpreter/first", "first", vec![shared_path.as_str()]),
+            ("interpreter/second", "second", vec![shared_path.as_str()]),
             (
                 "interpreter/instructions/structural/byte-sequences",
                 "interpreter_byte_sequences",
