@@ -2,7 +2,7 @@
 // views, representation byte windows/positions, and element view subslice/custody.
 
 use element_views.omg as ev;
-use element_views_entrypoints.omg as entry;
+use element_views.omg as entry;
 use immutable_sequence.omg as im;
 use representation_views.omg as rv;
 use typed_views.omg as tv;

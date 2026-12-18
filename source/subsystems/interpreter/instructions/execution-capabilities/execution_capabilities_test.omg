@@ -1,5 +1,5 @@
 use execution_capabilities.omg as cap;
-use execution_capabilities_entrypoints.omg as entry;
+use execution_capabilities.omg as entry;
 use startup_and_transformations.omg as sat;
 use execution_state_and_loop.omg as esl;
 

@@ -3,7 +3,7 @@ use host_boundary.omg as hb;
 use components.omg as comp;
 use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
-use interpreter_facade_entrypoints.omg as ife;
+use facade.omg as ife;
 use memory_and_records.omg as memrec;
 use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
 use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;

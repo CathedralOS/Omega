@@ -1,7 +1,16 @@
+// Package entry point for `interpreter_execution_capabilities`.
 // Omega port of `source-rust/subsystems/interpreter/instructions/execution/capabilities.rs`.
 // Mirrors import call-path reconstruction, native address-borrow classification,
 // private entry RAM recipe validation, assembly return checks, operation capability
 // admission, boundary-call supply routing, and internally-bound access pruning.
+//
+// Directory map:
+// - `execution_capabilities.omg`: package entry point and capability/import admission.
+// - `execution_state_and_loop.omg`: execution state and resume-loop decisions.
+// - `startup_and_transformations.omg`: startup and host-payload transformations.
+
+use execution_state_and_loop.omg as esl;
+use startup_and_transformations.omg as sat;
 
 public const CAP_OK: u32 = 0u32;
 public const CAP_ERR_MALFORMED: u32 = 1u32;
@@ -771,4 +780,40 @@ public machine collect_reachable_scalar_entry_conditions(
             }
         }
     }
+}
+
+public machine live_claim_path_multiplicity(
+    path_length: u64,
+    declared_multiplicity: u32
+) -> u32 {
+    |esl|::live_claim_path_multiplicity(path_length, declared_multiplicity)
+}
+
+public machine classify_resume_entry_action(
+    has_sticky_failure: bool,
+    has_external_completion: bool,
+    has_result: bool,
+    has_crash: bool,
+    unbound_external_demand_count: u64
+) -> u32 {
+    |esl|::classify_resume_entry_action(has_sticky_failure, has_external_completion, has_result, has_crash, unbound_external_demand_count)
+}
+
+public machine classify_retained_host_structural_payload(
+    access_is_owned: bool,
+    is_zero_initialized: bool,
+    requires_materialized_custody: bool,
+    has_materialized_input_for_argument: bool
+) -> u32 {
+    |sat|::classify_retained_host_structural_payload(access_is_owned, is_zero_initialized, requires_materialized_custody, has_materialized_input_for_argument)
+}
+
+public machine validate_callable_scalar_read(
+    value_present: bool,
+    is_callable: bool,
+    contract_exists: bool,
+    descriptor_exists: bool,
+    descriptor_contract_matches: bool
+) -> u32 {
+    |sat|::validate_callable_scalar_read(value_present, is_callable, contract_exists, descriptor_exists, descriptor_contract_matches)
 }
