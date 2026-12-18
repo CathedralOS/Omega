@@ -6,7 +6,7 @@
 //   - `classify_stored_origin_effect`: stored-reference origin classification
 //   - `validate_staged_write_candidate`: staged stored-reference destination/source checks
 
-use observations_and_references.omg as oar;
+use model/observations_model.omg as oar;
 
 public const EXTENT_PROJECTED: u8 = 0u8;
 public const EXTENT_WITHIN_REGION: u8 = 1u8;

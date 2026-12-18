@@ -1,0 +1,1125 @@
+// Target-lowering storage observations, opened package reference fields,
+// access formal resolution, and shared bounded-owner byte view arguments.
+//
+// Mirrors:
+// - `target_lowering/control_flow/storage/observations.rs`
+// - `target_lowering/control_flow/references/references.rs`
+// - `target_lowering/control_flow/references/package_fields.rs`
+// - `target_lowering/control_flow/calls/byte_arguments.rs`
+
+public const MAX_TYPES: u64 = 16u64;
+public const MAX_INPUTS: u64 = 16u64;
+public const MAX_PARAMS: u64 = 16u64;
+public const MAX_VALUES: u64 = 16u64;
+public const MAX_OPS: u64 = 16u64;
+public const MAX_PATH: u64 = 8u64;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+
+public const SHAPE_OPAQUE: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_SHARED_READABLE_BYTE_VIEW: u8 = 2u8;
+public const SHAPE_BOUNDED_OWNED_BYTES: u8 = 3u8;
+
+public const PATH_FIELD: u8 = 0u8;
+public const PATH_INDEX: u8 = 1u8;
+public const PATH_REFERENT: u8 = 2u8;
+public const PATH_FIXED_RANGE: u8 = 3u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_UNSUPPORTED_CONTROL_FLOW: u8 = 1u8;
+public const ERR_UNSUPPORTED_REFERENCE: u8 = 2u8;
+public const ERR_NOT_APPLICABLE: u8 = 3u8;
+
+// ---------------------------------------------------------------------------
+// 1. Opened package reference fields (`package_fields.rs`)
+// ---------------------------------------------------------------------------
+
+public data TypeDescriptor [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    access: u8;
+    referent: u64;
+    is_package_witness: bool;
+    capacity: u64;
+    byte_size: u32;
+}
+
+public data ReferenceStorageRow [copy] {
+    root_place: u64;
+    carrier_type: u64;
+    referent: u64;
+}
+
+public data OpenedReferenceField [copy] {
+    valid: bool;
+    storage_type: u64;
+    opened_type: u64;
+    storage_referent: u64;
+    opened_referent: u64;
+}
+
+public data TypeLookup [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine find_type_loop(
+    types: @[TypeDescriptor],
+    remaining: u64,
+    type_id: u64
+) -> TypeLookup
+    requires remaining <= types.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> TypeLookup { found: false, idx: 0u64 },
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match types[idx].type_id == type_id {
+                true -> TypeLookup { found: true, idx: idx },
+                _ -> find_type_loop(types, idx, type_id)
+            }
+        }
+    }
+}
+
+machine lookup_witness_referent(
+    types: @[TypeDescriptor],
+    carrier: u64
+) -> TypeLookup {
+    let type_count: u64 = types.length;
+    let lk: TypeLookup = find_type_loop(types, type_count, carrier);
+    match !lk.found || lk.idx >= type_count {
+        true -> TypeLookup { found: false, idx: 0u64 },
+        _ -> {
+            let desc: TypeDescriptor = types[lk.idx];
+            match desc.shape_kind == SHAPE_REFERENCE && desc.access == ACCESS_SHARED_BORROW {
+                true -> {
+                    let ref_lk: TypeLookup = find_type_loop(types, type_count, desc.referent);
+                    match ref_lk.found && ref_lk.idx < type_count && types[ref_lk.idx].is_package_witness {
+                        true -> TypeLookup { found: true, idx: desc.referent },
+                        _ -> TypeLookup { found: false, idx: 0u64 }
+                    }
+                },
+                _ -> TypeLookup { found: false, idx: 0u64 }
+            }
+        }
+    }
+}
+
+public machine opened_reference_field_new(
+    types: @[TypeDescriptor],
+    storage_type: u64,
+    opened_type: u64
+) -> OpenedReferenceField {
+    // O(1) fast reject when storage_type == opened_type.
+    match storage_type == opened_type {
+        true -> OpenedReferenceField {
+                valid: false,
+                storage_type: 0u64,
+                opened_type: 0u64,
+                storage_referent: 0u64,
+                opened_referent: 0u64
+            },
+        _ -> {
+            let s_ref: TypeLookup = lookup_witness_referent(types, storage_type);
+            match !s_ref.found {
+                true -> OpenedReferenceField {
+                        valid: false,
+                        storage_type: 0u64,
+                        opened_type: 0u64,
+                        storage_referent: 0u64,
+                        opened_referent: 0u64
+                    },
+                _ -> {
+                    let o_ref: TypeLookup = lookup_witness_referent(types, opened_type);
+                    match o_ref.found && s_ref.idx != o_ref.idx {
+                        true ->
+                            OpenedReferenceField {
+                                valid: true,
+                                storage_type: storage_type,
+                                opened_type: opened_type,
+                                storage_referent: s_ref.idx,
+                                opened_referent: o_ref.idx
+                            },
+                        _ -> OpenedReferenceField {
+                                valid: false,
+                                storage_type: 0u64,
+                                opened_type: 0u64,
+                                storage_referent: 0u64,
+                                opened_referent: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine open_reference_field(
+    field: OpenedReferenceField,
+    leaf: @mutable ReferenceStorageRow
+) -> bool {
+    match field.valid && leaf.carrier_type == field.storage_type && leaf.referent == field.storage_referent {
+        true -> {
+            leaf.carrier_type = field.opened_type;
+            leaf.referent = field.opened_referent;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine seal_reference_field(
+    field: OpenedReferenceField,
+    leaf: @mutable ReferenceStorageRow
+) -> bool {
+    match field.valid && leaf.carrier_type == field.opened_type && leaf.referent == field.opened_referent {
+        true -> {
+            leaf.carrier_type = field.storage_type;
+            leaf.referent = field.storage_referent;
+            true
+        },
+        _ -> false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Access view formals resolution (`references.rs::access_formals`)
+// ---------------------------------------------------------------------------
+
+public data AccessViewInputRow [copy] {
+    machine: u64;
+    runtime_position: u64;
+    demand_matches: bool;
+}
+
+public data AccessFormalsResult [copy] {
+    status: u8;
+    count: u64;
+    places: [u64; 16];
+}
+
+public data AccessFormalsWriteOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine contains_place_loop(
+    places: @[u64],
+    remaining: u64,
+    place: u64
+) -> bool
+    requires remaining <= places.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match places[idx] == place {
+                true -> true,
+                _ -> contains_place_loop(places, idx, place)
+            }
+        }
+    }
+}
+
+machine collect_access_formals_into_loop(
+    machine: u64,
+    param_places: @[u64],
+    inputs: @[AccessViewInputRow],
+    idx: u64,
+    out_places: @mutable [u64],
+    out_count: u64
+) -> AccessFormalsWriteOutcome
+    requires idx <= inputs.length
+    requires out_count <= out_places.length
+    ensures result.count <= out_places.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> AccessFormalsWriteOutcome { status: ERR_OK, count: out_count },
+        _ -> {
+            let row: AccessViewInputRow = inputs[idx];
+            match row.machine != machine {
+                true -> collect_access_formals_into_loop(machine, param_places, inputs, idx + 1u64, out_places, out_count),
+                _ ->
+                    match row.runtime_position >= param_places.length {
+                        true -> AccessFormalsWriteOutcome { status: ERR_UNSUPPORTED_CONTROL_FLOW, count: out_count },
+                        _ -> {
+                            let place: u64 = param_places[row.runtime_position];
+                            let out_cap: u64 = out_places.length;
+                            match contains_place_loop(out_places, out_count, place) || !row.demand_matches || out_count >= out_cap {
+                                true -> AccessFormalsWriteOutcome { status: ERR_UNSUPPORTED_CONTROL_FLOW, count: out_count },
+                                _ -> {
+                                    out_places[out_count] = place;
+                                    collect_access_formals_into_loop(machine, param_places, inputs, idx + 1u64, out_places, out_count + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_access_formals_into(
+    machine: u64,
+    param_places: @[u64],
+    inputs: @[AccessViewInputRow],
+    out_places: @mutable [u64]
+) -> AccessFormalsWriteOutcome
+    ensures result.count <= out_places.length
+{
+    match inputs.length == 0u64 {
+        true -> AccessFormalsWriteOutcome { status: ERR_OK, count: 0u64 },
+        _ -> collect_access_formals_into_loop(machine, param_places, inputs, 0u64, out_places, 0u64)
+    }
+}
+
+public machine resolve_access_formals(
+    machine: u64,
+    param_places: @[u64],
+    inputs: @[AccessViewInputRow],
+    out: @mutable AccessFormalsResult
+) -> u8 {
+    let outcome: AccessFormalsWriteOutcome = resolve_access_formals_into(machine, param_places, inputs, @mutable out.places[..]);
+    out.count = outcome.count;
+    out.status = outcome.status;
+    outcome.status
+}
+
+// ---------------------------------------------------------------------------
+// 3. On-demand scalar values & byte sequence operand gate (`observations.rs`)
+// ---------------------------------------------------------------------------
+
+public const SCALAR_NONE: u8 = 0u8;
+public const SCALAR_BOOL_IMM: u8 = 1u8;
+public const SCALAR_BOOL_RUNTIME: u8 = 2u8;
+public const SCALAR_INT_RUNTIME: u8 = 3u8;
+
+public data ScalarEntry [copy] {
+    value_id: u64;
+    kind: u8;
+    payload: u64;
+}
+
+public data ScalarValuesTable [copy] {
+    has_inserted: bool;
+    inserted_id: u64;
+    inserted_kind: u8;
+    inserted_payload: u64;
+    overflow_count: u64;
+    overflow: [ScalarEntry; 16];
+    live_count: u64;
+    live: [ScalarEntry; 16];
+}
+
+machine find_scalar_loop(
+    entries: @[ScalarEntry],
+    remaining: u64,
+    value_id: u64
+) -> ScalarEntry
+    requires remaining <= entries.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 },
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match entries[idx].value_id == value_id {
+                true -> entries[idx],
+                _ -> find_scalar_loop(entries, idx, value_id)
+            }
+        }
+    }
+}
+
+machine find_overflow_position_sorted(
+    entries: @[ScalarEntry],
+    entry_count: u64,
+    value_id: u64
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, value_id, 0u64, entry_count)
+
+    machine search_span(
+        entries: @[ScalarEntry],
+        limit_count: u64,
+        value_id: u64,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= entries.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition (span_length == 0u64) {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length && half_span <= limit_count - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        match entries[mid_index].value_id < value_id {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                let step_count: u64 = half_span + 1u64;
+                                let remaining_span: u64 = span_length - step_count;
+                                match next_low <= limit_count && remaining_span <= limit_count - next_low {
+                                    true -> search_span(entries, limit_count, value_id, next_low, remaining_span),
+                                    false -> limit_count
+                                }
+                            },
+                            false -> search_span(entries, limit_count, value_id, low_index, half_span)
+                        }
+                    },
+                    false -> low_index
+                }
+            }
+        }
+    }
+}
+
+machine find_overflow_sorted(
+    entries: @[ScalarEntry],
+    entry_count: u64,
+    value_id: u64
+) -> ScalarEntry
+    requires entry_count <= entries.length
+{
+    let entry_index: u64 = find_overflow_position_sorted(entries, entry_count, value_id);
+    match entry_index < entry_count && entries[entry_index].value_id == value_id {
+        true -> entries[entry_index],
+        _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+    }
+}
+
+machine shift_overflow_right(
+    entries: @mutable [ScalarEntry],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires insert_index <= cursor_index && cursor_index < entries.length
+    terminates by cursor_index - insert_index
+{
+    transition cursor_index > insert_index {
+        true -> {
+            let prev_index: u64 = cursor_index - 1u64;
+            entries[cursor_index] = entries[prev_index];
+            shift_overflow_right(entries, insert_index, prev_index)
+        },
+        false -> {}
+    }
+}
+
+machine shift_overflow_left(
+    entries: @mutable [ScalarEntry],
+    entry_index: u64,
+    new_count: u64
+)
+    requires new_count < entries.length && entry_index <= new_count
+    terminates by new_count - entry_index
+{
+    transition entry_index < new_count {
+        true -> {
+            let next_index: u64 = entry_index + 1u64;
+            entries[entry_index] = entries[next_index];
+            shift_overflow_left(entries, next_index, new_count)
+        },
+        false -> {}
+    }
+}
+
+public data ScalarValuesState [copy] {
+    inserted_id: u64;
+    inserted_payload: u64;
+    overflow_count: u64;
+    inserted_kind: u8;
+    has_inserted: bool;
+}
+
+public machine scalar_values_state_init(
+) -> ScalarValuesState
+    ensures !result.has_inserted && result.overflow_count == 0u64
+{
+    ScalarValuesState {
+        inserted_id: 0u64,
+        inserted_payload: 0u64,
+        overflow_count: 0u64,
+        inserted_kind: SCALAR_NONE,
+        has_inserted: false
+    }
+}
+
+public machine scalar_values_get_from(
+    state: @ScalarValuesState,
+    overflow: @[ScalarEntry],
+    live: @[ScalarEntry],
+    value_id: u64
+) -> ScalarEntry
+    requires state.overflow_count <= overflow.length
+{
+    match state.has_inserted && state.inserted_id == value_id {
+        true -> ScalarEntry {
+                value_id: state.inserted_id,
+                kind: state.inserted_kind,
+                payload: state.inserted_payload
+            },
+        _ -> {
+            let ov: ScalarEntry = find_overflow_sorted(overflow, state.overflow_count, value_id);
+            match ov.kind != SCALAR_NONE {
+                true -> ov,
+                _ -> find_scalar_loop(live, live.length, value_id)
+            }
+        }
+    }
+}
+
+public machine scalar_values_insert_into(
+    state: @mutable ScalarValuesState,
+    overflow: @mutable [ScalarEntry],
+    live: @[ScalarEntry],
+    entry: ScalarEntry
+) -> bool
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
+{
+    match entry.kind == SCALAR_NONE || entry.kind > SCALAR_INT_RUNTIME {
+        true -> false,
+        _ -> {
+            let existing: ScalarEntry = scalar_values_get_from(state, @overflow[..], live, entry.value_id);
+            match existing.kind != SCALAR_NONE {
+                true -> false,
+                _ ->
+                    match !state.has_inserted {
+                        true -> {
+                            state.has_inserted = true;
+                            state.inserted_id = entry.value_id;
+                            state.inserted_kind = entry.kind;
+                            state.inserted_payload = entry.payload;
+                            true
+                        },
+                        _ ->
+                            match state.overflow_count < overflow.length {
+                                true -> {
+                                    let current_count: u64 = state.overflow_count;
+                                    let append_at_tail: bool = match current_count == 0u64 {
+                                        true -> true,
+                                        false -> overflow[current_count - 1u64].value_id < entry.value_id
+                                    };
+                                    match append_at_tail {
+                                        true -> {
+                                            overflow[current_count] = entry;
+                                            state.overflow_count = current_count + 1u64;
+                                            true
+                                        },
+                                        false -> {
+                                            let insert_index: u64 = find_overflow_position_sorted(@overflow[..], current_count, entry.value_id);
+                                            shift_overflow_right(overflow, insert_index, current_count);
+                                            overflow[insert_index] = entry;
+                                            state.overflow_count = current_count + 1u64;
+                                            true
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine scalar_values_remove_inserted_into(
+    state: @mutable ScalarValuesState,
+    overflow: @mutable [ScalarEntry],
+    value_id: u64
+) -> ScalarEntry
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
+{
+    match state.has_inserted && state.inserted_id == value_id {
+        true -> {
+            let res: ScalarEntry = ScalarEntry {
+                value_id: state.inserted_id,
+                kind: state.inserted_kind,
+                payload: state.inserted_payload
+            };
+            state.has_inserted = false;
+            res
+        },
+        _ -> {
+            let current_count: u64 = state.overflow_count;
+            let entry_index: u64 = find_overflow_position_sorted(@overflow[..], current_count, value_id);
+            match entry_index < current_count && overflow[entry_index].value_id == value_id {
+                true -> {
+                    let removed_entry: ScalarEntry = overflow[entry_index];
+                    let new_count: u64 = current_count - 1u64;
+                    shift_overflow_left(overflow, entry_index, new_count);
+                    state.overflow_count = new_count;
+                    removed_entry
+                },
+                _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+            }
+        }
+    }
+}
+
+public machine scalar_values_get(
+    table: @ScalarValuesTable,
+    value_id: u64
+) -> ScalarEntry
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+{
+    let st: ScalarValuesState = ScalarValuesState {
+        inserted_id: table.inserted_id,
+        inserted_payload: table.inserted_payload,
+        overflow_count: table.overflow_count,
+        inserted_kind: table.inserted_kind,
+        has_inserted: table.has_inserted
+    };
+    scalar_values_get_from(@st, @table.overflow[..], @table.live[0u64..table.live_count], value_id)
+}
+
+public machine scalar_values_insert(
+    table: @mutable ScalarValuesTable,
+    entry: ScalarEntry
+) -> bool
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+    ensures table.overflow_count <= MAX_VALUES
+    ensures table.live_count <= MAX_VALUES
+{
+    mutable st: ScalarValuesState = ScalarValuesState {
+        inserted_id: table.inserted_id,
+        inserted_payload: table.inserted_payload,
+        overflow_count: table.overflow_count,
+        inserted_kind: table.inserted_kind,
+        has_inserted: table.has_inserted
+    };
+    let ok: bool = scalar_values_insert_into(@mutable st, @mutable table.overflow[..], @table.live[0u64..table.live_count], entry);
+    table.has_inserted = st.has_inserted;
+    table.inserted_id = st.inserted_id;
+    table.inserted_kind = st.inserted_kind;
+    table.inserted_payload = st.inserted_payload;
+    table.overflow_count = st.overflow_count;
+    ok
+}
+
+public machine scalar_values_remove_inserted(
+    table: @mutable ScalarValuesTable,
+    value_id: u64
+) -> ScalarEntry
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+    ensures table.overflow_count <= MAX_VALUES
+    ensures table.live_count <= MAX_VALUES
+{
+    mutable st: ScalarValuesState = ScalarValuesState {
+        inserted_id: table.inserted_id,
+        inserted_payload: table.inserted_payload,
+        overflow_count: table.overflow_count,
+        inserted_kind: table.inserted_kind,
+        has_inserted: table.has_inserted
+    };
+    let removed: ScalarEntry = scalar_values_remove_inserted_into(@mutable st, @mutable table.overflow[..], value_id);
+    table.has_inserted = st.has_inserted;
+    table.inserted_id = st.inserted_id;
+    table.inserted_kind = st.inserted_kind;
+    table.inserted_payload = st.inserted_payload;
+    table.overflow_count = st.overflow_count;
+    removed
+}
+
+public data FieldLengthOpRow [copy] {
+    source_place: u64;
+    field_id: u64;
+    result_value: u64;
+}
+
+machine has_matching_length_op_loop(
+    ops: @[FieldLengthOpRow],
+    remaining: u64,
+    source_place: u64,
+    field_id: u64,
+    length_value: u64
+) -> bool
+    requires remaining <= ops.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let row: FieldLengthOpRow = ops[idx];
+            match row.source_place == source_place && row.field_id == field_id && row.result_value == length_value {
+                true -> true,
+                _ -> has_matching_length_op_loop(ops, idx, source_place, field_id, length_value)
+            }
+        }
+    }
+}
+
+public machine validate_byte_sequence_field_operand(
+    source_access: u8,
+    authority_access: u8,
+    length_found: bool,
+    length_is_unsigned: bool,
+    length_bits: u16,
+    length_is_address: bool,
+    source_place: u64,
+    field_id: u64,
+    length_value: u64,
+    ops: @[FieldLengthOpRow]
+) -> u8 {
+    // O(1) access & u64 non-address checks run before scanning function operations.
+    match (source_access != ACCESS_SHARED_BORROW || authority_access > ACCESS_MUTABLE_BORROW || !length_found || !length_is_unsigned || length_bits != 64u16
+            || length_is_address) {
+        true -> ERR_UNSUPPORTED_CONTROL_FLOW,
+        _ ->
+            match has_matching_length_op_loop(ops, ops.length, source_place, field_id, length_value) {
+                true -> ERR_OK,
+                _ -> ERR_UNSUPPORTED_CONTROL_FLOW
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Shared bounded-owner byte view arguments (`byte_arguments.rs`)
+// ---------------------------------------------------------------------------
+
+public data SharedOwnerViewQuery [copy] {
+    argument_access: u8;
+    path: [u8; 8];
+    path_len: u64;
+    declaration_access: u8;
+    declaration_is_readable_byte_view: bool;
+    declaration_multiplicity: u8;
+    declaration_has_projected_quals: bool;
+    has_source_origin: bool;
+    source_access: u8;
+    source_multiplicity: u8;
+    source_has_projected_quals: bool;
+    home_has_claims_or_quals: bool;
+    pointer_slots_empty: bool;
+    selected_is_bounded_owned: bool;
+    bounded_capacity: u64;
+    source_byte_offset: u32;
+    root_byte_size: u32;
+    destination_is_borrowed_16_8: bool;
+}
+
+machine path_has_forbidden_segment_loop(
+    path: @[u8],
+    remaining: u64
+) -> bool
+    requires remaining <= path.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match path[idx] {
+                0u8 -> path_has_forbidden_segment_loop(path, idx),
+                1u8 -> path_has_forbidden_segment_loop(path, idx),
+                _ -> true
+            }
+        }
+    }
+}
+
+public machine path_has_forbidden_segment(
+    path: @[u8]
+) -> bool {
+    path_has_forbidden_segment_loop(path, path.length)
+}
+
+public data SharedOwnerViewSpec [copy] {
+    bounded_capacity: u64;
+    source_byte_offset: u32;
+    root_byte_size: u32;
+    argument_access: u8;
+    declaration_access: u8;
+    declaration_multiplicity: u8;
+    source_access: u8;
+    source_multiplicity: u8;
+    declaration_is_readable_byte_view: bool;
+    declaration_has_projected_quals: bool;
+    has_source_origin: bool;
+    source_has_projected_quals: bool;
+    home_has_claims_or_quals: bool;
+    pointer_slots_empty: bool;
+    selected_is_bounded_owned: bool;
+    destination_is_borrowed_16_8: bool;
+}
+
+public machine check_shared_owner_view_with_path(
+    spec: SharedOwnerViewSpec,
+    path: @[u8]
+) -> u8 {
+    match spec.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment(path) || spec.declaration_access != ACCESS_SHARED_BORROW
+            || !spec.declaration_is_readable_byte_view || !spec.has_source_origin || !spec.pointer_slots_empty || !spec.selected_is_bounded_owned {
+        true -> ERR_NOT_APPLICABLE,
+        _ -> {
+            let access_ok: bool = match spec.source_access {
+                0u8 -> true,
+                1u8 -> true,
+                2u8 -> true,
+                _ -> false
+            };
+            let root_size_u64: u64 = spec.root_byte_size as u64;
+            let offset_u64: u64 = spec.source_byte_offset as u64;
+            let header_end: u64 = offset_u64 + 8u64;
+            let fits: bool = header_end <= root_size_u64 && spec.bounded_capacity <= root_size_u64 - header_end;
+            match spec.home_has_claims_or_quals || !access_ok || spec.source_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.source_has_projected_quals
+                    || spec.declaration_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.declaration_has_projected_quals || !spec.destination_is_borrowed_16_8
+                    || !fits {
+                true -> ERR_UNSUPPORTED_CONTROL_FLOW,
+                _ -> ERR_OK
+            }
+        }
+    }
+}
+
+public machine check_shared_owner_view(
+    q: SharedOwnerViewQuery
+) -> u8
+    requires q.path_len <= MAX_PATH
+{
+    let spec: SharedOwnerViewSpec = SharedOwnerViewSpec {
+        bounded_capacity: q.bounded_capacity,
+        source_byte_offset: q.source_byte_offset,
+        root_byte_size: q.root_byte_size,
+        argument_access: q.argument_access,
+        declaration_access: q.declaration_access,
+        declaration_multiplicity: q.declaration_multiplicity,
+        source_access: q.source_access,
+        source_multiplicity: q.source_multiplicity,
+        declaration_is_readable_byte_view: q.declaration_is_readable_byte_view,
+        declaration_has_projected_quals: q.declaration_has_projected_quals,
+        has_source_origin: q.has_source_origin,
+        source_has_projected_quals: q.source_has_projected_quals,
+        home_has_claims_or_quals: q.home_has_claims_or_quals,
+        pointer_slots_empty: q.pointer_slots_empty,
+        selected_is_bounded_owned: q.selected_is_bounded_owned,
+        destination_is_borrowed_16_8: q.destination_is_borrowed_16_8
+    };
+    check_shared_owner_view_with_path(spec, @q.path[0u64..q.path_len])
+}
+
+// ---------------------------------------------------------------------------
+// 5. Flat CSR reverse-edge propagation for reference-bearing structural types
+//    (`structural_type_lookup.rs::compute_reference_bearing_types`)
+// ---------------------------------------------------------------------------
+
+public const MAX_TYPE_EDGES: u64 = 64u64;
+
+public data TypeChildEdge [copy] {
+    parent_slot: u32;
+    child_slot: u32;
+}
+
+public data ReferenceBearingPropagationResult [copy] {
+    marked: [bool; 16];
+    marked_count: u64;
+}
+
+public data ReferenceBearingSliceOutcome [copy] {
+    overflow: bool;
+    marked_count: u64;
+}
+
+public machine propagate_reference_bearing_types_csr_into(
+    type_count: u64,
+    is_direct_seed: @[bool],
+    edges: @[TypeChildEdge],
+    marked: @mutable [bool],
+    worklist: @mutable [u32],
+    reverse_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    reverse_parents: @mutable [u32]
+) -> ReferenceBearingSliceOutcome {
+    let scratch_ok: bool = type_count <= 4294967295u64 && type_count <= is_direct_seed.length && type_count <= marked.length && type_count <= worklist.length
+        && type_count < reverse_offsets.length && type_count <= write_cursors.length && edges.length <= reverse_parents.length;
+    match scratch_ok {
+        false -> {
+            mark_all_true(marked, 0u64);
+            ReferenceBearingSliceOutcome { overflow: true, marked_count: marked.length }
+        },
+        true -> {
+            let seed_count: u64 = seed_initial_worklist(type_count, is_direct_seed, marked, worklist, 0u64, 0u64);
+            match seed_count == 0u64 {
+                true -> ReferenceBearingSliceOutcome { overflow: false, marked_count: 0u64 },
+                _ -> {
+                    let edge_cap: u64 = reverse_parents.length;
+                    zero_u64_prefix(reverse_offsets, type_count + 1u64, 0u64);
+                    count_reverse_degrees(edges, type_count, edge_cap, reverse_offsets, 0u64);
+                    prefix_sum_reverse_offsets(reverse_offsets, write_cursors, type_count, edge_cap, 0u64);
+                    scatter_reverse_parents(edges, type_count, edge_cap, write_cursors, reverse_parents, 0u64);
+                    let final_count: u64 = bfs_propagate(type_count, @reverse_offsets[..], @reverse_parents[..], marked, worklist, 0u64, seed_count);
+                    ReferenceBearingSliceOutcome { overflow: false, marked_count: final_count }
+                }
+            }
+        }
+    }
+
+    machine mark_all_true(
+        buf: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = true;
+                mark_all_true(buf, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine seed_initial_worklist(
+        n: u64,
+        seeds: @[bool],
+        marked: @mutable [bool],
+        worklist: @mutable [u32],
+        slot_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= 4294967295u64 && n <= seeds.length && n <= marked.length && n <= worklist.length && slot_index <= n && tail_index <= slot_index
+        ensures result <= n
+        terminates by n - slot_index
+    {
+        transition slot_index < n {
+            true ->
+                match seeds[slot_index] {
+                    true -> {
+                        marked[slot_index] = true;
+                        worklist[tail_index] = slot_index as u32;
+                        seed_initial_worklist(n, seeds, marked, worklist, slot_index + 1u64, tail_index + 1u64)
+                    },
+                    _ -> {
+                        marked[slot_index] = false;
+                        seed_initial_worklist(n, seeds, marked, worklist, slot_index + 1u64, tail_index)
+                    }
+                },
+            _ -> tail_index
+        }
+    }
+
+    machine zero_u64_prefix(
+        offsets: @mutable [u64],
+        limit: u64,
+        slot_index: u64
+    )
+        requires limit <= offsets.length && slot_index <= limit
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true -> {
+                offsets[slot_index] = 0u64;
+                zero_u64_prefix(offsets, limit, slot_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine count_reverse_degrees(
+        edge_rows: @[TypeChildEdge],
+        n: u64,
+        edge_cap: u64,
+        offsets: @mutable [u64],
+        edge_index: u64
+    )
+        requires n < offsets.length && edge_index <= edge_rows.length
+        terminates by edge_rows.length - edge_index
+    {
+        transition edge_index < edge_rows.length {
+            true -> {
+                let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
+                let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
+                match child_slot < n && parent_slot < n {
+                    true -> {
+                        let offset_slot: u64 = child_slot + 1u64;
+                        match offset_slot < offsets.length {
+                            true -> {
+                                let current_degree: u64 = offsets[offset_slot];
+                                match current_degree < edge_cap {
+                                    true -> {
+                                        offsets[offset_slot] = current_degree + 1u64;
+                                        count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                                    },
+                                    _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                                }
+                            },
+                            _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                        }
+                    },
+                    _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine prefix_sum_reverse_offsets(
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        n: u64,
+        edge_cap: u64,
+        slot_index: u64
+    )
+        requires n < offsets.length && n <= cursors.length && slot_index <= n
+        terminates by n - slot_index
+    {
+        transition slot_index < n {
+            true -> {
+                let start_offset: u64 = offsets[slot_index];
+                let degree: u64 = offsets[slot_index + 1u64];
+                cursors[slot_index] = start_offset;
+                let next_offset: u64 = match start_offset <= edge_cap && degree <= edge_cap - start_offset {
+                    true -> start_offset + degree,
+                    _ -> edge_cap
+                };
+                offsets[slot_index + 1u64] = next_offset;
+                prefix_sum_reverse_offsets(offsets, cursors, n, edge_cap, slot_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine scatter_reverse_parents(
+        edge_rows: @[TypeChildEdge],
+        n: u64,
+        edge_cap: u64,
+        cursors: @mutable [u64],
+        parents: @mutable [u32],
+        edge_index: u64
+    )
+        requires n <= 4294967295u64 && n <= cursors.length && edge_cap <= parents.length && edge_index <= edge_rows.length
+        terminates by edge_rows.length - edge_index
+    {
+        transition edge_index < edge_rows.length {
+            true -> {
+                let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
+                let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
+                match child_slot < n && child_slot < cursors.length && parent_slot < n {
+                    true -> {
+                        let dst_index: u64 = cursors[child_slot];
+                        match dst_index < edge_cap && dst_index < parents.length {
+                            true -> {
+                                parents[dst_index] = parent_slot as u32;
+                                cursors[child_slot] = dst_index + 1u64;
+                                scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
+                            },
+                            _ -> scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
+                        }
+                    },
+                    _ -> scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine bfs_propagate(
+        n: u64,
+        offsets: @[u64],
+        parents: @[u32],
+        marked: @mutable [bool],
+        worklist: @mutable [u32],
+        head_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= 4294967295u64 && n < offsets.length && n <= marked.length && n <= worklist.length && head_index <= tail_index && tail_index <= n
+        terminates by n - head_index
+    {
+        transition head_index < tail_index {
+            true -> {
+                let child_slot: u64 = worklist[head_index] as u64;
+                match child_slot < n && child_slot + 1u64 < offsets.length {
+                    true -> {
+                        let edge_start: u64 = offsets[child_slot];
+                        let edge_end: u64 = offsets[child_slot + 1u64];
+                        match edge_start <= edge_end && edge_end <= parents.length {
+                            true -> {
+                                let next_tail: u64 = visit_parents(n, parents, marked, worklist, edge_start, edge_end, tail_index);
+                                bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, next_tail)
+                            },
+                            _ -> bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
+                        }
+                    },
+                    _ -> bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
+                }
+            },
+            _ -> tail_index
+        }
+    }
+
+    machine visit_parents(
+        n: u64,
+        parents: @[u32],
+        marked: @mutable [bool],
+        worklist: @mutable [u32],
+        edge_index: u64,
+        edge_end: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= 4294967295u64 && n <= marked.length && n <= worklist.length && edge_index <= edge_end && edge_end <= parents.length && tail_index <= n
+        ensures result >= tail_index && result <= n
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            true -> {
+                let parent_slot: u64 = parents[edge_index] as u64;
+                match parent_slot < n && parent_slot < marked.length && !marked[parent_slot] && tail_index < n && tail_index < worklist.length {
+                    true -> {
+                        marked[parent_slot] = true;
+                        worklist[tail_index] = parent_slot as u32;
+                        visit_parents(n, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index + 1u64)
+                    },
+                    _ -> visit_parents(n, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index)
+                }
+            },
+            _ -> tail_index
+        }
+    }
+}
+
+public machine propagate_reference_bearing_types_csr(
+    type_count: u64,
+    is_direct_seed: @[bool],
+    edges: @[TypeChildEdge]
+) -> ReferenceBearingPropagationResult {
+    mutable result: ReferenceBearingPropagationResult;
+    mutable worklist: [u32; 16];
+    mutable reverse_offsets: [u64; 17];
+    mutable write_cursors: [u64; 16];
+    mutable reverse_parents: [u32; 64];
+    let outcome: ReferenceBearingSliceOutcome = propagate_reference_bearing_types_csr_into(
+        type_count,
+        is_direct_seed,
+        edges,
+        @mutable result.marked[..],
+        @mutable worklist[..],
+        @mutable reverse_offsets[..],
+        @mutable write_cursors[..],
+        @mutable reverse_parents[..]
+    );
+    result.marked_count = outcome.marked_count;
+    result
+}

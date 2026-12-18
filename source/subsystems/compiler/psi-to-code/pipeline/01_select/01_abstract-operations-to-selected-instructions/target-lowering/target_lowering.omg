@@ -14,7 +14,7 @@ use {target_lowering_control_flow_and_calls}/control_flow_and_calls.omg as call_
 use {backend_target_lowering_dense_id_tables}/dense_id_map.omg as tl_dit;
 use {target_lowering_floats_scalars_and_interrupts}/floats_scalars_and_interrupts.omg as tl_fsi;
 use {backend_target_lowering_function_signature_and_abi}/scalar_and_structural_shapes.omg as tl_fsa;
-use {target_lowering_observations_and_references}/observations_and_references.omg as tl_or;
+use {target_lowering_observations_and_references}/model/observations_model.omg as tl_or;
 use {target_lowering_origins_interrupts_and_borrows}/origins_interrupts_and_borrows.omg as tl_oib;
 use {backend_target_lowering_preparation}/invariant_block_params.omg as tl_prep;
 use {backend_target_lowering_structural_layout}/layout_types_and_alignment.omg as tl_sl;
