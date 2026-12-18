@@ -390,29 +390,29 @@ machine find_completed_bsearch(
     purpose: u8,
     target: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> LookupResult
-    requires count <= entries.length, high_index <= count, low_index <= high_index
+    requires count <= entries.length, low_index <= count, remaining_span <= count - low_index
     ensures !result.found || result.value < count
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0 {
+    transition remaining_span > 0 {
         true -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2;
-            transition low_index <= middle_index && middle_index < high_index {
+            let half_span: u64 = remaining_span / 2;
+            match half_span < remaining_span && half_span <= count - low_index {
+                false -> LookupResult { found: false, value: 0 },
                 true -> {
+                    let middle_index: u64 = low_index + half_span;
                     let entry: CompletedDependencyEntry = entries[middle_index];
                     match completed_key_eq(entry.package_id, entry.purpose, entry.target, package_id, purpose, target) {
                         true -> LookupResult { found: true, value: middle_index },
                         false ->
                             match completed_key_less(entry.package_id, entry.purpose, entry.target, package_id, purpose, target) {
-                                true -> find_completed_bsearch(entries, count, package_id, purpose, target, middle_index + 1, high_index, remaining_steps - 1),
-                                false -> find_completed_bsearch(entries, count, package_id, purpose, target, low_index, middle_index, remaining_steps - 1)
+                                true -> find_completed_bsearch(entries, count, package_id, purpose, target, middle_index + 1, (remaining_span - half_span) - 1),
+                                false -> find_completed_bsearch(entries, count, package_id, purpose, target, low_index, half_span)
                             }
                     }
-                },
-                false -> LookupResult { found: false, value: 0 }
+                }
             }
         },
         false -> LookupResult { found: false, value: 0 }
@@ -428,7 +428,7 @@ public machine find_completed_dependency(
 ) -> LookupResult
     requires count <= entries.length
 {
-    let slot: LookupResult = find_completed_bsearch(entries, count, package_id, purpose, target, 0, count, count);
+    let slot: LookupResult = find_completed_bsearch(entries, count, package_id, purpose, target, 0, count);
     match slot.found {
         true -> LookupResult { found: true, value: entries[slot.value].completed_index },
         false -> LookupResult { found: false, value: 0 }
@@ -496,7 +496,7 @@ public machine record_completed_dependency(
                     }
                 },
                 false -> {
-                    let existing: LookupResult = find_completed_bsearch(entries, count, entry.package_id, entry.purpose, entry.target, 0, count, count);
+                    let existing: LookupResult = find_completed_bsearch(entries, count, entry.package_id, entry.purpose, entry.target, 0, count);
                     match existing.found {
                         true -> {
                             entries[existing.value] = entry;
