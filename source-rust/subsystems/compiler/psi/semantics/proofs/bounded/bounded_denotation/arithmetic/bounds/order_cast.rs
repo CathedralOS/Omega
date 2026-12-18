@@ -433,7 +433,6 @@ impl Denotation {
         self.ord_subst(true, true, diff, orig, rest, back, below)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::bounded_denotation) fn subtraction_antitone_evidence(
         &mut self,
         sm: &Proposition,
@@ -529,7 +528,6 @@ impl Denotation {
             .map(Some)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn unsigned_diff_target_eq(
         &mut self,
         premise: &Proposition,
@@ -637,7 +635,6 @@ impl Denotation {
         )))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn unsigned_saturating_subtraction_antitone_evidence(
         &mut self,
         sm: &Proposition,

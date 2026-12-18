@@ -285,7 +285,6 @@ fn append_hypotheses(
 /// The same term in another arena, each constant moved `offset` places later.
 /// Every copied constant must belong to `[0, sig_len)` so the hypothesis stays
 /// closed over its own declaration block.
-#[allow(clippy::too_many_arguments)]
 fn copy_term(
     source: &TermArena,
     root: TermHandle,

@@ -3,7 +3,6 @@ use super::nat_bits::NatBitLemmas;
 use super::order_pow2::OrderPow2Laws;
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_split_signed_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

@@ -15,7 +15,6 @@ pub(super) struct OrderPow2Laws {
     pub(super) int_or_lt_pow2: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_order_pow2_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

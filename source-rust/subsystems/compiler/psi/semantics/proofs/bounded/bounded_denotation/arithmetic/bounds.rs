@@ -577,7 +577,6 @@ impl Denotation {
 
     /// Prove `Id Int (int_wrap_range lo modulus raw) raw` when `min_le_raw : min_t <= raw`
     /// and `raw_le_max : raw <= max_t` keep `raw` strictly within `[lo, lo + modulus)`.
-    #[allow(clippy::too_many_arguments)]
     fn wrap_range_identity(
         &mut self,
         ty: IntegerType,
@@ -1074,7 +1073,6 @@ impl Denotation {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exact_binary_definition_bound_evidence(
         &mut self,
         spec: &BinaryBoundSpec,

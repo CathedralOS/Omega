@@ -176,7 +176,6 @@ pub(crate) fn verify_bounded_proof_evidence_over_data(
     Ok(denoted)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn denote_bounded_proof_evidence_with_machine_parameters(
     denotation: Denotation,
     context: &PropositionContext,
@@ -230,7 +229,6 @@ pub fn verify_bounded_proof_evidence(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_bounded_proof_evidence_with_machine_parameters(
     context: &PropositionContext,
     goal: &Proposition,
@@ -254,7 +252,6 @@ pub(crate) fn verify_bounded_proof_evidence_with_machine_parameters(
     .map(|(denoted, _)| denoted)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_bounded_proof_evidence_with_receipt(
     context: &PropositionContext,
     goal: &Proposition,
@@ -370,7 +367,6 @@ impl Drop for BoundedVerifierGuard {
 /// [`MathematicalJudgmentReceipt`], reusing the calling thread's denotation
 /// workspace and verifying `CheckedIntegerPrefix` deltas directly without
 /// copying or comparing the verified prefix declarations on every obligation.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_bounded_proof_evidence_receipt_only(
     context: &PropositionContext,
     goal: &Proposition,

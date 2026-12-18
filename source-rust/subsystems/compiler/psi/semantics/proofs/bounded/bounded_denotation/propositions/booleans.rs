@@ -636,7 +636,6 @@ impl Denotation {
         self.closed_inhabitant(goal)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn instantiated_goal_case_with_hyps(
         &mut self,
         pl: TermHandle,
@@ -976,7 +975,6 @@ impl Denotation {
         self.rewrite_atom_memo(term, atom, depth, mode, all_interned, rem, &mut memo)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn rewrite_atom_memo(
         &mut self,
         term: TermHandle,

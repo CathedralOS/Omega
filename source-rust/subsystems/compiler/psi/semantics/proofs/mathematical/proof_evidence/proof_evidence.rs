@@ -47,7 +47,6 @@ impl MathematicalProofEvidence {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_proof_evidence_judgment_with_signature(
     arena: &mut TermArena,
     signature: &Signature,
@@ -72,7 +71,6 @@ pub(crate) fn verify_proof_evidence_judgment_with_signature(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_proof_evidence_judgment_with_scratch(
     arena: &mut TermArena,
     signature: &Signature,
@@ -96,7 +94,6 @@ pub(crate) fn verify_proof_evidence_judgment_with_scratch(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_proof_evidence_judgment_with_stack(
     arena: &mut TermArena,
     signature: &Signature,

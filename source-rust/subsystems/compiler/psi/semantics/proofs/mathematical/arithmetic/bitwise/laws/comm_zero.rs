@@ -24,7 +24,6 @@ pub(super) struct CommZeroLaws {
     pub(super) int_or_odd_odd: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_comm_zero_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

@@ -1839,7 +1839,6 @@ impl Denotation {
         self.app(elim, payload)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_bridge_from_two(
         &mut self,
         prem: TermHandle,
@@ -1860,7 +1859,6 @@ impl Denotation {
         Ok(Some(self.arena.apply_arguments(lemma_c, &[a, b, bool_ev])))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_bridge_to_two(
         &mut self,
         goal: TermHandle,

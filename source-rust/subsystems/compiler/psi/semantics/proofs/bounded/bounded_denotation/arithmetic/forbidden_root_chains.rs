@@ -26,7 +26,6 @@ pub(super) enum SolveOutcome {
 }
 
 impl Denotation {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn chain_congruence(
         &mut self,
         int: TermHandle,
@@ -420,7 +419,6 @@ impl Denotation {
             .then_some((val, eq)))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn endpoint_contradiction(
         &mut self,
         below: bool,

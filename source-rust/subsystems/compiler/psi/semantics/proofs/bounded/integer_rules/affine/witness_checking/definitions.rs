@@ -331,7 +331,6 @@ fn nonnegative_count(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_add_inverse<'a>(
     defined: &'a ScalarTerm,
     expression: &'a ScalarTerm,
@@ -388,7 +387,6 @@ fn apply_add_inverse<'a>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_wrapping_add_inverse<'a>(
     defined: &'a ScalarTerm,
     expression: &'a ScalarTerm,
@@ -421,7 +419,6 @@ pub(super) fn apply_wrapping_add_inverse<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_exact_add_inverse<'a>(
     defined: &'a ScalarTerm,
     expression: &'a ScalarTerm,
@@ -456,7 +453,6 @@ pub(super) type DefinitionStep<'a> = Result<
     IntegerAffineWitnessError,
 >;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn match_definition_equality<'a>(
     left: &'a ScalarTerm,
     right: &'a ScalarTerm,

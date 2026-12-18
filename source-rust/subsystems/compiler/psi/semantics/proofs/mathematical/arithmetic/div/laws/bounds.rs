@@ -14,7 +14,6 @@ pub(super) struct DivBoundLaws {
     pub(super) int_quot_bound_neg_lower: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_bound_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

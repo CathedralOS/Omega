@@ -17,7 +17,6 @@ pub fn validate_published_dependency(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn template_contract_commitment(
     base: [u8; 32],
     parameter_count: usize,

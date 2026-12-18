@@ -40,7 +40,6 @@ pub(super) fn succ_odd(
 
 /// Emit checked witness-verified Euclidean division (`pos_div_rem`) and integer square root
 /// (`pos_isqrt_rem`) on `BinPos` with zero assumptions.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::arithmetic) fn emit_binary_div_sqrt_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

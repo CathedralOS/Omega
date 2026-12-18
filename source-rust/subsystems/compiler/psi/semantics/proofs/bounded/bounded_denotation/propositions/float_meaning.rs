@@ -1128,7 +1128,6 @@ impl Denotation {
         Ok((current_term, proof))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prove_closed_float_app(
         &mut self,
         contract: FloatSemanticContractIdentity,
