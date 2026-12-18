@@ -22,7 +22,6 @@ pub(crate) fn iteration_receipt(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn selected_lowering_custody_receipt(
     source_receipt: StagedOptimizedAllocationLegalityCustodyReceipt,
     selections: &OptimizationSelections,

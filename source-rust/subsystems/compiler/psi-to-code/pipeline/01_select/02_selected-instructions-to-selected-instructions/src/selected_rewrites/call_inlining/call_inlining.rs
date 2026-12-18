@@ -567,7 +567,6 @@ fn alloc_gp_scratch(
     id
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_value_copy(
     env: &InlineEnv<'_>,
     src: VirtualRegisterId,
@@ -767,7 +766,6 @@ struct InlinedPlan {
     tail_exit_work: Vec<operation_evidence::provenance::WorkSettlement>,
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 pub(super) fn try_inline_call_site(
     caller: &mut SelectedFunction,
@@ -790,7 +788,6 @@ pub(super) fn try_inline_call_site(
     .is_some())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn try_inline_call_site_with_record(
     caller: &mut SelectedFunction,
     callee: &SelectedFunction,
@@ -1027,7 +1024,6 @@ fn match_incoming_slot(
     matched
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_inline_eligibility(
     caller: &SelectedFunction,
     callee: &SelectedFunction,
@@ -2873,7 +2869,6 @@ fn attach_inlined_provenance(
     target.extend_inlined_obligations(callee_provenance.inlined_obligations().iter().copied());
 }
 
-#[allow(clippy::too_many_arguments)]
 fn remap_callee_instruction(
     inst: &SelectedInstruction,
     new_id: SelectedInstructionId,

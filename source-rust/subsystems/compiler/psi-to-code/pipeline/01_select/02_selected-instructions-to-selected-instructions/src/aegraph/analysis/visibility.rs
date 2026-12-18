@@ -5,7 +5,6 @@ use super::*;
 /// Only consider the tail of the previous pure region. All of its uses must
 /// belong to this consumer region. This keeps work linear in the block length
 /// and rules out duplicating a shared value or dropping a live output.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn foldable_tail(
     instructions: &[SelectedInstruction],
     previous_end: usize,

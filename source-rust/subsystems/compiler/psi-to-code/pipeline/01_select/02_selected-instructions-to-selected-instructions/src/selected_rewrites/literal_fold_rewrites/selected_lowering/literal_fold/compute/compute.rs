@@ -21,7 +21,6 @@ use constraints::select_admitted_pairs;
 use functions::derive_function_folds;
 use usage::{ensure_budget, fold_usage};
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_terminal_literal_fold<S: ValidatedSelectedAnalysis>(
     selected: &S,
     availability: &ValidatedAllocatorAvailability,

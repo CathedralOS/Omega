@@ -45,7 +45,6 @@ impl CalibrationConfig {
     };
 
     /// Full release-mode calibration configuration for hardware table tuning.
-    #[allow(dead_code)]
     pub(crate) const FULL_CALIBRATION: Self = Self {
         iterations: 150_000,
         trials: 15,

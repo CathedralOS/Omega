@@ -808,7 +808,6 @@ impl DpExtraction {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn solve_ordered(
         eg: &AeGraph,
         model: &TargetCostModel,

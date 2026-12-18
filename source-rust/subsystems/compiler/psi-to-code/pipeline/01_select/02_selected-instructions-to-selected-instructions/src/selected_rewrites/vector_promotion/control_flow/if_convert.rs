@@ -895,7 +895,6 @@ impl<'a> IntoIterator for &'a ArmChain {
 /// destination `d` in `shared_mdefs` writes into a fresh temporary vreg instead
 /// (or elides a pure `CopyI64(src -> d)` directly to `src`), returning the
 /// rewritten instructions and a map `d -> final_arm_vreg`.
-#[allow(clippy::too_many_arguments)]
 fn lower_arm_shared_defs(
     insts: Vec<SelectedInstruction>,
     shared_mdefs: &SmallVregSet,
@@ -1366,7 +1365,6 @@ const MAX_ARM_CHAIN_LEN: usize = 4;
 /// `SelectedSuccessor` edge into that landed block, and the ordered list of
 /// absorbed arm blocks (which are exclusively reachable along this arm and
 /// removed on conversion).
-#[allow(clippy::too_many_arguments)]
 fn follow_arm_chain<'a>(
     start_edge: &'a selected_instructions::SelectedSuccessor,
     header_idx: usize,

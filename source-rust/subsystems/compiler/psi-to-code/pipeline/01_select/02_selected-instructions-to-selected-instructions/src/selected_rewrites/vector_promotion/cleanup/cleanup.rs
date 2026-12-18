@@ -3356,7 +3356,6 @@ fn build_predecessor_csr(
     (pred_offsets, pred_targets)
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline]
 fn update_dead_store_liveness_block(
     block_index: usize,
@@ -3395,7 +3394,6 @@ fn update_dead_store_liveness_block(
     live_in_changed
 }
 
-#[allow(clippy::too_many_arguments)]
 fn solve_dead_store_liveness_worklist(
     block_count: usize,
     words_per_block: usize,
@@ -3494,7 +3492,6 @@ fn solve_dead_store_liveness_worklist(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn solve_protected_liveness_worklist(
     block_count: usize,
     words_per_block: usize,

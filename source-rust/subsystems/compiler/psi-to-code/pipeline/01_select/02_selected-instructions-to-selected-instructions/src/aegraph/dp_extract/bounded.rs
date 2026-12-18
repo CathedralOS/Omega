@@ -65,7 +65,6 @@ fn members(mut mask: u128) -> impl Iterator<Item = usize> {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn extract(
     graph: &AeGraph,
     roots: &[EClassId],

@@ -1185,7 +1185,6 @@ pub(crate) fn execute_pre_allocation_optimizations(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn pre_allocation_custody_receipt(
     source_receipt: StagedOptimizedAllocationLegalityCustodyReceipt,
     selections: &OptimizationSelections,

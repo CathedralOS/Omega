@@ -1668,7 +1668,6 @@ fn is_pure_aegraph_inst(
 /// Runs `AeGraph` construction, saturation, Sethi-Ullman DP extraction, and
 /// emission for a single maximal pure region. Returns `Some(new_insts)` iff
 /// the region was improved.
-#[allow(clippy::too_many_arguments)]
 const NO_REGION_POS: u32 = u32::MAX;
 
 /// Hoisted per-function scratch buffers reused across all pure regions, resetting
@@ -1757,7 +1756,6 @@ impl RegionScratch {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn optimize_pure_region(
     region: &[SelectedInstruction],
     known_flags: Option<KnownFlagOutcome>,

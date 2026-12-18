@@ -23,7 +23,6 @@ pub(crate) use register_homes::literal_fold::{
 use selected_instructions::{MachineEffectCatalogIdentity, SelectedInstructionPlan};
 use semantic_vocabulary::WorkScheduleIdentity;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn fold_selected_incoming_literal<S: ValidatedSelectedAnalysis>(
     selected: &S,
     availability: &ValidatedAllocatorAvailability,
