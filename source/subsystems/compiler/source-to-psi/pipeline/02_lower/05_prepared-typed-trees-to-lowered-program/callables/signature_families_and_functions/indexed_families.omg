@@ -244,23 +244,48 @@ machine eval_family_term_loop(
     payload_count: u64,
     stack: @mutable [u64],
     top: @mutable u64,
-    steps: u64
+    steps_left: u64
 ) -> bool
-    requires steps <= 32u64
-    terminates by 32u64 - steps
+    terminates by steps_left
 {
     let cur_top: u64 = $top;
     match cur_top == 0u64 {
         true -> true,
         false ->
-            match steps < 32u64 {
-                true ->
+            match steps_left == 0u64 {
+                true -> false,
+                false ->
                     match step_family_term(terms, term_count, index_count, payload_count, stack, top) {
-                        true -> eval_family_term_loop(terms, term_count, index_count, payload_count, stack, top, steps + 1u64),
+                        true -> eval_family_term_loop(terms, term_count, index_count, payload_count, stack, top, steps_left - 1u64),
                         false -> false
-                    },
-                false -> false
+                    }
             }
+    }
+}
+
+public machine eval_family_term_valid_into(
+    terms: @[FamilyTermNode],
+    term_count: u64,
+    root: u64,
+    index_count: u64,
+    payload_count: u64,
+    stack: @mutable [u64]
+) -> bool {
+    match root < term_count && root < terms.length && stack.length > 0u64 {
+        true -> {
+            stack[0u64] = root;
+            mutable top: u64 = 1u64;
+            let effective_terms: u64 = match term_count <= terms.length {
+                true -> term_count,
+                false -> terms.length
+            };
+            let step_budget: u64 = match effective_terms <= 1048576u64 {
+                true -> effective_terms * 2u64 + 2u64,
+                false -> 2097154u64
+            };
+            eval_family_term_loop(terms, term_count, index_count, payload_count, stack, @mutable top, step_budget)
+        },
+        false -> false
     }
 }
 
@@ -271,15 +296,8 @@ public machine eval_family_term_valid(
     index_count: u64,
     payload_count: u64
 ) -> bool {
-    match root < term_count && root < terms.length {
-        true -> {
-            mutable stack: [u64; 16];
-            stack[0] = root;
-            mutable top: u64 = 1u64;
-            eval_family_term_loop(terms, term_count, index_count, payload_count, @mutable stack[..], @mutable top, 0u64)
-        },
-        false -> false
-    }
+    mutable stack: [u64; 16];
+    eval_family_term_valid_into(terms, term_count, root, index_count, payload_count, @mutable stack[..])
 }
 
 machine count_data_values_loop(
