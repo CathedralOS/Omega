@@ -32,6 +32,7 @@ pub(super) fn placed_calls<'a>(
         rows
     });
     let mut placed = Vec::with_capacity(fields.len());
+    let mut function_lookup = super::ObjectFunctionLookup::new(functions);
     for row in fields {
         let field = &row.resolution;
         let (call, locator) = if let Some(index) = indexed.as_deref() {
@@ -57,7 +58,8 @@ pub(super) fn placed_calls<'a>(
         } else {
             call_for_import_field(calls, field)?
         };
-        let function = super::find_object_function(functions, field.caller)
+        let function = function_lookup
+            .find(field.caller)
             .ok_or(Error::Mismatch("fragment import caller is absent"))?;
         placed.push(crate::PlacedImportCall {
             field,
@@ -129,10 +131,12 @@ pub fn readback(
         return Err(Error::Mismatch("fragment import field roster changed"));
     }
     let mut records = relocations.records();
+    let mut function_lookup = super::ObjectFunctionLookup::new(functions);
     for row in fields {
         let field = &row.resolution;
         let (call, locator) = call_for_import_field(&calls, field)?;
-        let function = super::find_object_function(functions, field.caller)
+        let function = function_lookup
+            .find(field.caller)
             .ok_or(Error::Mismatch("fragment import caller is absent"))?;
         let origin = invocation_relocation_origin(function.symbol, field.invocation_site);
         for callback in &call.callback_addresses {

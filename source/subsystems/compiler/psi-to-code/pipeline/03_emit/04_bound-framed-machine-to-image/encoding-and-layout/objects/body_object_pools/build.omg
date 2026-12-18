@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_and_layout_body_object_pools" };
-    _ = builder.tests.group::<|boptest|::BodyObjectPoolsTests::run>();
+    _ = builder.tests.group::<|boptest|::BodyObjectPoolsTests::run, |boptest|::run_body_object_pools_test>();
 }

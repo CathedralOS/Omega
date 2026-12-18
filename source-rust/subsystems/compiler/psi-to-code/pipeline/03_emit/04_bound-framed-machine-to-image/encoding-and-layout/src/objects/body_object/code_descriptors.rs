@@ -95,14 +95,17 @@ pub fn records(
     pool: &ObjectCodeDescriptorPool,
     functions: &[impl AsRef<ObjectFunctionLocation>],
 ) -> Result<Vec<RelocationRecord>, Error> {
+    let mut function_lookup = super::ObjectFunctionLookup::new(functions);
     records_for_symbols(pool, |machine| {
-        super::find_object_function(functions, machine).map(|function| function.symbol)
+        function_lookup
+            .find(machine)
+            .map(|function| function.symbol)
     })
 }
 
 pub fn records_for_symbols(
     pool: &ObjectCodeDescriptorPool,
-    symbol_for_machine: impl Fn(semantic_vocabulary::MachineId) -> Option<ObjectSymbolHandle>,
+    mut symbol_for_machine: impl FnMut(semantic_vocabulary::MachineId) -> Option<ObjectSymbolHandle>,
 ) -> Result<Vec<RelocationRecord>, Error> {
     let mut records = Vec::new();
     for descriptor in &pool.descriptors {

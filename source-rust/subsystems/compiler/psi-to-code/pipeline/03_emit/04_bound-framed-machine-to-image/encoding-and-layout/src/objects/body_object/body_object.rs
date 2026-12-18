@@ -17,20 +17,72 @@ pub mod imports;
 pub mod native_code_layouts;
 pub mod private_addresses;
 
-fn find_object_function(
-    functions: &[impl AsRef<ObjectFunctionLocation>],
-    machine: MachineId,
-) -> Option<&ObjectFunctionLocation> {
-    let probe = machine.get().saturating_sub(1) as usize;
-    if let Some(row) = functions.get(probe).map(AsRef::as_ref)
-        && row.machine == machine
-    {
-        return Some(row);
+const LINEAR_FUNCTION_LOOKUP_LIMIT: usize = 8;
+
+enum ObjectFunctionFallback {
+    DirectSorted,
+    SmallLinear,
+    SortedIndex(Vec<(MachineId, usize)>),
+}
+
+pub(super) struct ObjectFunctionLookup<'a, F> {
+    functions: &'a [F],
+    fallback: Option<ObjectFunctionFallback>,
+}
+
+impl<'a, F: AsRef<ObjectFunctionLocation>> ObjectFunctionLookup<'a, F> {
+    pub(super) fn new(functions: &'a [F]) -> Self {
+        Self {
+            functions,
+            fallback: None,
+        }
     }
-    functions
-        .iter()
-        .map(AsRef::as_ref)
-        .find(|row| row.machine == machine)
+
+    pub(super) fn find(&mut self, machine: MachineId) -> Option<&'a ObjectFunctionLocation> {
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(row) = self.functions.get(probe).map(AsRef::as_ref)
+            && row.machine == machine
+        {
+            return Some(row);
+        }
+        let fallback = self.fallback.get_or_insert_with(|| {
+            if self.functions.is_sorted_by_key(|row| row.as_ref().machine) {
+                ObjectFunctionFallback::DirectSorted
+            } else if self.functions.len() <= LINEAR_FUNCTION_LOOKUP_LIMIT {
+                ObjectFunctionFallback::SmallLinear
+            } else {
+                let mut index: Vec<(MachineId, usize)> = self
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .map(|(row_index, row)| (row.as_ref().machine, row_index))
+                    .collect();
+                index.sort_unstable_by_key(|&(id, row_index)| (id, row_index));
+                ObjectFunctionFallback::SortedIndex(index)
+            }
+        });
+        match fallback {
+            ObjectFunctionFallback::DirectSorted => {
+                let start = self
+                    .functions
+                    .partition_point(|row| row.as_ref().machine < machine);
+                self.functions
+                    .get(start)
+                    .map(AsRef::as_ref)
+                    .filter(|row| row.machine == machine)
+            }
+            ObjectFunctionFallback::SmallLinear => self
+                .functions
+                .iter()
+                .map(AsRef::as_ref)
+                .find(|row| row.machine == machine),
+            ObjectFunctionFallback::SortedIndex(index) => {
+                let start = index.partition_point(|&(candidate, _)| candidate < machine);
+                let &(found_machine, row_index) = index.get(start)?;
+                (found_machine == machine).then(|| self.functions[row_index].as_ref())
+            }
+        }
+    }
 }
 
 fn host(value: u64) -> Result<usize, Error> {
@@ -601,5 +653,63 @@ mod function_unwind_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn object_function_lookup_covers_dense_sorted_small_and_indexed_paths() {
+        // 1. Dense 1..=N hits the O(1) probe without materializing any fallback.
+        let dense = make_function_locations(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        let mut dense_lookup = ObjectFunctionLookup::new(&dense);
+        for machine in 1..=10 {
+            let found = dense_lookup.find(MachineId::new(machine).unwrap()).unwrap();
+            assert_eq!(found.machine.get(), machine);
+            assert_eq!(found.text_offset, (machine as usize - 1) * 64);
+        }
+        assert!(dense_lookup.fallback.is_none());
+
+        // 2. Sparse sorted (> 8 rows) selects zero-alloc DirectSorted.
+        let sparse_ids: Vec<u64> = (1..=12).map(|k| k * 10).collect();
+        let sparse = make_function_locations(&sparse_ids);
+        let mut sparse_lookup = ObjectFunctionLookup::new(&sparse);
+        for (idx, &id) in sparse_ids.iter().enumerate() {
+            let found = sparse_lookup.find(MachineId::new(id).unwrap()).unwrap();
+            assert_eq!(found.machine.get(), id);
+            assert_eq!(found.text_offset, idx * 64);
+        }
+        assert!(matches!(
+            sparse_lookup.fallback,
+            Some(ObjectFunctionFallback::DirectSorted)
+        ));
+        assert!(sparse_lookup.find(MachineId::new(15).unwrap()).is_none());
+        assert!(sparse_lookup.find(MachineId::new(999).unwrap()).is_none());
+
+        // 3. Small unsorted (<= 8 rows) selects SmallLinear and preserves first-match order.
+        let mut small = make_function_locations(&[30, 10, 20, 10]);
+        small[3].text_offset = 777;
+        let mut small_lookup = ObjectFunctionLookup::new(&small);
+        let first_10 = small_lookup.find(MachineId::new(10).unwrap()).unwrap();
+        assert_eq!(first_10.text_offset, 64);
+        assert!(matches!(
+            small_lookup.fallback,
+            Some(ObjectFunctionFallback::SmallLinear)
+        ));
+        assert!(small_lookup.find(MachineId::new(25).unwrap()).is_none());
+
+        // 4. Large unsorted (> 8 rows) selects SortedIndex and preserves first-match order.
+        let mut large_ids: Vec<u64> = (1..=12).map(|k| k * 13).rev().collect();
+        large_ids.push(39);
+        let mut large = make_function_locations(&large_ids);
+        large[12].text_offset = 999;
+        let mut large_lookup = ObjectFunctionLookup::new(&large);
+        for (idx, &id) in large_ids[..12].iter().enumerate() {
+            let found = large_lookup.find(MachineId::new(id).unwrap()).unwrap();
+            assert_eq!(found.machine.get(), id);
+            assert_eq!(found.text_offset, idx * 64);
+        }
+        assert!(matches!(
+            large_lookup.fallback,
+            Some(ObjectFunctionFallback::SortedIndex(_))
+        ));
+        assert!(large_lookup.find(MachineId::new(14).unwrap()).is_none());
     }
 }

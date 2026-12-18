@@ -140,6 +140,133 @@ public machine find_object_function(
     }
 }
 
+// Dense SoA sortedness check over a parallel `@[u64]` machine-ID column.
+public machine function_machines_sorted(
+    machine_ids: @[u64]
+) -> bool {
+    transition machine_ids.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(machine_ids, 1u64)
+    }
+
+    machine scan_sorted(
+        ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> true,
+            true -> {
+                let prev: u64 = ids[idx - 1u64];
+                let curr: u64 = ids[idx];
+                match prev <= curr {
+                    false -> false,
+                    true -> scan_sorted(ids, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `body_object::ObjectFunctionLookup::find` over a dense SoA `@[u64]`
+// machine-ID column: O(1) dense probe at `target_machine_id - 1`, O(log F)
+// lower-bound binary search when sorted, and linear fallback when unsorted.
+// Returns `machine_ids.length` when absent.
+public machine find_object_function_index(
+    machine_ids: @[u64],
+    target_machine_id: u64,
+    is_sorted: bool
+) -> u64
+    ensures result <= machine_ids.length
+{
+    match target_machine_id > 0u64 {
+        true -> {
+            let probe: u64 = target_machine_id - 1u64;
+            match probe < machine_ids.length {
+                true ->
+                    match machine_ids[probe] == target_machine_id {
+                        true -> probe,
+                        false -> lookup_fallback(machine_ids, target_machine_id, is_sorted)
+                    },
+                false -> lookup_fallback(machine_ids, target_machine_id, is_sorted)
+            }
+        },
+        false -> lookup_fallback(machine_ids, target_machine_id, is_sorted)
+    }
+
+    machine lookup_fallback(
+        ids: @[u64],
+        target: u64,
+        sorted: bool
+    ) -> u64
+        ensures result <= ids.length
+    {
+        match sorted {
+            true -> {
+                let pos: u64 = lower_bound(ids, target, 0u64, ids.length);
+                match pos < ids.length {
+                    true ->
+                        match ids[pos] == target {
+                            true -> pos,
+                            false -> ids.length
+                        },
+                    false -> ids.length
+                }
+            },
+            false -> scan_linear(ids, target, 0u64)
+        }
+    }
+
+    machine lower_bound(
+        ids: @[u64],
+        target: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= ids.length && len <= ids.length - lo
+        ensures result <= ids.length
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match ids[mid] < target {
+                            true -> lower_bound(ids, target, mid + 1u64, len - half - 1u64),
+                            false -> lower_bound(ids, target, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        ids: @[u64],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= ids.length
+        ensures result <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> ids.length,
+            true ->
+                match ids[idx] == target {
+                    true -> idx,
+                    false -> scan_linear(ids, target, idx + 1u64)
+                }
+        }
+    }
+}
+
 machine sift_down_u64(
     values: @mutable [u64],
     root_index: u64,

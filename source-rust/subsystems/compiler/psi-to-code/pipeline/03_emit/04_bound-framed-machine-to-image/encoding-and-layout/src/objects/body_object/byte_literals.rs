@@ -45,8 +45,9 @@ pub fn records(
     functions: &[impl AsRef<ObjectFunctionLocation>],
 ) -> Result<Vec<RelocationRecord>, Error> {
     let mut rows = Vec::with_capacity(pool.addresses.len());
+    let mut function_lookup = super::ObjectFunctionLookup::new(functions);
     for address in &pool.addresses {
-        push_expected_records(&mut rows, pool, address, functions)?;
+        push_expected_records(&mut rows, pool, address, &mut function_lookup)?;
     }
     Ok(rows)
 }
@@ -55,9 +56,10 @@ fn push_expected_records(
     out: &mut Vec<RelocationRecord>,
     pool: &ObjectByteLiteralPool,
     address: &ObjectByteLiteralAddress,
-    functions: &[impl AsRef<ObjectFunctionLocation>],
+    function_lookup: &mut super::ObjectFunctionLookup<'_, impl AsRef<ObjectFunctionLocation>>,
 ) -> Result<(), Error> {
-    let function = super::find_object_function(functions, address.machine)
+    let function = function_lookup
+        .find(address.machine)
         .ok_or(Error::Mismatch("byte-literal address owner is absent"))?;
     let origin = RelocationOrigin::SemanticOperation {
         function_symbol_handle: function.symbol,
