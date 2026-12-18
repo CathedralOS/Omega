@@ -48,6 +48,19 @@ public machine ous_lookup_kv_slices(
     |rc|::lookup_kv_slices(rows, count, key)
 }
 
+public machine ous_trace_case_condition_slices(
+    defs: @[|rc|::CaseValueDef],
+    edges: @[|rc|::CaseIncomingEdge],
+    mutating: @[|rc|::CaseMutatingNode],
+    cond_value: u64,
+    block_id: u64,
+    node_idx: u64,
+    worklist_scratch: @mutable [|rc|::CaseWorkItem],
+    visited_scratch: @mutable [|rc|::CaseWorkItem]
+) -> |rc|::CapturedCaseTest {
+    |rc|::trace_case_condition_slices(defs, edges, mutating, cond_value, block_id, node_idx, worklist_scratch, visited_scratch)
+}
+
 // 3. storage_and_access.omg
 public machine ous_structural_access_can_supply(
     source: u8,

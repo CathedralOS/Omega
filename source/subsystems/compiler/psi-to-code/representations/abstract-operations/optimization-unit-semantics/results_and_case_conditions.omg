@@ -239,23 +239,23 @@ machine captured_eq(
     a.found == b.found && a.obs_block == b.obs_block && a.obs_node == b.obs_node && a.subject_id == b.subject_id && a.case_id == b.case_id && a.truth == b.truth
 }
 
-machine visited_contains_loop(
-    scratch: @CaseTraceScratch,
+machine visited_contains_slice_loop(
+    visited: @[CaseWorkItem],
     len: u64,
     i: u64,
     value_id: u64,
     block_id: u64,
     node_idx: u64
 ) -> bool
-    requires len <= MAX_CASE_STACK && i <= len
+    requires len <= visited.length && i <= len
     terminates by len - i
 {
     transition i < len {
         true -> {
-            let f: CaseWorkItem = scratch.visited[i];
+            let f: CaseWorkItem = visited[i];
             match f.value_id == value_id && f.block_id == block_id && f.node_idx == node_idx {
                 true -> true,
-                _ -> visited_contains_loop(scratch, len, i + 1u64, value_id, block_id, node_idx)
+                _ -> visited_contains_slice_loop(visited, len, i + 1u64, value_id, block_id, node_idx)
             }
         },
         _ -> false
@@ -303,7 +303,7 @@ machine find_value_def_loop(
     }
 }
 
-machine push_incoming_edges_loop(
+machine push_incoming_edges_slice_loop(
     edges: @[CaseIncomingEdge],
     target_block: u64,
     param_value: u64,
@@ -311,10 +311,10 @@ machine push_incoming_edges_loop(
     e_idx: u64,
     sp: u64,
     matched: u64,
-    scratch: @mutable CaseTraceScratch
+    worklist: @mutable [CaseWorkItem]
 ) -> PushEdgesResult
-    requires e_idx <= edges.length && sp <= MAX_CASE_STACK
-    ensures result.new_sp <= MAX_CASE_STACK
+    requires e_idx <= edges.length && sp <= worklist.length
+    ensures result.new_sp <= worklist.length
     terminates by edges.length - e_idx
 {
     transition e_idx < edges.length {
@@ -322,30 +322,30 @@ machine push_incoming_edges_loop(
             let edge: CaseIncomingEdge = edges[e_idx];
             match edge.target_block == target_block {
                 true ->
-                    match edge.has_structural_bindings || edge.param_value != param_value || sp >= MAX_CASE_STACK {
+                    match edge.has_structural_bindings || edge.param_value != param_value || sp >= worklist.length {
                         true -> PushEdgesResult { ok: false, new_sp: sp, matched_count: matched },
                         _ -> {
-                            scratch.worklist[sp] = CaseWorkItem {
+                            worklist[sp] = CaseWorkItem {
                                 value_id: edge.arg_value,
                                 block_id: edge.source_block,
                                 node_idx: edge.source_node,
                                 flip: flip
                             };
-                            let next_matched: u64 = match matched < MAX_CASE_STACK {
+                            let next_matched: u64 = match matched < worklist.length {
                                 true -> matched + 1u64,
                                 _ -> matched
                             };
-                            push_incoming_edges_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp + 1u64, next_matched, scratch)
+                            push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp + 1u64, next_matched, worklist)
                         }
                     },
-                _ -> push_incoming_edges_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp, matched, scratch)
+                _ -> push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp, matched, worklist)
             }
         },
         _ -> PushEdgesResult { ok: matched > 0u64, new_sp: sp, matched_count: matched }
     }
 }
 
-machine trace_worklist_loop(
+machine trace_worklist_slice_loop(
     defs: @[CaseValueDef],
     edges: @[CaseIncomingEdge],
     mutating: @[CaseMutatingNode],
@@ -354,16 +354,17 @@ machine trace_worklist_loop(
     has_sel: bool,
     sel: CapturedCaseTest,
     rem: u64,
-    scratch: @mutable CaseTraceScratch
+    worklist: @mutable [CaseWorkItem],
+    visited: @mutable [CaseWorkItem]
 ) -> CapturedCaseTest
-    requires sp <= MAX_CASE_STACK && vlen <= MAX_CASE_STACK
+    requires sp <= worklist.length && vlen <= visited.length
     terminates by rem
 {
     transition sp > 0u64 && rem > 0u64 {
         true -> {
-            let item: CaseWorkItem = scratch.worklist[sp - 1u64];
+            let item: CaseWorkItem = worklist[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
-            match visited_contains_loop(scratch, vlen, 0u64, item.value_id, item.block_id, item.node_idx) || vlen >= MAX_CASE_STACK {
+            match visited_contains_slice_loop(@visited[..], vlen, 0u64, item.value_id, item.block_id, item.node_idx) || vlen >= visited.length {
                 true -> CapturedCaseTest {
                         found: false,
                         obs_block: 0u64,
@@ -373,7 +374,7 @@ machine trace_worklist_loop(
                         truth: false
                     },
                 _ -> {
-                    scratch.visited[vlen] = item;
+                    visited[vlen] = item;
                     let next_vlen: u64 = vlen + 1u64;
                     let def_idx: u64 = find_value_def_loop(defs, item.value_id, 0u64);
                     match def_idx < defs.length {
@@ -407,7 +408,19 @@ machine trace_worklist_loop(
                                                         case_id: 0u64,
                                                         truth: false
                                                     },
-                                                _ -> trace_worklist_loop(defs, edges, mutating, next_sp, next_vlen, true, cand, rem - 1u64, scratch)
+                                                _ ->
+                                                    trace_worklist_slice_loop(
+                                                        defs,
+                                                        edges,
+                                                        mutating,
+                                                        next_sp,
+                                                        next_vlen,
+                                                        true,
+                                                        cand,
+                                                        rem - 1u64,
+                                                        worklist,
+                                                        visited
+                                                    )
                                             }
                                         },
                                         _ -> CapturedCaseTest {
@@ -428,15 +441,26 @@ machine trace_worklist_loop(
                                                     def.node_idx + 1u64,
                                                     item.node_idx,
                                                     0u64
-                                                ) && next_sp < MAX_CASE_STACK {
+                                                ) && next_sp < worklist.length {
                                                 true -> {
-                                                    scratch.worklist[next_sp] = CaseWorkItem {
+                                                    worklist[next_sp] = CaseWorkItem {
                                                         value_id: def.operand_value,
                                                         block_id: def.block_id,
                                                         node_idx: def.node_idx,
                                                         flip: !item.flip
                                                     };
-                                                    trace_worklist_loop(defs, edges, mutating, next_sp + 1u64, next_vlen, has_sel, sel, rem - 1u64, scratch)
+                                                    trace_worklist_slice_loop(
+                                                        defs,
+                                                        edges,
+                                                        mutating,
+                                                        next_sp + 1u64,
+                                                        next_vlen,
+                                                        has_sel,
+                                                        sel,
+                                                        rem - 1u64,
+                                                        worklist,
+                                                        visited
+                                                    )
                                                 },
                                                 _ ->
                                                     CapturedCaseTest {
@@ -457,7 +481,7 @@ machine trace_worklist_loop(
                                                     0u64
                                                 ) {
                                                 true -> {
-                                                    let pushed: PushEdgesResult = push_incoming_edges_loop(
+                                                    let pushed: PushEdgesResult = push_incoming_edges_slice_loop(
                                                         edges,
                                                         item.block_id,
                                                         item.value_id,
@@ -465,11 +489,11 @@ machine trace_worklist_loop(
                                                         0u64,
                                                         next_sp,
                                                         0u64,
-                                                        scratch
+                                                        worklist
                                                     );
                                                     match pushed.ok {
                                                         true ->
-                                                            trace_worklist_loop(
+                                                            trace_worklist_slice_loop(
                                                                 defs,
                                                                 edges,
                                                                 mutating,
@@ -478,7 +502,8 @@ machine trace_worklist_loop(
                                                                 has_sel,
                                                                 sel,
                                                                 rem - 1u64,
-                                                                scratch
+                                                                worklist,
+                                                                visited
                                                             ),
                                                         _ ->
                                                             CapturedCaseTest {
@@ -531,6 +556,40 @@ machine trace_worklist_loop(
     }
 }
 
+// Unbounded slice-backed case-condition tracer (lifts `MAX_CASE_STACK = 32`).
+// Fails closed if either caller-supplied scratch slice is empty or overflows.
+public machine trace_case_condition_slices(
+    defs: @[CaseValueDef],
+    edges: @[CaseIncomingEdge],
+    mutating: @[CaseMutatingNode],
+    cond_value: u64,
+    block_id: u64,
+    node_idx: u64,
+    worklist_scratch: @mutable [CaseWorkItem],
+    visited_scratch: @mutable [CaseWorkItem]
+) -> CapturedCaseTest {
+    let empty: CapturedCaseTest = CapturedCaseTest {
+        found: false,
+        obs_block: 0u64,
+        obs_node: 0u64,
+        subject_id: 0u64,
+        case_id: 0u64,
+        truth: false
+    };
+    match worklist_scratch.length == 0u64 || visited_scratch.length == 0u64 {
+        true -> empty,
+        _ -> {
+            worklist_scratch[0u64] = CaseWorkItem {
+                value_id: cond_value,
+                block_id: block_id,
+                node_idx: node_idx,
+                flip: false
+            };
+            trace_worklist_slice_loop(defs, edges, mutating, 1u64, 0u64, false, empty, visited_scratch.length, worklist_scratch, visited_scratch)
+        }
+    }
+}
+
 public machine trace_case_condition(
     defs: @[CaseValueDef],
     edges: @[CaseIncomingEdge],
@@ -540,21 +599,7 @@ public machine trace_case_condition(
     node_idx: u64,
     scratch: @mutable CaseTraceScratch
 ) -> CapturedCaseTest {
-    scratch.worklist[0u64] = CaseWorkItem {
-        value_id: cond_value,
-        block_id: block_id,
-        node_idx: node_idx,
-        flip: false
-    };
-    let empty: CapturedCaseTest = CapturedCaseTest {
-        found: false,
-        obs_block: 0u64,
-        obs_node: 0u64,
-        subject_id: 0u64,
-        case_id: 0u64,
-        truth: false
-    };
-    trace_worklist_loop(defs, edges, mutating, 1u64, 0u64, false, empty, MAX_CASE_STACK, scratch)
+    trace_case_condition_slices(defs, edges, mutating, cond_value, block_id, node_idx, @mutable scratch.worklist[..], @mutable scratch.visited[..])
 }
 
 // Flat sorted key-value tables mirroring `scalar_expressions.rs`
@@ -571,145 +616,24 @@ public data SortedKvTable {
     rows: [KvPair; 64];
 }
 
-machine copy_kv_loop(
-    src: @[KvPair],
-    n: u64,
-    i: u64,
-    dst: @mutable SortedKvTable
-)
-    requires n <= MAX_KV_ROWS && n == src.length && i <= n
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            dst.rows[i] = src[i];
-            copy_kv_loop(src, n, i + 1u64, dst)
-        },
-        _ -> {}
-    }
-}
-
-// Stable insertion sort preserves relative order of duplicate keys so
-// first-wins / last-wins compaction has exact Rust semantics.
-machine insert_kv_shift(
-    dst: @mutable SortedKvTable,
-    item: KvPair,
-    j: u64
-) -> u64
-    requires j < MAX_KV_ROWS
-    ensures result < MAX_KV_ROWS
-    terminates by j
-{
-    transition j > 0u64 && item.key < dst.rows[j - 1u64].key {
-        true -> {
-            dst.rows[j] = dst.rows[j - 1u64];
-            insert_kv_shift(dst, item, j - 1u64)
-        },
-        _ -> j
-    }
-}
-
-machine sort_kv_loop(
-    dst: @mutable SortedKvTable,
-    s: u64,
-    n: u64
-)
-    requires n <= MAX_KV_ROWS && s <= n
-    terminates by n - s
-{
-    transition s < n {
-        true -> {
-            let item: KvPair = dst.rows[s];
-            let pos: u64 = insert_kv_shift(dst, item, s);
-            dst.rows[pos] = item;
-            sort_kv_loop(dst, s + 1u64, n)
-        },
-        _ -> {}
-    }
-}
-
-machine compact_kv_loop(
-    dst: @mutable SortedKvTable,
-    read_i: u64,
-    write_i: u64,
-    n: u64,
-    last_wins: bool
-) -> u64
-    requires n <= MAX_KV_ROWS && read_i <= n && write_i <= read_i
-    ensures result <= n
-    terminates by n - read_i
-{
-    transition read_i < n {
-        true -> {
-            let cur: KvPair = dst.rows[read_i];
-            match write_i > 0u64 && dst.rows[write_i - 1u64].key == cur.key {
-                true -> {
-                    match last_wins {
-                        true -> {
-                            dst.rows[write_i - 1u64] = cur;
-                        },
-                        _ -> {}
-                    };
-                    compact_kv_loop(dst, read_i + 1u64, write_i, n, last_wins)
-                },
-                _ -> {
-                    dst.rows[write_i] = cur;
-                    compact_kv_loop(dst, read_i + 1u64, write_i + 1u64, n, last_wins)
-                }
-            }
-        },
-        _ -> write_i
-    }
-}
-
 public machine build_kv_table(
     src: @[KvPair],
     last_wins: bool,
     out: @mutable SortedKvTable
 ) -> bool {
-    let n: u64 = src.length;
-    match n <= MAX_KV_ROWS {
+    match src.length <= MAX_KV_ROWS {
         true -> {
-            copy_kv_loop(src, n, 0u64, out);
-            match n > 1u64 {
+            mutable scratch: [KvPair; 64];
+            let res: KvBuildResult = build_kv_slices(src, last_wins, @mutable out.rows[..], @mutable scratch[..]);
+            match res.ok {
                 true -> {
-                    sort_kv_loop(out, 1u64, n);
-                    out.count = compact_kv_loop(out, 0u64, 0u64, n, last_wins);
+                    out.count = res.count;
+                    true
                 },
-                _ -> {
-                    out.count = n;
-                }
-            };
-            true
-        },
-        _ -> false
-    }
-}
-
-machine lookup_kv_loop(
-    table: @SortedKvTable,
-    key: u64,
-    lo: u64,
-    hi: u64,
-    rem: u64
-) -> OptU64
-    requires lo <= hi && hi <= MAX_KV_ROWS
-    terminates by rem
-{
-    transition lo < hi && rem > 0u64 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: KvPair = table.rows[mid];
-            match row.key == key {
-                true -> OptU64 { some: true, value: row.value },
-                _ ->
-                    match row.key < key {
-                        true -> lookup_kv_loop(table, key, mid + 1u64, hi, rem - 1u64),
-                        _ -> lookup_kv_loop(table, key, lo, mid, rem - 1u64)
-                    }
+                _ -> false
             }
         },
-        _ -> OptU64 { some: false, value: 0u64 }
+        _ -> false
     }
 }
 
@@ -718,7 +642,7 @@ public machine lookup_kv(
     key: u64
 ) -> OptU64 {
     match table.count <= MAX_KV_ROWS {
-        true -> lookup_kv_loop(table, key, 0u64, table.count, table.count),
+        true -> lookup_kv_slices(@table.rows[..], table.count, key),
         _ -> OptU64 { some: false, value: 0u64 }
     }
 }

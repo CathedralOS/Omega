@@ -640,6 +640,79 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     require_ok(l80.some && l80.value == 802u64);
     require_ok(!miss.some);
 
+    // 3. 48-hop chained boolean-not case trace (> legacy MAX_CASE_STACK = 32):
+    //    succeeds with 64-slot scratch slices and fails closed with 32-slot scratch.
+    mutable chain_defs: [|rc|::CaseValueDef; 49];
+    init_48_hop_defs(@mutable chain_defs[..], 0u64);
+    let empty_edges: [|rc|::CaseIncomingEdge; 0] = [];
+    let empty_mut: [|rc|::CaseMutatingNode; 0] = [];
+    mutable worklist_64: [|rc|::CaseWorkItem; 64];
+    mutable visited_64: [|rc|::CaseWorkItem; 64];
+    let traced: |rc|::CapturedCaseTest = |ouse|::ous_trace_case_condition_slices(
+        @chain_defs[..],
+        @empty_edges[..],
+        @empty_mut[..],
+        49u64,
+        1u64,
+        50u64,
+        @mutable worklist_64[..],
+        @mutable visited_64[..]
+    );
+    require_ok(traced.found && traced.subject_id == 777u64 && traced.case_id == 3u64 && traced.truth);
+
+    // Undersized 32-slot visited scratch fails closed on the 48-hop chain.
+    mutable visited_32: [|rc|::CaseWorkItem; 32];
+    let traced_small: |rc|::CapturedCaseTest = |ouse|::ous_trace_case_condition_slices(
+        @chain_defs[..],
+        @empty_edges[..],
+        @empty_mut[..],
+        49u64,
+        1u64,
+        50u64,
+        @mutable worklist_64[..],
+        @mutable visited_32[..]
+    );
+    require_ok(!traced_small.found);
+
+    machine init_48_hop_defs(
+        defs: @mutable [|rc|::CaseValueDef],
+        i: u64
+    )
+        requires defs.length == 49u64 && i <= 49u64
+        terminates by 49u64 - i
+    {
+        transition i < 49u64 {
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        defs[0u64] = |rc|::CaseValueDef {
+                            value_id: 1u64,
+                            kind: |rc|::DEF_CASE_MEMBERSHIP,
+                            block_id: 1u64,
+                            node_idx: 0u64,
+                            subject_id: 777u64,
+                            case_id: 3u64,
+                            operand_value: 0u64
+                        };
+                    },
+                    _ -> {
+                        defs[i] = |rc|::CaseValueDef {
+                            value_id: i + 1u64,
+                            kind: |rc|::DEF_BOOL_NOT,
+                            block_id: 1u64,
+                            node_idx: i,
+                            subject_id: 0u64,
+                            case_id: 0u64,
+                            operand_value: i
+                        };
+                    }
+                };
+                init_48_hop_defs(defs, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
     machine init_80_types(
         types: @mutable [|sa|::LoanTypeDecl],
         i: u64
