@@ -157,7 +157,7 @@ machine Main::encode_outcome(@mutable self, length: i32) {
 machine Main::main(@mutable self) {
     // Embedded scalar-resource projection: every assigned code pairs its
     // selected limit with its fixed coordinate space.
-    assert omega_compiler_resource_limit(1) == 67108864;
+    assert omega_compiler_resource_limit(1) == 134217728;
     assert omega_compiler_resource_space(1) == 1;
     assert omega_compiler_resource_limit(2) == 1048576;
     assert omega_compiler_resource_space(2) == 1;

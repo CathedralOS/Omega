@@ -29,7 +29,7 @@ def deployment_input_gamma(program, limit):
     helper = (ROOT / "bootstrap/delta/compiler/support/construction.gamma").read_bytes()
     if helper not in program:
         helper = compact_construction_support(ROOT / "bootstrap/delta/compiler", helper)
-    replacement = replace_member(helper, b"(lt 8388608 (input))", f"(lt {limit} (input))".encode("ascii"))
+    replacement = replace_member(helper, b"(lt 134217728 (input))", f"(lt {limit} (input))".encode("ascii"))
     return replace_member(program, helper, replacement)
 
 
@@ -67,7 +67,7 @@ def main():
         for label, envelope, expected in cases:
             if len(envelope) > limit:
                 raise ValueError(f"{label}: request exceeds the selected deployment input budget")
-            baseline = (253, b"") if len(envelope) > 8388608 else expected
+            baseline = (253, b"") if len(envelope) > 134217728 else expected
             if execute(stock, envelope) != baseline or execute(wide, envelope) != expected:
                 raise ValueError(f"{label}: compiled Epsilon evaluator observation differs")
             controls.append({"case": label, "input_sha256": digest(envelope), "stdout_sha256": digest(expected[1])})

@@ -112,7 +112,7 @@ machine Main::namespace_fits(@mutable self, source: @[u8], path: OmegaRelativeSp
 // the guest input budget, and its approved frame bounds the complete arena.
 machine Main::source_payload_fits(@mutable self, remaining: @[u8], table_bytes: i32, deployment: @[u8]) -> i32 {
     return (table_bytes <= remaining.len) && (remaining.len - table_bytes == self.length) &&
-        ((self.length <= 8388608) || ((self.has_builds == 1) && (self.length <= deployment.len)));
+        ((self.length <= 134217728) || ((self.has_builds == 1) && (self.length <= deployment.len)));
 }
 
 machine Main::main(@mutable self) {

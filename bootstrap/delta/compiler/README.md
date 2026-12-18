@@ -49,11 +49,11 @@ require_gamma_evaluator_identity && require_delta_compiler_identity
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `delta_compiler.gamma` request entry | 792 | `caaccc0f930aed311572dbcfa8ed66eae46ac279d42c85bbf6d2e249e46abcfd` |
-| `implementation/implementation.gamma.sources` manifest | 11,470 | `a881dc66346fc68f1f67bb0754e81fec02248db5e135a361b9fd4536175e043b` |
-| `support/support.gamma.sources` manifest | 651 | `257115ba5c85aad7574417a19a7ac5e439391ebedbaedc4b7a70fdc4ac94b833` |
-| `delta_compiler.composed` record | 298 | `06b058798117dd0e0ae215a8bc78f99f663382c45e24beb3ffd1f27dedf35f0d` |
-| Packed canonical closure | 153,075 | `9feea7e262c3b1aaf96b4aaa04811d600580d749dcba3091b0c445df6a70ee8a` |
-| Packed support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
+| `implementation/implementation.gamma.sources` manifest | 11,470 | `a8ba1a537af457497b5696cfb203cf38f0c41965f2f9efa72bca0dffeedc1030` |
+| `support/support.gamma.sources` manifest | 651 | `62f7e5c8d759d96b8b0f19dec1204a4701d52b62cf92fc7cda30e7f86700d8ce` |
+| `delta_compiler.composed` record | 298 | `eb7c02ab6d97b4601ac0d99f484340a9bce1ce5457f208b70b9a5786645ac06c` |
+| Packed canonical closure | 153,076 | `0776f5d6a0fc70fc2b357e7527e0346f8081155228b757d79827067594f31daa` |
+| Packed support section | 4,303 | `72301f6d74beea9d6a3a0a86fe96eb90aae7571126474a7b3018eca0bfff5cc8` |
 
 A digest identifies the exact bytes being compiled, not compiler correctness;
 historical stress runs pin their own closure digests.

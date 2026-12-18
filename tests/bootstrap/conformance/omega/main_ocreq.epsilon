@@ -246,7 +246,7 @@ machine Main::main(@mutable self) {
     }
 
     machine incomplete(offset: i32) {
-        self.publish_frame(2, 1, 1, offset, 0, 0, 67108864, 0);
+        self.publish_frame(2, 1, 1, offset, 0, 0, 134217728, 0);
         transition true { true -> halt(2) }
     }
 

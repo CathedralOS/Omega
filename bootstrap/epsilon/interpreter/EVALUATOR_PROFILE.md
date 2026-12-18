@@ -22,7 +22,7 @@ Epsilon language limit, or restores an Epsilon Alpha backend.
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
 | packed Epsilon evaluator closure | 647,998 | `8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5` |
 | execution driver `execution_driver.delta` | 2,150 | `ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa` |
-| Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
+| Delta support section | 4,303 | `72301f6d74beea9d6a3a0a86fe96eb90aae7571126474a7b3018eca0bfff5cc8` |
 | reconstructed evaluator receipt | 734,729 | `4aef7a7c4bc39631dc9fbecc7646681ea848895a0482c2d3238741b4f29afd88` |
 
 Compiling the packed evaluator, execution driver, and support section with the

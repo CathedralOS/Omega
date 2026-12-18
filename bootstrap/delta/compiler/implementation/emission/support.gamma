@@ -9,14 +9,14 @@
 ; Support-member indexes match the manifest's packed order.
 (def support_member_count () Int 4)
 
-(def support_packed_extent () Int 4301)
+(def support_packed_extent () Int 4303)
 
 (def support_member_extent ((member Int)) Int
   (if (eq member 0)
     1464
     (if (eq member 1)
       1071
-      (if (eq member 2) 463 1303))))
+      (if (eq member 2) 463 1305))))
 
 (def support_member_offset ((member Int)) Int
   (if (eq member 0)
@@ -32,7 +32,7 @@
     2838127974949508143
     (if (eq member 1)
       12190257483807601720
-      (if (eq member 2) 17850154272413477696 6939146728885801666))))
+      (if (eq member 2) 17850154272413477696 14027218935013457436))))
 
 ; DCREQ's checked source length locates both the original three-member
 ; trailer and the full trailer. The scalar diagnostic uses raw source.
