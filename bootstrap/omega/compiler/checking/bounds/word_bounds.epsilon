@@ -229,6 +229,70 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine call_param_offset_bound(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field < 0) && (b.outer_field < 0) && (b.is_slice_len == 1) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> call_slice_len_lim(callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_param_offset_scalar(callee, crow, offset, b)
+        }
+    }
+    machine call_slice_len_lim(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition b.strict {
+            0 -> call_slice_len_check(callee, crow, offset, arg, maximum, cap_high)
+            _ -> call_slice_len_strict(callee, crow, offset, arg)
+        }
+    }
+    machine call_slice_len_strict(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32) {
+        transition (maximum == -1) && (cap_high == -1) {
+            true -> 1
+            _ -> call_slice_len_check(callee, crow, offset, arg,
+                omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+        }
+    }
+    machine call_slice_len_check(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, lim_low: i32, lim_high: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> call_slice_len_fwd(callee, crow, offset, self.value_payloads[arg], lim_low, lim_high)
+            OmegaCheckedValueKind::SliceSubrange -> call_slice_len_sub(callee, crow, offset, arg, self.slice_subranges[arg], lim_low, lim_high)
+            _ -> call_slice_len_known(callee, crow, offset, self.known_slice_length(source, arg), lim_low, lim_high)
+        }
+    }
+    machine call_slice_len_fwd(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, slot: i32, lim_low: i32, lim_high: i32) {
+        transition self.prove_word_place(source, state_index, before, slot, 8, -1, 64, lim_low, lim_high, guard, truth) {
+            1 -> 1
+            _ -> call_param_offset_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_slice_len_sub(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, sub: OmegaSliceSubrange, lim_low: i32, lim_high: i32) {
+        transition sub.backing {
+            OmegaSliceBacking::Descriptor{slot} -> call_slice_len_sub_slot(callee, crow, offset, arg, sub, slot, lim_low, lim_high)
+            _ -> call_slice_len_sub_end(callee, crow, offset, arg, sub, lim_low, lim_high)
+        }
+    }
+    machine call_slice_len_sub_slot(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, sub: OmegaSliceSubrange, slot: i32, lim_low: i32, lim_high: i32) {
+        transition self.prove_word_place(source, state_index, before, slot, 8, -1, 64, lim_low, lim_high, guard, truth) {
+            1 -> 1
+            _ -> call_slice_len_sub_end(callee, crow, offset, arg, sub, lim_low, lim_high)
+        }
+    }
+    machine call_slice_len_sub_end(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, sub: OmegaSliceSubrange, lim_low: i32, lim_high: i32) {
+        transition (sub.end >= 0) && (self.prove_word_ceiling(source, state_index, before, sub.end, lim_low, lim_high, guard, truth) == 1) {
+            true -> 1
+            _ -> call_slice_len_sub_exact(callee, crow, offset, arg, self.subrange_exact_length_expr(state_index, sub), lim_low, lim_high)
+        }
+    }
+    machine call_slice_len_sub_exact(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, len_expr: i32, lim_low: i32, lim_high: i32) {
+        transition (len_expr >= 0) && (self.prove_word_ceiling(source, state_index, before, len_expr, lim_low, lim_high, guard, truth) == 1) {
+            true -> 1
+            _ -> call_slice_len_known(callee, crow, offset, self.known_slice_length(source, arg), lim_low, lim_high)
+        }
+    }
+    machine call_slice_len_known(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, len: i32, lim_low: i32, lim_high: i32) {
+        transition (len >= 0) && (omega_word_at_most(len, 0, lim_low, lim_high) == 1) {
+            true -> 1
+            _ -> call_param_offset_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_param_offset_scalar(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.field < 0) &&
             ((b.is_slice_len == 10) || ((b.outer_field < 0) && (b.is_slice_len == 0))) &&
             (b.param_offset >= 0) && (b.param_offset < crow.argument_count) && (b.guard_value >= 0) {

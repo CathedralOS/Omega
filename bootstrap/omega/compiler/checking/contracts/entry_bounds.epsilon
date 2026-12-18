@@ -2160,13 +2160,26 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     }
     machine try_root(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32) {
         transition self.value_kinds[other] {
-            OmegaCheckedValueKind::ForwardedReference -> forward(place, allow_origin, arg_root, arg_offset)
+            OmegaCheckedValueKind::ForwardedReference -> forward_slot(place, allow_origin, arg_root, arg_offset, self.value_payloads[other])
+            OmegaCheckedValueKind::SliceSubrange -> subrange(place, allow_origin, arg_root, arg_offset, self.slice_subranges[other])
             _ -> known(place, allow_origin, arg_root, arg_offset, self.known_slice_length(source, other))
         }
     }
-    machine forward(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32) {
+    machine subrange(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32, sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) && (sub.end < 0) {
+            true -> subrange_backing(place, allow_origin, arg_root, arg_offset, sub.backing)
+            _ -> known(place, allow_origin, arg_root, arg_offset, self.known_slice_length(source, other))
+        }
+    }
+    machine subrange_backing(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> forward_slot(place, allow_origin, arg_root, arg_offset, slot)
+            _ -> known(place, allow_origin, arg_root, arg_offset, self.known_slice_length(source, other))
+        }
+    }
+    machine forward_slot(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32, slot: i32) {
         transition self.parameter_order(source, state_index, before, arg_root, arg_offset,
-            self.value_payloads[other], 8, guard, truth, strict) {
+            slot, 8, guard, truth, strict) {
             1 -> 1
             _ -> fallback(place, allow_origin)
         }

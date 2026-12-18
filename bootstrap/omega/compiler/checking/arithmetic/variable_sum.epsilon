@@ -432,15 +432,62 @@ machine OmegaScalarCompiler::match_sum_cancel_two_subs(@mutable self, state: i32
 machine OmegaScalarCompiler::reduce_sum_cancel_extra(@mutable self, state: i32, before: i32,
     base: i32, minuend: i32, extra: i32,
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
-    transition relation {
-        OmegaSumRelation::AtMost -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
-        OmegaSumRelation::Strict -> check_strict()
-        OmegaSumRelation::Equal -> 0
+    transition self.same_cancel_term(state, base, extra) {
+        1 -> exact_cancel()
+        _ -> drop_extra()
+    }
+    machine exact_cancel() {
+        transition self.exact_term_bounds_limit(state, minuend, limit, relation) {
+            1 -> 1
+            _ -> drop_extra()
+        }
+    }
+    machine drop_extra() {
+        transition relation {
+            OmegaSumRelation::AtMost -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
+            OmegaSumRelation::Strict -> check_strict()
+            OmegaSumRelation::Equal -> 0
+        }
     }
     machine check_strict() {
         transition self.interval_literal(extra) >= 1 {
             true -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
             _ -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::Strict, guard, truth)
+        }
+    }
+}
+
+// Prove `term <relation> limit` directly from exact identity or exact subtraction
+// `term == limit - sub` (since checked exact subtraction guarantees `sub <= limit`).
+machine OmegaScalarCompiler::exact_term_bounds_limit(@mutable self, state: i32,
+    term: i32, limit: i32, relation: OmegaSumRelation) -> i32 {
+    transition self.same_sum_operand(state, term, limit) {
+        1 -> same_rel()
+        _ -> check_sub(self.exact_sum_binary_row(state, term, 1))
+    }
+    machine same_rel() {
+        transition relation {
+            OmegaSumRelation::Strict -> 0
+            _ -> 1
+        }
+    }
+    machine check_sub(s_idx: i32) {
+        transition s_idx >= 0 {
+            true -> sub_row(self.parser.binary_expressions[s_idx])
+            _ -> 0
+        }
+    }
+    machine sub_row(row: OmegaBinaryExpressionSyntax) {
+        transition self.same_sum_operand(state, row.left, limit) {
+            1 -> sub_rel(row.right)
+            _ -> 0
+        }
+    }
+    machine sub_rel(sub: i32) {
+        transition relation {
+            OmegaSumRelation::AtMost -> 1
+            OmegaSumRelation::Strict -> self.interval_literal(sub) >= 1
+            OmegaSumRelation::Equal -> self.interval_literal(sub) == 0
         }
     }
 }

@@ -29394,6 +29394,207 @@ machine main() -> u8 { 42u8 }
     )
 
 
+def source_subsystem_subrange_const_borrow_and_wide_field_cases():
+    """PR #143: subrange SliceExtent + cancellation, match-arm call bounds, slice/call +1, unchanged mut-local copy, const array borrow, and tag-18 wide u32::MAX field ensures."""
+    pos_subrange_match = b"""data Span { start: u64; end: u64; }
+machine accept_span(items: @[u64], span: Span) -> u64
+    requires span.start <= span.end
+    requires span.end <= items.length
+{
+    span.end - span.start
+}
+machine find_end(limit: u64, start: u64) -> u64
+    requires start <= limit
+    ensures result <= limit
+{
+    start
+}
+machine subrange_cancel(items: @[u64], low: u64, last_index: u64) -> u64
+    requires low <= items.length
+    requires last_index >= 1u64
+    requires last_index <= items.length
+{
+    let sub: @[u64] = @items[low..items.length];
+    transition last_index <= sub.length {
+        true -> {
+            let rem: u64 = 1u64 + (last_index - 1u64);
+            let head: @[u64] = @sub[0u64..rem];
+            head.length
+        },
+        false -> 0u64
+    }
+}
+machine call_in_match(items: @[u64], flag: bool, start: u64, sp: Span) -> u64
+    requires items.length <= 16u64
+    requires start <= 16u64
+    requires sp.start <= sp.end
+    requires sp.end <= items.length
+{
+    let chosen: u64 = match flag {
+        true -> find_end(16u64, start),
+        false -> start
+    };
+    let chosen8: u8 = chosen as u8;
+    let lhs: u64 = accept_span(@items[..], sp);
+    match lhs == 2u64 && chosen8 == 2u8 { true -> 4u64, false -> 0u64 }
+}
+machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let a: u64 = subrange_cancel(@arr[..], 1u64, 2u64);
+    let sp: Span = Span { start: 0u64, end: 2u64 };
+    let b: u64 = call_in_match(@arr[..], true, 2u64, sp);
+    match a == 2u64 && b == 4u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_succ_and_mut_local = b"""data Frame { count: u64; }
+machine need_small(frame: @Frame) -> u64
+    requires frame.count <= 8u64
+{
+    frame.count
+}
+machine clamp_upper(value: u64, limit: u64) -> u64
+    ensures result <= limit
+{
+    match value <= limit {
+        true -> value,
+        false -> limit
+    }
+}
+machine step_counts(items: @[u64], cursor: u64, total: u64, flag: bool, frame_in: Frame) -> u64
+    requires cursor < items.length
+    requires total < items.length
+    requires frame_in.count <= 8u64
+{
+    let next_cursor: u64 = cursor + 1u64;
+    let inc: u64 = match flag { true -> 1u64, false -> 0u64 };
+    let next_total: u64 = total + inc;
+    let clamped: u64 = clamp_upper(cursor, items.length);
+    let bumped: u64 = match clamped != items.length {
+        true -> clamped + 1u64,
+        false -> clamped
+    };
+    mutable frame: Frame = frame_in;
+    let kept: u64 = need_small(@frame);
+    match next_cursor == 2u64 && next_total == 2u64 && bumped == 2u64 && kept == 3u64 {
+        true -> 42u64,
+        false -> 1u64
+    }
+}
+machine main() -> u8 {
+    let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let fr: Frame = Frame { count: 3u64 };
+    let r: u64 = step_counts(@arr[..], 1u64, 1u64, true, fr);
+    match r == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_const_borrow_wide_field = b"""const MAGIC: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+data Header { count: u64; }
+machine read_first(buf: @[u8; 4]) -> u8 {
+    buf[0u64]
+}
+machine decode_header(value: u64) -> Header
+    ensures result.count <= 4294967295u64
+{
+    transition value <= 4294967295u64 {
+        true -> Header { count: value },
+        false -> Header { count: 0u64 }
+    }
+}
+machine main() -> u8 {
+    let hdr: Header = decode_header(40u64);
+    let narrow: u32 = hdr.count as u32;
+    let magic0: u8 = read_first(@MAGIC);
+    match narrow == 40u32 && magic0 == 42u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_const_mut_borrow = b"""const MAGIC: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+machine touch(buf: @mutable [u8; 4]) -> u8 {
+    buf[0u64] = 1u8;
+    42u8
+}
+machine main() -> u8 {
+    touch(@mutable MAGIC)
+}
+"""
+    neg_mut_local_mutated = b"""data Frame { count: u64; }
+machine need_small(frame: @Frame) -> u64
+    requires frame.count <= 8u64
+{
+    frame.count
+}
+machine bad_copy(frame_in: Frame) -> u64
+    requires frame_in.count <= 8u64
+{
+    mutable frame: Frame = frame_in;
+    frame.count = 99u64;
+    need_small(@frame)
+}
+machine main() -> u8 {
+    let _r: u64 = bad_copy(Frame { count: 3u64 });
+    42u8
+}
+"""
+    neg_wide_field_overflow = b"""data Header { count: u64; }
+machine bad_header() -> Header
+    ensures result.count <= 4294967295u64
+{
+    Header { count: 4294967296u64 }
+}
+machine main() -> u8 {
+    let _h: Header = bad_header();
+    42u8
+}
+"""
+    neg_subrange_cancel_oob = b"""machine bad_subrange(items: @[u64], low: u64, last_index: u64) -> u64
+    requires low <= items.length
+    requires last_index >= 1u64
+    requires last_index < items.length
+{
+    let sub: @[u64] = @items[low..items.length];
+    transition last_index <= sub.length {
+        true -> {
+            let rem: u64 = 1u64 + last_index;
+            let head: @[u64] = @sub[0u64..rem];
+            head.length
+        },
+        false -> 0u64
+    }
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_small_upper_add_two = b"""machine bad_add_two(items: @[u64], total: u64, flag: bool) -> u64
+    requires total < items.length
+{
+    let inc: u64 = match flag { true -> 2u64, false -> 0u64 };
+    total + inc
+}
+machine main() -> u8 { 42u8 }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_subrange_match)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_succ_and_mut_local)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_const_borrow_wide_field)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_const_mut_borrow)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_mut_local_mutated)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_wide_field_overflow)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_subrange_cancel_oob)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_small_upper_add_two)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("subrange-extent-cancel-and-match-call-pr143", p1, 42),
+            ("succ-slice-call-upper-and-mut-local-bound-pr143", p2, 42),
+            ("const-array-borrow-and-wide-field-ensures-pr143", p3, 42),
+        ],
+        [
+            ("const-array-mut-borrow-refused-pr143", n1, (1, n1r[0][1] + neg_const_mut_borrow.index(b"@mutable MAGIC"))),
+            ("mut-local-record-mutated-bound-refused-pr143", n2, (2, n2r[0][1] + neg_mut_local_mutated.index(b"need_small(@frame)"))),
+            ("wide-field-ensures-overflow-refused-pr143", n3, (2, n3r[0][1] + neg_wide_field_overflow.index(b"ensures result.count"))),
+            ("subrange-extent-cancel-oob-refused-pr143", n4, (2, n4r[0][1] + neg_subrange_cancel_oob.index(b"..rem"))),
+            ("wide-sum-small-upper-unproved-refused-pr143", n5, (2, n5r[0][1] + neg_small_upper_add_two.index(b"+ inc"))),
+        ],
+    )
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -29835,6 +30036,9 @@ if __name__ == "__main__":
     pm_pr144_pos, pm_pr144_neg = post_match_join_strict_ne_transitivity_and_transfer_field_ensures_cases()
     programs.extend(pm_pr144_pos)
     refusals.extend(pm_pr144_neg)
+    ss_pr143_pos, ss_pr143_neg = source_subsystem_subrange_const_borrow_and_wide_field_cases()
+    programs.extend(ss_pr143_pos)
+    refusals.extend(ss_pr143_neg)
     run_cases(__doc__, programs, refusals)
 
 
