@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_host_import_policies" };
-    _ = builder.tests.group::<|hiptest|::HostImportPoliciesTests::run>();
+    _ = builder.tests.group::<|hiptest|::HostImportPoliciesTests::run, |hiptest|::run_host_import_policies_test>();
 }

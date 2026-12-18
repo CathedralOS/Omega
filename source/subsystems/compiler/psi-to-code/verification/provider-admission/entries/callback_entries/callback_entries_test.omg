@@ -6,6 +6,15 @@ public trait CallbackEntriesTests {
         reaches none;
 }
 
+public data CallbackEntriesTestFn = machine() crashes? Trap reaches none;
+
+public machine run_callback_entries_test<const Test: CallbackEntriesTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -6,6 +6,15 @@ public trait TerminalAuthorityPolicyTests {
         reaches none;
 }
 
+public data TerminalAuthorityPolicyTestFn = machine() crashes? Trap reaches none;
+
+public machine run_terminal_authority_policy_test<const Test: TerminalAuthorityPolicyTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

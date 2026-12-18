@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_external_mechanisms" };
-    _ = builder.tests.group::<|emtest|::ExternalMechanismsTests::run>();
+    _ = builder.tests.group::<|emtest|::ExternalMechanismsTests::run, |emtest|::run_external_mechanisms_test>();
 }

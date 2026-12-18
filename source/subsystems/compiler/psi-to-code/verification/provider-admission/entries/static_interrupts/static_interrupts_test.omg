@@ -6,6 +6,15 @@ public trait StaticInterruptsTests {
         reaches none;
 }
 
+public data StaticInterruptsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_static_interrupts_test<const Test: StaticInterruptsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

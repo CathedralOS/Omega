@@ -144,8 +144,9 @@ pub(super) fn prepare(
         let installation = (registration.machine, registration.operation);
         let first = ordered_entries
             .partition_point(|entry| (entry.machine, entry.operation) < installation);
-        let last = ordered_entries
-            .partition_point(|entry| (entry.machine, entry.operation) <= installation);
+        let last = first
+            + ordered_entries[first..]
+                .partition_point(|entry| (entry.machine, entry.operation) == installation);
         if first == last && helper_roots.binary_search(&installation).is_err() {
             continue;
         }
@@ -400,16 +401,25 @@ pub(super) fn prepare(
                 machine: body,
             });
         }
-        gates.sort_unstable();
+        if gates.len() > 1 && !gates.is_sorted() {
+            gates.sort_unstable();
+        }
         if gates.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("installed callbacks overlap one hardware gate".into());
         }
-        if anchor.is_none() && reached.binary_search(&installation).is_ok() {
+        let installation_reached = reached.binary_search(&installation).is_ok();
+        if anchor.is_none() && installation_reached {
             return Err("executing installation has no designated timer gate".into());
         }
-        acknowledgement_entries.sort_unstable_by_key(|entry| entry.application);
-        fatal_entries.sort_unstable_by_key(|entry| entry.application);
-        if reached.binary_search(&installation).is_ok() {
+        if acknowledgement_entries.len() > 1
+            && !acknowledgement_entries.is_sorted_by_key(|entry| entry.application)
+        {
+            acknowledgement_entries.sort_unstable_by_key(|entry| entry.application);
+        }
+        if fatal_entries.len() > 1 && !fatal_entries.is_sorted_by_key(|entry| entry.application) {
+            fatal_entries.sort_unstable_by_key(|entry| entry.application);
+        }
+        if installation_reached {
             require_authorized_software_interrupt_targets(&work_closure, &acknowledgement_entries)?;
         }
         let mut installation_assumptions = Vec::new();

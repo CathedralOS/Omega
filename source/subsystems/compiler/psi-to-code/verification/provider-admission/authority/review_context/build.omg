@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_review_context" };
-    _ = builder.tests.group::<|rctest|::ReviewContextTests::run>();
+    _ = builder.tests.group::<|rctest|::ReviewContextTests::run, |rctest|::run_review_context_test>();
 }

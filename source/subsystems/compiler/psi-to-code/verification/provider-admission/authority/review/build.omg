@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_authority_review" };
-    _ = builder.tests.group::<|artest|::AuthorityReviewTests::run>();
+    _ = builder.tests.group::<|artest|::AuthorityReviewTests::run, |artest|::run_authority_review_test>();
 }
