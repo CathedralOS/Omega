@@ -608,34 +608,34 @@ public machine encode_export_trie_slice(
 
         machine sift_down_edges(
             arr: @mutable [TrieEdge],
-            root: u64,
-            heap_len: u64,
-            fuel: u64
+            root_index: u64,
+            heap_len: u64
         )
-            requires heap_len <= arr.length && root < heap_len
+            requires heap_len <= arr.length && root_index < heap_len
             reaches none
-            terminates by fuel
+            terminates by heap_len - root_index
         {
-            match fuel > 0u64 && root <= 4611686018427387903u64 {
+            let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+            transition root_index < remaining_after_root {
                 true -> {
-                    let doubled: u64 = root + root;
-                    let left: u64 = doubled + 1u64;
-                    match left < heap_len {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_len - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let largest: u64 = match right < heap_len && arr[right].byte > arr[left].byte {
-                                true -> right,
-                                false -> left
-                            };
-                            match arr[largest].byte > arr[root].byte {
-                                true -> {
-                                    let tmp: TrieEdge = arr[root];
-                                    arr[root] = arr[largest];
-                                    arr[largest] = tmp;
-                                    sift_down_edges(arr, largest, heap_len, fuel - 1u64)
-                                },
-                                false -> {}
+                            let right_child: u64 = heap_len - (tail_count - 1u64);
+                            match arr[right_child].byte > arr[left_child].byte {
+                                true -> right_child,
+                                false -> left_child
                             }
+                        },
+                        false -> left_child
+                    };
+                    transition heap_len - largest_child < heap_len - root_index && arr[largest_child].byte > arr[root_index].byte {
+                        true -> {
+                            let tmp: TrieEdge = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_edges(arr, largest_child, heap_len)
                         },
                         false -> {}
                     }
@@ -657,7 +657,7 @@ public machine encode_export_trie_slice(
                 true -> {},
                 false -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_edges(arr, root, len, 64u64);
+                    sift_down_edges(arr, root, len);
                     heapify_edges(arr, len, root)
                 }
             }
@@ -678,7 +678,7 @@ public machine encode_export_trie_slice(
                     let max_elem: TrieEdge = arr[0u64];
                     arr[0u64] = arr[last];
                     arr[last] = max_elem;
-                    sift_down_edges(arr, 0u64, last, 64u64);
+                    sift_down_edges(arr, 0u64, last);
                     drain_heap_edges(arr, last)
                 }
             }
@@ -1229,33 +1229,34 @@ public machine validate_export_trie_structure_slice(
 
     machine sift_down_extents(
         arr: @mutable [TrieExtent],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= arr.length && root < heap_len
+        requires heap_len <= arr.length && root_index < heap_len
         reaches none
-        terminates by fuel
+        terminates by heap_len - root_index
     {
-        match fuel > 0u64 && root <= 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left: u64 = root + root + 1u64;
-                match left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && arr[right].start > arr[left].start {
-                            true -> right,
-                            false -> left
-                        };
-                        match arr[largest].start > arr[root].start {
-                            true -> {
-                                let tmp: TrieExtent = arr[root];
-                                arr[root] = arr[largest];
-                                arr[largest] = tmp;
-                                sift_down_extents(arr, largest, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match arr[right_child].start > arr[left_child].start {
+                            true -> right_child,
+                            false -> left_child
                         }
+                    },
+                    false -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && arr[largest_child].start > arr[root_index].start {
+                    true -> {
+                        let tmp: TrieExtent = arr[root_index];
+                        arr[root_index] = arr[largest_child];
+                        arr[largest_child] = tmp;
+                        sift_down_extents(arr, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -1277,7 +1278,7 @@ public machine validate_export_trie_structure_slice(
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_extents(arr, root, len, 64u64);
+                sift_down_extents(arr, root, len);
                 heapify_extents(arr, len, root)
             }
         }
@@ -1298,7 +1299,7 @@ public machine validate_export_trie_structure_slice(
                 let max_elem: TrieExtent = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = max_elem;
-                sift_down_extents(arr, 0u64, last, 64u64);
+                sift_down_extents(arr, 0u64, last);
                 drain_heap_extents(arr, last)
             }
         }
