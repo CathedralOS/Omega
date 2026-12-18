@@ -448,3 +448,32 @@ public machine unit_stores_lower_move_structural_field_into(
 ) -> |sol|::StorageLoweringOut {
     |sol|::lower_move_structural_field_into(counts, homes, refs, header, path, origins)
 }
+
+public machine unit_stores_lower_establish_zeroed_structural_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    op_id: u64,
+    place: u64,
+    multiplicity: u8,
+    has_claims: bool,
+    quals_empty: bool,
+    proj_quals_empty: bool,
+    layout_spec: |sol|::HomeLayoutSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_establish_zeroed_structural_into(counts, homes, op_id, place, multiplicity, has_claims, quals_empty, proj_quals_empty, layout_spec)
+}
+
+public machine unit_stores_prepare_pointer_slots_into(
+    readable: bool,
+    raw: @[|usc|::RawPointerSlot],
+    out: @mutable [|usc|::PreparedPointerSlot]
+) -> u8 {
+    |usc|::prepare_pointer_slots_into(readable, raw, out)
+}
+
+public machine unit_stores_merge_borrowed_arrival_slices(
+    left_slots: @mutable [|usc|::BorrowedArrivalSlot],
+    right_slots: @[|usc|::BorrowedArrivalSlot]
+) {
+    |usc|::merge_borrowed_arrival_slices(left_slots, right_slots);
+}
