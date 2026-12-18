@@ -11,6 +11,12 @@ scalar_array_and_value_transport.omg:
 Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
 */
 
+public const MAX_DERIVATION_EDGES: u64 = 1048576u64;
+public const MAX_SCALAR_ARRAY_ELEMENTS: u64 = 1048576u64;
+public const MAX_REQUIRED_VALUE_ROOTS: u64 = 1048576u64;
+public const MAX_REQUIRED_VALUE_EDGES: u64 = 4194304u64;
+public const MAX_REQUIRED_VALUE_BUDGET: u64 = 5242881u64;
+
 public data PlaceDerivationEdge [copy] {
     source_place_id: u32;
     destination_place_id: u32;
@@ -64,7 +70,7 @@ public machine propagate_immutable_byte_sequences(
     written_places: @[u32],
     is_immutable_sequence: @mutable [bool]
 ) -> bool
-    requires derived_edges.length <= 1024u64
+    requires derived_edges.length <= MAX_DERIVATION_EDGES
 {
     match all_edges_in_bounds(derived_edges, is_immutable_sequence.length, 0u64) && all_writes_in_bounds(written_places, is_immutable_sequence.length, 0u64) {
         false -> false,
@@ -195,6 +201,214 @@ public machine propagate_immutable_byte_sequences(
     }
 }
 
+// O(P + E) CSR BFS immutable byte-sequence propagation + fail-closed write check.
+// Each place enters `worklist` at most once (initial seeds or false->true flip),
+// so `worklist.length >= is_immutable_sequence.length` is always sufficient.
+public machine propagate_immutable_byte_sequences_csr(
+    csr_offsets: @[u32],
+    csr_destinations: @[u32],
+    written_places: @[u32],
+    is_immutable_sequence: @mutable [bool],
+    worklist: @mutable [u32]
+) -> bool {
+    let place_count: u64 = is_immutable_sequence.length;
+    match place_count <= 0xfffffffeu64 && csr_offsets.length == place_count + 1u64 && worklist.length >= place_count && csr_offsets_valid(
+            csr_offsets,
+            csr_destinations.length,
+            place_count
+        ) && all_u32_in_bounds(csr_destinations, place_count, 0u64) && all_u32_in_bounds(written_places, place_count, 0u64) {
+        false -> false,
+        true -> {
+            let seeded_tail: u64 = seed_initial_immutable(@is_immutable_sequence[..], worklist, 0u64, 0u64);
+            let _final_tail: u64 = bfs_drain_csr(csr_offsets, csr_destinations, is_immutable_sequence, worklist, 0u64, seeded_tail);
+            !any_written_immutable(written_places, @is_immutable_sequence[..], 0u64)
+        }
+    }
+
+    machine csr_offsets_valid(
+        offsets: @[u32],
+        edge_count: u64,
+        node_count: u64
+    ) -> bool
+        requires node_count <= 0xfffffffeu64
+        requires offsets.length == node_count + 1u64
+    {
+        match offsets[0u64] == 0u32 && (offsets[node_count] as u64) == edge_count {
+            false -> false,
+            true -> check_non_decreasing(offsets, 0u64, node_count)
+        }
+
+        machine check_non_decreasing(
+            offsets: @[u32],
+            idx: u64,
+            node_count: u64
+        ) -> bool
+            requires node_count <= 0xfffffffeu64
+            requires offsets.length == node_count + 1u64
+            requires idx <= node_count
+            terminates by node_count - idx
+        {
+            transition idx < node_count {
+                false -> true,
+                true ->
+                    match offsets[idx] <= offsets[idx + 1u64] {
+                        false -> false,
+                        true -> check_non_decreasing(offsets, idx + 1u64, node_count)
+                    }
+            }
+        }
+    }
+
+    machine all_u32_in_bounds(
+        items: @[u32],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            false -> true,
+            true ->
+                match (items[idx] as u64) < limit {
+                    false -> false,
+                    true -> all_u32_in_bounds(items, limit, idx + 1u64)
+                }
+        }
+    }
+
+    machine seed_initial_immutable(
+        is_immutable_sequence: @[bool],
+        worklist: @mutable [u32],
+        place_idx: u64,
+        tail: u64
+    ) -> u64
+        requires is_immutable_sequence.length <= 0xfffffffeu64
+        requires is_immutable_sequence.length <= worklist.length
+        requires place_idx <= is_immutable_sequence.length
+        requires tail <= place_idx
+        ensures result <= is_immutable_sequence.length
+        terminates by is_immutable_sequence.length - place_idx
+    {
+        transition place_idx < is_immutable_sequence.length {
+            false -> tail,
+            true ->
+                match is_immutable_sequence[place_idx] {
+                    false -> seed_initial_immutable(is_immutable_sequence, worklist, place_idx + 1u64, tail),
+                    true -> {
+                        worklist[tail] = place_idx as u32;
+                        seed_initial_immutable(is_immutable_sequence, worklist, place_idx + 1u64, tail + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine visit_outgoing_csr(
+        csr_destinations: @[u32],
+        is_immutable_sequence: @mutable [bool],
+        worklist: @mutable [u32],
+        edge_idx: u64,
+        edge_end: u64,
+        tail: u64
+    ) -> u64
+        requires edge_idx <= edge_end
+        requires edge_end <= csr_destinations.length
+        requires is_immutable_sequence.length <= worklist.length
+        requires tail <= is_immutable_sequence.length
+        ensures result <= is_immutable_sequence.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> tail,
+            true -> {
+                let dst_id: u32 = csr_destinations[edge_idx];
+                let dst_pos: u64 = dst_id as u64;
+                transition dst_pos < is_immutable_sequence.length {
+                    false -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail),
+                    true ->
+                        match is_immutable_sequence[dst_pos] {
+                            true -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail),
+                            false -> {
+                                is_immutable_sequence[dst_pos] = true;
+                                transition tail < is_immutable_sequence.length {
+                                    false -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail),
+                                    true -> {
+                                        worklist[tail] = dst_id;
+                                        visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_drain_csr(
+        csr_offsets: @[u32],
+        csr_destinations: @[u32],
+        is_immutable_sequence: @mutable [bool],
+        worklist: @mutable [u32],
+        head: u64,
+        tail: u64
+    ) -> u64
+        requires is_immutable_sequence.length <= 0xfffffffeu64
+        requires csr_offsets.length == is_immutable_sequence.length + 1u64
+        requires is_immutable_sequence.length <= worklist.length
+        requires head <= tail
+        requires tail <= is_immutable_sequence.length
+        ensures result <= is_immutable_sequence.length
+        terminates by is_immutable_sequence.length - head
+    {
+        transition head < tail {
+            false -> tail,
+            true -> {
+                let src_pos: u64 = worklist[head] as u64;
+                transition src_pos < is_immutable_sequence.length {
+                    false -> bfs_drain_csr(csr_offsets, csr_destinations, is_immutable_sequence, worklist, head + 1u64, tail),
+                    true -> {
+                        let start: u64 = csr_offsets[src_pos] as u64;
+                        let end: u64 = csr_offsets[src_pos + 1u64] as u64;
+                        let next_tail: u64 = match start <= end && end <= csr_destinations.length {
+                            false -> tail,
+                            true -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, start, end, tail)
+                        };
+                        let bounded_tail: u64 = match next_tail >= head + 1u64 {
+                            true -> next_tail,
+                            false -> head + 1u64
+                        };
+                        bfs_drain_csr(csr_offsets, csr_destinations, is_immutable_sequence, worklist, head + 1u64, bounded_tail)
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_written_immutable(
+        written_places: @[u32],
+        is_immutable_sequence: @[bool],
+        write_index: u64
+    ) -> bool
+        requires write_index <= written_places.length
+        terminates by written_places.length - write_index
+    {
+        transition write_index < written_places.length {
+            false -> false,
+            true -> {
+                let place_position: u64 = written_places[write_index] as u64;
+                transition place_position < is_immutable_sequence.length {
+                    false -> true,
+                    true ->
+                        match is_immutable_sequence[place_position] {
+                            true -> true,
+                            false -> any_written_immutable(written_places, is_immutable_sequence, write_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ByteSliceArrayAliasPlan::analyze` consecutive constant-offset
 // `ByteSequenceRead` matching for an `EstablishScalarArray` element list.
 public machine match_consecutive_byte_reads(
@@ -202,7 +416,7 @@ public machine match_consecutive_byte_reads(
     block_reads: @[BlockByteRead],
     matched_read_operations_out: @mutable [u32]
 ) -> ByteSliceAliasMatch
-    requires element_values.length <= 1024u64
+    requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
     requires matched_read_operations_out.length >= element_values.length
 {
     transition element_values.length == 0u64 {
@@ -275,7 +489,7 @@ public machine match_consecutive_byte_reads(
         matched_sequence_place_id: u32,
         base_offset: u64
     ) -> ByteSliceAliasMatch
-        requires element_values.length <= 1024u64
+        requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
         requires ordinal <= element_values.length
         requires base_offset <= 4294967295u64
         terminates by element_values.length - ordinal
@@ -356,7 +570,7 @@ public machine match_consecutive_byte_reads_sorted(
     sorted_block_reads: @[BlockByteRead],
     matched_read_operations_out: @mutable [u32]
 ) -> ByteSliceAliasMatch
-    requires element_values.length <= 1024u64
+    requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
     requires sorted_block_reads.length <= 1048576u64
     requires matched_read_operations_out.length >= element_values.length
 {
@@ -471,7 +685,7 @@ public machine match_consecutive_byte_reads_sorted(
         matched_sequence_place_id: u32,
         base_offset: u64
     ) -> ByteSliceAliasMatch
-        requires element_values.length <= 1024u64
+        requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
         requires sorted_block_reads.length <= 1048576u64
         requires ordinal <= element_values.length
         requires base_offset <= 4294967295u64
@@ -597,8 +811,8 @@ public machine compute_required_values_bitset(
     words: @mutable [u64],
     worklist: @mutable [u32]
 ) -> u64
-    requires initial_roots.length <= 512u64
-    requires dependency_edges.length <= 1024u64
+    requires initial_roots.length <= MAX_REQUIRED_VALUE_ROOTS
+    requires dependency_edges.length <= MAX_REQUIRED_VALUE_EDGES
     requires worklist.length >= initial_roots.length + dependency_edges.length
 {
     clear_words(words, 0u64);
@@ -689,9 +903,9 @@ public machine compute_required_values_bitset(
         remaining_steps: u64
     ) -> DrainResult
         requires worklist_length <= worklist.length
-        requires marked_count <= 4096u64
-        requires remaining_steps <= 4096u64
-        requires marked_count + remaining_steps <= 4096u64
+        requires marked_count <= MAX_REQUIRED_VALUE_BUDGET
+        requires remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
+        requires marked_count + remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
         terminates by remaining_steps
     {
         transition worklist_length > 0u64 {
@@ -718,6 +932,214 @@ public machine compute_required_values_bitset(
                                         match pushed.ok {
                                             false -> DrainResult { ok: false, marked_count: 0u64 },
                                             true -> drain_worklist(edges, words, worklist, pushed.length, marked_count + 1u64, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(V + E) CSR worklist propagation over `(parameter -> argument)` dependency edges
+// into a dense 64-bit word bitset. Fails closed (clearing `words` and returning 0)
+// if CSR offsets are invalid or any reachable value overflows `words` or `worklist`.
+public machine compute_required_values_bitset_csr(
+    initial_roots: @[u32],
+    csr_offsets: @[u32],
+    csr_arguments: @[u32],
+    words: @mutable [u64],
+    worklist: @mutable [u32]
+) -> u64
+    requires initial_roots.length <= MAX_REQUIRED_VALUE_ROOTS
+    requires csr_arguments.length <= MAX_REQUIRED_VALUE_EDGES
+    requires worklist.length >= initial_roots.length + csr_arguments.length
+{
+    clear_words_csr(words, 0u64);
+    match csr_offsets.length > 0u64 && csr_offsets_non_decreasing(csr_offsets, csr_arguments.length) {
+        false -> 0u64,
+        true -> {
+            let seeded_length: u64 = copy_roots_csr(initial_roots, worklist, 0u64);
+            let step_budget: u64 = initial_roots.length + csr_arguments.length + 1u64;
+            let drained: DrainResult = drain_worklist_csr(csr_offsets, csr_arguments, words, worklist, seeded_length, 0u64, step_budget);
+            match drained.ok {
+                true -> drained.marked_count,
+                false -> {
+                    clear_words_csr(words, 0u64);
+                    0u64
+                }
+            }
+        }
+    }
+
+    machine clear_words_csr(
+        words: @mutable [u64],
+        word_index: u64
+    )
+        requires word_index <= words.length
+        terminates by words.length - word_index
+    {
+        transition word_index < words.length {
+            false -> {},
+            true -> {
+                words[word_index] = 0u64;
+                clear_words_csr(words, word_index + 1u64)
+            }
+        }
+    }
+
+    machine csr_offsets_non_decreasing(
+        offsets: @[u32],
+        arg_count: u64
+    ) -> bool
+        requires offsets.length > 0u64
+    {
+        let last_idx: u64 = offsets.length - 1u64;
+        match offsets[0u64] == 0u32 && (offsets[last_idx] as u64) == arg_count {
+            false -> false,
+            true -> scan_offsets(offsets, 0u64, last_idx)
+        }
+
+        machine scan_offsets(
+            offsets: @[u32],
+            idx: u64,
+            last_idx: u64
+        ) -> bool
+            requires last_idx < offsets.length
+            requires idx <= last_idx
+            terminates by last_idx - idx
+        {
+            transition idx < last_idx {
+                false -> true,
+                true ->
+                    match offsets[idx] <= offsets[idx + 1u64] {
+                        false -> false,
+                        true -> scan_offsets(offsets, idx + 1u64, last_idx)
+                    }
+            }
+        }
+    }
+
+    machine copy_roots_csr(
+        roots: @[u32],
+        worklist: @mutable [u32],
+        root_index: u64
+    ) -> u64
+        requires roots.length <= worklist.length
+        requires root_index <= roots.length
+        ensures result <= worklist.length
+        terminates by roots.length - root_index
+    {
+        transition root_index < roots.length {
+            false -> roots.length,
+            true -> {
+                worklist[root_index] = roots[root_index];
+                copy_roots_csr(roots, worklist, root_index + 1u64)
+            }
+        }
+    }
+
+    machine push_csr_slice(
+        csr_arguments: @[u32],
+        edge_idx: u64,
+        edge_end: u64,
+        worklist: @mutable [u32],
+        worklist_length: u64
+    ) -> PushDepsResult
+        requires edge_idx <= edge_end
+        requires edge_end <= csr_arguments.length
+        requires worklist_length <= worklist.length
+        ensures result.length <= worklist.length
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false -> PushDepsResult { ok: true, length: worklist_length },
+            true -> {
+                transition worklist_length < worklist.length {
+                    false -> PushDepsResult { ok: false, length: worklist_length },
+                    true -> {
+                        worklist[worklist_length] = csr_arguments[edge_idx];
+                        push_csr_slice(csr_arguments, edge_idx + 1u64, edge_end, worklist, worklist_length + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_worklist_csr(
+        csr_offsets: @[u32],
+        csr_arguments: @[u32],
+        words: @mutable [u64],
+        worklist: @mutable [u32],
+        worklist_length: u64,
+        marked_count: u64,
+        remaining_steps: u64
+    ) -> DrainResult
+        requires csr_offsets.length > 0u64
+        requires worklist_length <= worklist.length
+        requires marked_count <= MAX_REQUIRED_VALUE_BUDGET
+        requires remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
+        requires marked_count + remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
+        terminates by remaining_steps
+    {
+        transition worklist_length > 0u64 {
+            false -> DrainResult { ok: true, marked_count: marked_count },
+            true -> {
+                transition remaining_steps > 0u64 {
+                    false -> DrainResult { ok: false, marked_count: 0u64 },
+                    true -> {
+                        let top_index: u64 = worklist_length - 1u64;
+                        let value_id: u32 = worklist[top_index];
+                        let bit_position: u64 = value_id as u64;
+                        let word_index: u64 = bit_position / 64u64;
+                        let bit_offset: u64 = bit_position % 64u64;
+                        transition word_index < words.length {
+                            false -> DrainResult { ok: false, marked_count: 0u64 },
+                            true -> {
+                                let mask: u64 = bit_mask_u64(bit_offset);
+                                let old_word: u64 = words[word_index];
+                                match (old_word & mask) != 0u64 {
+                                    true -> drain_worklist_csr(csr_offsets, csr_arguments, words, worklist, top_index, marked_count, remaining_steps - 1u64),
+                                    false -> {
+                                        words[word_index] = old_word | mask;
+                                        let param_count: u64 = csr_offsets.length - 1u64;
+                                        match bit_position < param_count {
+                                            false ->
+                                                drain_worklist_csr(
+                                                    csr_offsets,
+                                                    csr_arguments,
+                                                    words,
+                                                    worklist,
+                                                    top_index,
+                                                    marked_count + 1u64,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            true -> {
+                                                let start: u64 = csr_offsets[bit_position] as u64;
+                                                let end: u64 = csr_offsets[bit_position + 1u64] as u64;
+                                                match start <= end && end <= csr_arguments.length {
+                                                    false -> DrainResult { ok: false, marked_count: 0u64 },
+                                                    true -> {
+                                                        let pushed: PushDepsResult = push_csr_slice(csr_arguments, start, end, worklist, top_index);
+                                                        match pushed.ok {
+                                                            false -> DrainResult { ok: false, marked_count: 0u64 },
+                                                            true ->
+                                                                drain_worklist_csr(
+                                                                    csr_offsets,
+                                                                    csr_arguments,
+                                                                    words,
+                                                                    worklist,
+                                                                    pushed.length,
+                                                                    marked_count + 1u64,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
