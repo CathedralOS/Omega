@@ -1777,3 +1777,59 @@ public machine test_structural_type_has_borrowed_storage_fails_closed_on_bad_spa
     assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 4u64));
     assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 6u64));
 }
+
+machine fill_72_scalar_children(
+    children: @mutable [|verify_mod|::StructuralTypeChild],
+    index: u64
+)
+    requires children.length >= 72u64
+    requires index <= 72u64
+    terminates by 72u64 - index
+{
+    transition index < 72u64 {
+        false -> {},
+        true -> {
+            children[index] = |verify_mod|::StructuralTypeChild { field_ordinal: index, child_type_identifier: 2u64 };
+            fill_72_scalar_children(children, index + 1u64)
+        }
+    }
+}
+
+public machine test_structural_type_has_borrowed_storage_into_beyond_64_children()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    let type_nodes: [|verify_mod|::StructuralTypeNode; 3] = [
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 1u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 0u64,
+            child_count: 72u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 2u64,
+            shape_kind: |verify_mod|::SHAPE_SCALAR_OR_OPAQUE,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 3u64,
+            shape_kind: |verify_mod|::SHAPE_REFERENCE,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    mutable type_children: [|verify_mod|::StructuralTypeChild; 72];
+    fill_72_scalar_children(@mutable type_children[..], 0u64);
+
+    mutable worklist128: [u64; 128];
+    assert_true(!|verify_mod|::structural_type_has_borrowed_storage_into(@type_nodes[..], 3u64, @type_children[..], 1u64, @mutable worklist128[..]));
+
+    // Empty worklist fails closed (true).
+    mutable empty_worklist: [u64; 0];
+    assert_true(|verify_mod|::structural_type_has_borrowed_storage_into(@type_nodes[..], 3u64, @type_children[..], 1u64, @mutable empty_worklist[..]));
+
+    // Reference at child 71 (beyond old 64-slot cap) is detected as borrowed storage.
+    type_children[71u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 71u64, child_type_identifier: 3u64 };
+    assert_true(|verify_mod|::structural_type_has_borrowed_storage_into(@type_nodes[..], 3u64, @type_children[..], 1u64, @mutable worklist128[..]));
+}

@@ -394,9 +394,8 @@ machine validate_app_stack_loop(
     requires conformance_count <= conformances.length
     requires param_count <= params.length
     requires pending.length <= 1048576u64
-    requires visited.length >= 16u64
     requires sp <= pending.length
-    requires rem_unvisited <= 1024u64
+    requires rem_unvisited <= 1048576u64
     terminates by 1048577u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
@@ -406,15 +405,11 @@ machine validate_app_stack_loop(
             let idx: u64 = pending[top];
             match idx < arg_count {
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
-                true ->
-                    match idx >= 1024u64 {
-                        true -> STATIC_REACH_REFINEMENT_MISMATCH,
-                        false -> {
-                            let raw_word: u64 = idx >> 6u64;
-                            let word_idx: u64 = match raw_word < 16u64 {
-                                true -> raw_word,
-                                false -> 0u64
-                            };
+                true -> {
+                    let word_idx: u64 = idx >> 6u64;
+                    match word_idx < visited.length {
+                        false -> STATIC_REACH_REFINEMENT_MISMATCH,
+                        true -> {
                             let bit_mask: u64 = 1u64 << (idx & 63u64);
                             match (visited[word_idx] & bit_mask) != 0u64 {
                                 true ->
@@ -470,6 +465,7 @@ machine validate_app_stack_loop(
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -485,25 +481,28 @@ machine validate_root_apps_loop(
     params: @[StaticReachParamRow],
     param_count: u64,
     pending: @mutable [u64],
+    visited_words: @mutable [u64],
     index: u64
 ) -> u64
     requires root_count <= root_indices.length
     requires arg_count <= args.length
     requires conformance_count <= conformances.length
     requires param_count <= params.length
-    requires pending.length > 0u64
     requires index <= root_count
     terminates by root_count - index
 {
     match index < root_count {
         false -> STATIC_REACH_OK,
         true ->
-            match pending.length <= 1048576u64 {
+            match pending.length > 0u64 && pending.length <= 1048576u64 {
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                 true -> {
-                    mutable visited: [u64; 16];
-                    zero_app_visited(@mutable visited[..], 0u64);
+                    zero_app_visited(visited_words, 0u64);
                     pending[0u64] = root_indices[index];
+                    let init_rem: u64 = match arg_count <= 1048576u64 {
+                        true -> arg_count,
+                        false -> 1048576u64
+                    };
                     let status: u64 = validate_app_stack_loop(
                         args,
                         arg_count,
@@ -512,8 +511,8 @@ machine validate_root_apps_loop(
                         params,
                         param_count,
                         pending,
-                        @mutable visited[..],
-                        1024u64,
+                        visited_words,
+                        init_rem,
                         1u64
                     );
                     match status != STATIC_REACH_OK {
@@ -529,6 +528,7 @@ machine validate_root_apps_loop(
                                 params,
                                 param_count,
                                 pending,
+                                visited_words,
                                 index + 1u64
                             )
                     }
@@ -592,10 +592,9 @@ machine validate_generic_decls_loop(
     }
 }
 
-// Validate static reach metadata and generic callable declarations.
-// Mirrors `static_reach::validate`, returning immediately in O(1) for non-generic
-// modules before checking binder coverage or scanning applications.
-public machine validate_static_reach_module(
+// Validate static reach metadata and generic callable declarations using
+// caller-owned `pending` DFS stack and `visited_words` bitset slices.
+public machine validate_static_reach_module_into(
     machines: @[MachineMetaRow],
     machine_count: u64,
     sorted_requirements: @[u64],
@@ -612,7 +611,9 @@ public machine validate_static_reach_module(
     conformances: @[StaticConformanceRow],
     conformance_count: u64,
     generic_decls: @[GenericCallableDeclRow],
-    generic_decl_count: u64
+    generic_decl_count: u64,
+    pending: @mutable [u64],
+    visited_words: @mutable [u64]
 ) -> u64
     requires machine_count <= machines.length
     requires req_count <= sorted_requirements.length
@@ -654,7 +655,6 @@ public machine validate_static_reach_module(
                                     match param_status != STATIC_REACH_OK {
                                         true -> param_status,
                                         false -> {
-                                            mutable pending: [u64; 64] = zero_value::<[u64; 64]>();
                                             let app_status: u64 = validate_root_apps_loop(
                                                 app_roots,
                                                 app_root_count,
@@ -664,7 +664,8 @@ public machine validate_static_reach_module(
                                                 conformance_count,
                                                 params,
                                                 param_count,
-                                                @mutable pending[..],
+                                                pending,
+                                                visited_words,
                                                 0u64
                                             );
                                             match app_status != STATIC_REACH_OK {
@@ -689,4 +690,60 @@ public machine validate_static_reach_module(
                 }
             }
     }
+}
+
+// Validate static reach metadata and generic callable declarations.
+// Mirrors `static_reach::validate`, returning immediately in O(1) for non-generic
+// modules before checking binder coverage or scanning applications.
+public machine validate_static_reach_module(
+    machines: @[MachineMetaRow],
+    machine_count: u64,
+    sorted_requirements: @[u64],
+    req_count: u64,
+    sorted_undeclared: @[u64],
+    undecl_count: u64,
+    has_generic_binders: bool,
+    params: @[StaticReachParamRow],
+    param_count: u64,
+    app_roots: @[u64],
+    app_root_count: u64,
+    app_args: @[StaticAppArgRow],
+    app_arg_count: u64,
+    conformances: @[StaticConformanceRow],
+    conformance_count: u64,
+    generic_decls: @[GenericCallableDeclRow],
+    generic_decl_count: u64
+) -> u64
+    requires machine_count <= machines.length
+    requires req_count <= sorted_requirements.length
+    requires undecl_count <= sorted_undeclared.length
+    requires param_count <= params.length
+    requires app_root_count <= app_roots.length
+    requires app_arg_count <= app_args.length
+    requires conformance_count <= conformances.length
+    requires generic_decl_count <= generic_decls.length
+{
+    mutable pending: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable visited_words: [u64; 16] = zero_value::<[u64; 16]>();
+    validate_static_reach_module_into(
+        machines,
+        machine_count,
+        sorted_requirements,
+        req_count,
+        sorted_undeclared,
+        undecl_count,
+        has_generic_binders,
+        params,
+        param_count,
+        app_roots,
+        app_root_count,
+        app_args,
+        app_arg_count,
+        conformances,
+        conformance_count,
+        generic_decls,
+        generic_decl_count,
+        @mutable pending[..],
+        @mutable visited_words[..]
+    )
 }
