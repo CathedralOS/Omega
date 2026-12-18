@@ -17,6 +17,20 @@ public machine attach_native_bindings(
     |native_mod|::attach_native_bindings(selection_ids, has_evaluation, evaluation_id, output)
 }
 
+public machine attach_native_bindings_into(
+    selection_ids: @[u64],
+    has_evaluation: bool,
+    evaluation_id: u64,
+    out_rows: @mutable [|native_mod|::NativeBuildSupplyRow],
+    count: u64
+) -> |native_mod|::NativeBuildSupplyOutcome
+    reaches none
+    requires count <= out_rows.length
+    ensures result.count <= out_rows.length
+{
+    |native_mod|::attach_native_bindings_into(selection_ids, has_evaluation, evaluation_id, out_rows, count)
+}
+
 // --- stage_source_and_completions.omg ---
 
 public machine collect_product_subject_files(
@@ -59,4 +73,53 @@ public machine retain_authored_completion(
     reaches none
 {
     |stage_mod|::retain_authored_completion(table, entry)
+}
+
+public machine collect_product_subject_files_into(
+    initial_roots: @[u64],
+    selected_files: @[|stage_mod|::SelectedSourceFileDescriptor],
+    has_product_subject: bool,
+    product_subject_id: u64,
+    out_source_ids: @mutable [u64]
+) -> |stage_mod|::SourceIdSetOutcome
+    reaches none
+    ensures result.count <= out_source_ids.length
+{
+    |stage_mod|::collect_product_subject_files_into(initial_roots, selected_files, has_product_subject, product_subject_id, out_source_ids)
+}
+
+public machine collect_product_extra_files_into(
+    has_policy_activity: bool,
+    policy_source_ids: @[u64],
+    described_binding_source_ids: @[u64],
+    selected_files: @[|stage_mod|::SelectedSourceFileDescriptor],
+    out_source_ids: @mutable [u64]
+) -> |stage_mod|::SourceIdSetOutcome
+    reaches none
+    ensures result.count <= out_source_ids.length
+{
+    |stage_mod|::collect_product_extra_files_into(has_policy_activity, policy_source_ids, described_binding_source_ids, selected_files, out_source_ids)
+}
+
+public machine find_authored_completion_in_slice(
+    entries: @[|stage_mod|::CompletionEntry],
+    count: u64,
+    input_fingerprint: u64
+) -> |stage_mod|::CompletionFindResult
+    reaches none
+    requires count <= entries.length
+{
+    |stage_mod|::find_authored_completion_in_slice(entries, count, input_fingerprint)
+}
+
+public machine retain_authored_completion_into(
+    entries: @mutable [|stage_mod|::CompletionEntry],
+    count: u64,
+    entry: |stage_mod|::CompletionEntry
+) -> |stage_mod|::CompletionRetainOutcome
+    reaches none
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    |stage_mod|::retain_authored_completion_into(entries, count, entry)
 }

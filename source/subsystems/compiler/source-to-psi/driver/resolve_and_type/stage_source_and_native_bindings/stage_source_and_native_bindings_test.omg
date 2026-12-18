@@ -207,15 +207,9 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
     mutable ids_80: [u64; 80];
     fill_seq(@mutable ids_80[..], 0u64, 1u64);
     mutable out_ids: [u64; 80];
-    let subj_ok: |stage_mod|::SourceIdSetOutcome = |stage_mod|::collect_product_subject_files_into(
-        @ids_80[..],
-        @empty_files[..],
-        false,
-        0u64,
-        @mutable out_ids[..]
-    );
+    let subj_ok: |stage_mod|::SourceIdSetOutcome = |ep|::collect_product_subject_files_into(@ids_80[..], @empty_files[..], false, 0u64, @mutable out_ids[..]);
     require_true(!subj_ok.overflowed && subj_ok.count == 80u64 && out_ids[0u64] == 1u64 && out_ids[79u64] == 80u64);
-    let subj_short: |stage_mod|::SourceIdSetOutcome = |stage_mod|::collect_product_subject_files_into(
+    let subj_short: |stage_mod|::SourceIdSetOutcome = |ep|::collect_product_subject_files_into(
         @ids_80[..],
         @empty_files[..],
         false,
@@ -224,7 +218,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
     );
     require_true(subj_short.overflowed && subj_short.count == 0u64);
 
-    let extra_ok: |stage_mod|::SourceIdSetOutcome = |stage_mod|::collect_product_extra_files_into(
+    let extra_ok: |stage_mod|::SourceIdSetOutcome = |ep|::collect_product_extra_files_into(
         true,
         @ids_80[0u64..40u64],
         @ids_80[40u64..80u64],
@@ -232,7 +226,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
         @mutable out_ids[..]
     );
     require_true(!extra_ok.overflowed && extra_ok.count == 80u64 && out_ids[79u64] == 80u64);
-    let extra_short: |stage_mod|::SourceIdSetOutcome = |stage_mod|::collect_product_extra_files_into(
+    let extra_short: |stage_mod|::SourceIdSetOutcome = |ep|::collect_product_extra_files_into(
         true,
         @ids_80[0u64..40u64],
         @ids_80[40u64..80u64],
@@ -245,11 +239,11 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
     mutable completions: [|stage_mod|::CompletionEntry; 16];
     let filled_count: u64 = fill_completions(@mutable completions[..], 0u64, 0u64);
     require_true(filled_count == 16u64);
-    let found_last: |stage_mod|::CompletionFindResult = |stage_mod|::find_authored_completion_in_slice(@completions[..], 16u64, 1015u64);
+    let found_last: |stage_mod|::CompletionFindResult = |ep|::find_authored_completion_in_slice(@completions[..], 16u64, 1015u64);
     require_true(found_last.status == |stage_mod|::COMPLETION_OK && found_last.completed_source_id == 2015u64);
     // Duplicate at capacity succeeds without growing; new fingerprint at capacity fails closed.
     let first_entry: |stage_mod|::CompletionEntry = completions[0u64];
-    let dup_outcome: |stage_mod|::CompletionRetainOutcome = |stage_mod|::retain_authored_completion_into(@mutable completions[..], 16u64, first_entry);
+    let dup_outcome: |stage_mod|::CompletionRetainOutcome = |ep|::retain_authored_completion_into(@mutable completions[..], 16u64, first_entry);
     require_true(dup_outcome.status == |stage_mod|::COMPLETION_OK && dup_outcome.count == 16u64);
     let extra_entry: |stage_mod|::CompletionEntry = |stage_mod|::CompletionEntry {
         input_fingerprint: 9999u64,
@@ -257,7 +251,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
         has_complete_usage: true,
         charges_valid: true
     };
-    let cap_outcome: |stage_mod|::CompletionRetainOutcome = |stage_mod|::retain_authored_completion_into(@mutable completions[..], 16u64, extra_entry);
+    let cap_outcome: |stage_mod|::CompletionRetainOutcome = |ep|::retain_authored_completion_into(@mutable completions[..], 16u64, extra_entry);
     require_true(cap_outcome.status == |stage_mod|::COMPLETION_CAPACITY_EXCEEDED && cap_outcome.count == 16u64);
 
     // 3. attach_native_bindings_into accumulating 12 local + 12 dependency = 24 supplies (> 16).
@@ -266,15 +260,9 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
     fill_seq(@mutable local_sels[..], 0u64, 300u64);
     fill_seq(@mutable dep_sels[..], 0u64, 400u64);
     mutable supply_rows: [|native_mod|::NativeBuildSupplyRow; 24];
-    let after_local: |native_mod|::NativeBuildSupplyOutcome = |native_mod|::attach_native_bindings_into(
-        @local_sels[..],
-        true,
-        500u64,
-        @mutable supply_rows[..],
-        0u64
-    );
+    let after_local: |native_mod|::NativeBuildSupplyOutcome = |ep|::attach_native_bindings_into(@local_sels[..], true, 500u64, @mutable supply_rows[..], 0u64);
     require_true(after_local.status == |native_mod|::NATIVE_ATTACH_OK && after_local.count == 12u64);
-    let after_dep: |native_mod|::NativeBuildSupplyOutcome = |native_mod|::attach_native_bindings_into(
+    let after_dep: |native_mod|::NativeBuildSupplyOutcome = |ep|::attach_native_bindings_into(
         @dep_sels[..],
         true,
         600u64,
@@ -284,7 +272,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
     require_true(after_dep.status == |native_mod|::NATIVE_ATTACH_OK && after_dep.count == 24u64);
     require_true(supply_rows[0u64].selection_id == 300u64 && supply_rows[0u64].evaluation_id == 500u64);
     require_true(supply_rows[23u64].selection_id == 411u64 && supply_rows[23u64].evaluation_id == 600u64);
-    let supply_short: |native_mod|::NativeBuildSupplyOutcome = |native_mod|::attach_native_bindings_into(
+    let supply_short: |native_mod|::NativeBuildSupplyOutcome = |ep|::attach_native_bindings_into(
         @dep_sels[..],
         true,
         600u64,
@@ -333,7 +321,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
                     has_complete_usage: true,
                     charges_valid: true
                 };
-                let outcome: |stage_mod|::CompletionRetainOutcome = |stage_mod|::retain_authored_completion_into(entries, count, entry);
+                let outcome: |stage_mod|::CompletionRetainOutcome = |ep|::retain_authored_completion_into(entries, count, entry);
                 fill_completions(entries, idx + 1u64, outcome.count)
             }
         }
