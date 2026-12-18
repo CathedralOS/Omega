@@ -161,3 +161,30 @@ public machine dec_extract_dependency_path(
 {
     |pth|::extract_dependency_path(tree, edges, target_idx, budget)
 }
+
+public machine dec_build_shortest_path_tree_into(
+    pkg_count: u64,
+    root_idx: u32,
+    edges: @[|pth|::DependencyEdge],
+    budget: @mutable |cmp|::ChangeBudget,
+    parents: @mutable [|pth|::ParentLink],
+    queue_items: @mutable [u32]
+) -> u8
+    reaches none
+{
+    |pth|::build_shortest_path_tree_into(pkg_count, root_idx, edges, budget, parents, queue_items)
+}
+
+public machine dec_extract_dependency_path_into(
+    root_idx: u32,
+    pkg_count: u64,
+    parents: @[|pth|::ParentLink],
+    edges: @[|pth|::DependencyEdge],
+    target_idx: u32,
+    budget: @mutable |cmp|::ChangeBudget,
+    steps_out: @mutable [|pth|::DependencyPathStep]
+) -> |pth|::ExtractedPathSliceResult
+    reaches none
+{
+    |pth|::extract_dependency_path_into(root_idx, pkg_count, parents, edges, target_idx, budget, steps_out)
+}

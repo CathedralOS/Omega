@@ -1327,3 +1327,141 @@ public machine test_unified_decision_compare_and_paths_entrypoints(
     require_true(found.status == |pth|::PATH_OK && found.steps_len == 1u64);
     require_true(missing.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 }
+
+machine fill_chain_edges(
+    edges: @mutable [|pth|::DependencyEdge],
+    idx: u64,
+    count: u64
+)
+    requires count <= edges.length && count <= 1024u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            edges[idx] = |pth|::DependencyEdge {
+                requester_idx: idx as u32,
+                selected_idx: (idx + 1u64) as u32,
+                purpose: 0u8,
+                dependency_index: 0u32,
+                alias_id: idx + 100u64,
+                alias_bytes: 2u64
+            };
+            fill_chain_edges(edges, idx + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_shortest_path_bfs_and_in_place_extraction(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    // 64-package chain (> MAX_PATH_PACKAGES = 32) plus a self-loop on node 0
+    // and a diamond shortcut 0 -> 40 -> ... -> 63 (24 steps vs 63 steps).
+    mutable edges: [|pth|::DependencyEdge; 65];
+    edges[0u64] = |pth|::DependencyEdge {
+        requester_idx: 0u32,
+        selected_idx: 0u32,
+        purpose: 0u8,
+        dependency_index: 0u32,
+        alias_id: 900u64,
+        alias_bytes: 1u64
+    };
+    edges[1u64] = |pth|::DependencyEdge {
+        requester_idx: 0u32,
+        selected_idx: 1u32,
+        purpose: 0u8,
+        dependency_index: 1u32,
+        alias_id: 100u64,
+        alias_bytes: 2u64
+    };
+    edges[2u64] = |pth|::DependencyEdge {
+        requester_idx: 0u32,
+        selected_idx: 40u32,
+        purpose: 1u8,
+        dependency_index: 2u32,
+        alias_id: 999u64,
+        alias_bytes: 3u64
+    };
+    fill_chain_edges(@mutable edges[2u64..], 1u64, 63u64);
+
+    let limits: |cmp|::PackagePolicyChangeLimits = |de|::dec_default_change_limits();
+    mutable budget: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
+    mutable parents: [|pth|::ParentLink; 64];
+    mutable queue_items: [u32; 64];
+    let build_st: u8 = |de|::dec_build_shortest_path_tree_into(64u64, 0u32, @edges[..], @mutable budget, @mutable parents[..], @mutable queue_items[..]);
+    require_true(build_st == |pth|::PATH_OK);
+
+    // Positive: extract 24-step shortest path to node 63 (0 -> 40 -> 41 -> ... -> 63).
+    mutable steps: [|pth|::DependencyPathStep; 64];
+    let ok_path: |pth|::ExtractedPathSliceResult = |de|::dec_extract_dependency_path_into(
+        0u32,
+        64u64,
+        @parents[..],
+        @edges[..],
+        63u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    require_true(ok_path.status == |pth|::PATH_OK && ok_path.steps_len == 24u64);
+    require_true(steps[0u64].requester_idx == 0u32 && steps[0u64].target_idx == 40u32 && steps[0u64].alias_id == 999u64);
+    require_true(steps[23u64].requester_idx == 62u32 && steps[23u64].target_idx == 63u32);
+
+    // Positive: node 39 takes the 39-step path (> 32 steps!) along 0 -> 1 -> ... -> 39.
+    let long_path: |pth|::ExtractedPathSliceResult = |de|::dec_extract_dependency_path_into(
+        0u32,
+        64u64,
+        @parents[..],
+        @edges[..],
+        39u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    require_true(long_path.status == |pth|::PATH_OK && long_path.steps_len == 39u64);
+    require_true(steps[0u64].requester_idx == 0u32 && steps[0u64].target_idx == 1u32);
+    require_true(steps[38u64].requester_idx == 38u32 && steps[38u64].target_idx == 39u32);
+
+    // Negative twin 1: caller output buffer too small fails closed with ALLOCATION_FAILED.
+    mutable small_steps: [|pth|::DependencyPathStep; 10];
+    let too_small: |pth|::ExtractedPathSliceResult = |de|::dec_extract_dependency_path_into(
+        0u32,
+        64u64,
+        @parents[..],
+        @edges[..],
+        63u32,
+        @mutable budget,
+        @mutable small_steps[..]
+    );
+    require_true(too_small.status == |pth|::PATH_ERR_ALLOCATION_FAILED && too_small.steps_len == 0u64);
+
+    // Negative twin 2: caller parents slice shorter than pkg_count fails closed.
+    mutable short_parents: [|pth|::ParentLink; 16];
+    let short_st: u8 = |de|::dec_build_shortest_path_tree_into(64u64, 0u32, @edges[..], @mutable budget, @mutable short_parents[..], @mutable queue_items[..]);
+    require_true(short_st == |pth|::PATH_ERR_ALLOCATION_FAILED);
+
+    // Negative twin 3: step limit smaller than shortest path fails closed with LIMIT_STEPS.
+    let step_limits: |cmp|::PackagePolicyChangeLimits = |cmp|::PackagePolicyChangeLimits {
+        maximum_packages: 128u64,
+        maximum_rows: 128u64,
+        maximum_projection_owned_bytes: 65536u64,
+        maximum_projection_elements: 128u64,
+        maximum_changed_rows: 128u64,
+        maximum_changed_owned_bytes: 65536u64,
+        maximum_dependency_path_steps: 20u64,
+        maximum_context_bytes: 65536u64
+    };
+    mutable step_budget: |cmp|::ChangeBudget = |de|::dec_new_change_budget(step_limits);
+    let over_steps: |pth|::ExtractedPathSliceResult = |de|::dec_extract_dependency_path_into(
+        0u32,
+        64u64,
+        @parents[..],
+        @edges[..],
+        63u32,
+        @mutable step_budget,
+        @mutable steps[..]
+    );
+    require_true(over_steps.status == |pth|::PATH_ERR_LIMIT_STEPS && over_steps.steps_len == 0u64);
+}
