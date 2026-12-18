@@ -14,6 +14,233 @@ public machine custody_empty_path(
     |af|::empty_path()
 }
 
+public machine custody_frontier_slice_insert(
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    entry: |af|::FrontierEntry
+) -> |af|::FrontierSliceInsertResult
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::frontier_slice_insert(entries, entry_count, entry)
+}
+
+public machine custody_frontier_slice_remove_entry(
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    entry: |af|::FrontierEntry
+) -> |af|::FrontierSliceRemoveResult
+    requires entry_count <= entries.length
+    ensures result.count <= entry_count
+    reaches none
+{
+    |af|::frontier_slice_remove_entry(entries, entry_count, entry)
+}
+
+public machine custody_remove_affine_root_slice(
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    place: u64
+) -> |af|::FrontierSliceRemoveResult
+    requires entry_count <= entries.length
+    ensures result.count <= entry_count
+    reaches none
+{
+    |af|::remove_affine_root_slice(entries, entry_count, place)
+}
+
+public machine custody_projected_ownership_claims_slice(
+    claims: @[|af|::ClaimEntry],
+    claim_count: u64,
+    arg_place: u64,
+    arg_path: |af|::PathKey
+) -> |af|::ProjectedClaimsResult
+    requires claim_count <= claims.length
+    reaches none
+{
+    |af|::projected_ownership_claims_slice(claims, claim_count, arg_place, arg_path)
+}
+
+public machine custody_remove_frontier_entries_for_place_prefix_slice(
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    target_place: u64,
+    target_prefix: |af|::PathKey
+) -> |af|::FrontierSliceRemoveRangeResult
+    requires entry_count <= entries.length
+    ensures result.count <= entry_count
+    reaches none
+{
+    |af|::remove_frontier_entries_for_place_prefix_slice(entries, entry_count, target_place, target_prefix)
+}
+
+public machine custody_whole_value_frontier_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    place: u64,
+    structural_type: u64,
+    multiplicity: u8,
+    claims: @[|af|::ClaimPathEntry],
+    claim_count: u64,
+    out_entries: @mutable [|af|::FrontierEntry],
+    roots_scratch: @mutable [u64]
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires claim_count <= claims.length
+    ensures result.count <= out_entries.length
+    reaches none
+{
+    |af|::whole_value_frontier_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        place,
+        structural_type,
+        multiplicity,
+        claims,
+        claim_count,
+        out_entries,
+        roots_scratch
+    )
+}
+
+public machine custody_consume_affine_discard_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    claims: @[|af|::ClaimPathEntry],
+    claim_count: u64,
+    discard_place: u64,
+    root_structural_type: u64,
+    resolved_path_type: u64,
+    discard_structural_type: u64,
+    discard_path: |af|::PathKey
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    requires claim_count <= claims.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::consume_affine_discard_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        claims,
+        claim_count,
+        discard_place,
+        root_structural_type,
+        resolved_path_type,
+        discard_structural_type,
+        discard_path
+    )
+}
+
+public machine custody_consume_projected_affine_complement_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    arg_access: u8,
+    place: u64,
+    root_structural_type: u64,
+    arg_path: |af|::PathKey
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::consume_projected_affine_complement_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        arg_access,
+        place,
+        root_structural_type,
+        arg_path
+    )
+}
+
+public machine custody_validate_complete_affine_frontier_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @[|af|::FrontierEntry],
+    entry_count: u64,
+    claims: @[|af|::ClaimPathEntry],
+    claim_count: u64,
+    subject_place: u64,
+    resolved_subject_type: u64,
+    expected_structural_type: u64,
+    expected_scratch: @mutable [|af|::FrontierEntry],
+    actual_scratch: @mutable [|af|::FrontierEntry],
+    roots_scratch: @mutable [u64]
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    requires claim_count <= claims.length
+    ensures result.count <= expected_scratch.length
+    reaches none
+{
+    |af|::validate_complete_affine_frontier_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        claims,
+        claim_count,
+        subject_place,
+        resolved_subject_type,
+        expected_structural_type,
+        expected_scratch,
+        actual_scratch,
+        roots_scratch
+    )
+}
+
 // 2. argument_binding.omg
 public machine custody_is_exclusive_access(
     access: u8
@@ -29,6 +256,18 @@ public machine custody_resolve_complete_component_prefix(
     region: |af|::PathKey
 ) -> |cv|::CompleteComponentPrefix {
     |cv|::resolve_complete_component_prefix(frontier, claims, place, region)
+}
+
+public machine custody_resolve_complete_component_prefix_slice(
+    frontier_entries: @[|af|::FrontierEntry],
+    frontier_count: u64,
+    claims: @[|af|::ClaimEntry],
+    place: u64,
+    region: |af|::PathKey
+) -> |cv|::CompleteComponentPrefix
+    requires frontier_count <= frontier_entries.length
+{
+    |cv|::resolve_complete_component_prefix_slice(frontier_entries, frontier_count, claims, place, region)
 }
 
 // 4. custody.omg
@@ -51,4 +290,28 @@ public machine custody_restore_store_frontier(
     parent_expected_children: u64
 ) -> |fs|::RestoreStoreResult {
     |fs|::restore_store_frontier(table, destination, has_referent_in_path, is_owned_affine, selected_path, parent_expected_children)
+}
+
+public machine custody_restore_store_frontier_slice(
+    entries: @[|af|::FrontierEntry],
+    entry_count: u64,
+    capacity: u64,
+    destination: u64,
+    has_referent_in_path: bool,
+    is_owned_affine: bool,
+    selected_path: |af|::PathKey,
+    parent_expected_children: u64
+) -> |fs|::RestoreStoreResult
+    requires entry_count <= entries.length
+{
+    |fs|::restore_store_frontier_slice(
+        entries,
+        entry_count,
+        capacity,
+        destination,
+        has_referent_in_path,
+        is_owned_affine,
+        selected_path,
+        parent_expected_children
+    )
 }
