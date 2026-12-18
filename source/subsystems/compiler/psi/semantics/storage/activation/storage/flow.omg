@@ -489,28 +489,37 @@ machine search_establish_reference_binary(
     references: @[EstablishReferenceRow],
     target_root: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> ReferenceSearchResult
-    requires low_index <= high_index
-    requires high_index <= references.length
-    ensures result.entry_index <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= references.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result.entry_index <= upper_bound
+    terminates by remaining_span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition remaining_span == 0u64 {
         true -> ReferenceSearchResult { found: false, entry_index: low_index },
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> ReferenceSearchResult { found: false, entry_index: low_index },
                 true -> {
+                    let mid_index: u64 = low_index + half_span;
                     let mid_root: u64 = references[mid_index].result_root;
                     transition mid_root == target_root {
                         true -> ReferenceSearchResult { found: true, entry_index: mid_index },
                         false -> {
                             transition mid_root < target_root {
-                                true -> search_establish_reference_binary(references, target_root, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                                false -> search_establish_reference_binary(references, target_root, low_index, mid_index, remaining_steps - 1u64)
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                        true -> search_establish_reference_binary(references, target_root, next_low, upper_bound, next_span),
+                                        false -> ReferenceSearchResult { found: false, entry_index: low_index }
+                                    }
+                                },
+                                false -> search_establish_reference_binary(references, target_root, low_index, upper_bound, half_span)
                             }
                         }
                     }

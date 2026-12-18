@@ -686,26 +686,33 @@ public machine unique_known_constant_from_bounds(
         values: @[u64],
         target: u64,
         low_index: u64,
-        high_index: u64,
-        remaining_steps: u64
+        upper_bound: u64,
+        remaining_span: u64
     ) -> u64
-        requires low_index <= high_index
-        requires high_index <= values.length
-        ensures result >= low_index && result <= high_index
-        terminates by remaining_steps
+        requires upper_bound <= values.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        ensures result >= low_index && result <= upper_bound
+        terminates by remaining_span
     {
-        match remaining_steps == 0u64 || low_index >= high_index {
+        match remaining_span == 0u64 {
             true -> low_index,
             false -> {
-                let span: u64 = high_index - low_index;
-                let half: u64 = span / 2u64;
-                match half < span {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half;
+                        let mid: u64 = low_index + half_span;
                         match values[mid] < target {
-                            true -> lower_bound_u64(values, target, mid + 1u64, high_index, remaining_steps - 1u64),
-                            false -> lower_bound_u64(values, target, low_index, mid, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> lower_bound_u64(values, target, next_low, upper_bound, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound_u64(values, target, low_index, upper_bound, half_span)
                         }
                     }
                 }
@@ -717,26 +724,33 @@ public machine unique_known_constant_from_bounds(
         values: @[u64],
         target: u64,
         low_index: u64,
-        high_index: u64,
-        remaining_steps: u64
+        upper_bound: u64,
+        remaining_span: u64
     ) -> u64
-        requires low_index <= high_index
-        requires high_index <= values.length
-        ensures result >= low_index && result <= high_index
-        terminates by remaining_steps
+        requires upper_bound <= values.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        ensures result >= low_index && result <= upper_bound
+        terminates by remaining_span
     {
-        match remaining_steps == 0u64 || low_index >= high_index {
+        match remaining_span == 0u64 {
             true -> low_index,
             false -> {
-                let span: u64 = high_index - low_index;
-                let half: u64 = span / 2u64;
-                match half < span {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half;
+                        let mid: u64 = low_index + half_span;
                         match values[mid] <= target {
-                            true -> upper_bound_u64(values, target, mid + 1u64, high_index, remaining_steps - 1u64),
-                            false -> upper_bound_u64(values, target, low_index, mid, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> upper_bound_u64(values, target, next_low, upper_bound, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> upper_bound_u64(values, target, low_index, upper_bound, half_span)
                         }
                     }
                 }
@@ -1163,21 +1177,33 @@ machine lower_bound_sorted_u64(
     count: u64,
     target: u64,
     low_index: u64,
-    high_index: u64,
-    steps_remaining: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires count <= values.length && low_index <= high_index && high_index <= count
-    ensures result >= low_index && result <= high_index
-    terminates by steps_remaining
+    requires count <= values.length && upper_bound <= count && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition steps_remaining > 0u64 && low_index < high_index {
-        false -> low_index,
-        true -> {
-            let half: u64 = (high_index - low_index) / 2u64;
-            let mid: u64 = low_index + half;
-            match values[mid] < target {
-                true -> lower_bound_sorted_u64(values, count, target, mid + 1u64, high_index, steps_remaining - 1u64),
-                false -> lower_bound_sorted_u64(values, count, target, low_index, mid, steps_remaining - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match values[mid] < target {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> lower_bound_sorted_u64(values, count, target, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_sorted_u64(values, count, target, low_index, upper_bound, half_span)
+                    }
+                }
             }
         }
     }
@@ -1188,21 +1214,33 @@ machine upper_bound_sorted_u64(
     count: u64,
     target: u64,
     low_index: u64,
-    high_index: u64,
-    steps_remaining: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires count <= values.length && low_index <= high_index && high_index <= count
-    ensures result >= low_index && result <= high_index
-    terminates by steps_remaining
+    requires count <= values.length && upper_bound <= count && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition steps_remaining > 0u64 && low_index < high_index {
-        false -> low_index,
-        true -> {
-            let half: u64 = (high_index - low_index) / 2u64;
-            let mid: u64 = low_index + half;
-            match values[mid] <= target {
-                true -> upper_bound_sorted_u64(values, count, target, mid + 1u64, high_index, steps_remaining - 1u64),
-                false -> upper_bound_sorted_u64(values, count, target, low_index, mid, steps_remaining - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match values[mid] <= target {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> upper_bound_sorted_u64(values, count, target, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> upper_bound_sorted_u64(values, count, target, low_index, upper_bound, half_span)
+                    }
+                }
             }
         }
     }
@@ -1229,7 +1267,7 @@ machine append_const_compacting(
                     ConstCollectResult { ok: true, count: compacted + 1u64 }
                 },
                 false -> {
-                    let pos: u64 = lower_bound_sorted_u64(@out_consts[..], compacted, val, 0u64, compacted, 64u64);
+                    let pos: u64 = lower_bound_sorted_u64(@out_consts[..], compacted, val, 0u64, compacted, compacted);
                     match pos < compacted && out_consts[pos] == val {
                         true -> ConstCollectResult { ok: true, count: compacted },
                         false -> ConstCollectResult { ok: false, count: compacted }
@@ -1703,7 +1741,7 @@ machine proves_checked_slice(
                                                 let p_const: PushStateResult = match cur.is_unsigned {
                                                     false -> p_lit,
                                                     true -> {
-                                                        let next_idx: u64 = upper_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, 64u64);
+                                                        let next_idx: u64 = upper_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, num_consts);
                                                         match next_idx < num_consts {
                                                             false -> p_lit,
                                                             true ->
@@ -2055,7 +2093,7 @@ machine known_unsigned_checked_slice(
                                             true ->
                                                 match forward {
                                                     true -> {
-                                                        let next_idx: u64 = upper_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, 64u64);
+                                                        let next_idx: u64 = upper_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, num_consts);
                                                         match next_idx < num_consts {
                                                             false -> p_lit,
                                                             true ->
@@ -2069,7 +2107,7 @@ machine known_unsigned_checked_slice(
                                                         }
                                                     },
                                                     false -> {
-                                                        let prev_pos: u64 = lower_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, 64u64);
+                                                        let prev_pos: u64 = lower_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, num_consts);
                                                         match prev_pos > 0u64 {
                                                             false -> p_lit,
                                                             true ->

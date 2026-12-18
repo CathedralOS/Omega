@@ -538,24 +538,33 @@ machine search_vacancy_insert_index(
     windows: @[VacancyWindowRow],
     incoming: VacancyWindowRow,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= windows.length
-    ensures result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= windows.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
+                    let mid_index: u64 = low_index + half_span;
                     transition vacancy_window_less_than(windows[mid_index], incoming) {
-                        true -> search_vacancy_insert_index(windows, incoming, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> search_vacancy_insert_index(windows, incoming, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> search_vacancy_insert_index(windows, incoming, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> search_vacancy_insert_index(windows, incoming, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -606,14 +615,9 @@ public machine insert_vacancy_window_sorted(
                         },
                         false -> {
                             let insert_index: u64 = search_vacancy_insert_index(@windows[..], incoming, 0u64, window_count, window_count);
-                            transition insert_index <= window_count {
-                                true -> {
-                                    shift_vacancy_windows_right(windows, insert_index, window_count);
-                                    windows[insert_index] = incoming;
-                                    window_count + 1u64
-                                },
-                                false -> window_count
-                            }
+                            shift_vacancy_windows_right(windows, insert_index, window_count);
+                            windows[insert_index] = incoming;
+                            window_count + 1u64
                         }
                     }
                 }
@@ -648,24 +652,33 @@ machine search_place_claim_insert_index(
     place_claims: @[PlaceClaimSlot],
     incoming: PlaceClaimSlot,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= place_claims.length
-    ensures result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= place_claims.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
+                    let mid_index: u64 = low_index + half_span;
                     transition place_claim_slot_less_than(place_claims[mid_index], incoming) {
-                        true -> search_place_claim_insert_index(place_claims, incoming, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> search_place_claim_insert_index(place_claims, incoming, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> search_place_claim_insert_index(place_claims, incoming, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> search_place_claim_insert_index(place_claims, incoming, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -716,14 +729,9 @@ public machine insert_place_claim_sorted(
                         },
                         false -> {
                             let insert_index: u64 = search_place_claim_insert_index(@place_claims[..], incoming, 0u64, live_count, live_count);
-                            transition insert_index <= live_count {
-                                true -> {
-                                    shift_place_claims_right(place_claims, insert_index, live_count);
-                                    place_claims[insert_index] = incoming;
-                                    live_count + 1u64
-                                },
-                                false -> live_count
-                            }
+                            shift_place_claims_right(place_claims, insert_index, live_count);
+                            place_claims[insert_index] = incoming;
+                            live_count + 1u64
                         }
                     }
                 }
@@ -736,24 +744,33 @@ machine lower_bound_place_slot(
     place_claims: @[PlaceClaimSlot],
     target_place_slot: u32,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= place_claims.length
-    ensures result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= place_claims.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
+                    let mid_index: u64 = low_index + half_span;
                     transition place_claims[mid_index].place_slot < target_place_slot {
-                        true -> lower_bound_place_slot(place_claims, target_place_slot, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> lower_bound_place_slot(place_claims, target_place_slot, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> lower_bound_place_slot(place_claims, target_place_slot, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_place_slot(place_claims, target_place_slot, low_index, upper_bound, half_span)
                     }
                 }
             }

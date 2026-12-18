@@ -197,33 +197,45 @@ public machine find_domain_idx_sorted(
         true -> count,
         false -> domains.length
     };
-    search(domains, count, target_id, 0u64, limit, 64u64)
+    search(domains, count, target_id, 0u64, limit)
 
     machine search(
         domains: @[ScalarDomainRow],
         not_found: u64,
         target_id: u64,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        remaining_span: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= domains.length
-        terminates by steps_remaining
+        requires low_index <= domains.length && remaining_span <= domains.length - low_index
+        terminates by remaining_span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
-            true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let mid_id: u64 = domains[mid_index].id;
-                match mid_id == target_id {
-                    true -> mid_index,
-                    false ->
-                        match mid_id < target_id {
-                            true -> search(domains, not_found, target_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                            false -> search(domains, not_found, target_id, low_index, mid_index, steps_remaining - 1u64)
+        transition remaining_span == 0u64 {
+            true -> not_found,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < domains.length - low_index {
+                    false -> not_found,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let mid_id: u64 = domains[mid_index].id;
+                        match mid_id == target_id {
+                            true -> mid_index,
+                            false ->
+                                match mid_id < target_id {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= domains.length && next_span <= domains.length - next_low && next_span < remaining_span {
+                                            true -> search(domains, not_found, target_id, next_low, next_span),
+                                            false -> not_found
+                                        }
+                                    },
+                                    false -> search(domains, not_found, target_id, low_index, half_span)
+                                }
                         }
+                    }
                 }
-            },
-            false -> not_found
+            }
         }
     }
 }
@@ -236,7 +248,7 @@ public machine u64_contains_sorted(
     target: u64
 ) -> bool {
     match start <= items.length && len <= items.length - start {
-        true -> search(items, target, start, start + len, 64u64),
+        true -> search(items, target, start, len),
         false -> false
     }
 
@@ -244,26 +256,38 @@ public machine u64_contains_sorted(
         items: @[u64],
         target: u64,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        remaining_span: u64
     ) -> bool
-        requires low_index <= high_index && high_index <= items.length
-        terminates by steps_remaining
+        requires low_index <= items.length && remaining_span <= items.length - low_index
+        terminates by remaining_span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
-            true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let mid_val: u64 = items[mid_index];
-                match mid_val == target {
-                    true -> true,
-                    false ->
-                        match mid_val < target {
-                            true -> search(items, target, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                            false -> search(items, target, low_index, mid_index, steps_remaining - 1u64)
+        transition remaining_span == 0u64 {
+            true -> false,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < items.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let mid_val: u64 = items[mid_index];
+                        match mid_val == target {
+                            true -> true,
+                            false ->
+                                match mid_val < target {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= items.length && next_span <= items.length - next_low && next_span < remaining_span {
+                                            true -> search(items, target, next_low, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> search(items, target, low_index, half_span)
+                                }
                         }
+                    }
                 }
-            },
-            false -> false
+            }
         }
     }
 }
