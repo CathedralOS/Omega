@@ -611,7 +611,7 @@ public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_
     check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Target { ticket: 0, code: 256 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: 16, mode: 1 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: |catalog|::TARGET_COUNT as u64, mode: 1 }) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, site(8, 4), |tickets|::Arguments::Mode { ticket: 3, mode: 2 }) in |tickets|::Result::Refused);
     check(host.provider_count == 0 && host.consumed == 0);
     check(|tickets|::dispatch(@mutable host, owner, site(4, 2), |tickets|::Arguments::Target { ticket: 1, code: 1 }) in |tickets|::Result::Unit);
@@ -771,7 +771,16 @@ public machine test_targeted_provider_requires_the_original_group_execution()
     check(|tickets|::dispatch(@mutable host, owner, site(3, 3), |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
     check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedGroup { ticket: 2, code: 4, settings_root: 44 }) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedMode { ticket: 2, code: 4, mode: 0 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedGroup { ticket: 2, code: 16, settings_root: 45 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(
+        @mutable host,
+        owner,
+        site(4, 4),
+        |tickets|::Arguments::TargetedGroup {
+            ticket: 2,
+            code: |catalog|::TARGET_COUNT as u64,
+            settings_root: 45
+        }
+    ) in |tickets|::Result::Refused);
     check(host.provider_count == 0 && host.consumed == 2);
     check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedGroup { ticket: 2, code: 4, settings_root: 45 }) in |tickets|::Result::Unit);
     check(host.provider_count == 1 && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
