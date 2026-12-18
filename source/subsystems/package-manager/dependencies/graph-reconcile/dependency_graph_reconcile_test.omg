@@ -1141,3 +1141,165 @@ public machine test_reconcile_long_chain(
         }
     }
 }
+
+public machine test_reconcile_unbounded_slices(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    // Exercise 2100 packages (> MAX_RECONCILED_PACKAGES = 2048) via caller-owned slices.
+    mutable custodies: [|rec|::PackageCustodyInput; 2101];
+    mutable dep_edges: [|rec|::DependencyEdgeInput; 2101];
+    mutable nodes: [|rec|::AcceptedNode; 2100];
+    mutable out_edges: [|rec|::ResolvedEdge; 2101];
+    mutable package_order: [u64; 2100];
+    mutable node_custody_index: [u64; 2100];
+    mutable queue: [u64; 2100];
+    mutable indegrees: [u32; 2100];
+    mutable edge_target_indices: [u32; 2101];
+    mutable zero_indegree_queue: [u32; 2100];
+
+    fill_custodies(@mutable custodies[..], @mutable dep_edges[..], 0u64);
+    let large_limits: |rec|::ClosureLimits = |rec|::ClosureLimits {
+        max_packages: 2100u64,
+        max_dependency_requests: 2101u64,
+        max_depth: 2100u64
+    };
+
+    // 1. Valid 2100-package chain succeeds beyond legacy 2048 cap.
+    let ok_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+        @custodies[0u64..2100u64],
+        0u64,
+        @dep_edges[0u64..2099u64],
+        large_limits,
+        @mutable nodes[..],
+        @mutable out_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..]
+    );
+    require_true(ok_result.status == |rec|::RECONCILE_OK && ok_result.package_count == 2100u64 && ok_result.edge_count == 2099u64);
+    require_true(nodes[2099u64].key_id == 2100u32 && nodes[2099u64].depth == 2099u64);
+    require_true(out_edges[2098u64].requester_key == 2099u32 && out_edges[2098u64].target_key == 2100u32);
+
+    // 2. Undersized caller node slice fails closed with RECONCILE_ERR_LIMIT_PACKAGES.
+    let small_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+        @custodies[0u64..2100u64],
+        0u64,
+        @dep_edges[0u64..2099u64],
+        large_limits,
+        @mutable nodes[0u64..100u64],
+        @mutable out_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..]
+    );
+    require_true(small_result.status == |rec|::RECONCILE_ERR_LIMIT_PACKAGES);
+
+    // 3. Conflicting custody at package 2100 is reported cleanly.
+    custodies[2100u64] = |rec|::PackageCustodyInput {
+        key_id: 2100u32,
+        package_name_id: 2100u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 999999u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    dep_edges[2099u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_BUILD,
+        has_explicit_alias: true,
+        explicit_alias_id: 9000u32,
+        resolved_custody_idx: 2100u64
+    };
+    custodies[2098u64].edges_start = 2098u64;
+    custodies[2098u64].edges_len = 2u64;
+    let conflict_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+        @custodies[0u64..2101u64],
+        0u64,
+        @dep_edges[0u64..2100u64],
+        large_limits,
+        @mutable nodes[..],
+        @mutable out_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..]
+    );
+    require_true(conflict_result.status == |rec|::RECONCILE_ERR_CONFLICTING_CUSTODY && conflict_result.conflict_key == 2100u32);
+
+    // 4. Closing a 2100-package cycle (2100 -> 1) is detected via unbounded Kahn CSR.
+    custodies[2098u64].edges_len = 1u64;
+    dep_edges[2099u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 0u64
+    };
+    custodies[2099u64].edges_start = 2099u64;
+    custodies[2099u64].edges_len = 1u64;
+    let cycle_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+        @custodies[0u64..2100u64],
+        0u64,
+        @dep_edges[0u64..2100u64],
+        large_limits,
+        @mutable nodes[..],
+        @mutable out_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..]
+    );
+    require_true(cycle_result.status == |rec|::RECONCILE_ERR_CYCLE && cycle_result.package_count == 2100u64 && cycle_result.edge_count == 2100u64);
+    require_true(bufs.nodes.length == |rec|::MAX_RECONCILED_PACKAGES);
+
+    machine fill_custodies(
+        custodies: @mutable [|rec|::PackageCustodyInput],
+        dep_edges: @mutable [|rec|::DependencyEdgeInput],
+        package_index: u64
+    )
+        requires custodies.length >= 2100u64 && dep_edges.length >= 2100u64 && package_index <= 2100u64
+        terminates by 2100u64 - package_index
+    {
+        transition package_index < 2100u64 {
+            false -> {},
+            true -> {
+                let key: u32 = (package_index + 1u64) as u32;
+                let has_next: bool = package_index < 2099u64;
+                custodies[package_index] = |rec|::PackageCustodyInput {
+                    key_id: key,
+                    package_name_id: key,
+                    role: |rec|::ROLE_PACKAGE,
+                    custody_hash: package_index,
+                    edges_start: package_index,
+                    edges_len: match has_next {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                };
+                match has_next {
+                    true -> {
+                        dep_edges[package_index] = |rec|::DependencyEdgeInput {
+                            purpose: |rec|::PURPOSE_PRODUCT,
+                            has_explicit_alias: false,
+                            explicit_alias_id: 0u32,
+                            resolved_custody_idx: package_index + 1u64
+                        };
+                    },
+                    false -> {}
+                };
+                fill_custodies(custodies, dep_edges, package_index + 1u64)
+            }
+        }
+    }
+}
