@@ -485,6 +485,23 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
             published_synchronous_entries: Vec::new(),
         },
     );
+    elaboration
+        .module
+        .execution
+        .callables
+        .boundary_envelopes
+        .push(Some(terminal_psi::TerminalBoundaryEnvelope {
+            boundary: boundary_id,
+            envelope: terminal_psi::TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+        }));
     super::populate_side_table_proof_scope(&mut elaboration, DeclarationCustody::UnownedUser, None);
 
     let methods = [super::SideTableProviderMethodInput {
@@ -7807,6 +7824,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             },
             None,
             target,
+            &[],
             &[],
             &[],
             &[],

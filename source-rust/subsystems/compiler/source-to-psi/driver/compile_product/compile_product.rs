@@ -1326,19 +1326,9 @@ fn compile_product_for_extent_target(
     }
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-        DeclaredBoundaryMethod, SideTableCallingPolicySpec, calling_policy_spec_for_trait,
+        DeclaredBoundaryMethod, PreparedProviderSelection, SideTableCallingPolicySpec,
+        calling_policy_spec_for_trait,
     };
-    struct PreparedSideTableProviderSelection {
-        target_name: String,
-        schema_name: String,
-        trait_symbol_id: u32,
-        provider_name: String,
-        conformance_symbol_id: u32,
-        package: Option<semantic_vocabulary::PackageKeyIdentity>,
-        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-        selected: bool,
-        methods: Vec<DeclaredBoundaryMethod>,
-    }
 
     let mut fallback_targets: Vec<&str> = source
         .product
@@ -1352,7 +1342,7 @@ fn compile_product_for_extent_target(
 
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut calling_policy_specs: Vec<SideTableCallingPolicySpec> = Vec::new();
-    let mut prepared_provider_selections: Vec<PreparedSideTableProviderSelection> = Vec::new();
+    let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
     for selection in prepared_product
         .providers
         .iter()
@@ -1456,7 +1446,7 @@ fn compile_product_for_extent_target(
             }) {
                 continue;
             }
-            prepared_provider_selections.push(PreparedSideTableProviderSelection {
+            prepared_provider_selections.push(PreparedProviderSelection {
                 target_name: target_name.to_owned(),
                 schema_name: schema_name.clone(),
                 trait_symbol_id: selection.subject.symbol.raw(),
@@ -1546,7 +1536,7 @@ fn compile_product_for_extent_target(
             None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
         };
         provider_conformance_symbols.push((conf_sym.raw(), true));
-        prepared_provider_selections.push(PreparedSideTableProviderSelection {
+        prepared_provider_selections.push(PreparedProviderSelection {
             target_name: String::new(),
             schema_name,
             trait_symbol_id: trait_sym.raw(),
@@ -1626,7 +1616,7 @@ fn compile_product_for_extent_target(
             });
         }
     }
-    let (mut elaboration, mathematics, extra_root_machines, conformance_members, lowered_requirements) =
+    let (mut elaboration, mathematics, extra_root_machines, lowered_requirements) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -1641,6 +1631,7 @@ fn compile_product_for_extent_target(
                 &extra_root_symbols,
                 &provider_conformance_symbols,
                 &calling_policy_specs,
+                &prepared_provider_selections,
                 target,
             )
             .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
@@ -1725,81 +1716,7 @@ fn compile_product_for_extent_target(
         target.address_type,
     )
     .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    if !prepared_provider_selections.is_empty() {
-        let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
-            .iter()
-            .map(|sel| {
-                sel.methods
-                    .iter()
-                    .map(|method| method.parameter_types.iter().map(String::as_str).collect())
-                    .collect()
-            })
-            .collect();
-        let method_inputs: Vec<
-            Vec<prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput<'_>>,
-        > = prepared_provider_selections
-            .iter()
-            .zip(param_slices.iter())
-            .map(|(sel, sel_params)| {
-                sel.methods
-                    .iter()
-                    .zip(sel_params.iter())
-                    .flat_map(|(method, params)| {
-                        let boundary = lowered_requirements.iter()
-                            .find(|row| row.requirement == method.requirement)
-                            .map(|row| row.boundary);
-                        conformance_members
-                            .iter()
-                            .filter(move |member| {
-                                member.conformance_symbol_id == sel.conformance_symbol_id
-                                    && member.requirement == Some(method.requirement)
-                            })
-                            .map(move |member| {
-                                prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
-                                    method_name: method.method_name.as_str(),
-                                    requirement_owner: method.requirement_owner.as_str(),
-                                    requirement_name: method.requirement_name.as_str(),
-                                    candidate_machine: member.machine_id,
-                                    boundary_id: member.boundary_id.or(boundary),
-                                    parameter_types: params.as_slice(),
-                                    result_type: method.result_type.as_deref(),
-                                }
-                            })
-                    })
-                    .collect()
-            })
-            .collect();
-        let provider_inputs: Vec<
-            prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput<'_>,
-        > = prepared_provider_selections
-            .iter()
-            .zip(method_inputs.iter())
-            .filter(|(_, methods)| !methods.is_empty())
-            .map(|(sel, methods)| {
-                let calling_policy = sel
-                    .selected
-                    .then(|| extra_root_machines.policy_machine_for_trait(sel.trait_symbol_id))
-                    .flatten();
-                prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput {
-                    target_name: sel.target_name.as_str(),
-                    schema_name: sel.schema_name.as_str(),
-                    trait_symbol_id: sel.trait_symbol_id,
-                    provider_name: sel.provider_name.as_str(),
-                    conformance_symbol_id: sel.conformance_symbol_id,
-                    package: sel.package,
-                    custody: sel.custody,
-                    calling_policy,
-                    selected: sel.selected,
-                    methods: methods.as_slice(),
-                }
-            })
-            .collect();
-        prepared_typed_trees_to_lowered_program::attach_side_table_provider_selections(
-            &mut elaboration,
-            &provider_inputs,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    }
+
     let mut selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
     > = prepared_entry_contracts

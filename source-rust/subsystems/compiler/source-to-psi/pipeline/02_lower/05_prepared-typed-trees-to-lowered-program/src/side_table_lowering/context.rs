@@ -3044,39 +3044,33 @@ impl<'a> SideTableContext<'a> {
             .join(" and ")
     }
 
-    pub(super) fn is_boundary_conformer_machine(&self, machine_id: MachineId) -> bool {
-        let Some(plan) = self
+    pub(super) fn direct_boundary_call_error(&self, machine_id: MachineId) -> Option<String> {
+        let plan = self
             .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == machine_id)
+            .get(usize::try_from(machine_id.get() - 1).ok()?)
+            .filter(|plan| plan.machine_id == machine_id && plan.state_index == 0)?;
+        let item = plan.source.conformance()?;
+        let Item::Conformance(conformance) = self.syntax.items.item(item) else {
+            return None;
+        };
+        let method = self.machine_decl(plan.source)?.name.as_str(self.syntax);
+        let requirement = self.boundary_requirement(item, method)?;
+        let Item::Trait(boundary) = self
+            .syntax
+            .items
+            .item(self.item_for_symbol(requirement.owner.raw())?)
         else {
-            return false;
+            return None;
         };
-        let conformance_item = match plan.source {
-            MachineSource::ConformanceMember {
-                conformance_item, ..
-            }
-            | MachineSource::TraitDefault {
-                conformance_item, ..
-            } => conformance_item,
-            _ => return false,
-        };
-        let Some(conformance_symbol) = self
-            .resolved
-            .item_symbol(self.dense_index, conformance_item)
-        else {
-            return false;
-        };
-        let Some(trait_symbol) = self.resolved.conformance_trait(conformance_symbol) else {
-            return false;
-        };
-        let Some(trait_item) = self.item_for_symbol(trait_symbol.raw()) else {
-            return false;
-        };
-        matches!(
-            self.syntax.items.item(trait_item),
-            Item::Trait(trait_def) if trait_def.is_boundary
-        )
+        let owner = boundary.name.as_str(self.syntax);
+        let provider = conformance
+            .alias
+            .as_ref()
+            .unwrap_or(&conformance.trait_name)
+            .as_str(self.syntax);
+        Some(format!(
+            "a boundary conformer is callable only through its provider slot: call `{owner}::{method}` instead of `{provider}::{method}`"
+        ))
     }
 
     pub(super) fn constraint_definition(

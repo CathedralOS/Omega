@@ -1074,6 +1074,40 @@ fn qualified_result_refinement_preserves_the_exact_parent_issuer() {
 }
 
 #[test]
+fn partition_transfers_the_residual_before_returning_the_detached_owner() {
+    let root = repo_root();
+    let artifact = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/resources/borrowed_content_partition/main.omg",
+        &root.join("source/library"),
+    )
+    .expect("a sibling store and the returned field consume one complete partition");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
+fn direct_boundary_conformer_call_names_the_required_slot() {
+    let root = repo_root();
+    let Err(errors) = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/build/selected_provider_issuance/invalid_local/main.omg",
+        &root.join("source/library"),
+    ) else {
+        panic!("an ordinary call cannot establish selected issuance");
+    };
+    assert!(
+        errors.iter().any(|error| {
+            error
+                .message
+                .contains("a boundary conformer is callable only through its provider slot")
+                && error.message.contains("InitialSupply::acquire")
+                && error.message.contains("InitialSupplyProvider::acquire")
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn access_policy_contract_publication() {
     let root = repo_root();
     let library = root.join("source/library");
@@ -5832,6 +5866,7 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
             &sources,
             &[],
             &provider_conformances,
+            &[],
             &[],
             prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
         )

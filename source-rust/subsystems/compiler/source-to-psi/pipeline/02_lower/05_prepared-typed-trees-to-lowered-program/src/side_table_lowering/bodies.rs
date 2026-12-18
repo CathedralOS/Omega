@@ -1157,51 +1157,101 @@ fn partition_common_transfers(context: &SideTableContext<'_>, statements: &mut V
         else {
             return;
         };
-        let mut pending = vec![value];
-        let mut moved = Vec::new();
-        while let Some(expression) = pending.pop() {
-            match &expression.kind {
-                ExpressionKind::Case { fields, .. } | ExpressionKind::Record { fields, .. } => {
-                    pending.extend(fields.iter().map(|(_, value)| value))
-                }
-                ExpressionKind::Call { arguments, .. } => pending.extend(arguments),
-                ExpressionKind::Field { base, .. } => {
-                    if let ExpressionKind::Slot(slot) = base.kind
-                        && let Some(ValueType::Record(record, ..)) = expression.result
-                        && context
-                            .records
-                            .get(record)
-                            .is_some_and(|definition| !definition.is_copyable())
-                        && let Some(ValueType::Record(owner, ..)) = base.result
-                        && context.records.get(owner).is_some_and(|definition| {
-                            matches!(definition.shape, StorageShape::Record(_))
-                                && definition.cleanup.is_none()
-                        })
-                        && !moved.iter().any(|(known, _)| *known == slot)
-                    {
-                        moved.push((slot, base.as_ref().clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
+        let moved = transferred_owners(context, value);
         if let Some(previous) = &mut common {
             previous.retain(|(slot, _)| moved.iter().any(|(other, _)| slot == other));
         } else {
             common = Some(moved);
         }
     }
-    if let Some(common) = common
-        && !common.is_empty()
-    {
-        statements.splice(
-            first..first,
-            common
-                .into_iter()
-                .map(|(_, subject)| Statement::Decompose { subject }),
-        );
+    let Some(mut common) = common.filter(|owners| !owners.is_empty()) else {
+        return;
+    };
+    // Only the last binding of each slot flows to the arms. Scan its moves
+    // once, opening the wrapper before the first sibling leaves it.
+    let mut openings = Vec::new();
+    let mut positions = vec![first; common.len()];
+    for (index, statement) in statements[..first].iter().enumerate().rev() {
+        let stop = match statement {
+            Statement::Bind { slot, .. } => Some((*slot, true)),
+            Statement::Decompose { subject } => match subject.kind {
+                ExpressionKind::Slot(slot) => Some((slot, false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((slot, needs_opening)) = stop
+            && let Some(owner) = common.iter().position(|(candidate, _)| *candidate == slot)
+        {
+            let (_, subject) = common.swap_remove(owner);
+            let position = positions.swap_remove(owner);
+            if needs_opening {
+                openings.push((position, subject));
+            }
+            if common.is_empty() {
+                break;
+            }
+        }
+        let value = match statement {
+            Statement::Store { value, .. }
+            | Statement::Bind { value, .. }
+            | Statement::Evaluate {
+                expression: value, ..
+            } => value,
+            _ => continue,
+        };
+        for (slot, _) in transferred_owners(context, value) {
+            if let Some(owner) = common.iter().position(|(candidate, _)| *candidate == slot) {
+                positions[owner] = index;
+            }
+        }
+    }
+    openings.extend(
+        positions
+            .into_iter()
+            .zip(common.into_iter().map(|(_, subject)| subject)),
+    );
+    openings.sort_by_key(|(position, _)| *position);
+    for (position, subject) in openings.into_iter().rev() {
+        statements.insert(position, Statement::Decompose { subject });
     }
 }
+
+fn transferred_owners(
+    context: &SideTableContext<'_>,
+    value: &Expression,
+) -> Vec<(usize, Expression)> {
+    let mut pending = vec![value];
+    let mut moved = Vec::new();
+    while let Some(expression) = pending.pop() {
+        match &expression.kind {
+            ExpressionKind::Case { fields, .. } | ExpressionKind::Record { fields, .. } => {
+                pending.extend(fields.iter().map(|(_, value)| value))
+            }
+            ExpressionKind::Call { arguments, .. } => pending.extend(arguments),
+            ExpressionKind::Field { base, .. } => {
+                if let ExpressionKind::Slot(slot) = base.kind
+                    && let Some(ValueType::Record(record, ..)) = expression.result
+                    && context
+                        .records
+                        .get(record)
+                        .is_some_and(|definition| !definition.is_copyable())
+                    && let Some(ValueType::Record(owner, ..)) = base.result
+                    && context.records.get(owner).is_some_and(|definition| {
+                        matches!(definition.shape, StorageShape::Record(_))
+                            && definition.cleanup.is_none()
+                    })
+                    && !moved.iter().any(|(known, _)| *known == slot)
+                {
+                    moved.push((slot, base.as_ref().clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    moved
+}
+
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn origin_for_expression(&self, handle: ExpressionHandle) -> SourceOrigin {
         if handle.is_valid() {
@@ -1280,7 +1330,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         parameter: semantic_vocabulary::StructuralTypeId,
         descriptor: semantic_vocabulary::StructuralTypeId,
     ) -> Option<semantic_vocabulary::StructuralTypeId> {
-        use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
+        use terminal_psi::ByteSequenceCarrier;
 
         match (
             &self.context.records.get(parameter)?.shape,
@@ -1922,7 +1972,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     /// before adapting it to the shared preparation boundary.
     pub(super) fn selection_receiver(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
         use crate::lower::places::{borrowed_access, require_access};
-        use terminal_psi::StructuralAccess;
         let receiver = self.lower_expression(handle)?;
         let mut current = &receiver;
         let mut at_receiver = true;
@@ -2668,15 +2717,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } else {
                             value_type
                         };
-                    let direct_boundary_conformer_call = matches!(
-                        init_expr.kind,
-                        ExpressionKind::Call {
-                            callee: CallTarget::Machine(callee),
-                            ..
-                        } if self.context.is_boundary_conformer_machine(callee)
-                    );
-                    if !direct_boundary_conformer_call
-                        && let ValueType::Record(expected_record, expected, _) = expected_local_type
+                    if let ValueType::Record(expected_record, expected, _) = expected_local_type
                         && let Some(ValueType::Record(actual_record, actual, _)) = init_expr.result
                         && expected_record == actual_record
                         && expected.domains != actual.domains
@@ -5937,6 +5978,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ) {
                     match resolved_target {
                         ResolvedSideTableCall::Machine(machine_id) => {
+                            if let Some(detail) =
+                                self.context.direct_boundary_call_error(machine_id)
+                            {
+                                return Err(crate::reject(self.machine_id, source, detail));
+                            }
                             self.context.check_reflect_schema_visibility(
                                 self.machine_id,
                                 self.source,
@@ -6323,15 +6369,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .push((target, arg_pos, actual));
                         pushed_qualified_generic = true;
                     }
-                    let direct_boundary_conformer_call = matches!(
-                        arg_expr.kind,
-                        ExpressionKind::Call {
-                            callee: CallTarget::Machine(callee_id),
-                            ..
-                        } if self.context.is_boundary_conformer_machine(callee_id)
-                    );
                     if !pushed_qualified_generic
-                        && !direct_boundary_conformer_call
                         && let Some(ValueType::Record(expected_record, expected_qual, _)) = expected
                         && let Some(ValueType::Record(actual_record, actual_qual, _)) =
                             arg_expr.result
@@ -6409,15 +6447,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     "call argument differs from the parameter's generic application",
                                 ));
                             }
-                            let direct_boundary_conformer_call = matches!(
-                                argument.kind,
-                                ExpressionKind::Call {
-                                    callee: CallTarget::Machine(callee_id),
-                                    ..
-                                } if self.context.is_boundary_conformer_machine(callee_id)
-                            );
-                            if !direct_boundary_conformer_call
-                                && actual == expected
+                            if actual == expected
                                 && !expected_qual.domains.is_empty()
                                 && actual_qual.domains != expected_qual.domains
                             {

@@ -764,18 +764,9 @@ pub fn compile_adapted_cohort(
     };
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
-    struct PreparedAdapterProviderSelection {
-        target_name: String,
-        schema_name: String,
-        trait_symbol_id: u32,
-        provider_name: String,
-        conformance_symbol_id: u32,
-        package: Option<semantic_vocabulary::PackageKeyIdentity>,
-        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-        methods: Vec<DeclaredBoundaryMethod>,
-    }
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
-    let mut prepared_provider_selections: Vec<PreparedAdapterProviderSelection> = Vec::new();
+    let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
     if let Some(prepared) = prepared_product.as_ref() {
         let mut fallback_targets: Vec<&str> = source
             .product
@@ -866,7 +857,8 @@ pub fn compile_adapted_cohort(
                 }) {
                     continue;
                 }
-                prepared_provider_selections.push(PreparedAdapterProviderSelection {
+                prepared_provider_selections.push(PreparedProviderSelection {
+                    selected: true,
                     target_name: target_name.to_owned(),
                     schema_name: schema_name.clone(),
                     trait_symbol_id: selection.subject.symbol.raw(),
@@ -881,7 +873,7 @@ pub fn compile_adapted_cohort(
     }
 
     // 7. Stage 05 lowering with entry = adapter_spec_id.
-    let (mut elaboration, mathematics, extra_root_machines, conformance_members, lowered_requirements) =
+    let (mut elaboration, mathematics, extra_root_machines, _) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -896,6 +888,7 @@ pub fn compile_adapted_cohort(
                 &extra_root_symbols,
                 &provider_conformance_symbols,
                 &[],
+                &prepared_provider_selections,
                 target,
             )
             .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
@@ -936,77 +929,6 @@ pub fn compile_adapted_cohort(
             &mut elaboration,
             &entry_contract_inputs,
             target.address_type,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    }
-    if !prepared_provider_selections.is_empty() {
-        let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
-            .iter()
-            .map(|sel| {
-                sel.methods
-                    .iter()
-                    .map(|method| method.parameter_types.iter().map(String::as_str).collect())
-                    .collect()
-            })
-            .collect();
-        let method_inputs: Vec<
-            Vec<prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput<'_>>,
-        > = prepared_provider_selections
-            .iter()
-            .zip(param_slices.iter())
-            .map(|(sel, sel_params)| {
-                sel.methods
-                    .iter()
-                    .zip(sel_params.iter())
-                    .flat_map(|(method, params)| {
-                        let boundary = lowered_requirements.iter()
-                            .find(|row| row.requirement == method.requirement)
-                            .map(|row| row.boundary);
-                        conformance_members
-                            .iter()
-                            .filter(move |member| {
-                                member.conformance_symbol_id == sel.conformance_symbol_id
-                                    && member.requirement == Some(method.requirement)
-                            })
-                            .map(move |member| {
-                                prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
-                                    method_name: method.method_name.as_str(),
-                                    requirement_owner: method.requirement_owner.as_str(),
-                                    requirement_name: method.requirement_name.as_str(),
-                                    candidate_machine: member.machine_id,
-                                    boundary_id: member.boundary_id.or(boundary),
-                                    parameter_types: params.as_slice(),
-                                    result_type: method.result_type.as_deref(),
-                                }
-                            })
-                    })
-                    .collect()
-            })
-            .collect();
-        let provider_inputs: Vec<
-            prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput<'_>,
-        > = prepared_provider_selections
-            .iter()
-            .zip(method_inputs.iter())
-            .filter(|(_, methods)| !methods.is_empty())
-            .map(|(sel, methods)| {
-                prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput {
-                    target_name: sel.target_name.as_str(),
-                    schema_name: sel.schema_name.as_str(),
-                    trait_symbol_id: sel.trait_symbol_id,
-                    provider_name: sel.provider_name.as_str(),
-                    conformance_symbol_id: sel.conformance_symbol_id,
-                    package: sel.package,
-                    custody: sel.custody,
-                    calling_policy: None,
-                    selected: true,
-                    methods: methods.as_slice(),
-                }
-            })
-            .collect();
-        prepared_typed_trees_to_lowered_program::attach_side_table_provider_selections(
-            &mut elaboration,
-            &provider_inputs,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     }

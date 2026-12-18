@@ -761,6 +761,7 @@ pub(super) fn lower_program_with_parallel(
         sources: sources.into(),
         boundaries: IdTable::default(),
         boundary_owners: IdTable::default(),
+        boundary_files: Vec::new(),
         build_request_boundaries: Vec::new(),
         build_record_names: Vec::new(),
         build_protocol_boundaries: Vec::new(),
@@ -809,7 +810,14 @@ pub(super) fn lower_program_with_parallel(
         signatures.machines,
         &mut program.module,
     )?;
-    let carried = references::results::publish(&mut program, &[], parallel)?;
-    finish_storage(diagnostic, &mut program, &mut Vec::new(), carried, parallel)?;
     Ok(program)
+}
+
+pub(crate) fn finish_side_table_storage(
+    diagnostic: MachineId,
+    program: &mut Elaboration,
+) -> Checked<()> {
+    let parallel = worker_budget::current_workers() > 1;
+    let carried = references::results::publish(program, &[], parallel)?;
+    finish_storage(diagnostic, program, &mut Vec::new(), carried, parallel)
 }
