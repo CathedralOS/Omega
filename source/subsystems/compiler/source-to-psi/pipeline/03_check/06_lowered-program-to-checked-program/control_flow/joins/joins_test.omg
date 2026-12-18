@@ -820,3 +820,127 @@ public machine test_precomputed_edge_bound_slots_and_fail_closed()
     let bad_take: |inf|::EdgeBoundsTakeResult = |inf|::take_precomputed_edge_slot(4u64, 9u64, @mutable slots[..]);
     assert_true(!bad_take.found);
 }
+
+public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    let tracked: [bool; 4] = [true, true, true, false];
+    mutable has_arrival: [bool; 4] = [false, false, false, false];
+    mutable roots: [|inf|::ViewRootState; 4] = [
+        |inf|::ViewRootState {
+            kind: |inf|::VIEW_ROOT_UNKNOWN,
+            formal_place: 0u64,
+            exact: false
+        },
+        |inf|::ViewRootState {
+            kind: |inf|::VIEW_ROOT_UNKNOWN,
+            formal_place: 0u64,
+            exact: false
+        },
+        |inf|::ViewRootState {
+            kind: |inf|::VIEW_ROOT_UNKNOWN,
+            formal_place: 0u64,
+            exact: false
+        },
+        |inf|::ViewRootState {
+            kind: |inf|::VIEW_ROOT_UNKNOWN,
+            formal_place: 0u64,
+            exact: false
+        }
+    ];
+    mutable dep_edges: [|inf|::ViewDepEdge; 1] = [|inf|::ViewDepEdge { source_slot: 0u32, target_slot: 0u32, exact: false }];
+
+    // Slot 0 receives formal 10 exact=true.
+    let s0: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+        4u64,
+        0u64,
+        true,
+        false,
+        0u64,
+        true,
+        10u64,
+        true,
+        @tracked[..],
+        @mutable roots[..],
+        @mutable has_arrival[..],
+        @mutable dep_edges[..],
+        0u64
+    );
+    assert_true(s0.ok && s0.next_edge_len == 0u64 && has_arrival[0]);
+    assert_true(roots[0].kind == |inf|::VIEW_ROOT_FORMAL && roots[0].formal_place == 10u64 && roots[0].exact);
+
+    // Slot 1 receives tracked slot 0 exact=false -> emits 1 dep edge.
+    let s1: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+        4u64,
+        1u64,
+        true,
+        true,
+        0u64,
+        false,
+        0u64,
+        false,
+        @tracked[..],
+        @mutable roots[..],
+        @mutable has_arrival[..],
+        @mutable dep_edges[..],
+        s0.next_edge_len
+    );
+    assert_true(s1.ok && s1.next_edge_len == 1u64 && dep_edges[0].source_slot == 0u32 && dep_edges[0].target_slot == 1u32 && !dep_edges[0].exact);
+
+    // Untracked slot 3 is ignored cleanly.
+    let s3: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+        4u64,
+        3u64,
+        false,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        @tracked[..],
+        @mutable roots[..],
+        @mutable has_arrival[..],
+        @mutable dep_edges[..],
+        s1.next_edge_len
+    );
+    assert_true(s3.ok && !has_arrival[3] && roots[3].kind == |inf|::VIEW_ROOT_UNKNOWN);
+
+    // Finalize marks tracked unreached slot 2 as VIEW_ROOT_NONE without disturbing untracked slot 3.
+    assert_true(|inf|::finalize_unreached_view_roots(4u64, @tracked[..], @has_arrival[..], @mutable roots[..]));
+    assert_true(roots[2].kind == |inf|::VIEW_ROOT_NONE && roots[3].kind == |inf|::VIEW_ROOT_UNKNOWN);
+
+    // Fail-closed twins: dep_edges buffer overflow and out-of-range place_slot.
+    let ovf: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+        4u64,
+        1u64,
+        true,
+        true,
+        0u64,
+        false,
+        0u64,
+        true,
+        @tracked[..],
+        @mutable roots[..],
+        @mutable has_arrival[..],
+        @mutable dep_edges[..],
+        s3.next_edge_len
+    );
+    assert_true(!ovf.ok && ovf.next_edge_len == 1u64);
+    let bad_slot: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+        4u64,
+        9u64,
+        true,
+        false,
+        0u64,
+        true,
+        10u64,
+        true,
+        @tracked[..],
+        @mutable roots[..],
+        @mutable has_arrival[..],
+        @mutable dep_edges[..],
+        s3.next_edge_len
+    );
+    assert_true(!bad_slot.ok);
+}

@@ -1119,3 +1119,142 @@ public machine take_precomputed_edge_slot(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Direct arrival streaming for ForwardedViewRoots (no intermediate Vec<Option<Vec>>)
+// ---------------------------------------------------------------------------
+
+public data ViewDepEdge [copy] {
+    source_slot: u32;
+    target_slot: u32;
+    exact: bool;
+}
+
+public data StreamViewArrivalResult [copy] {
+    ok: bool;
+    next_edge_len: u64;
+}
+
+public machine stream_forwarded_view_arrival(
+    place_count: u64,
+    place_slot: u64,
+    has_edge: bool,
+    actual_is_tracked: bool,
+    actual_slot: u64,
+    actual_is_formal: bool,
+    actual_formal_place: u64,
+    edge_exact: bool,
+    tracked: @[bool],
+    roots: @mutable [ViewRootState],
+    has_arrival: @mutable [bool],
+    dep_edges: @mutable [ViewDepEdge],
+    dep_edge_len: u64
+) -> StreamViewArrivalResult
+    requires place_count <= tracked.length
+    requires place_count <= roots.length
+    requires place_count <= has_arrival.length
+    requires dep_edge_len <= dep_edges.length
+    ensures result.next_edge_len <= dep_edges.length
+{
+    transition place_slot < place_count && place_count <= 4294967295u64 {
+        false -> StreamViewArrivalResult { ok: false, next_edge_len: dep_edge_len },
+        true -> {
+            transition !tracked[place_slot] {
+                true -> StreamViewArrivalResult { ok: true, next_edge_len: dep_edge_len },
+                false -> {
+                    has_arrival[place_slot] = true;
+                    transition !has_edge {
+                        true -> {
+                            roots[place_slot] = ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false };
+                            StreamViewArrivalResult { ok: true, next_edge_len: dep_edge_len }
+                        },
+                        false -> {
+                            transition actual_is_tracked {
+                                true -> {
+                                    transition actual_slot < place_count && dep_edge_len < dep_edges.length {
+                                        false -> StreamViewArrivalResult { ok: false, next_edge_len: dep_edge_len },
+                                        true -> {
+                                            dep_edges[dep_edge_len] = ViewDepEdge {
+                                                source_slot: actual_slot as u32,
+                                                target_slot: place_slot as u32,
+                                                exact: edge_exact
+                                            };
+                                            StreamViewArrivalResult { ok: true, next_edge_len: dep_edge_len + 1u64 }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition actual_is_formal {
+                                        true -> {
+                                            let incoming: ViewRootState = ViewRootState {
+                                                kind: VIEW_ROOT_FORMAL,
+                                                formal_place: actual_formal_place,
+                                                exact: edge_exact
+                                            };
+                                            roots[place_slot] = merge_view_root(roots[place_slot], incoming);
+                                            StreamViewArrivalResult { ok: true, next_edge_len: dep_edge_len }
+                                        },
+                                        false -> {
+                                            roots[place_slot] = ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false };
+                                            StreamViewArrivalResult { ok: true, next_edge_len: dep_edge_len }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finalize_unreached_view_roots(
+    place_count: u64,
+    tracked: @[bool],
+    has_arrival: @[bool],
+    roots: @mutable [ViewRootState]
+) -> bool {
+    transition place_count <= tracked.length && place_count <= has_arrival.length && place_count <= roots.length {
+        false -> false,
+        true -> {
+            step(place_count, tracked, has_arrival, roots, 0u64);
+            true
+        }
+    }
+
+    machine step(
+        count: u64,
+        tracked: @[bool],
+        has_arrival: @[bool],
+        roots: @mutable [ViewRootState],
+        i: u64
+    )
+        requires count <= tracked.length && count <= has_arrival.length && count <= roots.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> {},
+            true -> {
+                mark_one(tracked[i], has_arrival[i], roots, i);
+                step(count, tracked, has_arrival, roots, i + 1u64)
+            }
+        }
+    }
+
+    machine mark_one(
+        is_tracked: bool,
+        reached: bool,
+        roots: @mutable [ViewRootState],
+        i: u64
+    )
+        requires i < roots.length
+    {
+        transition is_tracked && !reached {
+            true -> {
+                roots[i] = ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false };
+            },
+            false -> {}
+        }
+    }
+}

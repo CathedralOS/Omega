@@ -655,19 +655,39 @@ impl ForwardedViewRoots {
         if !has_view_param {
             return Self { roots: Vec::new() };
         }
-        // Every view-typed block parameter or descriptor result, with the
-        // `(source_place, exact)` pairs its arrivals pass.
-        let mut arrivals: Vec<Option<Vec<Option<(PlaceId, bool)>>>> =
-            vec![None; machine.structural_places.len()];
+        // Mark every view-typed block parameter and descriptor result first so
+        // arrivals can stream directly into `roots` and `dep_edges` without an
+        // intermediate `Vec<Option<Vec<...>>>` per structural place.
+        let mut roots: Vec<Option<ViewRoot>> = vec![None; machine.structural_places.len()];
         for block in &machine.blocks {
             for param in &block.structural_parameters {
                 if Self::is_view(module, param.structural_type)
                     && let Some(at) = Self::slot(machine, param.place)
                 {
-                    arrivals[at] = Some(Vec::new());
+                    roots[at] = Some(ViewRoot::Unknown);
+                }
+            }
+            for operation in &block.operations {
+                let is_view_forward = matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                        | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                        | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                );
+                if is_view_forward
+                    && let Some(result) = operation.result.as_structural()
+                    && Self::is_view(module, result.structural_type)
+                    && let Some(at) = Self::slot(machine, result.place)
+                {
+                    roots[at] = Some(ViewRoot::Unknown);
                 }
             }
         }
+        let mut has_arrival = vec![false; roots.len()];
+        let mut dep_edges: Vec<(usize, usize, bool)> = Vec::new();
+        let slot_of = |place: PlaceId| Self::slot(machine, place);
+        let is_formal = |place: PlaceId| machine.signature_structural_parameter(place).is_some();
+
         // Whole copies preserve length; whole subslices keep `len <= source.len`.
         for block in &machine.blocks {
             for operation in &block.operations {
@@ -686,7 +706,15 @@ impl ForwardedViewRoots {
                     && Self::is_view(module, result.structural_type)
                     && let Some(at) = Self::slot(machine, result.place)
                 {
-                    arrivals[at].get_or_insert_with(Vec::new).push(edge);
+                    record_forwarded_view_arrival(
+                        at,
+                        edge,
+                        &mut roots,
+                        &mut has_arrival,
+                        &mut dep_edges,
+                        slot_of,
+                        is_formal,
+                    );
                 }
             }
         }
@@ -696,17 +724,29 @@ impl ForwardedViewRoots {
                     return;
                 };
                 for (param, actual) in destination.structural_parameters.iter().zip(actuals) {
-                    if let Some(rows) =
-                        Self::slot(machine, param.place).and_then(|at| arrivals[at].as_mut())
-                    {
-                        rows.push(actual.path.is_empty().then_some((actual.place, true)));
+                    if let Some(at) = Self::slot(machine, param.place) {
+                        record_forwarded_view_arrival(
+                            at,
+                            actual.path.is_empty().then_some((actual.place, true)),
+                            &mut roots,
+                            &mut has_arrival,
+                            &mut dep_edges,
+                            slot_of,
+                            is_formal,
+                        );
                     }
                 }
                 for param in destination.structural_parameters.iter().skip(actuals.len()) {
-                    if let Some(rows) =
-                        Self::slot(machine, param.place).and_then(|at| arrivals[at].as_mut())
-                    {
-                        rows.push(None);
+                    if let Some(at) = Self::slot(machine, param.place) {
+                        record_forwarded_view_arrival(
+                            at,
+                            None,
+                            &mut roots,
+                            &mut has_arrival,
+                            &mut dep_edges,
+                            slot_of,
+                            is_formal,
+                        );
                     }
                 }
             };
@@ -737,41 +777,7 @@ impl ForwardedViewRoots {
         // Optimistic fixpoint via O(P + E) CSR worklist: a parameter keeps the
         // one formal all of its arrivals lead to; any mismatch, projection or
         // unknown source clears it.
-        let mut roots: Vec<Option<ViewRoot>> = vec![None; arrivals.len()];
-        let mut dep_edges: Vec<(usize, usize, bool)> = Vec::new();
-        for (place, rows) in arrivals.iter().enumerate() {
-            let Some(rows) = rows else {
-                continue;
-            };
-            if rows.is_empty() {
-                roots[place] = Some(ViewRoot::None);
-                continue;
-            }
-            let mut base = ViewRoot::Unknown;
-            for row in rows {
-                match row {
-                    None => base = ViewRoot::None,
-                    Some((actual, edge_exact)) => {
-                        if let Some(actual_slot) = Self::slot(machine, *actual)
-                            && arrivals[actual_slot].is_some()
-                        {
-                            dep_edges.push((actual_slot, place, *edge_exact));
-                        } else if machine.signature_structural_parameter(*actual).is_some() {
-                            base = merge_view_root(
-                                base,
-                                ViewRoot::Formal {
-                                    place: *actual,
-                                    exact: *edge_exact,
-                                },
-                            );
-                        } else {
-                            base = ViewRoot::None;
-                        }
-                    }
-                }
-            }
-            roots[place] = Some(base);
-        }
+        finalize_unreached_view_roots(&mut roots, &has_arrival);
         solve_forwarded_view_roots_worklist(&mut roots, &mut dep_edges);
         Self { roots }
     }
@@ -1958,6 +1964,53 @@ pub(crate) fn arrival_goal<'a>(
     }
 }
 
+/// Stream one arrival edge for a tracked view place directly into `roots` and
+/// `dep_edges`, avoiding an intermediate `Vec<Option<Vec<...>>>` per place.
+fn record_forwarded_view_arrival(
+    place: usize,
+    edge: Option<(semantic_vocabulary::PlaceId, bool)>,
+    roots: &mut [Option<ViewRoot>],
+    has_arrival: &mut [bool],
+    dep_edges: &mut Vec<(usize, usize, bool)>,
+    slot_of: impl Fn(semantic_vocabulary::PlaceId) -> Option<usize>,
+    is_formal: impl Fn(semantic_vocabulary::PlaceId) -> bool,
+) {
+    let Some(current) = roots[place] else {
+        return;
+    };
+    has_arrival[place] = true;
+    match edge {
+        None => {
+            roots[place] = Some(ViewRoot::None);
+        }
+        Some((actual, edge_exact)) => {
+            if let Some(actual_slot) = slot_of(actual)
+                && roots[actual_slot].is_some()
+            {
+                dep_edges.push((actual_slot, place, edge_exact));
+            } else if is_formal(actual) {
+                roots[place] = Some(merge_view_root(
+                    current,
+                    ViewRoot::Formal {
+                        place: actual,
+                        exact: edge_exact,
+                    },
+                ));
+            } else {
+                roots[place] = Some(ViewRoot::None);
+            }
+        }
+    }
+}
+
+fn finalize_unreached_view_roots(roots: &mut [Option<ViewRoot>], has_arrival: &[bool]) {
+    for (root, &reached) in roots.iter_mut().zip(has_arrival) {
+        if root.is_some() && !reached {
+            *root = Some(ViewRoot::None);
+        }
+    }
+}
+
 /// Compact `u32`-indexed store of non-empty precomputed edge bounds, avoiding
 /// one empty `Vec` header per incoming edge.
 struct PrecomputedEdgeBounds {
@@ -2325,5 +2378,75 @@ terminates?
         assert!(store.take(2).is_empty());
         assert!(store.take(3).is_empty());
         assert!(store.take(9).is_empty());
+    }
+
+    #[test]
+    fn streamed_forwarded_view_arrivals_match_worklist_inputs() {
+        let formal_a = semantic_vocabulary::PlaceId::new(10).expect("nonzero place");
+        let p0 = semantic_vocabulary::PlaceId::new(1).expect("nonzero place");
+        let p1 = semantic_vocabulary::PlaceId::new(2).expect("nonzero place");
+        let unknown = semantic_vocabulary::PlaceId::new(99).expect("nonzero place");
+        let mut roots = vec![
+            Some(ViewRoot::Unknown),
+            Some(ViewRoot::Unknown),
+            Some(ViewRoot::Unknown),
+            None,
+        ];
+        let mut has_arrival = vec![false; 4];
+        let mut dep_edges = Vec::new();
+        let slot_of = |p: semantic_vocabulary::PlaceId| match p.get() {
+            1 => Some(0),
+            2 => Some(1),
+            3 => Some(2),
+            _ => None,
+        };
+        let is_formal = |p: semantic_vocabulary::PlaceId| p == formal_a;
+
+        super::record_forwarded_view_arrival(
+            0,
+            Some((formal_a, true)),
+            &mut roots,
+            &mut has_arrival,
+            &mut dep_edges,
+            slot_of,
+            is_formal,
+        );
+        super::record_forwarded_view_arrival(
+            1,
+            Some((p0, false)),
+            &mut roots,
+            &mut has_arrival,
+            &mut dep_edges,
+            slot_of,
+            is_formal,
+        );
+        super::record_forwarded_view_arrival(
+            3,
+            Some((unknown, true)),
+            &mut roots,
+            &mut has_arrival,
+            &mut dep_edges,
+            slot_of,
+            is_formal,
+        );
+        super::finalize_unreached_view_roots(&mut roots, &has_arrival);
+        solve_forwarded_view_roots_worklist(&mut roots, &mut dep_edges);
+
+        assert_eq!(
+            roots,
+            vec![
+                Some(ViewRoot::Formal {
+                    place: formal_a,
+                    exact: true,
+                }),
+                Some(ViewRoot::Formal {
+                    place: formal_a,
+                    exact: false,
+                }),
+                Some(ViewRoot::None),
+                None,
+            ]
+        );
+        assert_eq!(p1.get(), 2);
     }
 }
