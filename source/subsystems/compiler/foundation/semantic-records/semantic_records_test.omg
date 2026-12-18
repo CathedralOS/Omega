@@ -2731,3 +2731,190 @@ public machine test_dependency_reach_unbounded_slices(
         }
     }
 }
+
+public machine test_float_meaning_clauses_unbounded_slices(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    let zero_ops: [|fm|::FloatMeaningOperand; 4] = [
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
+    ];
+    // Build a 40-value connected topological DAG (> FM_MAX_VALUES = 16):
+    // slots 0..19: Projection(source_id = 1..20),
+    // slot 20: App(0, 1), slots 21..38: App(slot - 1, slot - 19),
+    // slot 39: Projection(source_id = 99). Roots: left = 38, right = 39.
+    mutable src_vals: [|fm|::FloatMeaningValue; 40];
+    fill_fm_40(@mutable src_vals[..], zero_ops, 0u64);
+
+    mutable dst_vals: [|fm|::FloatMeaningValue; 40];
+    mutable reached: [bool; 40];
+    mutable pending: [u32; 40];
+    mutable slots: [u32; 40];
+
+    // Pre-dirty `reached` with `true` to verify `fm_validate_slice` clears it before DFS.
+    fill_true_40(@mutable reached[..], 0u64);
+    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[..]) == |fm|::FM_OK);
+
+    // Pre-dirty `reached` with `true` and omit root 39 -> must still report FM_ERR_DISCONNECTED_VALUE.
+    fill_true_40(@mutable reached[..], 0u64);
+    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 38u32, @mutable reached[..], @mutable pending[..]) == |fm|::FM_ERR_DISCONNECTED_VALUE);
+
+    // Fail-closed on undersized scratch slices.
+    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[0u64..39u64], @mutable pending[..]) == |fm|::FM_ERR_OVERFLOW);
+    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..1u64]) == |fm|::FM_ERR_OVERFLOW);
+    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..2u64]) == |fm|::FM_ERR_OVERFLOW);
+
+    // Legacy fixed-cap wrapper refuses `len = 17 > FM_MAX_VALUES`.
+    bufs.fm_src.len = 17u64;
+    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_OVERFLOW);
+    require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_ERR_OVERFLOW);
+
+    // Positive slice substitution: remap source_id 2 -> 1 aliases slots 0 & 1, collapsing 40 -> 39.
+    let res: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+        @src_vals[..],
+        38u32,
+        39u32,
+        @mutable dst_vals[..],
+        @mutable reached[..],
+        @mutable pending[..],
+        @mutable slots[..],
+        2u32,
+        1u32
+    );
+    require_true(res.status == |fm|::FM_OK);
+    require_true(res.len == 39u64 && res.left == 37u32 && res.right == 38u32);
+    require_true(dst_vals[19u64].operands[0u64].value == 0u32 && dst_vals[19u64].operands[1u64].value == 0u32);
+    require_true(dst_vals[37u64].operands[0u64].value == 18u32 && dst_vals[37u64].operands[1u64].value == 36u32);
+
+    // Fail-closed on undersized `slots` (39 < 40) and undersized `dst_vals` (38 < 39).
+    let res_slots: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+        @src_vals[..],
+        38u32,
+        39u32,
+        @mutable dst_vals[..],
+        @mutable reached[..],
+        @mutable pending[..],
+        @mutable slots[0u64..39u64],
+        2u32,
+        1u32
+    );
+    require_true(res_slots.status == |fm|::FM_ERR_OVERFLOW);
+    let res_dst: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+        @src_vals[..],
+        38u32,
+        39u32,
+        @mutable dst_vals[0u64..38u64],
+        @mutable reached[..],
+        @mutable pending[..],
+        @mutable slots[..],
+        2u32,
+        1u32
+    );
+    require_true(res_dst.status == |fm|::FM_ERR_OVERFLOW);
+
+    machine fill_true_40(
+        arr: @mutable [bool],
+        i: u64
+    )
+        requires arr.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                arr[i] = true;
+                fill_true_40(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_fm_40(
+        out: @mutable [|fm|::FloatMeaningValue],
+        zero_ops: [|fm|::FloatMeaningOperand; 4],
+        i: u64
+    )
+        requires out.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                transition i < 20u64 {
+                    true -> {
+                        out[i] = |fm|::FloatMeaningValue {
+                            kind: |fm|::FM_VAL_PROJECTION,
+                            contract_id: 10u32,
+                            format: |fm|::FM_FMT_BINARY64,
+                            source_id: (i + 1u64) as u32,
+                            has_format_param: false,
+                            operand_count: 0u8,
+                            operands: zero_ops
+                        };
+                        fill_fm_40(out, zero_ops, i + 1u64)
+                    },
+                    _ -> {
+                        transition i == 20u64 {
+                            true -> {
+                                out[i] = |fm|::FloatMeaningValue {
+                                    kind: |fm|::FM_VAL_APPLICATION,
+                                    contract_id: 20u32,
+                                    format: |fm|::FM_FMT_BINARY64,
+                                    source_id: 0u32,
+                                    has_format_param: false,
+                                    operand_count: 2u8,
+                                    operands: [
+                                        |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 0u32 },
+                                        |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 1u32 },
+                                        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+                                        |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
+                                    ]
+                                };
+                                fill_fm_40(out, zero_ops, i + 1u64)
+                            },
+                            _ -> {
+                                transition i < 39u64 {
+                                    true -> {
+                                        let lhs: u32 = (i - 1u64) as u32;
+                                        let rhs: u32 = (i - 19u64) as u32;
+                                        out[i] = |fm|::FloatMeaningValue {
+                                            kind: |fm|::FM_VAL_APPLICATION,
+                                            contract_id: 20u32,
+                                            format: |fm|::FM_FMT_BINARY64,
+                                            source_id: 0u32,
+                                            has_format_param: false,
+                                            operand_count: 2u8,
+                                            operands: [
+                                                |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: rhs },
+                                                |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: lhs },
+                                                |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
+                                                |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
+                                            ]
+                                        };
+                                        fill_fm_40(out, zero_ops, i + 1u64)
+                                    },
+                                    _ -> {
+                                        out[i] = |fm|::FloatMeaningValue {
+                                            kind: |fm|::FM_VAL_PROJECTION,
+                                            contract_id: 10u32,
+                                            format: |fm|::FM_FMT_BINARY64,
+                                            source_id: 99u32,
+                                            has_format_param: false,
+                                            operand_count: 0u8,
+                                            operands: zero_ops
+                                        };
+                                        fill_fm_40(out, zero_ops, i + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {}
+        }
+    }
+}
