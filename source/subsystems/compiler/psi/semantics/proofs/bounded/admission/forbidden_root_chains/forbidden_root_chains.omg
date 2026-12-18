@@ -32,6 +32,14 @@ public data Disjunct3Encoding [copy] {
     inner_tag: u64;
 }
 
+public data EvidenceLenResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
 machine select_u64(
     cond: bool,
     when_true: u64,
@@ -43,22 +51,31 @@ machine select_u64(
     }
 }
 
-machine count_evidence_loop(
-    has_literal: [bool; 8],
-    count: u64,
+machine count_evidence_slice_loop(
+    has_literal: @[bool],
     idx: u64,
-    acc: u64,
-    rem: u64
-) -> u64
-    terminates by rem
+    acc: u64
+) -> EvidenceLenResult
+    requires idx <= has_literal.length
+    terminates by has_literal.length - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
-        true -> acc,
+    transition idx == has_literal.length {
+        true -> EvidenceLenResult { ok: true, len: acc },
         false -> {
-            let add: u64 = select_u64(has_literal[idx], 2u64, 1u64) & 3u64;
-            count_evidence_loop(has_literal, count, idx + 1u64, (acc & 31u64) + add, rem - 1u64)
+            let add: u64 = select_u64(has_literal[idx], 2u64, 1u64);
+            transition acc <= 18446744073709551615u64 - add {
+                false -> EvidenceLenResult { ok: false, len: acc },
+                true -> count_evidence_slice_loop(has_literal, idx + 1u64, acc + add)
+            }
         }
     }
+}
+
+// Unbounded slice-backed `correlated_forbidden_roots_evidence` expected `ax_ev` count pre-check.
+public machine expected_branch_evidence_len_slice(
+    has_literal: @[bool]
+) -> EvidenceLenResult {
+    count_evidence_slice_loop(has_literal, 0u64, 0u64)
 }
 
 // 1:1 with `correlated_forbidden_roots_evidence` expected `ax_ev` count pre-check.
@@ -66,104 +83,89 @@ public machine expected_branch_evidence_len(
     has_literal: [bool; 8],
     step_count: u64
 ) -> u64 {
-    count_evidence_loop(has_literal, step_count, 0u64, 0u64, 8u64)
+    let clamped: u64 = match step_count <= 8u64 {
+        true -> step_count,
+        false -> 8u64
+    };
+    expected_branch_evidence_len_slice(@has_literal[0u64..clamped]).len
 }
 
-machine safe_add_i64(
+machine checked_add_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
-        true -> {
-            a + b
-        },
-        false -> 0i64
+) -> EvalResult {
+    let sum: i128 = (a as i128) + (b as i128);
+    transition sum >= I64_MIN_128 && sum <= I64_MAX_128 {
+        true -> EvalResult { ok: true, value: sum as i64 },
+        false -> EvalResult { ok: false, value: 0i64 }
     }
 }
 
-machine safe_sub_i64(
+machine checked_sub_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
-        true -> {
-            a - b
-        },
-        false -> 0i64
+) -> EvalResult {
+    let diff: i128 = (a as i128) - (b as i128);
+    transition diff >= I64_MIN_128 && diff <= I64_MAX_128 {
+        true -> EvalResult { ok: true, value: diff as i64 },
+        false -> EvalResult { ok: false, value: 0i64 }
     }
 }
 
-machine safe_mul_i64(
+machine checked_mul_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -1000i64 && a <= 1000i64 && b >= -1000i64 && b <= 1000i64 {
-        true -> {
-            a * b
-        },
-        false -> 0i64
+) -> EvalResult {
+    let prod: i128 = (a as i128) * (b as i128);
+    transition prod >= I64_MIN_128 && prod <= I64_MAX_128 {
+        true -> EvalResult { ok: true, value: prod as i64 },
+        false -> EvalResult { ok: false, value: 0i64 }
     }
 }
 
-machine safe_div_i64(
-    a: i64,
-    b: i64
-) -> i64 {
-    transition a >= -10000i64 && a <= 10000i64 && b >= -1000i64 && b <= 1000i64 && b != 0i64 {
-        true -> {
-            a / b
-        },
-        false -> 0i64
-    }
-}
-
-// 1:1 with `solve_divisor` iterating reversed divisor steps from target value to root.
-machine solve_divisor_loop(
-    rev_ops: [u64; 8],
-    rev_lits: [i64; 8],
-    count: u64,
+// 1:1 with `solve_divisor` iterating reversed divisor steps from target value to root
+// across arbitrary chain lengths and full exact `i64` arithmetic range.
+machine solve_divisor_slice_loop(
+    rev_ops: @[u64],
+    rev_lits: @[i64],
     idx: u64,
-    val: i64,
-    rem: u64
+    val: i64
 ) -> SolveResult
-    terminates by rem
+    requires rev_ops.length == rev_lits.length && idx <= rev_ops.length
+    terminates by rev_ops.length - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx == rev_ops.length {
         true -> SolveResult { kind: SOLVE_ROOT, root_val: val },
         false -> {
             let op: u64 = rev_ops[idx];
             let lit: i64 = rev_lits[idx];
             transition op == BIN_ADD {
                 true -> {
-                    transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                        true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
-                        false -> solve_divisor_loop(rev_ops, rev_lits, count, idx + 1u64, safe_sub_i64(val, lit), rem - 1u64)
+                    let sub_res: EvalResult = checked_sub_i64(val, lit);
+                    transition sub_res.ok {
+                        false -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+                        true -> solve_divisor_slice_loop(rev_ops, rev_lits, idx + 1u64, sub_res.value)
                     }
                 },
                 false -> {
                     transition op == BIN_SUB {
                         true -> {
-                            transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                                true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
-                                false -> solve_divisor_loop(rev_ops, rev_lits, count, idx + 1u64, safe_add_i64(val, lit), rem - 1u64)
+                            let add_res: EvalResult = checked_add_i64(val, lit);
+                            transition add_res.ok {
+                                false -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+                                true -> solve_divisor_slice_loop(rev_ops, rev_lits, idx + 1u64, add_res.value)
                             }
                         },
                         false -> {
                             transition op == BIN_MUL {
                                 true -> {
-                                    transition lit == 0i64 || val < -10000i64 || val > 10000i64 || lit < -1000i64 || lit > 1000i64 {
+                                    let i64_min: i64 = -9223372036854775807i64 - 1i64;
+                                    transition lit == 0i64 || (val == i64_min && lit == -1i64) {
                                         true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
                                         false -> {
-                                            let q: i64 = safe_div_i64(val, lit);
-                                            transition q < -1000i64 || q > 1000i64 {
-                                                true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
-                                                false -> {
-                                                    let prod: i64 = safe_mul_i64(q, lit);
-                                                    transition prod != val {
-                                                        true -> SolveResult { kind: SOLVE_REFUTED, root_val: 0i64 },
-                                                        false -> solve_divisor_loop(rev_ops, rev_lits, count, idx + 1u64, q, rem - 1u64)
-                                                    }
-                                                }
+                                            transition val % lit != 0i64 {
+                                                true -> SolveResult { kind: SOLVE_REFUTED, root_val: 0i64 },
+                                                false -> solve_divisor_slice_loop(rev_ops, rev_lits, idx + 1u64, val / lit)
                                             }
                                         }
                                     }
@@ -178,6 +180,17 @@ machine solve_divisor_loop(
     }
 }
 
+public machine solve_divisor_chain_slices(
+    rev_ops: @[u64],
+    rev_lits: @[i64],
+    target_val: i64
+) -> SolveResult {
+    transition rev_ops.length != rev_lits.length {
+        true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+        false -> solve_divisor_slice_loop(rev_ops, rev_lits, 0u64, target_val)
+    }
+}
+
 public machine solve_divisor_chain(
     rev_ops: [u64; 8],
     rev_lits: [i64; 8],
@@ -186,47 +199,50 @@ public machine solve_divisor_chain(
 ) -> SolveResult {
     transition count > 8u64 {
         true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
-        false -> solve_divisor_loop(rev_ops, rev_lits, count, 0u64, target_val, 8u64)
+        false -> solve_divisor_chain_slices(@rev_ops[0u64..count], @rev_lits[0u64..count], target_val)
     }
 }
 
-// 1:1 with `eval_dividend` evaluating forward dividend chain at root value.
-machine eval_dividend_loop(
-    ops: [u64; 8],
-    lits: [i64; 8],
-    count: u64,
+// 1:1 with `eval_dividend` evaluating forward dividend chain at root value
+// across arbitrary chain lengths and full exact `i64` arithmetic range.
+machine eval_dividend_slice_loop(
+    ops: @[u64],
+    lits: @[i64],
     idx: u64,
-    val: i64,
-    rem: u64
+    val: i64
 ) -> EvalResult
-    terminates by rem
+    requires ops.length == lits.length && idx <= ops.length
+    terminates by ops.length - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx == ops.length {
         true -> EvalResult { ok: true, value: val },
         false -> {
             let op: u64 = ops[idx];
             let lit: i64 = lits[idx];
             transition op == BIN_ADD {
                 true -> {
-                    transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                        true -> EvalResult { ok: false, value: 0i64 },
-                        false -> eval_dividend_loop(ops, lits, count, idx + 1u64, safe_add_i64(val, lit), rem - 1u64)
+                    let add_res: EvalResult = checked_add_i64(val, lit);
+                    transition add_res.ok {
+                        false -> EvalResult { ok: false, value: 0i64 },
+                        true -> eval_dividend_slice_loop(ops, lits, idx + 1u64, add_res.value)
                     }
                 },
                 false -> {
                     transition op == BIN_SUB {
                         true -> {
-                            transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                                true -> EvalResult { ok: false, value: 0i64 },
-                                false -> eval_dividend_loop(ops, lits, count, idx + 1u64, safe_sub_i64(val, lit), rem - 1u64)
+                            let sub_res: EvalResult = checked_sub_i64(val, lit);
+                            transition sub_res.ok {
+                                false -> EvalResult { ok: false, value: 0i64 },
+                                true -> eval_dividend_slice_loop(ops, lits, idx + 1u64, sub_res.value)
                             }
                         },
                         false -> {
                             transition op == BIN_MUL {
                                 true -> {
-                                    transition val < -1000i64 || val > 1000i64 || lit < -1000i64 || lit > 1000i64 {
-                                        true -> EvalResult { ok: false, value: 0i64 },
-                                        false -> eval_dividend_loop(ops, lits, count, idx + 1u64, safe_mul_i64(val, lit), rem - 1u64)
+                                    let mul_res: EvalResult = checked_mul_i64(val, lit);
+                                    transition mul_res.ok {
+                                        false -> EvalResult { ok: false, value: 0i64 },
+                                        true -> eval_dividend_slice_loop(ops, lits, idx + 1u64, mul_res.value)
                                     }
                                 },
                                 false -> EvalResult { ok: false, value: 0i64 }
@@ -239,6 +255,17 @@ machine eval_dividend_loop(
     }
 }
 
+public machine eval_dividend_chain_slices(
+    ops: @[u64],
+    lits: @[i64],
+    root_val: i64
+) -> EvalResult {
+    transition ops.length != lits.length {
+        true -> EvalResult { ok: false, value: 0i64 },
+        false -> eval_dividend_slice_loop(ops, lits, 0u64, root_val)
+    }
+}
+
 public machine eval_dividend_chain(
     ops: [u64; 8],
     lits: [i64; 8],
@@ -247,7 +274,7 @@ public machine eval_dividend_chain(
 ) -> EvalResult {
     transition count > 8u64 {
         true -> EvalResult { ok: false, value: 0i64 },
-        false -> eval_dividend_loop(ops, lits, count, 0u64, root_val, 8u64)
+        false -> eval_dividend_chain_slices(@ops[0u64..count], @lits[0u64..count], root_val)
     }
 }
 
