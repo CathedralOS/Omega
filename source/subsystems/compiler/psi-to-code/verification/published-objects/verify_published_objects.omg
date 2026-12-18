@@ -187,32 +187,44 @@ public machine verify_function_abis(
         let direct_index: u64 = machine_id as u64;
         transition direct_index < targeted.length && targeted[direct_index].machine == machine_id {
             true -> UniqueLowered { unique: true, index: direct_index },
-            _ -> bsearch_lowered(targeted, machine_id, 0u64, targeted.length, targeted.length)
+            _ -> bsearch_lowered(targeted, machine_id, 0u64, targeted.length)
         }
 
         machine bsearch_lowered(
             targeted: @[LoweredFunctionAbi],
             machine_id: u32,
-            lo: u64,
-            hi: u64,
-            remaining: u64
+            low_index: u64,
+            remaining_span: u64
         ) -> UniqueLowered
-            requires lo <= hi && hi <= targeted.length
+            requires low_index <= targeted.length && remaining_span <= targeted.length - low_index
             ensures !result.unique || result.index < targeted.length
-            terminates by remaining
+            terminates by remaining_span
         {
-            transition lo < hi && remaining > 0u64 {
+            transition remaining_span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    let cur: u32 = targeted[mid].
-                    machine;
-                    match cur == machine_id {
-                        true -> UniqueLowered { unique: true, index: mid },
-                        _ ->
-                            match cur < machine_id {
-                                true -> bsearch_lowered(targeted, machine_id, mid + 1u64, hi, remaining - 1u64),
-                                _ -> bsearch_lowered(targeted, machine_id, lo, mid, remaining - 1u64)
+                    let half_span: u64 = remaining_span / 2u64;
+                    transition half_span < remaining_span && half_span < targeted.length - low_index {
+                        false -> UniqueLowered { unique: false, index: 0u64 },
+                        true -> {
+                            let mid: u64 = low_index + half_span;
+                            let cur: u32 = targeted[mid].
+                            machine;
+                            match cur == machine_id {
+                                true -> UniqueLowered { unique: true, index: mid },
+                                _ ->
+                                    match cur < machine_id {
+                                        true -> {
+                                            let next_low: u64 = mid + 1u64;
+                                            let next_span: u64 = remaining_span - half_span - 1u64;
+                                            transition next_low <= targeted.length && next_span <= targeted.length - next_low && next_span < remaining_span {
+                                                true -> bsearch_lowered(targeted, machine_id, next_low, next_span),
+                                                false -> UniqueLowered { unique: false, index: 0u64 }
+                                            }
+                                        },
+                                        _ -> bsearch_lowered(targeted, machine_id, low_index, half_span)
+                                    }
                             }
+                        }
                     }
                 },
                 _ -> UniqueLowered { unique: false, index: 0u64 }

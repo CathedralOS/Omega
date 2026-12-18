@@ -142,24 +142,36 @@ public machine validate_retained_provider_owners(
     machine is_retained_sorted(
         retained: @[u64],
         req_id: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires lo <= hi && hi <= retained.length
-        terminates by remaining
+        requires low_index <= retained.length && remaining_span <= retained.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let cur: u64 = retained[mid];
-                match cur == req_id {
-                    true -> true,
-                    _ ->
-                        match cur < req_id {
-                            true -> is_retained_sorted(retained, req_id, mid + 1u64, hi, remaining - 1u64),
-                            _ -> is_retained_sorted(retained, req_id, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < retained.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let cur: u64 = retained[mid];
+                        match cur == req_id {
+                            true -> true,
+                            _ ->
+                                match cur < req_id {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= retained.length && next_span <= retained.length - next_low && next_span < remaining_span {
+                                            true -> is_retained_sorted(retained, req_id, next_low, next_span),
+                                            false -> false
+                                        }
+                                    },
+                                    _ -> is_retained_sorted(retained, req_id, low_index, half_span)
+                                }
                         }
+                    }
                 }
             },
             _ -> false
@@ -205,31 +217,43 @@ public machine validate_retained_provider_owners(
         row: SelectedRowOwnerView,
         expected_owner: u64
     ) -> u8 {
-        let start: u64 = lower_bound(external_providers, row.plan_index, row.requirement_id, 0u64, external_providers.length, external_providers.length);
+        let start: u64 = lower_bound(external_providers, row.plan_index, row.requirement_id, 0u64, external_providers.length);
         scan_bucket(external_providers, row, expected_owner, start, false)
 
         machine lower_bound(
             providers: @[ExternalProviderRow],
             target_plan: u64,
             target_req: u64,
-            lo: u64,
-            hi: u64,
-            remaining: u64
+            low_index: u64,
+            remaining_span: u64
         ) -> u64
-            requires lo <= hi && hi <= providers.length
+            requires low_index <= providers.length && remaining_span <= providers.length - low_index
             ensures result <= providers.length
-            terminates by remaining
+            terminates by remaining_span
         {
-            transition lo < hi && remaining > 0u64 {
+            transition remaining_span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    let ext: ExternalProviderRow = providers[mid];
-                    match external_key_lt(ext.matches_plan_index, ext.matches_requirement_id, target_plan, target_req) {
-                        true -> lower_bound(providers, target_plan, target_req, mid + 1u64, hi, remaining - 1u64),
-                        _ -> lower_bound(providers, target_plan, target_req, lo, mid, remaining - 1u64)
+                    let half_span: u64 = remaining_span / 2u64;
+                    transition half_span < remaining_span && half_span < providers.length - low_index {
+                        false -> low_index,
+                        true -> {
+                            let mid: u64 = low_index + half_span;
+                            let ext: ExternalProviderRow = providers[mid];
+                            match external_key_lt(ext.matches_plan_index, ext.matches_requirement_id, target_plan, target_req) {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= providers.length && next_span <= providers.length - next_low && next_span < remaining_span {
+                                        true -> lower_bound(providers, target_plan, target_req, next_low, next_span),
+                                        false -> low_index
+                                    }
+                                },
+                                _ -> lower_bound(providers, target_plan, target_req, low_index, half_span)
+                            }
+                        }
                     }
                 },
-                _ -> lo
+                _ -> low_index
             }
         }
 
@@ -320,14 +344,7 @@ public machine validate_retained_provider_owners(
                                                                 let req_is_retained: bool = match row.has_realization && !found && retained.length > 0u64 {
                                                                     true ->
                                                                         match retained_sorted {
-                                                                            true ->
-                                                                                is_retained_sorted(
-                                                                                    retained,
-                                                                                    row.requirement_id,
-                                                                                    0u64,
-                                                                                    retained.length,
-                                                                                    retained.length
-                                                                                ),
+                                                                            true -> is_retained_sorted(retained, row.requirement_id, 0u64, retained.length),
                                                                             _ -> is_retained_linear(retained, row.requirement_id, 0u64)
                                                                         },
                                                                     _ -> false

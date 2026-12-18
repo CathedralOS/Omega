@@ -120,29 +120,41 @@ public machine sorted_u64_contains(
 ) -> bool
     requires count <= items.length
 {
-    bsearch(items, 0u64, count, count, needle)
+    bsearch(items, 0u64, count, needle)
 
     machine bsearch(
         items: @[u64],
-        lo: u64,
-        hi: u64,
-        remaining: u64,
+        low_index: u64,
+        remaining_span: u64,
         needle: u64
     ) -> bool
-        requires hi <= items.length
-        requires lo <= hi
-        terminates by remaining
+        requires low_index <= items.length
+        requires remaining_span <= items.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u64 = items[mid];
-                transition v == needle {
-                    true -> true,
-                    _ -> {
-                        transition v < needle {
-                            true -> bsearch(items, mid + 1u64, hi, remaining - 1u64, needle),
-                            _ -> bsearch(items, lo, mid, remaining - 1u64, needle)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < items.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let v: u64 = items[mid];
+                        transition v == needle {
+                            true -> true,
+                            _ -> {
+                                transition v < needle {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= items.length && next_span <= items.length - next_low && next_span < remaining_span {
+                                            true -> bsearch(items, next_low, next_span, needle),
+                                            false -> false
+                                        }
+                                    },
+                                    _ -> bsearch(items, low_index, half_span, needle)
+                                }
+                            }
                         }
                     }
                 }
