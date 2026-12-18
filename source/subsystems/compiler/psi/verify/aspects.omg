@@ -99,8 +99,8 @@ public machine verify_identity_and_execution_surface(
 
 // Verify native target layout realization, overlay bit agreement, boundary
 // domain qualification authorization, structural parameter binding, and folded
-// constant provider closure.
-public machine verify_layout_type_and_scalar_invariants(
+// constant provider closure using caller-owned folded-plan scratch slices.
+public machine verify_layout_type_and_scalar_invariants_into(
     record_layout: |native_layouts|::NativeRecordLayout,
     realizations: @[|native_layouts|::NativeLayoutRealization],
     target_tag: u64,
@@ -119,7 +119,9 @@ public machine verify_layout_type_and_scalar_invariants(
     requirement_non_empty: @[u8],
     provider_candidates: @[|folded_constants|::ProviderCandidate],
     supplied_plan_lo: @[u64],
-    supplied_plan_hi: @[u64]
+    supplied_plan_hi: @[u64],
+    expected_lo: @mutable [u64],
+    expected_hi: @mutable [u64]
 ) -> |refusals|::AspectVerifyOutcome {
     let target_layout: |native_layouts|::ForTargetResult = |native_layouts|::native_layout_for_target(record_layout, realizations, target_tag);
     let layout_target_ok: bool = target_layout.status == |native_layouts|::FOR_TARGET_OK_NONE || target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME;
@@ -179,7 +181,9 @@ public machine verify_layout_type_and_scalar_invariants(
                                                 requirement_non_empty,
                                                 provider_candidates,
                                                 supplied_plan_lo,
-                                                supplied_plan_hi
+                                                supplied_plan_hi,
+                                                expected_lo,
+                                                expected_hi
                                             )
                                     }
                                 }
@@ -198,7 +202,9 @@ public machine verify_layout_type_and_scalar_invariants(
         req_non_empty: @[u8],
         candidates: @[|folded_constants|::ProviderCandidate],
         plan_lo: @[u64],
-        plan_hi: @[u64]
+        plan_hi: @[u64],
+        expected_lo_buf: @mutable [u64],
+        expected_hi_buf: @mutable [u64]
     ) -> |refusals|::AspectVerifyOutcome {
         let closure_status: u8 = |folded_constants|::validate_folded_constant_closure(
             has_target,
@@ -223,8 +229,6 @@ public machine verify_layout_type_and_scalar_invariants(
                                     reason: |refusals|::VerifyRefusal::ScalarClosureInvalid { status: |folded_constants|::FC_ERR_INCOMPLETE_OR_DUP_INPUT }
                                 },
                             false -> {
-                                mutable expected_lo: [u64; 32];
-                                mutable expected_hi: [u64; 32];
                                 let plan_status: u8 = |folded_constants|::validate_folded_plan_inputs(
                                     has_target,
                                     target_id,
@@ -234,8 +238,8 @@ public machine verify_layout_type_and_scalar_invariants(
                                     plan_lo,
                                     plan_hi,
                                     plan_lo.length,
-                                    @mutable expected_lo[..],
-                                    @mutable expected_hi[..]
+                                    expected_lo_buf,
+                                    expected_hi_buf
                                 );
                                 transition plan_status == |folded_constants|::FC_OK {
                                     true -> |refusals|::AspectVerifyOutcome::Admitted,
@@ -251,6 +255,56 @@ public machine verify_layout_type_and_scalar_invariants(
             }
         }
     }
+}
+
+// Legacy 32-entry folded-plan wrapper; larger folded dependency closures use
+// `verify_layout_type_and_scalar_invariants_into` with caller-owned slices.
+public machine verify_layout_type_and_scalar_invariants(
+    record_layout: |native_layouts|::NativeRecordLayout,
+    realizations: @[|native_layouts|::NativeLayoutRealization],
+    target_tag: u64,
+    overlay_fields: @[|layout_overlays|::OverlayFieldSpec],
+    overlay_values: @[|layout_overlays|::FieldValueEntry],
+    domain_declaration: |type_qualifications|::StructuralDomainDecl,
+    establishment_routes: @[|type_qualifications|::StructuralEstablishmentRoute],
+    boundary_requirement: u32,
+    declaration_owner: u32,
+    declaration_item: u32,
+    structural_parameters: @[|value_signatures|::StructuralParamDecl],
+    required_parameter_place: u64,
+    folded_has_target: bool,
+    folded_target_id: u64,
+    folded_dependencies: @[|folded_constants|::FoldedDep],
+    requirement_non_empty: @[u8],
+    provider_candidates: @[|folded_constants|::ProviderCandidate],
+    supplied_plan_lo: @[u64],
+    supplied_plan_hi: @[u64]
+) -> |refusals|::AspectVerifyOutcome {
+    mutable expected_lo: [u64; 32];
+    mutable expected_hi: [u64; 32];
+    verify_layout_type_and_scalar_invariants_into(
+        record_layout,
+        realizations,
+        target_tag,
+        overlay_fields,
+        overlay_values,
+        domain_declaration,
+        establishment_routes,
+        boundary_requirement,
+        declaration_owner,
+        declaration_item,
+        structural_parameters,
+        required_parameter_place,
+        folded_has_target,
+        folded_target_id,
+        folded_dependencies,
+        requirement_non_empty,
+        provider_candidates,
+        supplied_plan_lo,
+        supplied_plan_hi,
+        @mutable expected_lo[..],
+        @mutable expected_hi[..]
+    )
 }
 
 // Verify natural SCC ranking signatures, published effect contracts, atomic

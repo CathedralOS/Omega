@@ -1815,3 +1815,265 @@ public machine test_wired_all_verify_entrypoints(
     );
     require_true(aspect_refusal_code(empty_proj_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
 }
+
+public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    // 1. 80-block CSR control graph (> 64 blocks!) admitted via `verify_machine_control_graph_csr`.
+    mutable block_ids: [u64; 80];
+    mutable offsets: [u64; 81];
+    mutable targets: [u64; 80];
+    fill_cfg_80(@mutable block_ids[..], @mutable offsets[..], @mutable targets[..], 0u64);
+    offsets[80u64] = 80u64;
+    mutable reached: [bool; 80];
+    mutable pending: [u64; 80];
+
+    let cfg_ok: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph_csr(
+        @block_ids[..],
+        100u64,
+        @offsets[..],
+        @targets[..],
+        80u64,
+        42u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    );
+    require_true(aspect_refusal_code(cfg_ok) == 0u8);
+
+    // Negative twin 1: disconnected 80th block refused with REFUSAL_CONTROL_GRAPH.
+    offsets[79u64] = 78u64;
+    let cfg_unreach: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph_csr(
+        @block_ids[..],
+        100u64,
+        @offsets[..],
+        @targets[..],
+        80u64,
+        42u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    );
+    require_true(aspect_refusal_code(cfg_unreach) == |refusals|::REFUSAL_CONTROL_GRAPH);
+    offsets[79u64] = 79u64;
+
+    // Negative twin 2: out-of-range successor slot refused with REFUSAL_CONTROL_GRAPH.
+    targets[79u64] = 80u64;
+    let cfg_oob: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph_csr(
+        @block_ids[..],
+        100u64,
+        @offsets[..],
+        @targets[..],
+        80u64,
+        42u64,
+        @mutable reached[..],
+        @mutable pending[..]
+    );
+    require_true(aspect_refusal_code(cfg_oob) == |refusals|::REFUSAL_CONTROL_GRAPH);
+
+    // 2. 40 folded-constant dependencies (> legacy 32-slot cap!) admitted via `verify_layout_type_and_scalar_invariants_into`.
+    let record_layout: |native_layouts|::NativeRecordLayout = |native_layouts|::NativeRecordLayout {
+        record_id: 1u64,
+        data_identity: 1u32,
+        policy_identity: 2u32,
+        semantic_identity: 3u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        realizations_start: 0u64,
+        realizations_len: 1u64
+    };
+    let valid_realizations: [|native_layouts|::NativeLayoutRealization; 1] = [|native_layouts|::NativeLayoutRealization { has_target: true, target_tag: 7u64, schema_report_fingerprint: 11u64, has_size: true, size: 16u64, align: 8u64 }];
+    mutable field_a: |layout_overlays|::OverlayFieldSpec;
+    field_a.field_id = 1u32;
+    field_a.bit_addrs[0u64] = 0u64;
+    field_a.bit_addrs[1u64] = 1u64;
+    field_a.bit_len = 2u64;
+    let overlay_fields: [|layout_overlays|::OverlayFieldSpec; 1] = [field_a];
+    let agreeing_values: [|layout_overlays|::FieldValueEntry; 1] = [|layout_overlays|::FieldValueEntry { field_id: 1u32, known: true, value: 3u64 }];
+    let domain_decl: |type_qualifications|::StructuralDomainDecl = |type_qualifications|::StructuralDomainDecl {
+        id: 1u64,
+        semantic_domain: 1u64,
+        carrier: 1u64,
+        required_start: 0u64,
+        required_len: 0u64,
+        routes_start: 0u64,
+        routes_len: 1u64,
+        identity: 1u32,
+        subject_identity: 1u32,
+        complete_predicate_theory: true,
+        has_truth_predicate: true,
+        has_content_projection: false,
+        has_byte_predicate: false,
+        has_required_memberships: true,
+        has_establishment_routes: true,
+        access_policy_has_issuance: false,
+        access_policy_has_operation_rules: false
+    };
+    let routes: [|type_qualifications|::StructuralEstablishmentRoute; 1] = [|type_qualifications|::StructuralEstablishmentRoute { kind: |type_qualifications|::ROUTE_BOUNDARY_REQUIREMENT, declaration_owner: 10u32, declaration_item: 20u32, target_identity: 30u32 }];
+    let params: [|value_signatures|::StructuralParamDecl; 1] = [|value_signatures|::StructuralParamDecl { place: 5u64, position: 0u32, structural_type: 1u64, multiplicity: |value_signatures|::MULT_UNRESTRICTED, access: |value_signatures|::ACCESS_OWNED, quals_len: 0u64, projected_quals_len: 0u64 }];
+    let req_non_empty: [u8; 2] = [0u8, 1u8];
+    let candidates: [|folded_constants|::ProviderCandidate; 1] = [|folded_constants|::ProviderCandidate { boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64, requirement_id: 1u64 }];
+
+    mutable deps_40: [|folded_constants|::FoldedDep; 40];
+    mutable plan_lo_40: [u64; 40];
+    mutable plan_hi_40: [u64; 40];
+    fill_folded_40(@mutable deps_40[..], @mutable plan_lo_40[..], @mutable plan_hi_40[..], 0u64);
+
+    // Legacy 32-entry wrapper refuses 40 dependencies fail-closed.
+    require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
+        record_layout,
+        @valid_realizations[..],
+        7u64,
+        @overlay_fields[..],
+        @agreeing_values[..],
+        domain_decl,
+        @routes[..],
+        30u32,
+        10u32,
+        20u32,
+        @params[..],
+        5u64,
+        true,
+        7u64,
+        @deps_40[..],
+        @req_non_empty[..],
+        @candidates[..],
+        @plan_lo_40[..],
+        @plan_hi_40[..]
+    )) == |refusals|::REFUSAL_FOLDED_CONSTANT);
+
+    // Caller-owned 40-slot scratch admits cleanly.
+    mutable exp_lo_40: [u64; 40];
+    mutable exp_hi_40: [u64; 40];
+    require_true(aspect_refusal_code(|ep|::verify_layout_type_and_scalar_invariants_into(
+        record_layout,
+        @valid_realizations[..],
+        7u64,
+        @overlay_fields[..],
+        @agreeing_values[..],
+        domain_decl,
+        @routes[..],
+        30u32,
+        10u32,
+        20u32,
+        @params[..],
+        5u64,
+        true,
+        7u64,
+        @deps_40[..],
+        @req_non_empty[..],
+        @candidates[..],
+        @plan_lo_40[..],
+        @plan_hi_40[..],
+        @mutable exp_lo_40[..],
+        @mutable exp_hi_40[..]
+    )) == 0u8);
+
+    // Negative twin 1: undersized 16-slot scratch refuses fail-closed.
+    mutable tiny_lo: [u64; 16];
+    mutable tiny_hi: [u64; 16];
+    require_true(aspect_refusal_code(|ep|::verify_layout_type_and_scalar_invariants_into(
+        record_layout,
+        @valid_realizations[..],
+        7u64,
+        @overlay_fields[..],
+        @agreeing_values[..],
+        domain_decl,
+        @routes[..],
+        30u32,
+        10u32,
+        20u32,
+        @params[..],
+        5u64,
+        true,
+        7u64,
+        @deps_40[..],
+        @req_non_empty[..],
+        @candidates[..],
+        @plan_lo_40[..],
+        @plan_hi_40[..],
+        @mutable tiny_lo[..],
+        @mutable tiny_hi[..]
+    )) == |refusals|::REFUSAL_FOLDED_CONSTANT);
+
+    // Negative twin 2: tampered 40th plan digest refuses fail-closed.
+    plan_lo_40[39u64] = 999999u64;
+    require_true(aspect_refusal_code(|ep|::verify_layout_type_and_scalar_invariants_into(
+        record_layout,
+        @valid_realizations[..],
+        7u64,
+        @overlay_fields[..],
+        @agreeing_values[..],
+        domain_decl,
+        @routes[..],
+        30u32,
+        10u32,
+        20u32,
+        @params[..],
+        5u64,
+        true,
+        7u64,
+        @deps_40[..],
+        @req_non_empty[..],
+        @candidates[..],
+        @plan_lo_40[..],
+        @plan_hi_40[..],
+        @mutable exp_lo_40[..],
+        @mutable exp_hi_40[..]
+    )) == |refusals|::REFUSAL_FOLDED_CONSTANT);
+
+    machine fill_cfg_80(
+        ids_out: @mutable [u64],
+        off_out: @mutable [u64],
+        tgt_out: @mutable [u64],
+        idx: u64
+    )
+        requires ids_out.length == 80u64 && off_out.length == 81u64 && tgt_out.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                ids_out[idx] = 100u64 + idx;
+                off_out[idx] = idx;
+                tgt_out[idx] = match idx < 79u64 {
+                    true -> idx + 1u64,
+                    false -> 40u64
+                };
+                fill_cfg_80(ids_out, off_out, tgt_out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_folded_40(
+        deps_out: @mutable [|folded_constants|::FoldedDep],
+        lo_out: @mutable [u64],
+        hi_out: @mutable [u64],
+        idx: u64
+    )
+        requires deps_out.length == 40u64 && lo_out.length == 40u64 && hi_out.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                let lo_val: u64 = 1000u64 + idx;
+                let hi_val: u64 = 2000u64 + idx;
+                deps_out[idx] = |folded_constants|::FoldedDep {
+                    target_id: 7u64,
+                    requirement_id: 1u64,
+                    plan_lo: lo_val,
+                    plan_hi: hi_val,
+                    has_candidate: true,
+                    boundary_id: 3u64,
+                    machine_id: 4u64,
+                    decl_id: 5u64
+                };
+                lo_out[idx] = lo_val;
+                hi_out[idx] = hi_val;
+                fill_folded_40(deps_out, lo_out, hi_out, idx + 1u64)
+            }
+        }
+    }
+}
