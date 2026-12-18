@@ -1,8 +1,8 @@
 // Bind one physical program and checked frame to exact handler measurements.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/authority.rs` 1:1.
 
-use admit_installation_guards.omg as grd;
-use arrival.omg as arr;
+use guards/admit_installation_guards.omg as grd;
+use guards/arrival.omg as arr;
 
 public const AUTH_OK: u32 = 0u32;
 public const AUTH_ERR_PROGRAM_MISMATCH: u32 = 1u32;

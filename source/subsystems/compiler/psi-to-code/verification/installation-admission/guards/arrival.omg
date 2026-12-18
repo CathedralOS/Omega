@@ -1,7 +1,7 @@
 // Compose admitted arrival domains over the measured handler and bridge resources.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/arrival.rs` 1:1.
 
-use admit_installation_guards.omg as grd;
+use guards/admit_installation_guards.omg as grd;
 
 public const ARRIVAL_OK: u32 = 0u32;
 public const ARRIVAL_ERR_UNRELATED_COMPOSITION: u32 = 1u32;
