@@ -107,8 +107,37 @@ public machine bytes32_eq(
     |pi|::bytes32_eq(a, b)
 }
 
+public machine build_sealed_provider_table_slice(
+    src: @[|pi|::SealedProviderEntry],
+    dst: @mutable [|pi|::SealedProviderEntry]
+) -> |pi|::SealedTableBuildResult {
+    |pi|::build_sealed_provider_table_slice(src, dst)
+}
+
+public machine lookup_sealed_provider_slice(
+    entries: @[|pi|::SealedProviderEntry],
+    count: u64,
+    req_hash: u64
+) -> |pi|::SealLookup {
+    |pi|::lookup_sealed_provider_slice(entries, count, req_hash)
+}
+
 public machine validate_unique_root_descriptors(
     rows: @[|rl|::RootDescriptorKey]
 ) -> bool {
     |rl|::validate_unique_root_descriptors(rows)
+}
+
+public machine read_runtime_code_layout_slices(
+    text_address: u64,
+    text_len: u64,
+    data_address: u64,
+    data: @[u8],
+    machine_id: u64,
+    offset: u64,
+    out_header: @mutable |rl|::RuntimeCodeLayoutHeader,
+    out_region_bases: @mutable [u64],
+    out_region_lengths: @mutable [u64]
+) -> bool {
+    |rl|::read_runtime_code_layout_slices(text_address, text_len, data_address, data, machine_id, offset, out_header, out_region_bases, out_region_lengths)
 }
