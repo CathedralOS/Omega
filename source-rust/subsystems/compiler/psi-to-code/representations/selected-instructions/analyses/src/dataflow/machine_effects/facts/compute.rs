@@ -1062,6 +1062,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedStore128Indexed { .. } => {
             MachineSemanticKind::PackedStore128Indexed
         }
+        SelectedInstructionKind::PackedStore64Indexed { .. } => {
+            MachineSemanticKind::PackedStore64Indexed
+        }
         SelectedInstructionKind::PackedLoad128Pair { .. } => {
             MachineSemanticKind::PackedLoad128Pair
         }
@@ -1276,6 +1279,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg => {
             MachineSemanticKind::PackedNarrowI32x4ToI16x4SaturatingReg
+        }
+        SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg => {
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4WrappingReg
         }
         SelectedInstructionKind::PackedSubI32x4Reg => MachineSemanticKind::PackedSubI32x4Reg,
         SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {

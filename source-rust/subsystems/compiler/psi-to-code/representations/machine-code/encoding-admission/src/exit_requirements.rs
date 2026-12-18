@@ -1337,6 +1337,14 @@ fn validate_non_return_effects(
             None,
         )
         | (
+            SelectedInstructionKind::PackedStore64Indexed { .. },
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 8,
+            },
+            None,
+        )
+        | (
             SelectedInstructionKind::PackedStore128Pair { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,

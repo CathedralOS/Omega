@@ -383,6 +383,7 @@ fn declaration(
                 | MachineSemanticKind::PackedStore32
                 | MachineSemanticKind::PackedStore32Indexed
                 | MachineSemanticKind::PackedStore128Indexed
+                | MachineSemanticKind::PackedStore64Indexed
                 | MachineSemanticKind::PackedStore128Pair
                 | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
                 | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
@@ -644,6 +645,7 @@ fn declaration(
                 | MachineSemanticKind::PackedLoad128Pair
                 | MachineSemanticKind::PackedStore32Indexed
                 | MachineSemanticKind::PackedStore128Indexed
+                | MachineSemanticKind::PackedStore64Indexed
                 | MachineSemanticKind::PackedStore128Pair
                 | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
                 | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
@@ -1488,12 +1490,16 @@ fn encoded_effects(
                 byte_count: 16,
             },
         ),
-        S::PackedStore128Indexed => memory(
+        S::PackedStore128Indexed | S::PackedStore64Indexed => memory(
             vec![0, 1, 2],
             vec![],
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
-                byte_count: 16,
+                byte_count: if semantic == S::PackedStore64Indexed {
+                    8
+                } else {
+                    16
+                },
             },
         ),
         S::PackedLoad128Pair => memory(
@@ -1605,7 +1611,8 @@ fn encoded_effects(
         | S::PackedWidenHighI16x8ToI32x4Reg
         | S::PackedWidenI16x4ToI32x4Reg
         | S::PackedWidenDupU8x4ToI16x8Reg
-        | S::PackedNarrowI32x4ToI16x4SaturatingReg => plain(vec![0], vec![1]),
+        | S::PackedNarrowI32x4ToI16x4SaturatingReg
+        | S::PackedNarrowI32x4ToI16x4WrappingReg => plain(vec![0], vec![1]),
         S::PackedFromGpr64Pair
         | S::PackedAddI16x8Reg
         | S::PackedSubI16x8Reg

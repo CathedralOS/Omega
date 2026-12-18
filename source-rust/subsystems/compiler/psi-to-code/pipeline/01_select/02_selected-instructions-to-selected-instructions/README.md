@@ -20,6 +20,15 @@ used in instruction selection. AArch64 can process four words at a time
 after proving the two indexed fields disjoint across the full loop.
 The scalar loop handles the tail and any case without that proof.
 
+The same pass recognizes a wrapping 32-bit to 16-bit store with an
+optional invariant left shift. It traces each inlined pointer back to a
+distinct caller parameter and checks that the destination is exclusive.
+The vector loop indexes groups of four from the initial element, scaling
+one counter by 16 for the load and 8 for the store. Narrowing before the
+shift is exact because a left shift cannot move discarded high bits
+into the low halfword. The original five-bit count is preserved, so
+counts from 16 through 31 leave a zero halfword.
+
 A copied call keeps its enclosing operation as the caller's owner.
 Its `inline_path` records the ordered machine and operation pairs below
 that owner. When both calls already have paths, the splice preserves the

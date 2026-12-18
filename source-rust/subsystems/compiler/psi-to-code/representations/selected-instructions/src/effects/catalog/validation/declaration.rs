@@ -332,6 +332,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedStore128Indexed
+        | MachineSemanticKind::PackedStore64Indexed
         | MachineSemanticKind::PackedStore128Pair
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
@@ -595,6 +596,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad128Pair
         | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedStore128Indexed
+        | MachineSemanticKind::PackedStore64Indexed
         | MachineSemanticKind::PackedStore128Pair
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem

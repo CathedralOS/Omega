@@ -296,6 +296,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
             | Self::PackedStore128Indexed { .. }
+            | Self::PackedStore64Indexed { .. }
             | Self::PackedStore128Pair { .. }
             | Self::PackedStore512 { .. }
             | Self::PackedStore256 { .. }
@@ -381,6 +382,7 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightArithmeticI32x4Reg { .. }
             | Self::PackedWidenI16x4ToI32x4Reg
             | Self::PackedNarrowI32x4ToI16x4SaturatingReg
+            | Self::PackedNarrowI32x4ToI16x4WrappingReg
             | Self::PackedSubI32x4Reg
             | Self::PackedPackI32x4PairToI16x8SaturatingReg
             | Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
@@ -1392,6 +1394,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore32Indexed
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedStore128Indexed { .. }
+            | Self::PackedStore64Indexed { .. }
             | Self::PackedMaterializeZero
             | Self::PackedMaterializeZero256
             | Self::PackedBroadcastGpr256 { .. }
@@ -1442,6 +1445,7 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightArithmeticI32x4Reg { .. }
             | Self::PackedWidenI16x4ToI32x4Reg
             | Self::PackedNarrowI32x4ToI16x4SaturatingReg
+            | Self::PackedNarrowI32x4ToI16x4WrappingReg
             | Self::PackedSubI32x4Reg
             | Self::PackedPackI32x4PairToI16x8SaturatingReg
             | Self::PackedNarrowPairI16x8ToU8x16SaturatingReg

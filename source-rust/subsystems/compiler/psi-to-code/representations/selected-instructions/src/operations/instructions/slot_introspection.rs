@@ -253,6 +253,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedStore32Indexed
         | SelectedInstructionKind::PackedLoad128Indexed { .. }
         | SelectedInstructionKind::PackedStore128Indexed { .. }
+        | SelectedInstructionKind::PackedStore64Indexed { .. }
         | SelectedInstructionKind::PackedLoad128Pair { .. }
         | SelectedInstructionKind::PackedStore128Pair { .. }
         | SelectedInstructionKind::PackedMaterializeZero
@@ -302,6 +303,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
         | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
         | SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+        | SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg
         | SelectedInstructionKind::PackedSubI32x4Reg
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
         | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg

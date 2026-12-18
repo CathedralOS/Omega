@@ -393,6 +393,7 @@ fn build_x86_64_selected_constraint_keys(
             store_float64_frame: Some(crate::X86_64_STORE_FLOAT64_FRAME),
             packed_load32_indexed: Some(crate::X86_64_PACKED_LOAD32_INDEXED),
             packed_store32_indexed: Some(crate::X86_64_PACKED_STORE32_INDEXED),
+            packed_store64_indexed: None,
             load64_pair: None,
             store64_pair: None,
             packed_load128_pair: None,
@@ -458,6 +459,7 @@ fn build_x86_64_selected_constraint_keys(
             packed_mul_i32x4_reg: Some(crate::X86_64_PACKED_MUL_I32X4_REG),
             packed_shift_right_i32x4_reg: Some(crate::X86_64_PACKED_SHIFT_RIGHT_I32X4_REG),
             packed_widen_i16x4_to_i32x4_reg: Some(crate::X86_64_PACKED_WIDEN_I16X4_TO_I32X4_REG),
+            packed_narrow_i32x4_to_i16x4_wrapping_reg: None,
             packed_narrow_i32x4_to_i16x4_saturating_reg: Some(
                 crate::X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
             ),

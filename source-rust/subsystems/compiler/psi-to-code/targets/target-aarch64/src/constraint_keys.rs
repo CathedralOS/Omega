@@ -389,6 +389,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             store_float64_frame: Some(crate::AARCH64_STORE_FLOAT64_FRAME),
             packed_load32_indexed: Some(crate::AARCH64_PACKED_LOAD32_INDEXED),
             packed_store32_indexed: Some(crate::AARCH64_PACKED_STORE32_INDEXED),
+            packed_store64_indexed: Some(crate::AARCH64_PACKED_STORE32_INDEXED),
             load64_pair: Some(crate::AARCH64_LOAD64_PAIR),
             store64_pair: Some(crate::AARCH64_STORE64_PAIR),
             packed_load128_pair: Some(crate::AARCH64_PACKED_LOAD128_PAIR),
@@ -437,6 +438,9 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_shift_right_i32x4_reg: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_I32X4_REG),
             packed_widen_i16x4_to_i32x4_reg: Some(crate::AARCH64_PACKED_WIDEN_I16X4_TO_I32X4_REG),
             packed_narrow_i32x4_to_i16x4_saturating_reg: Some(
+                crate::AARCH64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
+            ),
+            packed_narrow_i32x4_to_i16x4_wrapping_reg: Some(
                 crate::AARCH64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
             ),
             packed_sub_i32x4_reg: Some(crate::AARCH64_PACKED_SUB_I32X4_REG),
