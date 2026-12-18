@@ -27,7 +27,6 @@ mod installed_provider_calls;
 pub(crate) mod native_callbacks;
 mod settlement_roster;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,

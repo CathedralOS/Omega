@@ -13,7 +13,6 @@ pub(crate) enum IntegerBinaryKind {
     Arithmetic(IntegerArithmetic),
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_integer_binary(
     values: &ScalarValues<'_>,
     result: ValueId,

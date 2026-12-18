@@ -507,7 +507,6 @@ struct PendingControlBlock {
     terminator: target_operations::TargetControlTerminator,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     function: &AbstractFunction,
     optimized: &optimization_unit::PsiOptimizationFunction,

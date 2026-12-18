@@ -8,7 +8,6 @@ use target_operations::{BoundarySettlementBinding, ScalarFunctionAbi, TargetFunc
 
 mod native_boundaries;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_function(
     function: &AbstractFunction,
     optimized: &optimization_unit::PsiOptimizationFunction,
