@@ -2041,3 +2041,162 @@ fn probe_25_samples_side_table_hit_rate() {
         eprintln!("  PROD_REASON ({count}): {reason}");
     }
 }
+
+#[test]
+fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
+    use package_compilation::optimization_requests::{
+        OptimizationReportRequest, OptimizationRollback,
+    };
+
+    configure_library();
+    let evaluate = |build_body: &str, prefix: &str| {
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false)
+            .unwrap();
+        std::fs::write(temp.path().join("main.omg"), "public machine main() {}\n").unwrap();
+        let build_path = temp.path().join("build.omg");
+        std::fs::write(
+            &build_path,
+            format!(
+                "use main.omg as app;\n\
+                 machine build(builder: @mutable BuildPlan) {{\n\
+                     builder.product = BuildProduct::Application {{ name: \"receiver_opts\" }};\n\
+                     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
+                     {build_body}\n\
+                 }}\n"
+            ),
+        )
+        .unwrap();
+        let project =
+            begin_local_project_preparation(&build_path, &[TargetProfile::LinuxX64], true).unwrap();
+        let acquired = project.acquire_root().unwrap();
+        let prepared = prepare(
+            PlanningRequest {
+                root: &build_path,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let mut stage = interpret(prepared, &mut ()).unwrap();
+        let declaration = acquired.declare_build(stage.returned()).unwrap();
+        let subject = declaration.identity();
+        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
+            panic!("stock build requires no external dependencies");
+        };
+        let inputs = graph
+            .join_source_result(subject, &mut stage.source_result().unwrap())
+            .unwrap();
+        let product = stage.open_product(Some(&inputs)).unwrap();
+        let configuration = &product.evaluated().configuration;
+        (
+            configuration.config.settings.optimizations.clone(),
+            configuration.optimization_report_request,
+            configuration
+                .observation_summary
+                .as_ref()
+                .unwrap()
+                .build_log()
+                .to_vec(),
+        )
+    };
+
+    let (receiver_opts, receiver_report, receiver_log) = evaluate(
+        "builder.optimizations.enable(Optimization::ControlFlowCleanup);\n\
+         builder.optimizations.enable(Optimization::AutoVectorize);\n\
+         builder.optimizations.emit_report();\n\
+         builder.log.write_line(\"receiver build log\");",
+        "build-receiver-facet-calls",
+    );
+    let (qualified_opts, qualified_report, qualified_log) = evaluate(
+        "|Optimizations|::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n\
+         |Optimizations|::enable(@mutable builder.optimizations, Optimization::AutoVectorize);\n\
+         |Optimizations|::emit_report(@mutable builder.optimizations);\n\
+         |BuildLog|::write_line(@mutable builder.log, \"receiver build log\");",
+        "build-qualified-facet-calls",
+    );
+
+    assert_eq!(receiver_opts, qualified_opts);
+    let selected_names: Vec<&str> = receiver_opts
+        .as_slice()
+        .iter()
+        .map(|optimization| optimization.build_case_name())
+        .collect();
+    assert_eq!(selected_names, vec!["ControlFlowCleanup", "AutoVectorize"]);
+    assert_eq!(receiver_report, OptimizationReportRequest::EmitHumanText);
+    assert_eq!(receiver_report, qualified_report);
+    assert_eq!(receiver_log, b"receiver build log\n");
+    assert_eq!(receiver_log, qualified_log);
+
+    let rollback = OptimizationRollback::from_exact_names(["AutoVectorize"]).unwrap();
+    let receipt = rollback
+        .settle(&receiver_opts)
+        .into_receipt()
+        .expect("disabling a selected rule must produce a receipt");
+    assert_eq!(
+        receipt.to_string(),
+        "requested=[AutoVectorize]; applied=[AutoVectorize]; effective=[ControlFlowCleanup]"
+    );
+}
+
+#[test]
+fn build_receiver_facet_calls_enforce_mutability_and_argument_types() {
+    configure_library();
+    let expect_refused = |build_source: &str, prefix: &str, reason: &str| {
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false)
+            .unwrap();
+        std::fs::write(temp.path().join("main.omg"), "public machine main() {}\n").unwrap();
+        let build_path = temp.path().join("build.omg");
+        std::fs::write(&build_path, build_source).unwrap();
+        let project =
+            begin_local_project_preparation(&build_path, &[TargetProfile::LinuxX64], true).unwrap();
+        let acquired = project.acquire_root().unwrap();
+        let result = prepare(
+            PlanningRequest {
+                root: &build_path,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        );
+        assert!(result.is_err(), "{reason}");
+    };
+
+    expect_refused(
+        "use main.omg as app;\n\
+         machine enable_readonly(plan: @BuildPlan) {\n\
+             plan.optimizations.enable(Optimization::ControlFlowCleanup);\n\
+         }\n\
+         machine build(builder: @mutable BuildPlan) {\n\
+             builder.product = BuildProduct::Application { name: \"readonly_opt\" };\n\
+             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
+             enable_readonly(builder);\n\
+         }\n",
+        "build-receiver-readonly",
+        "receiver optimization enable must fail when the BuildPlan receiver is shared",
+    );
+    expect_refused(
+        "use main.omg as app;\n\
+         machine build(builder: @mutable BuildPlan) {\n\
+             builder.product = BuildProduct::Application { name: \"wrong_arg_opt\" };\n\
+             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
+             builder.optimizations.enable(42u64);\n\
+         }\n",
+        "build-receiver-wrong-arg",
+        "receiver optimization enable must reject a non-Optimization argument",
+    );
+    expect_refused(
+        "use main.omg as app;\n\
+         machine build(builder: @mutable BuildPlan) {\n\
+             builder.product = BuildProduct::Application { name: \"wrong_arity_opt\" };\n\
+             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
+             builder.optimizations.enable();\n\
+         }\n",
+        "build-receiver-wrong-arity",
+        "receiver optimization enable must reject missing arguments",
+    );
+}

@@ -1074,9 +1074,11 @@ impl<'input> SideTableTyper<'input> {
                 && let Some(result_ty) = self.type_build_facet_method_call(
                     owner,
                     method_name,
+                    (call.receiver, receiver_type),
                     call.machine_arguments.len(),
                     argument_handles,
                     handle,
+                    span,
                 )
             {
                 return Some(result_ty);

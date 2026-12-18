@@ -546,20 +546,58 @@ impl<'input> SideTableTyper<'input> {
         saved_depth
     }
 
+    fn installed_machine(&self, kind: IntrinsicDeclaration) -> Option<(SymbolId, TypeId)> {
+        let mut matching = self
+            .resolved
+            .intrinsics
+            .iter()
+            .filter_map(|&(symbol, found)| (found == kind).then_some(symbol));
+        let symbol = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        let &machine_index = self.top_level_machine_by_symbol.get(symbol.raw())?;
+        let (_, _, _, signature) = self.top_level_machines[machine_index];
+        Some((symbol, signature))
+    }
+
     pub(super) fn type_build_facet_method_call(
         &mut self,
         owner_symbol: u32,
         method_name: &str,
+        receiver: (ExpressionHandle, TypeId),
         type_argument_count: usize,
         argument_handles: &[ExpressionHandle],
         handle: ExpressionHandle,
+        span: SourceSpan,
     ) -> Option<TypeId> {
         use language_core::build_operations::{BuildFacet as Facet, BuildFacetMethod as Method};
-        use symbol_resolved_trees::side_table::IntrinsicDeclaration::BuildFacet;
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration::{
+            BuildFacet, BuildFacetMethod as FacetMethod,
+        };
         let BuildFacet(facet) = self.resolved.intrinsic(owner_symbol)? else {
             return None;
         };
         let method = facet.method(method_name)?;
+        if type_argument_count == 0
+            && let Some((machine_symbol, signature_type)) =
+                self.installed_machine(FacetMethod(method))
+        {
+            if let Some(expr_slot) = self.dense_index.expression_slot(handle) {
+                self.typed
+                    .record_call_target(expr_slot, machine_symbol.raw());
+                self.typed.record_build_method(expr_slot, method);
+            }
+            return self.check_signature_call(
+                handle,
+                signature_type,
+                None,
+                Some(receiver),
+                argument_handles,
+                Vec::new(),
+                span,
+            );
+        }
         let installed = |expected| {
             self.installed_data(BuildFacet(expected), None)
                 .map(SymbolId::raw)

@@ -967,6 +967,30 @@ impl SideTableSymbolIndex {
                 {
                     Intrinsic::AtomicFence
                 }
+                SideTableSymbolKind::Machine
+                    if record.is_public
+                        && self.is_toolchain_source(record.source_id)
+                        && record
+                            .parent
+                            .and_then(|parent| self.record(parent))
+                            .is_some_and(|owner| owner.kind == SideTableSymbolKind::Module)
+                        && let Some(namespace) = self
+                            .build_prelude_namespaces
+                            .iter()
+                            .find_map(|&(namespace_name, source_id)| {
+                                (source_id == record.source_id).then_some(namespace_name)
+                            })
+                            .and_then(|namespace_name| self.names.spelling(namespace_name))
+                        && let Some(method) = match namespace {
+                            "TestGroup" => {
+                                Some(language_core::build_operations::BuildFacet::TestGroupSettings)
+                            }
+                            other => language_core::build_operations::BuildFacet::installed(other),
+                        }
+                        .and_then(|facet| facet.method(name)) =>
+                {
+                    Intrinsic::BuildFacetMethod(method)
+                }
                 SideTableSymbolKind::Domain if module == Some(BundledFile::CoreNumericPolicy) => {
                     match name {
                         "Wrapping" => Intrinsic::Wrapping,
