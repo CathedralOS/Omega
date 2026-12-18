@@ -15,7 +15,6 @@ use optimization::PsiOptimizationSelections;
 #[derive(Debug)]
 enum PublicationKind {
     SideTable {
-        #[allow(unused_variables)]
         stats: crate::driver::frontend_stats::FrontendStageStats,
     },
 }
@@ -31,8 +30,10 @@ pub struct SourcePublication {
 impl SourcePublication {
     pub(crate) fn from_side_table(
         advisories: AcceptedAdvisories,
-        #[allow(unused_variables)] stats: crate::driver::frontend_stats::FrontendStageStats,
+        stats: crate::driver::frontend_stats::FrontendStageStats,
     ) -> Self {
+        #[cfg(not(test))]
+        let _ = stats;
         Self {
             #[cfg(test)]
             kind: PublicationKind::SideTable { stats },

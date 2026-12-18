@@ -220,6 +220,7 @@ impl DeclarationUsageAdvisories {
     /// `ensures` fact) in `subjects` for `purpose` directly from frozen
     /// `SyntaxTrees` + Stage 02 [`symbol_resolved_trees::side_table::ResolvedSideTable`]
     /// without touching legacy `TypedTrees`.
+    // Pending wiring into the side-table product driver for boundary-claim advisories.
     #[allow(dead_code)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe_claims_side_tables(

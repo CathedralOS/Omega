@@ -1,11 +1,7 @@
 //! Resolve the record chosen by Build against the selected slot application.
 
-use crate::declaration_selection::{
-    BuildOperation, ExecutedProductSelection, ProductDeclarationRequest,
-};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::source_selections::ProductTarget;
-use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -184,67 +180,9 @@ pub(crate) fn item_in_scope(
     None
 }
 
-/// Side-table counterpart of [`evaluate_provider_request_constants`]: collects
-/// every `Item::Const` provider operand referenced by `declared` or `executed`
-/// Build requests of `operation` within `scope`, refusing applied provider
-/// constants fail-closed.
-#[allow(dead_code)]
-pub(crate) fn collect_provider_request_constants_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    scope: source_provenance::DependencyScope,
-    declared: &[Arc<ProductDeclarationRequest>],
-    executed: &[ExecutedProductSelection],
-    operation: BuildOperation,
-) -> Result<Vec<SymbolId>, Vec<Diagnostic>> {
-    let mut constants = Vec::new();
-    for request in declared
-        .iter()
-        .map(Arc::as_ref)
-        .chain(executed.iter().map(|event| event.request.as_ref()))
-        .filter(|request| request.operation == operation)
-    {
-        let Some(provider_operand) = request.operands.get(1) else {
-            continue;
-        };
-        let Some(found) = resolve_provider_operand_in_scope(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            scope,
-            &provider_operand.path,
-            false,
-        ) else {
-            continue;
-        };
-        let Some((handle, _)) =
-            item_in_scope(syntax, dense_index, resolved, sources, scope, found.symbol)
-        else {
-            continue;
-        };
-        if matches!(syntax.root_item(handle), Item::Const(_)) {
-            if provider_operand.application.is_some() {
-                return Err(vec![
-                    Diagnostic::error("a provider constant takes no static arguments")
-                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid)
-                        .with_source_span(provider_operand.source_span),
-                ]);
-            }
-            if !constants.contains(&found.symbol) {
-                constants.push(found.symbol);
-            }
-        }
-    }
-    Ok(constants)
-}
-
 /// Side-table counterpart of [`for_slot`]: verifies that `provider` resolves to
 /// a named conformance in `scope` (never a `data` declaration, and never a
 /// `const` carrying static arguments) and returns its conformance item handle.
-#[allow(dead_code)]
 pub(super) fn validate_provider_for_slot_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

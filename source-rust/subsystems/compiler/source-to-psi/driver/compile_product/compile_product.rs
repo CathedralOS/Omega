@@ -2205,10 +2205,11 @@ fn lowered_boundary(
 
 impl CompletedProductSource {
     pub(crate) fn from_side_table(
-        #[allow(unused_variables)]
         advisories: lowered_program_to_checked_program::AcceptedAdvisories,
-        #[allow(unused_variables)] stats: crate::driver::frontend_stats::FrontendStageStats,
+        stats: crate::driver::frontend_stats::FrontendStageStats,
     ) -> Self {
+        #[cfg(not(test))]
+        let _ = (advisories, stats);
         Self {
             grants: Vec::new(),
             declarations:

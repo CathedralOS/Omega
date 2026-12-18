@@ -21,7 +21,6 @@ pub struct SideTableTargetProviderDefaults {
 /// Side-table counterpart of [`retain_provider_defaults`]: harvests every
 /// `Type::provider_defaults` machine in `scope` directly over frozen
 /// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
-#[allow(dead_code)]
 pub fn retain_provider_defaults_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
