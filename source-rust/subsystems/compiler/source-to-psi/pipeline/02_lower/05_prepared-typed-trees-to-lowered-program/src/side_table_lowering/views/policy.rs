@@ -1,4 +1,4 @@
-//! Recognize closed, target-independent plans with direct scalar placements.
+//! Recognize closed, target-independent plans with direct scalar or flat record placements.
 //! Each decision is an explicit assignment to a unique schema slot. Reject
 //! control flow, target queries and partial or duplicate slot rosters.
 use super::*;
@@ -20,6 +20,35 @@ pub(super) fn width(field: &RecordField) -> Option<u8> {
         return None;
     }
     terminal_semantics::reference_storage_byte_width(scalar)
+}
+
+// A flat record of scalar leaves has a target-independent layout when
+// each offset and the total width already meet natural alignment.
+pub(super) fn layout(context: &SideTableContext<'_>, field: &RecordField) -> Option<(u64, u64)> {
+    if let Some(bytes) = width(field) {
+        return Some((u64::from(bytes), u64::from(bytes)));
+    }
+    let ValueType::Record(owner, qualification, _) = field.value_type else {
+        return None;
+    };
+    let record = context.records.get(owner)?;
+    if qualification != crate::body::Qualification::NONE || record.authored_layout.is_some() {
+        return None;
+    }
+    let StorageShape::Record(fields) = &record.shape else {
+        return None;
+    };
+    let mut bytes = 0u64;
+    let mut alignment = 1;
+    for member in fields {
+        let size = u64::from(width(member)?);
+        if !bytes.is_multiple_of(size) {
+            return None;
+        }
+        alignment = alignment.max(size);
+        bytes = bytes.checked_add(size)?;
+    }
+    (bytes > 0 && bytes.is_multiple_of(alignment)).then_some((bytes, alignment))
 }
 
 struct Plan<'a, 'ctx>(&'a SideTableContext<'ctx>);
@@ -524,8 +553,8 @@ impl<'ctx> Plan<'_, 'ctx> {
             }
             let [offset] = self.fields(representation, "FieldPlan::At", ["offset"])?;
             let offset = self.integer(offset)?;
-            let width = u64::from(width(field)?);
-            if offset < end || !offset.is_multiple_of(width) || align < width {
+            let (width, alignment) = layout(self.0, field)?;
+            if offset < end || !offset.is_multiple_of(alignment) || align < alignment {
                 return None;
             }
             end = offset.checked_add(width)?;
@@ -601,7 +630,14 @@ impl<'ctx> Plan<'_, 'ctx> {
             if std::mem::replace(&mut seen[slot], true) {
                 return None;
             }
-            let transfer_width_bits = u16::from(width(&fields[slot])?) * 8;
+            let (byte_length, byte_alignment) = layout(self.0, &fields[slot])?;
+            let structural = matches!(fields[slot].value_type, ValueType::Record(..));
+            let transfer_bytes = if structural {
+                byte_alignment.min(8)
+            } else {
+                byte_length
+            };
+            let transfer_width_bits = u16::try_from(transfer_bytes.checked_mul(8)?).ok()?;
             let field_access = if let Some([read, take, write, swap, exposure]) = self.fields(
                 *permissions,
                 "FieldAccess::Stable",
@@ -614,16 +650,30 @@ impl<'ctx> Plan<'_, 'ctx> {
                     write: self.boolean(write)?,
                     swap: self.boolean(swap)?,
                 };
-                FieldAccess::Stable {
-                    transfer_width_bits,
-                    operations,
-                    exposure: AccessExposure::Exported,
+                if structural {
+                    FieldAccess::Region {
+                        byte_length,
+                        byte_alignment,
+                        transfer_width_bits,
+                        observation: access_vocabulary::ObservationModel::Stable,
+                        permissions: operations.into(),
+                        exposure: AccessExposure::Exported,
+                    }
+                } else {
+                    FieldAccess::Stable {
+                        transfer_width_bits,
+                        operations,
+                        exposure: AccessExposure::Exported,
+                    }
                 }
             } else if let Some([read, write, exposure]) = self.fields(
                 *permissions,
                 "FieldAccess::External",
                 ["read", "write", "exposure"],
             ) {
+                if structural {
+                    return None;
+                }
                 self.variant(exposure, "Exposure", "Exported")?;
                 let read = if self.variant(read, "ExternalRead", "None").is_some() {
                     ExternalRead::None

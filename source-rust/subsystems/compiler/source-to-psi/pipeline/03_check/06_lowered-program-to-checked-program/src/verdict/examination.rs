@@ -579,7 +579,14 @@ pub(super) fn conclude(
                 loan: Some(conflict.loan),
                 conflict: conflict.conflict,
                 site,
-                statement: conflict_statement(&elaboration, machine, tables, site, conflict),
+                statement: conflict_statement(
+                    &elaboration,
+                    machine,
+                    tables,
+                    site,
+                    conflict,
+                    &result.conflicts,
+                ),
             });
         }
         for used in &result.uses {

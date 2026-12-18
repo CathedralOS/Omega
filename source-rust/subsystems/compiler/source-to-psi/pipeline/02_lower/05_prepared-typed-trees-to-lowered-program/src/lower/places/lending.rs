@@ -1,6 +1,37 @@
 use super::*;
 
 impl<'a> Lowering<'a> {
+    // Statement boundaries split straight-line code into jump blocks. Only
+    // diagnose an absent origin when an exact move dominates this crossing.
+    fn moved_descriptor(&self, place: ExactPlaceId, root: PlaceId) -> bool {
+        let Some(write) = self.writes.iter().rev().find(|write| write.place == place) else {
+            return false;
+        };
+        let (Content::Vacated, ProgramPoint::AfterOperation(operation)) = (write.content, write.at)
+        else {
+            return false;
+        };
+        let Some(mut block) = self.current else {
+            return false;
+        };
+        while let Some(draft) = self.blocks.get(block) {
+            if let Some(row) = draft.operations.iter().find(|row| row.id == operation) {
+                return matches!(&row.kind, OperationKind::MoveStructuralValue { source } if source.place == root && source.path.is_empty());
+            }
+            let mut incoming = self.tables.edges.iter().filter(
+                |(_, edge)| matches!(edge.destination, Destination::Block(target) if target == block),
+            );
+            let Some((_, edge)) = incoming.next() else {
+                break;
+            };
+            if incoming.next().is_some() || edge.source.get() >= block.get() {
+                break;
+            }
+            block = edge.source;
+        }
+        false
+    }
+
     /// Evaluates a record-typed expression to a root that holds its value
     /// and that nothing else names. A literal or call is its own fresh root;
     /// a slot or member path is copied only with declared copy permission.
@@ -669,6 +700,13 @@ impl<'a> Lowering<'a> {
                 else {
                     return Err(self.internal("a reference crossing lost its descriptor type"));
                 };
+                if at.path.is_empty() && self.moved_descriptor(at.place, at.root) {
+                    return Err(crate::reject(
+                        self.id,
+                        expression.source,
+                        "owned storage is used after its value was transferred or consumed",
+                    ));
+                }
                 let step = Step::Referent { owner: at.record };
                 at.place = self.step(at.place, step)?;
                 at.path.push(step);

@@ -1415,6 +1415,19 @@ pub(crate) fn format_domain_membership_statement(
     };
     let domain_name = definition.name.as_str(syntax);
     let qualified_name = match carrier_label {
+        Some(carrier)
+            if matches!(
+                syntax
+                    .type_references
+                    .type_reference(definition.target_type),
+                syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            ) =>
+        {
+            format!(
+                "{carrier}::{}",
+                domain_name.rsplit("::").next().unwrap_or(domain_name)
+            )
+        }
         Some(carrier) if !domain_name.contains("::") => format!("{carrier}::{domain_name}"),
         _ => domain_name.to_owned(),
     };
@@ -4922,6 +4935,31 @@ fn lower_scalar_term(
         },
         ExpressionNode::Member(member) => {
             let member_name = member.member.as_str(context.syntax);
+            // Erased record references have proof columns, never runtime places.
+            if let ExpressionNode::Name { members, .. } =
+                context.syntax.expressions.expression(member.receiver)
+                && let [name] = context.syntax.expressions.identifier_path_members(*members)
+                && let Some(position) = scope.lookup_formal(name.as_str(context.syntax))
+                && scope.formal_is_borrowed.get(position) == Some(&true)
+                && let Some(first) = scope.formal_values.get(position).copied().flatten()
+                && let ValueType::Record(owner, ..) = scope.formal_types[position]
+                && let Some(record) = context.records.get(owner)
+                && let StorageShape::Record(fields) = &record.shape
+                && let Some(metadata) = context.record_metadata_for(owner)
+                && let Some(offset) = metadata
+                    .field_names
+                    .iter()
+                    .position(|name| name == member_name)
+                && let Some(scalar) = fields
+                    .get(offset)
+                    .and_then(|field| field.value_type.scalar())
+                && let Some(id) = first
+                    .get()
+                    .checked_add(offset as u64)
+                    .and_then(ValueId::new)
+            {
+                return Ok((ScalarTerm::value(id, scalar), scalar));
+            }
             if let Some(pair) = try_lower_composite_const_member(
                 context,
                 scope,
@@ -6439,6 +6477,13 @@ fn lower_dereferenced_scalar_term(
             let name = idents[0].as_str(context.syntax);
             if let Some((subst_expr, eval_scope)) = scope.resolve_arg_substitution(name) {
                 return lower_dereferenced_scalar_term(context, &eval_scope, subst_expr);
+            }
+            if let Some(position) = scope.lookup_formal(name)
+                && scope.formal_is_borrowed.get(position) == Some(&true)
+                && let Some(value) = scope.formal_values.get(position).copied().flatten()
+                && let Some(scalar) = scope.formal_types[position].scalar()
+            {
+                return Ok((ScalarTerm::value(value, scalar), scalar));
             }
             if let Some(pos) = scope.lookup_formal(name)
                 && let Some(place_id) = scope.formal_places.get(pos).copied().flatten()

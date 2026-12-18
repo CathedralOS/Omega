@@ -772,6 +772,12 @@ impl<'a> Lowering<'a> {
             // A byte view's qualification is a predicate over its backing
             // bytes. The ordinary predicate edge proves it of the operand.
             if before_record == record
+                && !(stated.is_some()
+                    && !clauses.is_empty()
+                    && matches!(
+                        self.record_type(record)?.shape,
+                        StorageShape::FixedArray { .. } | StorageShape::Record(_)
+                    ))
                 && (!matches!(
                     self.record_type(record)?.shape,
                     StorageShape::ByteSequence(_)

@@ -5768,6 +5768,68 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )?,
                             None => crate::body::DomainSet::EMPTY,
                         };
+                        // A structural predicate can constrain a value without an
+                        // issuance route. It still needs a checked arrival.
+                        if routed.is_empty()
+                            && entry.kind == CastEntryKind::Add
+                            && let Some(domain) = definition
+                            && !domain.facts.is_empty()
+                            && domain.type_parameters.is_empty()
+                            && let Some(carrier @ ValueType::Record(record, ..)) = operand.result
+                            && matches!(
+                                self.context.records.get(record).map(|row| &row.shape),
+                                Some(StorageShape::FixedArray { .. } | StorageShape::Record(_))
+                            )
+                        {
+                            let predicate = super::contracts::domain_predicate(
+                                self.context,
+                                self.machine_id,
+                                domain,
+                                carrier,
+                            )?;
+                            let label = match (
+                                self.context.records.get(record).map(|row| &row.shape),
+                                self.context
+                                    .syntax
+                                    .type_references
+                                    .type_reference(domain.target_type),
+                            ) {
+                                (
+                                    Some(StorageShape::FixedArray {
+                                        length: terminal_psi::ArrayExtent::Literal(length),
+                                        ..
+                                    }),
+                                    syntax_trees::types::TypeReferenceNode::FixedArray {
+                                        element_type,
+                                        ..
+                                    },
+                                ) => format!(
+                                    "[{}; {length}]",
+                                    self.context.format_schema_type_reference(*element_type)
+                                ),
+                                _ => self
+                                    .context
+                                    .format_schema_type_reference(domain.target_type),
+                            };
+                            let statement = super::contracts::format_domain_membership_statement(
+                                self.context.syntax,
+                                Some(domain),
+                                Some(&label),
+                                name,
+                                &[],
+                            );
+                            return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses: vec![predicate],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement),
+                                },
+                                result: Some(carrier),
+                                source,
+                            });
+                        }
                         if !routed.is_empty() {
                             if !cast.semantic_domain_arguments.is_empty()
                                 && !definition.is_some_and(|definition| {

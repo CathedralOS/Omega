@@ -1993,6 +1993,40 @@ fn lower_signature_result(
     Ok(return_type)
 }
 
+type ProofField = (
+    Option<semantic_vocabulary::StructuralFieldId>,
+    semantic_vocabulary::ScalarType,
+);
+
+// The checker numbers proof scalars consecutively in declaration order.
+// Never omit an unsupported field, which would shift later observations.
+fn reference_observations(
+    context: &SideTableContext<'_>,
+    relevance: language_core::BindingRelevance,
+    access: language_core::ReferenceAccess,
+    value_type: crate::body::ValueType,
+) -> Option<Vec<ProofField>> {
+    if relevance != language_core::BindingRelevance::Erased {
+        return Some(Vec::new());
+    }
+    if access != language_core::ReferenceAccess::Shared {
+        return None;
+    }
+    match value_type {
+        crate::body::ValueType::Scalar(scalar, _) => Some(vec![(None, scalar)]),
+        crate::body::ValueType::Record(record, ..) => {
+            let StorageShape::Record(fields) = &context.records.get(record)?.shape else {
+                return None;
+            };
+            fields
+                .iter()
+                .map(|field| Some((Some(field.id), field.value_type.scalar()?)))
+                .collect()
+        }
+        _ => None,
+    }
+}
+
 fn parameter_carrier(context: &SideTableContext<'_>, concrete_type_id: TypeId) -> TypeId {
     // A direct mutable slice parameter carries borrow access on the
     // parameter itself rather than inside the slice type (canonical
@@ -2264,7 +2298,21 @@ fn lower_machine_signature_with_args(
                 };
                 borrowed.push(Borrowed {
                     position,
-                    proof_fields: Vec::new(),
+                    proof_fields: reference_observations(
+                        context,
+                        param.relevance,
+                        access,
+                        value_type,
+                    )
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Parameter(
+                                "erased reference requires shared scalar observations",
+                            ),
+                        )
+                    })?,
                     access,
                     referent,
                     regions: Regions::NONE,
@@ -3943,7 +3991,7 @@ pub(super) fn register_boundary_trait_method(
             };
             borrowed.push(Borrowed {
                 position,
-                proof_fields: Vec::new(),
+                proof_fields: reference_observations(context, param.relevance, access, value_type)?,
                 access,
                 referent,
                 regions: Regions::NONE,

@@ -540,10 +540,43 @@ pub(super) fn conflict_statement(
     tables: &terminal_check_tables::MachineTables,
     site: SourceOrigin,
     conflict: &crate::ConflictingLoan,
+    conflicts: &[crate::ConflictingLoan],
 ) -> String {
-    let callee = conflict
+    // The operation and its loan have separate source sites. At the operation
+    // describe the conflicting argument, at its formation also name the holder.
+    let paired =
+        if let (crate::LoanConflict::ObserveWhileExclusive, Construct::Operation(operation)) =
+            (conflict.conflict, conflict.at)
+        {
+            conflicts.iter().find(|other| {
+                other.earlier_loan == Some(conflict.loan)
+                    && other.conflict == crate::LoanConflict::TwiceExclusive
+                    && other
+                        .invocation
+                        .and_then(|id| tables.invocations.get(id))
+                        .is_some_and(|row| {
+                            row.site == semantic_vocabulary::InvocationSite::Operation(operation)
+                        })
+            })
+        } else {
+            None
+        };
+    let conflict = paired.unwrap_or(conflict);
+    let invocation = conflict
         .invocation
-        .and_then(|invocation| tables.invocations.get(invocation))
+        .and_then(|id| tables.invocations.get(id));
+    let call_span = invocation.and_then(|row| {
+        let semantic_vocabulary::InvocationSite::Operation(operation) = row.site else {
+            return None;
+        };
+        elaboration
+            .sources
+            .get(machine)?
+            .operations
+            .get(operation)?
+            .span()
+    });
+    let callee = invocation
         .and_then(|row| match row.callee {
             terminal_check_tables::edges::Callee::Declared(
                 semantic_vocabulary::TargetMachineCallable::Machine(callee),
@@ -556,7 +589,7 @@ pub(super) fn conflict_statement(
         .and_then(|callee| elaboration.names.get(callee))
         .map(|names| names.machine.clone())
         .filter(|state| !state.is_empty());
-    let lender = site.span().and_then(|span| {
+    let lender = call_span.or_else(|| site.span()).and_then(|span| {
         elaboration
             .names
             .get(machine)
@@ -615,7 +648,8 @@ pub(super) fn conflict_statement(
         (None, Some(lender)) => format!("a borrow uses `{lender}` {how}"),
         (None, None) => format!("a borrow uses one place {how}"),
     };
-    if let Some(earlier) = conflict.earlier_loan
+    if paired.is_none()
+        && let Some(earlier) = conflict.earlier_loan
         && let Some(span) = elaboration
             .sources
             .get(machine)
