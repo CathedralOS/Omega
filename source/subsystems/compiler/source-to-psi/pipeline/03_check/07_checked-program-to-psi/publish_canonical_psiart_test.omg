@@ -8356,7 +8356,12 @@ public machine test_result_bound_follows_the_return_edge(
     verdict.admitted = true;
     verdict.checked_machine_count = program.machine_count;
     let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
-        @resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
     );
     require_ok(result.ok && result.written > 0 && bufs.workspace.input.machines[0].contract_ensure_count == 1);
     |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_BRANCH, below, 0, no, yes);

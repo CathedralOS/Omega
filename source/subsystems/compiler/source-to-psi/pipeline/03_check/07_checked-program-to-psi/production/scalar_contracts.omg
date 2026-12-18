@@ -577,8 +577,13 @@ machine return_sources(
                 _ -> false
             };
             let returns: bool = row.exit in |scalar|::ScalarExit::Return;
-            let intervals: bool = sources.intervals && row.param_count == 0 && (returns || row.exit in |scalar|::ScalarExit::Conditional)
-                && block_ops_in_codec_guarantee_fragment(input, row.first_op, row.op_count, 0, positive_lower);
+            let intervals: bool = sources.intervals && row.param_count == 0 && (returns || row.exit in |scalar|::ScalarExit::Conditional) && block_ops_in_codec_guarantee_fragment(
+                input,
+                row.first_op,
+                row.op_count,
+                0,
+                positive_lower
+            );
             return_sources(
                 program,
                 verdict,
@@ -587,7 +592,11 @@ machine return_sources(
                 first,
                 remaining - 1,
                 positive_lower,
-                ReturnSources { literals: sources.literals && literal, intervals: intervals, returned: sources.returned || returns }
+                ReturnSources {
+                    literals: sources.literals && literal,
+                    intervals: intervals,
+                    returned: sources.returned || returns
+                }
             )
         }
     }
@@ -792,8 +801,8 @@ public machine emit(
                     let integer_result: bool = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
                     // The scalar wire has no ranking hypothesis or disjunctive
                     // entry guards to use when checking an individual edge.
-                    let edge_facts: bool = machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0
-                        && (program.guard_count == 0 || (|ir|::guard_index_ready(program) && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0));
+                    let edge_facts: bool = machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0 && (program.guard_count == 0
+                        || (|ir|::guard_index_ready(program) && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0));
                     let sources: ReturnSources = match declared_mask == 0 && integer_result && block_ext_count == 0 && machine_slot < program.machines.length
                             && block_count == program.machines[machine_slot].block_count as u64 {
                         true ->
@@ -805,7 +814,11 @@ public machine emit(
                                 first_block,
                                 block_count,
                                 interval_has_positive_lower_bound(interval),
-                                ReturnSources { literals: block_count > 1, intervals: block_count == 1 || edge_facts, .. }
+                                ReturnSources {
+                                    literals: block_count > 1,
+                                    intervals: block_count == 1 || edge_facts,
+                                    ..
+                                }
                             ),
                         false -> ReturnSources { .. }
                     };
@@ -823,8 +836,7 @@ public machine emit(
                         |ir|::ScalarGuarantee::Relation { .. } -> {
                             transition {
                                 !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
-                                !return_scalar_type.signed && sources.returned && sources.literals ->
-                                    make_emitted(first_req, req_count, first_ens, 0u64, true),
+                                !return_scalar_type.signed && sources.returned && sources.literals -> make_emitted(first_req, req_count, first_ens, 0u64, true),
                                 !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 !return_scalar_type.signed -> make_emitted(first_req, req_count, first_ens, 0u64, true),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
