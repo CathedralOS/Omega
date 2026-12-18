@@ -325,6 +325,49 @@ machine emit_param_comparisons(
     }
 }
 
+data ResultBounds [copy] {
+    equal: bool;
+    lower: bool;
+    upper: bool;
+}
+
+machine result_bounds(
+    range: |facts|::CarrierRange,
+    minimum: i128,
+    maximum: i128
+) -> ResultBounds {
+    ResultBounds {
+        equal: minimum == maximum,
+        lower: minimum < maximum && minimum > range.minimum,
+        upper: minimum < maximum && maximum < range.maximum
+    }
+}
+
+// Rust allocates PublishedGuarantee IDs at entry, before any body sites.
+// Reserve the normalized result clauses here, even if the body later
+// prevents publishing a guarantee. No operation or seal is renumbered.
+public machine first_body_obligation(
+    clause: |ir|::ScalarGuarantee,
+    interval: |ir|::EntryRange,
+    ty: |scalar|::ScalarType
+) -> u64 {
+    transition {
+        !(clause in |ir|::ScalarGuarantee::Relation) && !(clause in |ir|::ScalarGuarantee::Other) -> 1,
+        clause in |ir|::ScalarGuarantee::Relation && !ty.signed -> 2,
+        _ ->
+            match interval {
+                |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                    let shape: ResultBounds = result_bounds(|facts|::scalar_carrier_range(ty), minimum, maximum);
+                    match shape.lower && shape.upper {
+                        true -> 3,
+                        false -> 2
+                    }
+                },
+                _ -> 2
+            }
+    }
+}
+
 machine emit_result_bounds(
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
@@ -333,10 +376,11 @@ machine emit_result_bounds(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(return_scalar_type);
+    let shape: ResultBounds = result_bounds(range, minimum, maximum);
     transition {
         !range.valid || declared_result_id == 0u64 || !is_integer_carrier(return_scalar_type) || minimum > maximum || minimum < range.minimum || maximum > range.maximum ->
             false,
-        minimum == maximum ->
+        shape.equal ->
             |codec|::push_contract_ensure(
                 input,
                 |facts|::ScalarContractProp {
@@ -348,7 +392,7 @@ machine emit_result_bounds(
                 }
             ),
         _ -> {
-            let lower_ok: bool = match minimum > range.minimum {
+            let lower_ok: bool = match shape.lower {
                 false -> true,
                 true ->
                     |codec|::push_contract_ensure(
@@ -362,7 +406,7 @@ machine emit_result_bounds(
                         }
                     )
             };
-            match lower_ok && maximum < range.maximum {
+            match lower_ok && shape.upper {
                 false -> lower_ok,
                 true ->
                     |codec|::push_contract_ensure(
