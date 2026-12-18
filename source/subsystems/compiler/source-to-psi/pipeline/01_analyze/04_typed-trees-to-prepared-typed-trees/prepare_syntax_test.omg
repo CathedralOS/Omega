@@ -2072,7 +2072,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
         }
     };
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression { value: make_handle(4), .. }
+        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(4), .. }
     };
     typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
@@ -2084,6 +2084,14 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.expr_const[4].kind == |pside|::CONST_UINT && prepared.expr_const[4].u64_val == 7);
+    require_ok(prepared.expr_const[2].kind == |pside|::CONST_NONE);
+
+    // The ordinary expression worklist must land the same exact product.
+    let constant: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5), .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(prepared.expr_const[5].kind == |pside|::CONST_UINT && prepared.expr_const[5].u64_val == 7);
     require_ok(prepared.expr_const[2].kind == |pside|::CONST_NONE);
 
     // A selected machine on the inner division cannot be folded as a builtin.
@@ -2103,15 +2111,21 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     // Even under a cast, the final result must be integral.
     tables.expressions.expression_handles[0] = make_handle(5);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression { value: make_handle(2), .. }
+        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(2), .. }
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
     tables.expressions.nodes[1] = make_uint_node(0);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
 
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -2125,6 +2139,9 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
 
