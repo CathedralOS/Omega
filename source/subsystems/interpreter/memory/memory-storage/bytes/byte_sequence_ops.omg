@@ -4,7 +4,7 @@
 // Complements `byte_sequence_binding.omg` (`binding.rs`) to complete 1:1 coverage of
 // interpreter byte-sequence read/write/subslice/store/field-access/storage rules.
 
-use byte_sequence_binding.omg as bsb;
+use bytes/byte_sequence_binding.omg as bsb;
 
 public const BSO_OK: u32 = 0u32;
 public const BSO_ERR_MALFORMED: u32 = 1u32;

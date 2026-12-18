@@ -22,7 +22,7 @@ use {interpreter_memory_materialization}/fragment_writes.omg as interp_sub_20;
 use {interpreter_memory_primitives}/activation_storage.omg as interp_sub_21;
 use {interpreter_memory_providers}/entry_supply.omg as interp_sub_22;
 use {interpreter_memory_references}/aggregate_views.omg as interp_sub_23;
-use {interpreter_memory_storage}/resident_custody.omg as interp_sub_24;
+use {interpreter_memory_storage}/arena/resident_custody.omg as interp_sub_24;
 use {interpreter_native_worker_descriptors}/guest_descriptor_table.omg as interp_sub_25;
 use {interpreter_numeric_imports}/numeric_imports.omg as interp_sub_26;
 use {interpreter_original_homes}/original_homes.omg as interp_sub_27;

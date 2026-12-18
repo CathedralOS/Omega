@@ -4,7 +4,7 @@
 // invalidation/export/forwarding, GC reclamation thresholds, shortest-prefix unique owned
 // allocation lookup, boundary storage contents validation, and RetainedStorage region subsumption.
 
-use byte_sequence_binding.omg as bsb;
+use bytes/byte_sequence_binding.omg as bsb;
 
 public const SS_OK: u32 = 0u32;
 public const SS_ERR_MALFORMED: u32 = 1u32;

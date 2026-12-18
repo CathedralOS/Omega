@@ -4,9 +4,9 @@
 // collection checks, ArrayInitialization ancestor/vacancy/bitmask coverage tracking, and
 // scalar-array loan & borrowed membership matching rules.
 
-use byte_sequence_binding.omg as bsb;
-use element_views_core.omg as evc;
-use structural_storage.omg as sstor;
+use bytes/byte_sequence_binding.omg as bsb;
+use views/element_views_core.omg as evc;
+use structures/structural_storage.omg as sstor;
 
 public const SAB_OK: u32 = 0u32;
 public const SAB_ERR_MALFORMED: u32 = 1u32;

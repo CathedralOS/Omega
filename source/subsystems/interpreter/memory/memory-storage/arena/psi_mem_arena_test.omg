@@ -1,5 +1,5 @@
-use memory_storage_entrypoints.omg as mse;
-use psi_mem_arena.omg as mem;
+use memory_storage.omg as mse;
+use arena/psi_mem_arena.omg as mem;
 
 public trait PsiMemArenaTests {
     machine run()

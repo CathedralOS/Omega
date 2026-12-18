@@ -1,5 +1,5 @@
 use memory_storage_test.omg as mstest;
-use psi_mem_arena_test.omg as pmatest;
+use arena/psi_mem_arena_test.omg as pmatest;
 
 machine build(
     builder: @mutable BuildPlan

@@ -1,33 +1,26 @@
-// Package facade wiring all 14 canonical `interpreter_memory_storage` modules:
-// - `scalar_slots`
-// - `runtime_rows`
-// - `scalar_storage`
-// - `structural_identities`
-// - `resident_custody`
-// - `byte_sequence_binding`
-// - `byte_sequence_ops`
-// - `element_views_core`
-// - `element_views_representation`
-// - `scalar_array_bindings`
-// - `scalar_array_ops`
-// - `record_construction`
-// - `structural_storage`
-// - `psi_mem_arena`
+// Entry point and coordinator for `interpreter_memory_storage`.
+//
+// Directory map:
+// - `arena/`: `psi_mem_arena.omg`, `resident_custody.omg`, `runtime_rows.omg`
+// - `bytes/`: `byte_sequence_binding.omg`, `byte_sequence_ops.omg`
+// - `scalars/`: `scalar_slots.omg`, `scalar_storage.omg`, `scalar_array_bindings.omg`, `scalar_array_ops.omg`
+// - `structures/`: `structural_identities.omg`, `structural_storage.omg`, `record_construction.omg`
+// - `views/`: `element_views_core.omg`, `element_views_representation.omg`
 
-use byte_sequence_binding.omg as bsb;
-use byte_sequence_ops.omg as bso;
-use element_views_core.omg as evc;
-use element_views_representation.omg as evr;
-use psi_mem_arena.omg as pma;
-use record_construction.omg as rcon;
-use resident_custody.omg as rc;
-use runtime_rows.omg as rr;
-use scalar_array_bindings.omg as sab;
-use scalar_array_ops.omg as sao;
-use scalar_slots.omg as slots;
-use scalar_storage.omg as ss;
-use structural_identities.omg as si;
-use structural_storage.omg as sstor;
+use arena/psi_mem_arena.omg as pma;
+use arena/resident_custody.omg as rc;
+use arena/runtime_rows.omg as rr;
+use bytes/byte_sequence_binding.omg as bsb;
+use bytes/byte_sequence_ops.omg as bso;
+use scalars/scalar_array_bindings.omg as sab;
+use scalars/scalar_array_ops.omg as sao;
+use scalars/scalar_slots.omg as slots;
+use scalars/scalar_storage.omg as ss;
+use structures/record_construction.omg as rcon;
+use structures/structural_identities.omg as si;
+use structures/structural_storage.omg as sstor;
+use views/element_views_core.omg as evc;
+use views/element_views_representation.omg as evr;
 
 public const MSE_OK: u8 = 0u8;
 public const MSE_ERR_SCALAR_SLOT_OR_LEASE: u8 = 1u8;
