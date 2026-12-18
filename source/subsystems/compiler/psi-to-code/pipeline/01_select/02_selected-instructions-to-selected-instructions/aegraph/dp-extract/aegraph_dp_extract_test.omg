@@ -5328,4 +5328,58 @@ public machine test_copy_validation_kernel_and_fail_closed(
         @empty_u64[0u64..0u64],
         @mutable dests[..]
     ) == |cv|::COPY_VAL_ERR_INVALID);
+
+    // 6. 128-register permuted materialize/copy wave exercising O(N log N) destination heapsort.
+    mutable before128: [|cv|::CopyValidationRow; 128];
+    mutable after128: [|cv|::CopyValidationRow; 128];
+    mutable census128: [u32; 130];
+    mutable dests128: [|cv|::CopyValidationDest; 128];
+    cv_init_permuted_128_step(0u64, @mutable before128[..], @mutable after128[..], @mutable census128[..]);
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before128[..],
+        @after128[..],
+        @census128[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests128[..]
+    ) == |cv|::COPY_VAL_OK);
+    // Negative twin: mismatching literal on the 128th permuted register fails closed.
+    after128[127u64].literal_value = 999999u64;
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before128[..],
+        @after128[..],
+        @census128[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests128[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+}
+
+machine cv_init_permuted_128_step(
+    slot_index: u64,
+    before: @mutable [|cv|::CopyValidationRow],
+    after: @mutable [|cv|::CopyValidationRow],
+    census: @mutable [u32]
+)
+    requires before.length == 128u64 && after.length == 128u64 && census.length == 130u64 && slot_index <= 128u64
+    terminates by 128u64 - slot_index
+{
+    transition slot_index < 128u64 {
+        false -> {},
+        true -> {
+            // Bijective permutation over 1..128 via (slot_index * 37 + 13) % 128 + 1.
+            let reg_id: u64 = (((slot_index * 37u64) + 13u64) % 128u64) + 1u64;
+            let row: |cv|::CopyValidationRow = |cv|::CopyValidationRow {
+                literal_value: reg_id * 17u64,
+                kind: |cv|::COPY_ROW_MATERIALIZE_I64,
+                dst_reg: reg_id as u32,
+                src_reg: 0u32,
+                valid_form: 1u32
+            };
+            before[slot_index] = row;
+            after[127u64 - slot_index] = row;
+            census[reg_id] = 1u32;
+            cv_init_permuted_128_step(slot_index + 1u64, before, after, census)
+        }
+    }
 }
