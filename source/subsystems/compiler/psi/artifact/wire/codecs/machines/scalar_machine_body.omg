@@ -3053,7 +3053,7 @@ public machine proves_normal_bound(
                 let row: ScalarBlock = table.rows[block];
                 transition row.exit {
                     ScalarExit::Return { value,.. } -> {
-                        let incoming: |ranges|::ScalarInterval = operand_range(bytes, body.requirements, params, ops, value);
+                        let incoming: |ranges|::ScalarInterval = operand_range(bytes, body, table, arguments, params, ops, value);
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
                         // A guard belongs to this return edge. Never store the
                         // refined range on an SSA value shared by other exits.
@@ -3479,17 +3479,29 @@ machine signature(
     }
 }
 
+machine parameter_position(
+    values: @[ScalarValue],
+    count: u64,
+    id: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        count == 0 || count > values.length -> values.length,
+        values[count - 1].id == id -> count - 1,
+        _ -> parameter_position(values, count - 1, id)
+    }
+}
+
 machine parameter_type(
     values: @[ScalarValue],
     count: u64,
     id: u64
-) -> ScalarType
-    terminates by count
-{
-    transition {
-        count == 0 || count > values.length -> unknown_type(),
-        values[count - 1].id == id -> values[count - 1].scalar_type,
-        _ -> parameter_type(values, count - 1, id)
+) -> ScalarType {
+    let slot: u64 = parameter_position(values, count, id);
+    match slot < values.length {
+        true -> values[slot].scalar_type,
+        false -> unknown_type()
     }
 }
 
@@ -5352,8 +5364,7 @@ machine field_source(
 }
 
 // The reader has checked SSA identity and dominance. Propagate only
-// unconditional facts. A block argument or an opaque call result cannot
-// inherit the interval of any one predecessor or possible target.
+// unconditional facts. A block argument needs evidence from every edge.
 public machine result_interval(
     bytes: @[u8],
     body: @ScalarBodyResult,
@@ -5363,7 +5374,6 @@ public machine result_interval(
     prior: @[ScalarOperation],
     op: ScalarOperation
 ) -> |ranges|::ScalarInterval {
-    let caller: |conditions|::Conditions = body.requirements;
     let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD;
     let source: u64 = match projected {
         false -> op.left,
@@ -5378,8 +5388,8 @@ public machine result_interval(
             }
         }
     };
-    let left: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, source);
-    let right: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, op.right);
+    let left: |ranges|::ScalarInterval = operand_range(bytes, body, table, arguments, params, prior, source);
+    let right: |ranges|::ScalarInterval = operand_range(bytes, body, table, arguments, params, prior, op.right);
     let ty: ScalarType = op.result.scalar_type;
     match {
         projected && left.valid && same_type(left.ty, ty) -> left,
@@ -5436,7 +5446,159 @@ machine literal_range(
     }
 }
 
+data BlockParameter [copy] {
+    block: u64;
+    position: u64;
+    ty: ScalarType;
+}
+
+// A block parameter is an SSA value in its own right. Include the
+// argument at this position on every incoming edge, even when both
+// conditional arms enter the same block. Only consume established facts:
+// a missing definition or unresolved loop input leaves the join unknown.
 machine operand_range(
+    bytes: @[u8],
+    body: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    arguments: @[u64],
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    id: u64
+) -> |ranges|::ScalarInterval {
+    let known: |ranges|::ScalarInterval = direct_range(bytes, body.requirements, params, prior, id);
+    transition {
+        known.valid || id == 0 || table.param_count == 0 -> known,
+        body.first_block > table.rows.length || body.block_count > table.rows.length - body.first_block -> known,
+        _ -> {
+            let blocks: @[ScalarBlock] = @table.rows[body.first_block..body.first_block + body.block_count];
+            let formal: BlockParameter = find_parameter(table, blocks, id, blocks.length);
+            mutable result: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+            transition formal.block != 0 && formal.block != body.entry_block && incoming(
+                    bytes,
+                    body.requirements,
+                    blocks,
+                    arguments,
+                    params,
+                    prior,
+                    formal,
+                    blocks.length,
+                    @mutable result
+                ) {
+                true -> result,
+                false -> known
+            }
+        }
+    }
+
+    machine find_parameter(
+        table: @ScalarBlocks,
+        blocks: @[ScalarBlock],
+        id: u64,
+        count: u64
+    ) -> BlockParameter
+        terminates by count
+    {
+        transition {
+            count == 0 || count > blocks.length -> BlockParameter { .. },
+            _ -> {
+                let row: ScalarBlock = blocks[count - 1];
+                let first: u64 = row.first_param;
+                let end: u64 = first +| row.param_count;
+                transition {
+                    row.param_count == 0 -> find_parameter(table, blocks, id, count - 1),
+                    first > end || end > table.param_count || end > table.params.length -> BlockParameter { .. },
+                    _ -> {
+                        let values: @[ScalarValue] = @table.params[first..end];
+                        let slot: u64 = parameter_position(values, values.length, id);
+                        transition slot < values.length {
+                            true -> BlockParameter { block: row.id, position: slot, ty: values[slot].scalar_type },
+                            false -> find_parameter(table, blocks, id, count - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine incoming(
+        bytes: @[u8],
+        facts: |conditions|::Conditions,
+        blocks: @[ScalarBlock],
+        arguments: @[u64],
+        params: @[ScalarValue],
+        prior: @[ScalarOperation],
+        formal: BlockParameter,
+        count: u64,
+        result: @mutable |ranges|::ScalarInterval
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            count > blocks.length -> false,
+            _ -> {
+                let ok: bool = match blocks[count - 1].exit {
+                    ScalarExit::Jump { successor } -> include(bytes, facts, arguments, params, prior, formal, successor, result),
+                    ScalarExit::Conditional { when_true, when_false,.. } ->
+                        include(bytes, facts, arguments, params, prior, formal, when_true, result) && include(
+                            bytes,
+                            facts,
+                            arguments,
+                            params,
+                            prior,
+                            formal,
+                            when_false,
+                            result
+                        ),
+                    _ -> true
+                };
+                transition ok {
+                    false -> false,
+                    true -> incoming(bytes, facts, blocks, arguments, params, prior, formal, count - 1, result)
+                }
+            }
+        }
+    }
+
+    machine include(
+        bytes: @[u8],
+        facts: |conditions|::Conditions,
+        arguments: @[u64],
+        params: @[ScalarValue],
+        prior: @[ScalarOperation],
+        formal: BlockParameter,
+        edge: ScalarSuccessor,
+        result: @mutable |ranges|::ScalarInterval
+    ) -> bool {
+        let index: u64 = edge.argument_start +| formal.position;
+        transition {
+            edge.target != formal.block -> true,
+            formal.position >= edge.argument_count || index >= arguments.length -> false,
+            _ -> {
+                let value: |ranges|::ScalarInterval = direct_range(bytes, facts, params, prior, arguments[index]);
+                transition {
+                    !value.valid || value.lo > value.hi -> false,
+                    !same_type(formal.ty, value.ty) -> false,
+                    _ -> {
+                        result.lo = match result.valid && result.lo < value.lo {
+                            true -> result.lo,
+                            false -> value.lo
+                        };
+                        result.hi = match result.valid && result.hi > value.hi {
+                            true -> result.hi,
+                            false -> value.hi
+                        };
+                        result.valid = true;
+                        result.ty = value.ty;
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine direct_range(
     bytes: @[u8],
     caller: |conditions|::Conditions,
     params: @[ScalarValue],
@@ -5633,11 +5795,11 @@ machine satisfies_range(
     };
     let left: |ranges|::ScalarInterval = match goal.left.id == 0 {
         true -> literal_range(goal.left.bits, ty),
-        false -> operand_range(bytes, caller.requirements, params, prior, goal.left.id)
+        false -> operand_range(bytes, caller, table, arguments, params, prior, goal.left.id)
     };
     let right: |ranges|::ScalarInterval = match goal.right.id == 0 {
         true -> literal_range(goal.right.bits, ty),
-        false -> operand_range(bytes, caller.requirements, params, prior, goal.right.id)
+        false -> operand_range(bytes, caller, table, arguments, params, prior, goal.right.id)
     };
     let same: bool = goal.left.id != 0 && goal.left.id == goal.right.id;
     transition {
