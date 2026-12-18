@@ -228,3 +228,258 @@ public machine test_wired_stage02_tables_entrypoints(
     require_true(!|ep|::tables_carrier_has_fixed_roster_slot(13u64));
     let _bufs_used: u64 = bufs.name_buf.length;
 }
+
+machine dirty_slots_loop(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = 9999u64 + ((idx % 19u64) * 11u64);
+            dirty_slots_loop(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine insert_reverse_slice_handles_loop(
+    rows: @mutable [|hm|::HandleMapEntry],
+    state: |hm|::HandleMapSliceState,
+    slots: @mutable [u64],
+    remaining: u64
+) -> |hm|::HandleMapSliceState
+    requires remaining <= 160u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> state,
+        false -> {
+            let item_index: u64 = remaining - 1u64;
+            let key: |hm|::HandleKey = |hm|::HandleKey { arena_index: item_index as u32, generation: 1u32 };
+            let res: |hm|::HandleMapSliceInsertResult = |ep|::tables_hm_insert_slices(rows, state, slots, key, item_index * 17u64 + 3u64);
+            require_true(res.ok && !res.replaced);
+            insert_reverse_slice_handles_loop(rows, res.state, slots, item_index)
+        }
+    }
+}
+
+machine verify_slice_handles_loop(
+    rows: @[|hm|::HandleMapEntry],
+    state: |hm|::HandleMapSliceState,
+    slots: @[u64],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= 160u64 && idx <= limit
+    terminates by limit - idx
+    crashes? Trap
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            let k_hit: |hm|::HandleKey = |hm|::HandleKey { arena_index: idx as u32, generation: 1u32 };
+            let k_miss: |hm|::HandleKey = |hm|::HandleKey { arena_index: idx as u32, generation: 2u32 };
+            let hit: |hm|::HandleMapLookup = |ep|::tables_hm_get_slices(rows, state, slots, k_hit);
+            let miss: |hm|::HandleMapLookup = |ep|::tables_hm_get_slices(rows, state, slots, k_miss);
+            require_true(hit.found && hit.value == idx * 17u64 + 3u64);
+            require_true(!miss.found);
+            verify_slice_handles_loop(rows, state, slots, idx + 1u64, limit)
+        }
+    }
+}
+
+machine build_duplicate_batch_200_loop(
+    rows: @mutable [|hm|::HandleMapEntry],
+    idx: u64
+)
+    requires rows.length == 200u64 && idx <= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        true -> {
+            let key_id: u64 = match idx < 100u64 {
+                true -> 99u64 - idx,
+                false -> idx - 100u64
+            };
+            let val: u64 = match idx < 100u64 {
+                true -> 1000u64 + key_id,
+                false -> 5000u64 + key_id
+            };
+            rows[idx] = |hm|::HandleMapEntry {
+                key: |hm|::HandleKey { arena_index: key_id as u32, generation: 3u32 },
+                value: val
+            };
+            build_duplicate_batch_200_loop(rows, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_batch_100_loop(
+    rows: @[|hm|::HandleMapEntry],
+    state: |hm|::HandleMapSliceState,
+    slots: @[u64],
+    idx: u64
+)
+    requires idx <= 100u64
+    terminates by 100u64 - idx
+    crashes? Trap
+{
+    transition idx == 100u64 {
+        true -> {},
+        false -> {
+            let k: |hm|::HandleKey = |hm|::HandleKey { arena_index: idx as u32, generation: 3u32 };
+            let res: |hm|::HandleMapLookup = |ep|::tables_hm_get_slices(rows, state, slots, k);
+            require_true(res.found && res.value == 5000u64 + idx);
+            verify_batch_100_loop(rows, state, slots, idx + 1u64)
+        }
+    }
+}
+
+machine insert_spelled_reverse_loop(
+    carriers: @mutable [|si|::FixedIntCarrier],
+    len: u64,
+    remaining: u64
+) -> u64
+    requires len <= carriers.length && remaining <= 64u64
+    ensures result <= carriers.length
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> len,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            // Alternate unsigned and signed widths starting at 200..263 (all non-standard).
+            let sign: u8 = match (idx % 2u64) == 0u64 {
+                true -> |si|::SIGN_UNSIGNED,
+                false -> |si|::SIGN_SIGNED
+            };
+            let bits: u64 = 200u64 + idx;
+            let res: |si|::SpelledIntInsertResult = |ep|::tables_si_insert_sorted_unique_slice(carriers, len, |si|::FixedIntCarrier { sign: sign, bits: bits });
+            require_true(res.ok && res.inserted);
+            insert_spelled_reverse_loop(carriers, res.new_len, idx)
+        }
+    }
+}
+
+machine verify_spelled_sorted_64_loop(
+    carriers: @[|si|::FixedIntCarrier],
+    idx: u64
+) -> bool
+    requires carriers.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx == 64u64 {
+        true -> true,
+        false -> {
+            let expected_sign: u8 = match idx < 32u64 {
+                true -> |si|::SIGN_UNSIGNED,
+                false -> |si|::SIGN_SIGNED
+            };
+            let expected_bits: u64 = match idx < 32u64 {
+                true -> 200u64 + (idx * 2u64),
+                false -> 201u64 + ((idx - 32u64) * 2u64)
+            };
+            match carriers[idx].sign == expected_sign && carriers[idx].bits == expected_bits {
+                true -> verify_spelled_sorted_64_loop(carriers, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_handle_map_and_spelled_integers_unbounded_slices(
+    bufs: @mutable Stage02TablesBufs
+)
+    satisfies Stage02TablesTests::run
+    crashes? Trap
+{
+    let _bufs_used: u64 = bufs.name_buf.length;
+
+    // 1. HandleMap unbounded slices: 160 entries (> legacy HM_MAX_ROWS = 64) on dirty prime (197)
+    // and exact 100%-load (160) open-addressed slot tables.
+    mutable rows_prime: [|hm|::HandleMapEntry; 160] = zero_value::<[|hm|::HandleMapEntry; 160]>();
+    mutable slots_prime: [u64; 197] = zero_value::<[u64; 197]>();
+    dirty_slots_loop(@mutable slots_prime[..], 0u64);
+
+    let init_state: |hm|::HandleMapSliceState = |hm|::HandleMapSliceState { len: 0u64, using_open_slots: false };
+    let st_prime: |hm|::HandleMapSliceState = insert_reverse_slice_handles_loop(@mutable rows_prime[..], init_state, @mutable slots_prime[..], 160u64);
+    require_true(st_prime.len == 160u64 && st_prime.using_open_slots);
+    verify_slice_handles_loop(@rows_prime[..], st_prime, @slots_prime[..], 0u64, 160u64);
+
+    mutable rows_exact: [|hm|::HandleMapEntry; 160] = zero_value::<[|hm|::HandleMapEntry; 160]>();
+    mutable slots_exact: [u64; 160] = zero_value::<[u64; 160]>();
+    dirty_slots_loop(@mutable slots_exact[..], 0u64);
+
+    let st_exact: |hm|::HandleMapSliceState = insert_reverse_slice_handles_loop(@mutable rows_exact[..], init_state, @mutable slots_exact[..], 160u64);
+    require_true(st_exact.len == 160u64 && st_exact.using_open_slots);
+    verify_slice_handles_loop(@rows_exact[..], st_exact, @slots_exact[..], 0u64, 160u64);
+
+    // Replace existing key on full 100%-load table succeeds; 161st distinct key fails closed.
+    let k_existing: |hm|::HandleKey = |hm|::HandleKey { arena_index: 99u32, generation: 1u32 };
+    let k_overflow: |hm|::HandleKey = |hm|::HandleKey { arena_index: 999u32, generation: 1u32 };
+    let rep_exact: |hm|::HandleMapSliceInsertResult = |ep|::tables_hm_insert_slices(
+        @mutable rows_exact[..],
+        st_exact,
+        @mutable slots_exact[..],
+        k_existing,
+        424242u64
+    );
+    require_true(rep_exact.ok && rep_exact.replaced && rep_exact.previous == 99u64 * 17u64 + 3u64 && rep_exact.state.len == 160u64);
+    let ovf_exact: |hm|::HandleMapSliceInsertResult = |ep|::tables_hm_insert_slices(
+        @mutable rows_exact[..],
+        st_exact,
+        @mutable slots_exact[..],
+        k_overflow,
+        1u64
+    );
+    require_true(!ovf_exact.ok && ovf_exact.state.len == 160u64);
+
+    // Fail-closed promotion when open-slot scratch is undersized (16 slots for 17th entry).
+    mutable promo_rows: [|hm|::HandleMapEntry; 20] = zero_value::<[|hm|::HandleMapEntry; 20]>();
+    mutable promo_slots: [u64; 16] = zero_value::<[u64; 16]>();
+    let st_16: |hm|::HandleMapSliceState = insert_reverse_slice_handles_loop(@mutable promo_rows[..], init_state, @mutable promo_slots[..], 16u64);
+    require_true(st_16.len == 16u64 && !st_16.using_open_slots);
+    let promo_fail: |hm|::HandleMapSliceInsertResult = |ep|::tables_hm_insert_slices(@mutable promo_rows[..], st_16, @mutable promo_slots[..], k_overflow, 7u64);
+    require_true(!promo_fail.ok && promo_fail.state.len == 16u64 && !promo_fail.state.using_open_slots);
+
+    // Unsorted 200-entry batch with 100 duplicate keys compacts in-place on exact 100-slot dirty scratch.
+    mutable batch_rows: [|hm|::HandleMapEntry; 200] = zero_value::<[|hm|::HandleMapEntry; 200]>();
+    mutable batch_slots: [u64; 100] = zero_value::<[u64; 100]>();
+    build_duplicate_batch_200_loop(@mutable batch_rows[..], 0u64);
+    dirty_slots_loop(@mutable batch_slots[..], 0u64);
+    let fin_ok: |hm|::HandleMapSliceFinalizeResult = |ep|::tables_hm_finalize_in_place_slices(@mutable batch_rows[..], 200u64, @mutable batch_slots[..]);
+    require_true(fin_ok.ok && fin_ok.state.len == 100u64 && fin_ok.state.using_open_slots);
+    verify_batch_100_loop(@batch_rows[..], fin_ok.state, @batch_slots[..], 0u64);
+
+    // Fail-closed batch finalize with undersized slots (99 < 100) and out-of-bounds batch_count.
+    build_duplicate_batch_200_loop(@mutable batch_rows[..], 0u64);
+    let fin_short: |hm|::HandleMapSliceFinalizeResult = |ep|::tables_hm_finalize_in_place_slices(
+        @mutable batch_rows[..],
+        200u64,
+        @mutable batch_slots[0u64..99u64]
+    );
+    let fin_oob: |hm|::HandleMapSliceFinalizeResult = |ep|::tables_hm_finalize_in_place_slices(@mutable batch_rows[..], 201u64, @mutable batch_slots[..]);
+    require_true(!fin_short.ok && !fin_oob.ok);
+
+    // 2. SpelledIntegers unbounded slices: 64 carriers (> legacy SI_MAX_CARRIERS = 32), binary search,
+    // duplicate-on-full ok, and fail-closed 65th distinct carrier.
+    mutable carriers: [|si|::FixedIntCarrier; 64] = zero_value::<[|si|::FixedIntCarrier; 64]>();
+    let clen: u64 = insert_spelled_reverse_loop(@mutable carriers[..], 0u64, 64u64);
+    require_true(clen == 64u64 && verify_spelled_sorted_64_loop(@carriers[..], 0u64));
+
+    let name_dup: [u8; 4] = "u200";
+    let name_new: [u8; 4] = "i999";
+    let name_head: [u8; 1] = "u";
+    let r_dup: |si|::SpelledIntRecordResult = |ep|::tables_si_record_name_slice(@mutable carriers[..], clen, false, @name_dup[..], 4u64);
+    let r_head: |si|::SpelledIntRecordResult = |ep|::tables_si_record_name_slice(@mutable carriers[..], clen, false, @name_head[..], 1u64);
+    let r_full: |si|::SpelledIntRecordResult = |ep|::tables_si_record_name_slice(@mutable carriers[..], clen, false, @name_new[..], 4u64);
+    require_true(r_dup.ok && !r_dup.inserted && r_dup.new_len == 64u64 && !r_dup.family_heads);
+    require_true(r_head.ok && !r_head.inserted && r_head.new_len == 64u64 && r_head.family_heads);
+    require_true(!r_full.ok && !r_full.inserted && r_full.new_len == 64u64);
+}
