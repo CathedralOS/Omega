@@ -2,6 +2,7 @@
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/trait_arguments.omg;
+use driver/source_batch/declared_boundary_types.omg as declared;
 use driver/source_batch/imports/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -386,7 +387,7 @@ machine type_signatures(
                         },
                         |parser|::Root::Trait { declaration } -> {
                             let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
-                            type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
+                            type_requirements(source, roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
                         },
                         |parser|::Root::Machine { declaration } -> {
                             let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
@@ -430,6 +431,7 @@ machine type_signatures(
     }
 
     machine type_requirements(
+        source: @[u8],
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
@@ -464,6 +466,7 @@ machine type_signatures(
                                 );
                                 match crash_mask != 255u8 {
                                     true -> {
+                                        |declared|::retain(source, roots, roots.signatures.items[slot], symbol, @mutable typed.boundary_types);
                                         typed.boundary_owner[id - 1] = owner;
                                         typed.boundary_crashes[id - 1] = crash_mask;
                                     },
@@ -472,7 +475,7 @@ machine type_signatures(
                             },
                             false -> {}
                         };
-                        type_requirements(roots, resolved, signatures, owner, boundary, headers_only, offset + 1, typed)
+                        type_requirements(source, roots, resolved, signatures, owner, boundary, headers_only, offset + 1, typed)
                     }
                 }
             }

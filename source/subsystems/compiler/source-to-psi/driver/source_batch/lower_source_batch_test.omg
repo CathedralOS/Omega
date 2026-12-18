@@ -176,6 +176,51 @@ public machine test_imported_provider_keeps_its_declaration_page()
     );
 }
 
+public machine test_boundary_signature_preserves_the_declared_alias_across_files()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "machine main() {}";
+    let bytes: @[u8] = "machine main() {}public data Buffer<const N: u64> = [u8; N]; public boundary trait Channel { machine send(value: Buffer<0x04u64>) -> [u8;4] reaches none; }";
+    mutable pair: PreparedPair;
+    check(entry.length <= bytes.length);
+    prepare_pair(bytes, entry.length, false, @mutable pair);
+    let owner: u32 = pair.bindings[1].root_syms[1];
+    let member: u32 = |side|::first_child_symbol(@pair.symbols, owner);
+    let slot: u64 = (member as u64) -| 1;
+    check(member > 0 && slot < pair.typed.boundary_types.methods.length);
+    let row: |types|::DeclaredBoundary = pair.typed.boundary_types.methods[slot];
+    match row {
+        |types|::DeclaredBoundary::Method { first, count, result } -> {
+            let index: u64 = first as u64;
+            check(count == 1 && index < pair.typed.boundary_types.parameters.length);
+            let start: u64 = pair.typed.boundary_types.parameters[index].start;
+            let end: u64 = pair.typed.boundary_types.parameters[index].end;
+            check(start <= end && end <= pair.typed.boundary_types.bytes.length);
+            check(result.start <= result.end && result.end <= pair.typed.boundary_types.bytes.length);
+            check(matches(@pair.typed.boundary_types.bytes[start..end], "Buffer<0x4u64>"));
+            check(matches(@pair.typed.boundary_types.bytes[result.start..result.end], "[u8; 4]"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    machine matches(
+        actual: @[u8],
+        expected: @[u8]
+    ) -> bool
+        terminates by actual.length
+    {
+        transition {
+            actual.length != expected.length -> false,
+            actual.length == 0 -> true,
+            expected.length == 0 || actual[0] != expected[0] -> false,
+            _ -> matches(@actual[1..], @expected[1..])
+        }
+    }
+}
+
 machine check_provider_pair(
     entry: @[u8],
     helper: @[u8],

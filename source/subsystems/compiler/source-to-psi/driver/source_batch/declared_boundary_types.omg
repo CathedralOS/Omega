@@ -1,0 +1,323 @@
+// native_services.rs::DeclaredBoundaryMethod::for_trait. Bind the declared
+// spellings while the signature and its file's syntax page are together.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/types/types.omg as refs;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+
+public machine retain(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machines|::Machine,
+    member: u32,
+    pool: @mutable |types|::BoundaryTypes
+) {
+    let slot: u64 = (member as u64) -| 1;
+    let first: u64 = pool.count;
+    let count: u64 = declaration.parameters.count as u64;
+    let at: u64 = declaration.parameters.start.arena_index as u64;
+    let start: u64 = pool.used;
+    transition {
+        member == 0 || slot >= pool.methods.length -> {},
+        _ -> {
+            let result: bool = declaration.return_type.arena_index == 0 || render(source, roots, declaration.return_type, pool);
+            let end: u64 = pool.used;
+            transition {
+                !result || first > pool.parameters.length || count > pool.parameters.length - first || !parameters(source, roots, pool, at, count) -> {
+                    // An unsupported declaration only matters when selected.
+                    pool.count = first;
+                    pool.used = start;
+                    pool.methods[slot] = |types|::DeclaredBoundary::Unsupported;
+                },
+                _ -> {
+                    pool.methods[slot] = |types|::DeclaredBoundary::Method {
+                        first: first as u32,
+                        count: declaration.parameters.count,
+                        result: |rel|::SyntaxSpan { start: start, end: end }
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine parameters(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    pool: @mutable |types|::BoundaryTypes,
+    at: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = pool.count;
+    let start: u64 = pool.used;
+    transition {
+        remaining == 0 -> true,
+        at == 0 || at >(roots.parameters.used as u64) || at > roots.parameters.items.length || index >= pool.parameters.length -> false,
+        !render(source, roots, roots.parameters.items[at - 1].type_reference, pool) -> false,
+        _ -> {
+            pool.parameters[index] = |rel|::SyntaxSpan { start: start, end: pool.used };
+            pool.count = index + 1;
+            parameters(source, roots, pool, at + 1, remaining - 1)
+        }
+    }
+}
+
+machine append(
+    pool: @mutable |types|::BoundaryTypes,
+    text: @[u8]
+) -> bool {
+    write(pool, text, 0)
+
+    machine write(
+        pool: @mutable |types|::BoundaryTypes,
+        text: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= text.length
+        terminates by text.length - index
+    {
+        let at: u64 = pool.used;
+        transition {
+            index == text.length -> true,
+            at >= pool.bytes.length -> false,
+            _ -> {
+                pool.bytes[at] = text[index];
+                pool.used = at + 1;
+                write(pool, text, index + 1)
+            }
+        }
+    }
+}
+
+machine identifier(
+    source: @[u8],
+    id: |ids|::Identifier,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    let span: |rel|::SyntaxSpan = id.source_span.span;
+    transition {
+        id.kind != |ids|::IDENT_KIND_SOURCE_BACKED || span.start >= span.end || span.end > source.length -> false,
+        _ -> append(pool, @source[span.start..span.end])
+    }
+}
+
+machine name(
+    source: @[u8],
+    page: @|refs|::TypeReferenceTable,
+    path: |refs|::StaticName,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    let first: u64 = path.path.start.arena_index as u64;
+    let count: u64 = path.path.count as u64;
+    transition {
+        first == 0 || first > page.used || count == 0 || count > page.used - first + 1 -> false,
+        path.qualifier.kind != |ids|::IDENT_KIND_MISSING && !(append(pool, "|") && identifier(source, path.qualifier, pool) && append(pool, "|::")) -> false,
+        _ -> components(source, page, pool, first - 1, count)
+    }
+
+    machine components(
+        source: @[u8],
+        page: @|refs|::TypeReferenceTable,
+        pool: @mutable |types|::BoundaryTypes,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            index >= page.names.length || !identifier(source, page.names[index], pool) -> false,
+            remaining <= 1 -> true,
+            !append(pool, "::") -> false,
+            _ -> components(source, page, pool, index + 1, remaining - 1)
+        }
+    }
+}
+
+machine integer(
+    pool: @mutable |types|::BoundaryTypes,
+    value: |numbers|::IntegerLiteral
+) -> bool {
+    mutable buffer: [u8; |numbers|::INLINE_INTEGER_CAPACITY];
+    let length: u64 = |numbers|::int_lit_inline_spelling(value, @mutable buffer[..]);
+    transition length > 0 && length <= buffer.length {
+        true -> append(pool, @buffer[..length]),
+        false -> false
+    }
+}
+
+data Frame [copy] {
+    node: |rel|::PageHandle;
+    next: u64;
+}
+
+machine render(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    node: |rel|::PageHandle,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    mutable stack: [Frame; |refs|::TYPE_NODE_CAPACITY];
+    stack[0] = Frame { node: node, .. };
+    visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY)
+
+    machine visit(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        pool: @mutable |types|::BoundaryTypes,
+        stack: @mutable [Frame],
+        depth: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            depth == 0 -> true,
+            depth > stack.length || remaining == 0 -> false,
+            _ -> {
+                let frame: Frame = stack[depth - 1];
+                let at: u64 = frame.node.arena_index as u64;
+                transition {
+                    at == 0 || at > roots.tables.type_references.count || at > roots.tables.type_references.nodes.length || frame.node.generation != roots.tables.text.sources[0].generation ->
+                        false,
+                    _ -> {
+                        let item: |refs|::TypeReferenceNode = roots.tables.type_references.nodes[at - 1];
+                        mutable child: |rel|::PageHandle;
+                        let first: bool = frame.next == 0;
+                        let ok: bool = match item {
+                            |refs|::TypeReferenceNode::Named { name as path } -> name(source, @roots.tables.type_references, path, pool),
+                            |refs|::TypeReferenceNode::Unit -> append(pool, "unit"),
+                            |refs|::TypeReferenceNode::Slice { element_type } ->
+                                match first {
+                                    true -> {
+                                        child = element_type;
+                                        append(pool, "[")
+                                    },
+                                    false -> append(pool, "]")
+                                },
+                            |refs|::TypeReferenceNode::FixedArray { element_type, length } ->
+                                match first {
+                                    true -> {
+                                        child = element_type;
+                                        append(pool, "[")
+                                    },
+                                    false -> append(pool, "; ") && extent(source, length, pool) && append(pool, "]")
+                                },
+                            |refs|::TypeReferenceNode::Reference { referee, access, lifetime } ->
+                                match first {
+                                    true -> {
+                                        child = referee;
+                                        append(pool, "@") && (lifetime.kind == |ids|::IDENT_KIND_MISSING || (identifier(source, lifetime, pool)
+                                            && append(pool, " "))) && mode(access, pool)
+                                    },
+                                    false -> true
+                                },
+                            |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
+                                lifetime_arguments.count == 0 && (!first || (name(source, @roots.tables.type_references, base_name, pool) && append(pool, "<")))
+                                    && argument(@roots.tables.type_references, arguments, frame.next, @mutable child, pool),
+                            |refs|::TypeReferenceNode::ConstExpression { expression } -> literal(source, @roots.tables.expressions, expression, pool),
+                            _ -> false
+                        };
+                        transition {
+                            !ok -> false,
+                            child.arena_index == 0 -> visit(source, roots, pool, stack, depth - 1, remaining - 1),
+                            depth >= stack.length -> false,
+                            _ -> {
+                                stack[depth - 1].next = frame.next +| 1;
+                                stack[depth] = Frame { node: child, .. };
+                                visit(source, roots, pool, stack, depth + 1, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine argument(
+    page: @|refs|::TypeReferenceTable,
+    span: |rel|::PageHandleSpan,
+    index: u64,
+    child: @mutable |rel|::PageHandle,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    let at: u64 = ((span.start.arena_index as u64) -| 1) +| index;
+    transition {
+        index == (span.count as u64) -> append(pool, ">"),
+        span.start.arena_index == 0 || at >= page.argument_count || at >= page.arguments.length -> false,
+        _ -> {
+            let item: |rel|::PageHandle = page.arguments[at];
+            $child = item;
+            item.arena_index != 0 && (index == 0 || append(pool, ", "))
+        }
+    }
+}
+
+machine mode(
+    access: u8,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    transition access {
+        |semantics|::REF_SHARED -> true,
+        |semantics|::REF_MUTABLE -> append(pool, "mutable "),
+        |semantics|::REF_WRITE_ONLY -> append(pool, "write "),
+        _ -> false
+    }
+}
+
+machine extent(
+    source: @[u8],
+    length: |refs|::FixedArrayLength,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    transition length {
+        |refs|::FixedArrayLength::Literal { value } -> integer(pool, |numbers|::IntegerLiteral { magnitude: value, radix: |numbers|::RADIX_DECIMAL,.. }),
+        |refs|::FixedArrayLength::ConstParameter { name } -> identifier(source, name, pool),
+        _ -> false
+    }
+}
+
+machine literal(
+    source: @[u8],
+    expressions: @|exprs|::ExpressionTable,
+    expression: |rel|::PageHandle,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool {
+    let at: u64 = expression.arena_index as u64;
+    transition {
+        at == 0 || at > expressions.count || at > expressions.nodes.length -> false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = expressions.nodes[at - 1];
+            transition node {
+                |exprs|::ExpressionNode::Integer { value, digits, spelling_end } ->
+                    integer(pool, value) && (!value.has_landing || (value.landing.domain == |arithmetic|::ARITH_EXACT && suffix(
+                        source,
+                        digits.end,
+                        spelling_end,
+                        pool
+                    ))),
+                _ -> false
+            }
+        }
+    }
+
+    machine suffix(
+        source: @[u8],
+        start: u64,
+        end: u64,
+        pool: @mutable |types|::BoundaryTypes
+    ) -> bool {
+        transition start < end && end <= source.length {
+            true -> append(pool, @source[start..end]),
+            false -> false
+        }
+    }
+}
