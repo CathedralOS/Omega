@@ -2,8 +2,8 @@
 // and literal_fold_rewrites/literal_folds/{accounting.rs, execution.rs, literal_folds.rs}.
 // Wires `pair_rules_and_catalog.omg`, `pair_predicates.omg`, and `actions_and_rewrite.omg`.
 
-use pair_predicates.omg as pp;
-use pair_rules_and_catalog.omg as prc;
+use pairs/pair_predicates.omg as pp;
+use pairs/pair_rules_and_catalog.omg as prc;
 
 public const LF_OK: u8 = 0u8;
 public const LF_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
