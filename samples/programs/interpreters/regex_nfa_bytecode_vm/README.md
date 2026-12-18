@@ -7,7 +7,7 @@ a group skipped by an alternative.
 
 1. `parser.omg` parses literals, parentheses, postfix star, implicit
    concatenation and alternation into a tree, in that precedence order.
-2. `nfa.omg` builds Thompson fragments against a continuation. Each
+2. `nfa.omg` links Thompson fragments in postorder. Each
    capture adds two save states. A star loops through a greedy split.
 3. `bytecode.omg` encodes the graph as three-byte instructions with
    absolute instruction indices.
@@ -18,7 +18,7 @@ a group skipped by an alternative.
 5. `main.omg` checks spans, competing paths, cycles and malformed patterns.
 
 The parser accepts nonempty branches, up to two groups and 31 syntax
-nodes. Zero terminates pattern scanning and is rejected inside a pattern.
+nodes. Patterns cannot contain a zero byte.
 Operators work on bytes. Group a multibyte literal to repeat it as a unit.
 There are no escapes, character classes, backreferences or Unicode
 normalization. Input and pattern storage remain with the caller.

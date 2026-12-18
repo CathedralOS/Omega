@@ -1,0 +1,424 @@
+use bytecode.omg;
+
+public data Span [copy] {
+    present: bool;
+    start: u64;
+    end: u64;
+}
+
+public data Captures [copy] {
+    matched: bool;
+    first: Span;
+    second: Span;
+}
+
+data Thread [copy] {
+    literal: u8;
+    target: u64;
+    captures: Captures;
+}
+
+data List {
+    pending: [Thread; 64];
+    depth: u64;
+    seen: [bool; 64];
+    threads: [Thread; 64];
+    count: u64;
+    winner: Captures;
+}
+
+machine enqueue(
+    list: @mutable List,
+    thread: Thread
+)
+    crashes? Trap
+{
+    let index: u64 = list.count;
+    transition index < 64 {
+        true -> push(list, thread, index),
+        _ -> full()
+    }
+    machine push(
+        list: @mutable List,
+        thread: Thread,
+        index: u64
+    )
+        requires index < 64
+    {
+        list.threads[index] = thread;
+        list.count = index + 1;
+    }
+    machine full()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+// Depth-first epsilon closure preserves split priority. Mark before
+// following edges, including cycles through zero-length captures.
+machine expand(
+    program: @|bytecode|::Program,
+    list: @mutable List,
+    address: u64,
+    position: u64,
+    captures: Captures
+)
+    terminates?
+    crashes? Trap
+{
+    transition address < 64 {
+        true -> visit(program, list, address, position, captures),
+        _ -> invalid()
+    }
+    machine invalid()
+        crashes Trap
+    {
+        crash Trap;
+    }
+    machine visit(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        address: u64,
+        position: u64,
+        captures: Captures
+    )
+        requires address < 64
+        terminates?
+        crashes? Trap
+    {
+        transition list.seen[address] {
+            true -> resume(program, list, position),
+            _ -> decode(program, list, address, position, captures)
+        }
+    }
+    machine done() {
+    }
+    machine decode(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        address: u64,
+        position: u64,
+        captures: Captures
+    )
+        requires address < 64
+        terminates?
+        crashes? Trap
+    {
+        list.seen[address] = true;
+        let offset: u64 = address * 3;
+        let opcode: u8 = program.bytes[offset];
+        let operand: u8 = program.bytes[offset + 1];
+        let target: u64 = program.bytes[offset + 2] as u64;
+        transition opcode {
+            0 -> accept(program, list, position, captures),
+            1 -> queue(program, list, position, Thread { literal: operand, target: target, captures: captures }),
+            2 -> split(program, list, operand as u64, target, position, captures),
+            3 -> save(program, list, operand, target, position, captures, false),
+            4 -> save(program, list, operand, target, position, captures, true),
+            5 -> expand(program, list, target, position, captures),
+            _ -> invalid()
+        }
+    }
+    machine queue(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        position: u64,
+        thread: Thread
+    )
+        terminates?
+        crashes? Trap
+    {
+        enqueue(list, thread);
+        transition {
+            _ -> resume(program, list, position)
+        }
+    }
+    machine accept(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        position: u64,
+        captures: Captures
+    )
+        terminates?
+        crashes? Trap
+    {
+        list.winner = captures;
+        list.winner.matched = true;
+        transition {
+            _ -> resume(program, list, position)
+        }
+    }
+    machine split(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        first: u64,
+        second: u64,
+        position: u64,
+        captures: Captures
+    )
+        terminates?
+        crashes? Trap
+    {
+        let depth: u64 = list.depth;
+        transition depth < 64 {
+            true -> defer_branch(program, list, first, second, position, captures, depth),
+            _ -> invalid()
+        }
+    }
+    machine defer_branch(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        first: u64,
+        second: u64,
+        position: u64,
+        captures: Captures,
+        depth: u64
+    )
+        requires depth < 64
+        terminates?
+        crashes? Trap
+    {
+        list.pending[depth] = Thread { literal: 0, target: second, captures: captures };
+        list.depth = depth + 1;
+        transition {
+            _ -> expand(program, list, first, position, captures)
+        }
+    }
+    machine resume(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        position: u64
+    )
+        terminates?
+        crashes? Trap
+    {
+        let depth: u64 = list.depth;
+        transition depth > 0 && depth <= 64 {
+            true -> pop(program, list, position, depth - 1),
+            _ -> done()
+        }
+    }
+    machine pop(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        position: u64,
+        index: u64
+    )
+        requires index < 64
+        terminates?
+        crashes? Trap
+    {
+        let thread: Thread = list.pending[index];
+        list.depth = index;
+        transition {
+            _ -> expand(program, list, thread.target, position, thread.captures)
+        }
+    }
+    machine save(
+        program: @|bytecode|::Program,
+        list: @mutable List,
+        number: u8,
+        target: u64,
+        position: u64,
+        captures: Captures,
+        closing: bool
+    )
+        terminates?
+        crashes? Trap
+    {
+        mutable updated: Captures = captures;
+        record(@mutable updated, number, position, closing);
+        transition {
+            _ -> expand(program, list, target, position, updated)
+        }
+    }
+}
+
+machine record(
+    captures: @mutable Captures,
+    number: u8,
+    position: u64,
+    closing: bool
+) {
+    transition number == 1 {
+        true -> update(@mutable captures.first, position, closing),
+        _ -> update(@mutable captures.second, position, closing)
+    }
+    machine update(
+        span: @mutable Span,
+        position: u64,
+        closing: bool
+    ) {
+        transition closing {
+            true -> finish(span, position),
+            _ -> begin(span, position)
+        }
+    }
+    machine begin(
+        span: @mutable Span,
+        position: u64
+    ) {
+        span.start = position;
+    }
+    machine finish(
+        span: @mutable Span,
+        position: u64
+    ) {
+        span.present = true;
+        span.end = position;
+    }
+}
+
+// All threads in a list consume the same input byte before advancing.
+machine step(
+    program: @|bytecode|::Program,
+    current: @List,
+    next: @mutable List,
+    byte: u8,
+    position: u64,
+    index: u64
+)
+    terminates?
+    crashes? Trap
+{
+    transition index < current.count && index < 64 {
+        true -> consume(program, current, next, byte, position, index),
+        _ -> done()
+    }
+    machine consume(
+        program: @|bytecode|::Program,
+        current: @List,
+        next: @mutable List,
+        byte: u8,
+        position: u64,
+        index: u64
+    )
+        requires index < 64
+        terminates?
+        crashes? Trap
+    {
+        let thread: Thread = current.threads[index];
+        advance(program, next, thread, byte, position);
+        transition {
+            _ -> step(program, current, next, byte, position, index + 1)
+        }
+    }
+    machine advance(
+        program: @|bytecode|::Program,
+        next: @mutable List,
+        thread: Thread,
+        byte: u8,
+        position: u64
+    )
+        terminates?
+        crashes? Trap
+    {
+        transition thread.literal == byte {
+            true -> expand(program, next, thread.target, position, thread.captures),
+            _ -> done()
+        }
+    }
+    machine done() {
+    }
+}
+
+// Reuse two lists throughout the match. Only the visited bits, live
+// count and winning captures need resetting before a list is reused.
+machine reset(
+    list: @mutable List
+) {
+    mutable clear: [bool; 64];
+    list.seen = clear;
+    list.count = 0;
+    mutable empty: Captures;
+    list.winner = empty;
+}
+
+data Buffers {
+    even: List;
+    odd: List;
+}
+
+public machine run(
+    program: @|bytecode|::Program,
+    entry: u64,
+    input: @[u8]
+) -> Captures
+    terminates?
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    mutable empty: Captures;
+    expand(program, @mutable buffers.even, entry, 0, empty);
+    scan(program, @mutable buffers, input, 0, true)
+}
+
+machine scan(
+    program: @|bytecode|::Program,
+    buffers: @mutable Buffers,
+    input: @[u8],
+    position: u64,
+    even: bool
+) -> Captures
+    terminates?
+    crashes? Trap
+{
+    transition position < input.length {
+        true -> consume(program, buffers, input, position, even),
+        _ -> result(buffers, even)
+    }
+    machine result(
+        buffers: @Buffers,
+        even: bool
+    ) -> Captures {
+        transition even {
+            true -> (buffers.even.winner),
+            _ -> (buffers.odd.winner)
+        }
+    }
+    machine consume(
+        program: @|bytecode|::Program,
+        buffers: @mutable Buffers,
+        input: @[u8],
+        position: u64,
+        even: bool
+    ) -> Captures
+        requires position < input.length
+        terminates?
+        crashes? Trap
+    {
+        advance(program, buffers, input[position], position + 1, even);
+        transition {
+            _ -> scan(program, buffers, input, position + 1, !even)
+        }
+    }
+    machine advance(
+        program: @|bytecode|::Program,
+        buffers: @mutable Buffers,
+        byte: u8,
+        position: u64,
+        even: bool
+    )
+        terminates?
+        crashes? Trap
+    {
+        transition even {
+            true -> transfer(program, @buffers.even, @mutable buffers.odd, byte, position),
+            _ -> transfer(program, @buffers.odd, @mutable buffers.even, byte, position)
+        }
+    }
+    machine transfer(
+        program: @|bytecode|::Program,
+        current: @List,
+        next: @mutable List,
+        byte: u8,
+        position: u64
+    )
+        terminates?
+        crashes? Trap
+    {
+        reset(next);
+        step(program, current, next, byte, position, 0);
+    }
+}
