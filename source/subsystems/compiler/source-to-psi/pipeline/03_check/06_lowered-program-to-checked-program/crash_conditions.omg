@@ -159,27 +159,85 @@ public machine covers_site(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= program.crash_routes.length {
-        false -> false,
-        true -> {
-            let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
-            transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
-                    program,
-                    typed,
-                    owner,
-                    program.crash_conditions[remaining - 1],
-                    branches,
-                    positive,
-                    positive.limit
-                ) {
-                true -> true,
-                false -> covers_site(program, typed, owner, cause, branches, positive, remaining - 1)
+) -> bool {
+    match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
+        true -> scan_indexed(program, typed, owner, cause, branches, positive, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
+        false -> scan_linear(program, typed, owner, cause, branches, positive, remaining)
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        cause: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+            true -> false,
+            false -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
+                        program,
+                        typed,
+                        owner,
+                        program.crash_conditions[slot_one_based - 1u64],
+                        branches,
+                        positive,
+                        positive.limit
+                    ) {
+                    true -> true,
+                    false ->
+                        scan_indexed(
+                            program,
+                            typed,
+                            owner,
+                            cause,
+                            branches,
+                            positive,
+                            |ir|::next_crash_route_for_machine(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
             }
         }
     }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        cause: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.crash_routes.length {
+            false -> false,
+            true -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
+                transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
+                        program,
+                        typed,
+                        owner,
+                        program.crash_conditions[remaining - 1],
+                        branches,
+                        positive,
+                        positive.limit
+                    ) {
+                    true -> true,
+                    false -> scan_linear(program, typed, owner, cause, branches, positive, remaining - 1)
+                }
+            }
+        }
+    }
+
     machine dominates(
         program: @|ir|::LoweredProgram,
         typed: @|types|::TypedSyntaxSideTable,
@@ -301,21 +359,75 @@ machine forwards_element(
     selector: u32,
     endpoint: u64,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= program.crash_routes.length {
-        false -> false,
-        true -> {
-            let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
-            let same: bool = match program.crash_conditions[remaining - 1] {
-                |ir|::CrashCondition::Element { collection, index, literal } ->
-                    literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
-                _ -> false
-            };
-            transition route.machine_id == owner && route.cause == cause && same {
-                true -> true,
-                false -> forwards_element(program, owner, cause, root, selector, endpoint, remaining - 1)
+) -> bool {
+    match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
+        true -> scan_indexed(program, owner, cause, root, selector, endpoint, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
+        false -> scan_linear(program, owner, cause, root, selector, endpoint, remaining)
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        cause: u32,
+        root: u32,
+        selector: u32,
+        endpoint: u64,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+            true -> false,
+            false -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                let same: bool = match program.crash_conditions[slot_one_based - 1u64] {
+                    |ir|::CrashCondition::Element { collection, index, literal } ->
+                        literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
+                    _ -> false
+                };
+                transition route.machine_id == owner && route.cause == cause && same {
+                    true -> true,
+                    false ->
+                        scan_indexed(
+                            program,
+                            owner,
+                            cause,
+                            root,
+                            selector,
+                            endpoint,
+                            |ir|::next_crash_route_for_machine(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        cause: u32,
+        root: u32,
+        selector: u32,
+        endpoint: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.crash_routes.length {
+            false -> false,
+            true -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
+                let same: bool = match program.crash_conditions[remaining - 1] {
+                    |ir|::CrashCondition::Element { collection, index, literal } ->
+                        literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
+                    _ -> false
+                };
+                transition route.machine_id == owner && route.cause == cause && same {
+                    true -> true,
+                    false -> scan_linear(program, owner, cause, root, selector, endpoint, remaining - 1)
+                }
             }
         }
     }
@@ -332,34 +444,118 @@ public machine covered_call(
     block: u32,
     remaining: u64,
     found: bool
-) -> bool
-    terminates by remaining
-{
-    transition {
-        remaining == 0 -> found,
-        remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
-        _ -> {
-            let boundary: bool = call.op == |ir|::OP_BOUNDARY_CALL;
-            let applies: bool = match boundary {
-                true -> program.boundary_crashes[remaining - 1].member == callee && program.boundary_crashes[remaining - 1].cause == cause,
-                false -> program.crash_routes[remaining - 1].machine_id == callee && program.crash_routes[remaining - 1].cause == cause
-            };
-            let condition: |ir|::CrashCondition = match boundary {
-                true -> program.boundary_crashes[remaining - 1].condition,
-                false -> program.crash_conditions[remaining - 1]
-            };
-            transition applies && ((!boundary && program.crash_routes[remaining - 1].unconditional) || !discharged(
-                    program,
-                    typed,
-                    verdict,
-                    owner,
-                    call,
-                    cause,
-                    block,
-                    condition
-                )) {
-                true -> false,
-                false -> covered_call(program, typed, verdict, owner, callee, call, cause, block, remaining - 1, found || applies)
+) -> bool {
+    match call.op != |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.crash_route_count && !found && |ir|::crash_route_index_ready(
+            program,
+            false
+        ) {
+        true ->
+            scan_indexed(
+                program,
+                typed,
+                verdict,
+                owner,
+                callee,
+                call,
+                cause,
+                block,
+                |ir|::first_crash_route_for_machine(program, callee),
+                program.crash_route_count,
+                false
+            ),
+        false -> scan_linear(program, typed, verdict, owner, callee, call, cause, block, remaining, found)
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner: u32,
+        callee: u32,
+        call: |ir|::LoweredInst,
+        cause: u32,
+        block: u32,
+        slot_one_based: u64,
+        budget: u64,
+        seen: bool
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+            true -> seen,
+            false -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                let applies: bool = route.machine_id == callee && route.cause == cause;
+                transition applies && (route.unconditional || !discharged(
+                        program,
+                        typed,
+                        verdict,
+                        owner,
+                        call,
+                        cause,
+                        block,
+                        program.crash_conditions[slot_one_based - 1u64]
+                    )) {
+                    true -> false,
+                    false ->
+                        scan_indexed(
+                            program,
+                            typed,
+                            verdict,
+                            owner,
+                            callee,
+                            call,
+                            cause,
+                            block,
+                            |ir|::next_crash_route_for_machine(program, slot_one_based),
+                            budget - 1u64,
+                            seen || applies
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner: u32,
+        callee: u32,
+        call: |ir|::LoweredInst,
+        cause: u32,
+        block: u32,
+        remaining: u64,
+        seen: bool
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> seen,
+            remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
+            _ -> {
+                let boundary: bool = call.op == |ir|::OP_BOUNDARY_CALL;
+                let applies: bool = match boundary {
+                    true -> program.boundary_crashes[remaining - 1].member == callee && program.boundary_crashes[remaining - 1].cause == cause,
+                    false -> program.crash_routes[remaining - 1].machine_id == callee && program.crash_routes[remaining - 1].cause == cause
+                };
+                let condition: |ir|::CrashCondition = match boundary {
+                    true -> program.boundary_crashes[remaining - 1].condition,
+                    false -> program.crash_conditions[remaining - 1]
+                };
+                transition applies && ((!boundary && program.crash_routes[remaining - 1].unconditional) || !discharged(
+                        program,
+                        typed,
+                        verdict,
+                        owner,
+                        call,
+                        cause,
+                        block,
+                        condition
+                    )) {
+                    true -> false,
+                    false -> scan_linear(program, typed, verdict, owner, callee, call, cause, block, remaining - 1, seen || applies)
+                }
             }
         }
     }

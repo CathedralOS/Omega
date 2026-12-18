@@ -3780,13 +3780,12 @@ machine retain_guard(
     };
     transition {
         owner == 0 && !(target in Target::Record) -> false,
-        slot >= program.guards.length -> {
+        slot >= |ir|::MAX_ENTRY_GUARDS -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner);
             false
         },
+        !|ir|::append_guard(program, |ir|::EntryGuard { machine_id: owner, carrier: carrier, predicate: predicate }, owner) -> false,
         _ -> {
-            program.guards[slot] = |ir|::EntryGuard { machine_id: owner, carrier: carrier, predicate: predicate };
-            program.guard_count = slot + 1;
             match target {
                 Target::Record { symbol,.. } -> |data_bounds|::retain(program, |ir|::FieldBound { owner: symbol, alternative: (slot + 1) as u32,.. }),
                 _ -> {}

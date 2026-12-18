@@ -65,6 +65,12 @@ public machine crash_route_index_ready(
     |ir|::crash_route_index_ready(program, require_unconditional)
 }
 
+public machine guard_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::guard_index_ready(program)
+}
+
 // lowered_program_subpackages.omg
 
 public machine lp_call_closure_is_analyzable(

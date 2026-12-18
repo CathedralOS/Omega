@@ -438,44 +438,124 @@ public machine admits(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition {
-        remaining == 0 -> true,
-        remaining > program.guards.length -> false,
-        _ -> {
-            let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-            let proved: bool = guard.machine_id != call.arg_a || match guard.predicate {
-                |ir|::ScalarGuard::Ordered { lower, upper } -> ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper),
-                |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                    let left: u32 = actual(program, call, first);
-                    let right: u32 = actual(program, call, second);
-                    let first_read: |ir|::LoweredInst = instruction(program, left);
-                    let second_read: |ir|::LoweredInst = instruction(program, right);
-                    let receiver: u32 = |bounds|::stable_local(program, first_read.arg_a);
-                    let ty: u32 = instruction(program, first_read.arg_a).type_id;
-                    left != 0 && right != 0 && first_read.type_id == guard.carrier && second_read.type_id == guard.carrier && (within(verdict, left, first_max)
-                        || within(verdict, right, second_max) || (first_read.op == |ir|::OP_FIELD_READ && second_read.op == |ir|::OP_FIELD_READ
-                        && first_read.imm_u64 == 0 && second_read.imm_u64 == 0 && receiver != 0 && receiver == |bounds|::stable_local(
-                        program,
-                        second_read.arg_a
-                    ) && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && record_alternative(
-                        program,
-                        |types|::type_data_a(@typed.pool, ty),
-                        guard.carrier,
-                        first_read.arg_b,
-                        second_read.arg_b,
-                        first_max,
-                        second_max,
-                        program.field_bound_count
-                    )))
-                },
-                _ -> dominates(program, history, verdict, call, guard, branches, positive, positive.limit)
-            };
-            transition proved {
-                false -> false,
-                true -> admits(block, program, typed, verdict, history, call, branches, positive, remaining - 1)
+) -> bool {
+    match call.arg_a > 0u32 && remaining == program.guard_count && |ir|::guard_index_ready(program) {
+        true ->
+            scan_indexed(
+                block,
+                program,
+                typed,
+                verdict,
+                history,
+                call,
+                branches,
+                positive,
+                |ir|::first_guard_for_machine(program, call.arg_a),
+                program.guard_count
+            ),
+        false -> scan_linear(block, program, typed, verdict, history, call, branches, positive, remaining)
+    }
+
+    machine guard_proved(
+        block: u32,
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projections|::History,
+        call: |ir|::LoweredInst,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        guard: |ir|::EntryGuard
+    ) -> bool {
+        guard.machine_id != call.arg_a || match guard.predicate {
+            |ir|::ScalarGuard::Ordered { lower, upper } -> ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper),
+            |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+                let left: u32 = actual(program, call, first);
+                let right: u32 = actual(program, call, second);
+                let first_read: |ir|::LoweredInst = instruction(program, left);
+                let second_read: |ir|::LoweredInst = instruction(program, right);
+                let receiver: u32 = |bounds|::stable_local(program, first_read.arg_a);
+                let ty: u32 = instruction(program, first_read.arg_a).type_id;
+                left != 0 && right != 0 && first_read.type_id == guard.carrier && second_read.type_id == guard.carrier && (within(verdict, left, first_max)
+                    || within(verdict, right, second_max) || (first_read.op == |ir|::OP_FIELD_READ && second_read.op == |ir|::OP_FIELD_READ && first_read.imm_u64 == 0
+                    && second_read.imm_u64 == 0 && receiver != 0 && receiver == |bounds|::stable_local(program, second_read.arg_a) && |types|::type_kind(
+                    @typed.pool,
+                    ty
+                ) == |types|::TY_KIND_DATA && record_alternative(
+                    program,
+                    |types|::type_data_a(@typed.pool, ty),
+                    guard.carrier,
+                    first_read.arg_b,
+                    second_read.arg_b,
+                    first_max,
+                    second_max,
+                    program.field_bound_count
+                )))
+            },
+            _ -> dominates(program, history, verdict, call, guard, branches, positive, positive.limit)
+        }
+    }
+
+    machine scan_indexed(
+        block: u32,
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projections|::History,
+        call: |ir|::LoweredInst,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.guards.length {
+            true -> true,
+            false -> {
+                let guard: |ir|::EntryGuard = program.guards[slot_one_based - 1u64];
+                transition guard_proved(block, program, typed, verdict, history, call, branches, positive, guard) {
+                    false -> false,
+                    true ->
+                        scan_indexed(
+                            block,
+                            program,
+                            typed,
+                            verdict,
+                            history,
+                            call,
+                            branches,
+                            positive,
+                            |ir|::next_guard_for_machine(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        block: u32,
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projections|::History,
+        call: |ir|::LoweredInst,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > program.guards.length -> false,
+            _ -> {
+                let guard: |ir|::EntryGuard = program.guards[remaining - 1];
+                transition guard_proved(block, program, typed, verdict, history, call, branches, positive, guard) {
+                    false -> false,
+                    true -> scan_linear(block, program, typed, verdict, history, call, branches, positive, remaining - 1)
+                }
             }
         }
     }
@@ -488,28 +568,76 @@ public machine ordered_difference(
     owner: u32,
     subtraction: |ir|::LoweredInst,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= program.guards.length {
-        false -> false,
-        true -> {
-            let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-            let ordered: bool = match guard.predicate {
-                |ir|::ScalarGuard::Ordered { lower, upper } ->
-                    entry_operand(program, history, block, subtraction.arg_b, lower) && entry_operand(program, history, block, subtraction.arg_a, upper),
-                _ -> false
-            };
-            transition guard.machine_id == owner && guard.carrier == subtraction.type_id && (ordered || matches_length(
-                    program,
-                    history,
-                    |ir|::LoweredInst { .. },
-                    guard,
-                    subtraction.arg_b,
-                    subtraction.arg_a
-                )) {
-                true -> true,
-                false -> ordered_difference(block, program, history, owner, subtraction, remaining - 1)
+) -> bool {
+    match owner > 0u32 && remaining == program.guard_count && |ir|::guard_index_ready(program) {
+        true -> scan_indexed(block, program, history, owner, subtraction, |ir|::first_guard_for_machine(program, owner), program.guard_count),
+        false -> scan_linear(block, program, history, owner, subtraction, remaining)
+    }
+
+    machine guard_orders(
+        block: u32,
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        owner: u32,
+        subtraction: |ir|::LoweredInst,
+        guard: |ir|::EntryGuard
+    ) -> bool {
+        let ordered: bool = match guard.predicate {
+            |ir|::ScalarGuard::Ordered { lower, upper } ->
+                entry_operand(program, history, block, subtraction.arg_b, lower) && entry_operand(program, history, block, subtraction.arg_a, upper),
+            _ -> false
+        };
+        guard.machine_id == owner && guard.carrier == subtraction.type_id && (ordered || matches_length(
+            program,
+            history,
+            |ir|::LoweredInst { .. },
+            guard,
+            subtraction.arg_b,
+            subtraction.arg_a
+        ))
+    }
+
+    machine scan_indexed(
+        block: u32,
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        owner: u32,
+        subtraction: |ir|::LoweredInst,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.guards.length {
+            true -> false,
+            false -> {
+                let guard: |ir|::EntryGuard = program.guards[slot_one_based - 1u64];
+                transition guard_orders(block, program, history, owner, subtraction, guard) {
+                    true -> true,
+                    false -> scan_indexed(block, program, history, owner, subtraction, |ir|::next_guard_for_machine(program, slot_one_based), budget - 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        block: u32,
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        owner: u32,
+        subtraction: |ir|::LoweredInst,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.guards.length {
+            false -> false,
+            true -> {
+                let guard: |ir|::EntryGuard = program.guards[remaining - 1];
+                transition guard_orders(block, program, history, owner, subtraction, guard) {
+                    true -> true,
+                    false -> scan_linear(block, program, history, owner, subtraction, remaining - 1)
+                }
             }
         }
     }
@@ -552,55 +680,130 @@ public machine refine(
     value: u32,
     prior: |checks|::Interval,
     remaining: u64
-) -> |checks|::Interval
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= program.guards.length {
-        false -> prior,
-        true -> {
-            let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-            let row: |ir|::LoweredInst = instruction(program, value);
-            let next: |checks|::Interval = match guard.machine_id == owner && guard.carrier == row.type_id && prior.known {
-                false -> prior,
-                true ->
-                    match guard.predicate {
-                        |ir|::ScalarGuard::Affine { comparison, endpoint,.. } -> {
-                            let high: i128 = (endpoint as i128) - match comparison == |ir|::OP_LT {
-                                true -> 1i128,
-                                false -> 0i128
-                            };
-                            let low: i128 = (endpoint as i128) + match comparison == |ir|::OP_GT {
-                                true -> 1i128,
-                                false -> 0i128
-                            };
-                            match {
-                                !matches_affine(program, history, verdict, |ir|::LoweredInst { .. }, guard, row) -> prior,
-                                (comparison == |ir|::OP_GE || comparison == |ir|::OP_GT) && low > prior.minimum && low <= prior.maximum ->
-                                    |checks|::Interval { known: true, minimum: low, maximum: prior.maximum },
-                                (comparison == |ir|::OP_LE || comparison == |ir|::OP_LT) && high < prior.maximum && high >= prior.minimum ->
-                                    |checks|::Interval { known: true, minimum: prior.minimum, maximum: high },
-                                _ -> prior
-                            }
-                        },
-                        |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                            let local: u32 = |bounds|::stable_local(program, value);
-                            let maximum: i128 = match {
-                                local == 0 -> prior.maximum,
-                                local == first.local && excludes(program, verdict, branches, negative, guard.carrier, second, second_max, negative.limit) ->
-                                    first_max as i128,
-                                local == second.local && excludes(program, verdict, branches, negative, guard.carrier, first, first_max, negative.limit) ->
-                                    second_max as i128,
-                                _ -> prior.maximum
-                            };
-                            match maximum < prior.maximum && maximum >= prior.minimum {
-                                true -> |checks|::Interval { known: true, minimum: prior.minimum, maximum: maximum },
-                                false -> prior
-                            }
-                        },
-                        _ -> prior
-                    }
-            };
-            refine(program, history, verdict, branches, negative, owner, value, next, remaining - 1)
+) -> |checks|::Interval {
+    match owner > 0u32 && remaining == program.guard_count && |ir|::guard_index_ready(program) {
+        true ->
+            scan_indexed(program, history, verdict, branches, negative, owner, value, prior, |ir|::first_guard_for_machine(program, owner), program.guard_count),
+        false -> scan_linear(program, history, verdict, branches, negative, owner, value, prior, remaining)
+    }
+
+    machine apply_guard(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[|bounds|::Branch],
+        negative: @|bounds|::BlockSet,
+        owner: u32,
+        value: u32,
+        prior: |checks|::Interval,
+        guard: |ir|::EntryGuard
+    ) -> |checks|::Interval {
+        let row: |ir|::LoweredInst = instruction(program, value);
+        match guard.machine_id == owner && guard.carrier == row.type_id && prior.known {
+            false -> prior,
+            true ->
+                match guard.predicate {
+                    |ir|::ScalarGuard::Affine { comparison, endpoint,.. } -> {
+                        let high: i128 = (endpoint as i128) - match comparison == |ir|::OP_LT {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        let low: i128 = (endpoint as i128) + match comparison == |ir|::OP_GT {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        match {
+                            !matches_affine(program, history, verdict, |ir|::LoweredInst { .. }, guard, row) -> prior,
+                            (comparison == |ir|::OP_GE || comparison == |ir|::OP_GT) && low > prior.minimum && low <= prior.maximum ->
+                                |checks|::Interval { known: true, minimum: low, maximum: prior.maximum },
+                            (comparison == |ir|::OP_LE || comparison == |ir|::OP_LT) && high < prior.maximum && high >= prior.minimum ->
+                                |checks|::Interval { known: true, minimum: prior.minimum, maximum: high },
+                            _ -> prior
+                        }
+                    },
+                    |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+                        let local: u32 = |bounds|::stable_local(program, value);
+                        let maximum: i128 = match {
+                            local == 0 -> prior.maximum,
+                            local == first.local && excludes(program, verdict, branches, negative, guard.carrier, second, second_max, negative.limit) ->
+                                first_max as i128,
+                            local == second.local && excludes(program, verdict, branches, negative, guard.carrier, first, first_max, negative.limit) ->
+                                second_max as i128,
+                            _ -> prior.maximum
+                        };
+                        match maximum < prior.maximum && maximum >= prior.minimum {
+                            true -> |checks|::Interval { known: true, minimum: prior.minimum, maximum: maximum },
+                            false -> prior
+                        }
+                    },
+                    _ -> prior
+                }
+        }
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[|bounds|::Branch],
+        negative: @|bounds|::BlockSet,
+        owner: u32,
+        value: u32,
+        prior: |checks|::Interval,
+        slot_one_based: u64,
+        budget: u64
+    ) -> |checks|::Interval
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.guards.length {
+            true -> prior,
+            false -> {
+                let next: |checks|::Interval = apply_guard(
+                    program,
+                    history,
+                    verdict,
+                    branches,
+                    negative,
+                    owner,
+                    value,
+                    prior,
+                    program.guards[slot_one_based - 1u64]
+                );
+                scan_indexed(
+                    program,
+                    history,
+                    verdict,
+                    branches,
+                    negative,
+                    owner,
+                    value,
+                    next,
+                    |ir|::next_guard_for_machine(program, slot_one_based),
+                    budget - 1u64
+                )
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[|bounds|::Branch],
+        negative: @|bounds|::BlockSet,
+        owner: u32,
+        value: u32,
+        prior: |checks|::Interval,
+        remaining: u64
+    ) -> |checks|::Interval
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.guards.length {
+            false -> prior,
+            true -> {
+                let next: |checks|::Interval = apply_guard(program, history, verdict, branches, negative, owner, value, prior, program.guards[remaining - 1]);
+                scan_linear(program, history, verdict, branches, negative, owner, value, next, remaining - 1)
+            }
         }
     }
 }

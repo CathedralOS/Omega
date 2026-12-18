@@ -6446,13 +6446,24 @@ machine valid_stored_contract(
         program: @|lpir|::LoweredProgram,
         machine_id: u64,
         remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            remaining > program.guards.length || (program.guards[remaining - 1].machine_id as u64) == machine_id -> false,
-            _ -> no_extra_guards(program, machine_id, remaining - 1)
+    ) -> bool {
+        match remaining == program.guard_count && machine_id > 0u64 && machine_id <= |lpir|::MAX_LOWERED_MACHINES && |lpir|::guard_index_ready(program) {
+            true -> |lpir|::first_guard_for_machine(program, machine_id as u32) == 0u64,
+            false -> scan_linear(program, machine_id, remaining)
+        }
+
+        machine scan_linear(
+            program: @|lpir|::LoweredProgram,
+            machine_id: u64,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> true,
+                remaining > program.guards.length || (program.guards[remaining - 1].machine_id as u64) == machine_id -> false,
+                _ -> scan_linear(program, machine_id, remaining - 1)
+            }
         }
     }
 

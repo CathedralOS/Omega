@@ -601,6 +601,13 @@ public data LoweredProgram {
     crash_route_all_unconditional: bool;
     guards: [EntryGuard; MAX_ENTRY_GUARDS];
     guard_count: u64;
+    // Epoch-stamped FIFO per-machine entry-guard chain (`(epoch << 16) | (slot + 1)`).
+    guard_first: [u32; MAX_LOWERED_MACHINES];
+    guard_last: [u32; MAX_LOWERED_MACHINES];
+    guard_next: [u16; MAX_ENTRY_GUARDS];
+    guard_epoch: u16;
+    guard_indexed_count: u64;
+    guard_max_machine_id: u32;
     comparisons: [ParameterComparison; MAX_PARAMETER_COMPARISONS];
     comparison_count: u64;
     // Epoch-stamped FIFO per-machine comparison chain (`(epoch << 16) | (slot + 1)`).
@@ -910,6 +917,9 @@ public machine init_lowered_program(
     bump_machine_spec_epoch(program);
     program.machine_spec_indexed_count = 0u32;
     program.guard_count = 0;
+    bump_guard_epoch(program);
+    program.guard_indexed_count = 0u64;
+    program.guard_max_machine_id = 0u32;
     program.comparison_count = 0;
     bump_comparison_epoch(program);
     program.comparison_indexed_count = 0u64;
@@ -1614,6 +1624,157 @@ public machine next_crash_route_for_machine(
     transition one_based_slot > 0u64 && one_based_slot <= MAX_CRASH_ROUTES {
         false -> 0u64,
         true -> program.crash_route_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine bump_guard_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.guard_epoch < 65535u16 {
+        true -> {
+            program.guard_epoch = program.guard_epoch + 1u16;
+        },
+        false -> {
+            program.guard_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.guard_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.guard_epoch = 1u16;
+        }
+    }
+}
+
+machine link_guard_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    machine_id: u32
+) {
+    transition slot < MAX_ENTRY_GUARDS {
+        false -> {},
+        true -> {
+            program.guard_next[slot] = 0u16;
+            match machine_id > program.guard_max_machine_id {
+                true -> {
+                    program.guard_max_machine_id = machine_id;
+                },
+                false -> {}
+            };
+            transition machine_id > 0u32 && (machine_id as u64) <= MAX_LOWERED_MACHINES {
+                false -> {},
+                true -> {
+                    let owner: u64 = (machine_id - 1u32) as u64;
+                    let packed: u32 = pack_chain_slot(epoch, (slot + 1u64) as u16);
+                    let tail: u64 = chain_slot_entry(@program.guard_last[..], epoch, owner);
+                    transition tail > 0u64 && tail <= MAX_ENTRY_GUARDS {
+                        true -> {
+                            program.guard_next[tail - 1u64] = (slot + 1u64) as u16;
+                            program.guard_last[owner] = packed;
+                        },
+                        false -> {
+                            program.guard_first[owner] = packed;
+                            program.guard_last[owner] = packed;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_guard_index(
+    program: @mutable LoweredProgram
+) {
+    bump_guard_epoch(program);
+    program.guard_max_machine_id = 0u32;
+    let limit: u64 = match program.guard_count <= MAX_ENTRY_GUARDS {
+        true -> program.guard_count,
+        false -> MAX_ENTRY_GUARDS
+    };
+    reindex(program, 0u64, limit);
+    program.guard_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_ENTRY_GUARDS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.guard_epoch;
+                let machine_id: u32 = program.guards[slot].machine_id;
+                link_guard_slot(program, epoch, slot, machine_id);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_guard(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    machine_id: u32
+) {
+    transition {
+        program.guard_epoch == 0u16 && slot == 0u64 -> {
+            program.guard_epoch = 1u16;
+            link_guard_slot(program, 1u16, 0u64, machine_id);
+            program.guard_indexed_count = 1u64;
+        },
+        program.guard_epoch != 0u16 && program.guard_indexed_count == slot && slot < MAX_ENTRY_GUARDS -> {
+            let epoch: u16 = program.guard_epoch;
+            link_guard_slot(program, epoch, slot, machine_id);
+            program.guard_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_guard_index(program)
+    }
+}
+
+public machine append_guard(
+    program: @mutable LoweredProgram,
+    row: EntryGuard,
+    related_symbol: u32
+) -> bool {
+    let slot: u64 = program.guard_count;
+    transition slot < MAX_ENTRY_GUARDS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.guards[slot] = row;
+            program.guard_count = slot + 1u64;
+            index_appended_guard(program, slot, row.machine_id);
+            true
+        }
+    }
+}
+
+public machine guard_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.guard_epoch != 0u16 && program.guard_indexed_count == program.guard_count && program.guard_count <= MAX_ENTRY_GUARDS && (program.guard_max_machine_id as u64) <= MAX_LOWERED_MACHINES
+}
+
+public machine first_guard_for_machine(
+    program: @LoweredProgram,
+    machine_id: u32
+) -> u64 {
+    transition machine_id > 0u32 && (machine_id as u64) <= MAX_LOWERED_MACHINES {
+        false -> 0u64,
+        true -> chain_slot_entry(@program.guard_first[..], program.guard_epoch, (machine_id - 1u32) as u64)
+    }
+}
+
+public machine next_guard_for_machine(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_ENTRY_GUARDS {
+        false -> 0u64,
+        true -> program.guard_next[one_based_slot - 1u64] as u64
     }
 }
 
