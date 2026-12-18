@@ -1,6 +1,7 @@
 // Unified package entrypoints for `source-to-psi/representations/checked-program`.
 // Wires `checked_program.omg` and `checked_program_verdict.omg` behind a single package facade.
 
+use checked_facts.omg as cf;
 use checked_program.omg as cp;
 use checked_program_verdict.omg as cpv;
 
@@ -22,6 +23,15 @@ public machine checked_publication_obligation_count(
     reaches none
 {
     |cp|::checked_publication_obligation_count(primary, further_forms)
+}
+
+public machine publish_invocation_status_for_purpose(
+    purpose: u8,
+    has_optimization: bool
+) -> u8
+    reaches none
+{
+    |cp|::publish_invocation_status_for_purpose(purpose, has_optimization)
 }
 
 public machine publish_invocation_status(
@@ -125,4 +135,47 @@ public machine set_value_range(
     range: |cpv|::Interval
 ) {
     |cpv|::set_value_range(verdict, value_id, range);
+}
+
+// --- checked_facts.omg ---
+
+public machine sort_checked_facts_by_machine(
+    facts: @mutable [|cf|::CheckedFact]
+)
+    reaches none
+{
+    |cf|::sort_checked_facts_by_machine(facts);
+}
+
+public machine sort_and_dedup_withheld_guarantees(
+    withheld: @mutable [|cf|::WithheldGuaranteeFact]
+) -> u64
+    ensures result <= withheld.length
+    reaches none
+{
+    |cf|::sort_and_dedup_withheld_guarantees(withheld)
+}
+
+public machine account_checked_fact_disposition(
+    fact: |cf|::CheckedFact,
+    published_seals: @[|cf|::PublishedSealView],
+    published_guarantees: @[|cf|::PublishedGuaranteeView],
+    sorted_withheld: @[|cf|::WithheldGuaranteeFact]
+) -> u8
+    reaches none
+{
+    |cf|::account_checked_fact_disposition(fact, published_seals, published_guarantees, sorted_withheld)
+}
+
+public machine account_machine_publication_boundary(
+    machine_id: u32,
+    facts: @[|cf|::CheckedFact],
+    unresolved_facts: @[|cf|::UnresolvedCheckedFact],
+    published_seals: @[|cf|::PublishedSealView],
+    published_guarantees: @[|cf|::PublishedGuaranteeView],
+    sorted_withheld: @[|cf|::WithheldGuaranteeFact]
+) -> |cf|::BoundaryAccountingSummary
+    reaches none
+{
+    |cf|::account_machine_publication_boundary(machine_id, facts, unresolved_facts, published_seals, published_guarantees, sorted_withheld)
 }

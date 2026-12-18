@@ -1,0 +1,587 @@
+// Stage 06 facts recorded for the opt-in Stage 06 -> Stage 07 publication
+// boundary accounting check (`FactAccountingMode::AccountPublicationBoundary`).
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_facts.rs` 1:1.
+//
+// Zero-dependency leaf representation module matching `checked_program.omg`
+// so `checked_program` stays source-free and passes `check-boundary`.
+// --- CheckedFactTransport kinds ---------------------------------------------
+
+public const TRANSPORT_SEALED: u8 = 0u8;
+public const TRANSPORT_PUBLISHED_GUARANTEE: u8 = 1u8;
+public const TRANSPORT_CLOSED_AT_CHECK: u8 = 2u8;
+
+// --- UnresolvedFactReason kinds ---------------------------------------------
+
+public const UNRESOLVED_PROOF_DIGEST_UNAVAILABLE: u8 = 0u8;
+public const UNRESOLVED_NO_SUBJECT_COORDINATE: u8 = 1u8;
+
+// --- BoundaryDisposition tags (matching semantic-records/proofs/fact_transport.omg) ---
+
+public const DISPOSITION_PRESERVED: u8 = 0u8;
+public const DISPOSITION_TRANSLATED: u8 = 1u8;
+public const DISPOSITION_LEGITIMATELY_INVALIDATED: u8 = 2u8;
+public const DISPOSITION_DISCHARGED: u8 = 3u8;
+public const DISPOSITION_RETAINED_AS_PROVENANCE: u8 = 4u8;
+public const DISPOSITION_UNEXPLAINED_LOSS: u8 = 5u8;
+
+// --- SupportingEvidenceKind tag for sealed obligations ----------------------
+
+public const EVIDENCE_SEALED_OBLIGATION: u8 = 0u8;
+
+// --- Records ----------------------------------------------------------------
+
+public data CheckedFact [copy] {
+    machine_id: u32;
+    has_obligation: bool;
+    obligation_id: u64;
+    fact_family: u8;
+    evidence_kind: u8;
+    fingerprint: [u8; 32];
+    transport_kind: u8;
+    closed_disposition: u8;
+}
+
+public data UnresolvedCheckedFact [copy] {
+    machine_id: u32;
+    has_obligation: bool;
+    obligation_id: u64;
+    reason: u8;
+}
+
+public data WithheldGuaranteeFact [copy] {
+    machine_id: u32;
+    obligation_id: u64;
+}
+
+public data PublishedSealView [copy] {
+    machine_id: u32;
+    obligation_id: u64;
+    fingerprint: [u8; 32];
+}
+
+public data PublishedGuaranteeView [copy] {
+    machine_id: u32;
+    obligation_id: u64;
+}
+
+public data BoundaryAccountingSummary [copy] {
+    preserved: u64;
+    discharged: u64;
+    other_accounted: u64;
+    unexplained_loss: u64;
+    unresolved: u64;
+    is_clean: bool;
+}
+
+// --- Helpers ----------------------------------------------------------------
+
+machine fingerprints_equal(
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool
+    reaches none
+{
+    compare_bytes(left, right, 0u64)
+
+    machine compare_bytes(
+        left: [u8; 32],
+        right: [u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    true -> compare_bytes(left, right, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine checked_fact_less(
+    left: CheckedFact,
+    right: CheckedFact
+) -> bool
+    reaches none
+{
+    transition {
+        left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
+        left.has_obligation != right.has_obligation -> !left.has_obligation,
+        left.has_obligation -> left.obligation_id < right.obligation_id,
+        _ -> false
+    }
+}
+
+machine withheld_less(
+    left: WithheldGuaranteeFact,
+    right: WithheldGuaranteeFact
+) -> bool
+    reaches none
+{
+    transition {
+        left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
+        _ -> left.obligation_id < right.obligation_id
+    }
+}
+
+machine withheld_equal(
+    left: WithheldGuaranteeFact,
+    right: WithheldGuaranteeFact
+) -> bool
+    reaches none
+{
+    left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
+}
+
+// Stable insertion sort by `(machine_id, has_obligation, obligation_id)`.
+// Mirrors `CheckedSemanticFacts::sort_by_machine` for `facts`.
+public machine sort_checked_facts_by_machine(
+    facts: @mutable [CheckedFact]
+)
+    reaches none
+{
+    match facts.length <= 1u64 {
+        true -> {},
+        false -> sort_prefix(facts, 1u64)
+    }
+
+    machine shift_left(
+        facts: @mutable [CheckedFact],
+        position: u64,
+        candidate: CheckedFact
+    )
+        requires position < facts.length
+        reaches none
+        terminates by position
+    {
+        transition position > 0u64 {
+            false -> {
+                facts[0u64] = candidate;
+            },
+            true -> {
+                let previous: CheckedFact = facts[position - 1u64];
+                match checked_fact_less(candidate, previous) {
+                    true -> {
+                        facts[position] = previous;
+                        shift_left(facts, position - 1u64, candidate)
+                    },
+                    false -> {
+                        facts[position] = candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_prefix(
+        facts: @mutable [CheckedFact],
+        sorted_len: u64
+    )
+        requires sorted_len <= facts.length
+        reaches none
+        terminates by facts.length - sorted_len
+    {
+        transition sorted_len < facts.length {
+            false -> {},
+            true -> {
+                let candidate: CheckedFact = facts[sorted_len];
+                shift_left(facts, sorted_len, candidate);
+                sort_prefix(facts, sorted_len + 1u64)
+            }
+        }
+    }
+}
+
+// Sorts and deduplicates `withheld` in-place by `(machine_id, obligation_id)`,
+// returning the unique retained length.
+public machine sort_and_dedup_withheld_guarantees(
+    withheld: @mutable [WithheldGuaranteeFact]
+) -> u64
+    ensures result <= withheld.length
+    reaches none
+{
+    match withheld.length <= 1u64 {
+        true -> withheld.length,
+        false -> {
+            sort_prefix(withheld, 1u64);
+            dedup_sorted(withheld, 1u64, 1u64)
+        }
+    }
+
+    machine shift_left(
+        withheld: @mutable [WithheldGuaranteeFact],
+        position: u64,
+        candidate: WithheldGuaranteeFact
+    )
+        requires position < withheld.length
+        reaches none
+        terminates by position
+    {
+        transition position > 0u64 {
+            false -> {
+                withheld[0u64] = candidate;
+            },
+            true -> {
+                let previous: WithheldGuaranteeFact = withheld[position - 1u64];
+                match withheld_less(candidate, previous) {
+                    true -> {
+                        withheld[position] = previous;
+                        shift_left(withheld, position - 1u64, candidate)
+                    },
+                    false -> {
+                        withheld[position] = candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_prefix(
+        withheld: @mutable [WithheldGuaranteeFact],
+        sorted_len: u64
+    )
+        requires sorted_len <= withheld.length
+        reaches none
+        terminates by withheld.length - sorted_len
+    {
+        transition sorted_len < withheld.length {
+            false -> {},
+            true -> {
+                let candidate: WithheldGuaranteeFact = withheld[sorted_len];
+                shift_left(withheld, sorted_len, candidate);
+                sort_prefix(withheld, sorted_len + 1u64)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        withheld: @mutable [WithheldGuaranteeFact],
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires write_index > 0u64 && write_index <= read_index && read_index <= withheld.length
+        ensures result <= withheld.length
+        reaches none
+        terminates by withheld.length - read_index
+    {
+        transition read_index < withheld.length {
+            false -> write_index,
+            true -> {
+                let current: WithheldGuaranteeFact = withheld[read_index];
+                let last_kept: WithheldGuaranteeFact = withheld[write_index - 1u64];
+                match withheld_equal(current, last_kept) {
+                    true -> dedup_sorted(withheld, read_index + 1u64, write_index),
+                    false -> {
+                        withheld[write_index] = current;
+                        dedup_sorted(withheld, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_published_seal(
+    published_seals: @[PublishedSealView],
+    machine_id: u32,
+    obligation_id: u64,
+    fingerprint: [u8; 32]
+) -> bool
+    reaches none
+{
+    scan(published_seals, 0u64, machine_id, obligation_id, fingerprint)
+
+    machine scan(
+        published_seals: @[PublishedSealView],
+        seal_index: u64,
+        machine_id: u32,
+        obligation_id: u64,
+        fingerprint: [u8; 32]
+    ) -> bool
+        requires seal_index <= published_seals.length
+        reaches none
+        terminates by published_seals.length - seal_index
+    {
+        transition seal_index < published_seals.length {
+            false -> false,
+            true -> {
+                let seal: PublishedSealView = published_seals[seal_index];
+                match seal.machine_id == machine_id && seal.obligation_id == obligation_id && fingerprints_equal(seal.fingerprint, fingerprint) {
+                    true -> true,
+                    false -> scan(published_seals, seal_index + 1u64, machine_id, obligation_id, fingerprint)
+                }
+            }
+        }
+    }
+}
+
+machine contains_published_guarantee(
+    published_guarantees: @[PublishedGuaranteeView],
+    machine_id: u32,
+    obligation_id: u64
+) -> bool
+    reaches none
+{
+    scan(published_guarantees, 0u64, machine_id, obligation_id)
+
+    machine scan(
+        published_guarantees: @[PublishedGuaranteeView],
+        guarantee_index: u64,
+        machine_id: u32,
+        obligation_id: u64
+    ) -> bool
+        requires guarantee_index <= published_guarantees.length
+        reaches none
+        terminates by published_guarantees.length - guarantee_index
+    {
+        transition guarantee_index < published_guarantees.length {
+            false -> false,
+            true -> {
+                let entry: PublishedGuaranteeView = published_guarantees[guarantee_index];
+                match entry.machine_id == machine_id && entry.obligation_id == obligation_id {
+                    true -> true,
+                    false -> scan(published_guarantees, guarantee_index + 1u64, machine_id, obligation_id)
+                }
+            }
+        }
+    }
+}
+
+public machine contains_withheld_guarantee(
+    withheld_guarantees: @[WithheldGuaranteeFact],
+    machine_id: u32,
+    obligation_id: u64
+) -> bool
+    reaches none
+{
+    let target: WithheldGuaranteeFact = WithheldGuaranteeFact { machine_id: machine_id, obligation_id: obligation_id };
+    binary_search(withheld_guarantees, 0u64, withheld_guarantees.length, target, withheld_guarantees.length)
+
+    machine binary_search(
+        rows: @[WithheldGuaranteeFact],
+        low: u64,
+        high: u64,
+        target: WithheldGuaranteeFact,
+        fuel: u64
+    ) -> bool
+        requires low <= high && high <= rows.length
+        reaches none
+        terminates by fuel
+    {
+        transition low >= high || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let span: u64 = high - low;
+                let half: u64 = span / 2u64;
+                match half < span {
+                    false -> false,
+                    true -> {
+                        let midpoint: u64 = low + half;
+                        let entry: WithheldGuaranteeFact = rows[midpoint];
+                        match withheld_equal(entry, target) {
+                            true -> true,
+                            false ->
+                                match withheld_less(entry, target) {
+                                    true -> binary_search(rows, midpoint + 1u64, high, target, fuel - 1u64),
+                                    false -> binary_search(rows, low, midpoint, target, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classifies one Stage 06 fact against the published artifact and withheld
+// guarantee roster. Mirrors `CheckedSemanticFacts::account_publication_boundary`
+// disposition logic (`checked_facts.rs:133-181`), failing closed to
+// `DISPOSITION_UNEXPLAINED_LOSS` whenever a seal or guarantee is missing.
+public machine account_checked_fact_disposition(
+    fact: CheckedFact,
+    published_seals: @[PublishedSealView],
+    published_guarantees: @[PublishedGuaranteeView],
+    sorted_withheld: @[WithheldGuaranteeFact]
+) -> u8
+    reaches none
+{
+    match fact.transport_kind {
+        0u8 ->
+            match fact.has_obligation && fact.evidence_kind == EVIDENCE_SEALED_OBLIGATION && contains_published_seal(
+                    published_seals,
+                    fact.machine_id,
+                    fact.obligation_id,
+                    fact.fingerprint
+                ) {
+                true -> DISPOSITION_PRESERVED,
+                false -> DISPOSITION_UNEXPLAINED_LOSS
+            },
+        1u8 ->
+            match fact.has_obligation {
+                false -> DISPOSITION_UNEXPLAINED_LOSS,
+                true ->
+                    match contains_published_guarantee(published_guarantees, fact.machine_id, fact.obligation_id) {
+                        true -> DISPOSITION_PRESERVED,
+                        false ->
+                            match contains_withheld_guarantee(sorted_withheld, fact.machine_id, fact.obligation_id) {
+                                true -> DISPOSITION_DISCHARGED,
+                                false -> DISPOSITION_UNEXPLAINED_LOSS
+                            }
+                    }
+            },
+        2u8 -> fact.closed_disposition,
+        _ -> DISPOSITION_UNEXPLAINED_LOSS
+    }
+}
+
+// Accounts all Stage 06 facts for `machine_id` against published seals,
+// published `ensures` obligations, sorted withheld guarantees, and unresolved
+// facts. `is_clean` is true iff `unexplained_loss == 0`.
+public machine account_machine_publication_boundary(
+    machine_id: u32,
+    facts: @[CheckedFact],
+    unresolved_facts: @[UnresolvedCheckedFact],
+    published_seals: @[PublishedSealView],
+    published_guarantees: @[PublishedGuaranteeView],
+    sorted_withheld: @[WithheldGuaranteeFact]
+) -> BoundaryAccountingSummary
+    reaches none
+{
+    let unresolved_count: u64 = count_unresolved(unresolved_facts, 0u64, machine_id, 0u64);
+    walk_facts(machine_id, facts, 0u64, published_seals, published_guarantees, sorted_withheld, 0u64, 0u64, 0u64, 0u64, unresolved_count)
+
+    machine count_unresolved(
+        rows: @[UnresolvedCheckedFact],
+        row_index: u64,
+        target_machine: u32,
+        total: u64
+    ) -> u64
+        requires row_index <= rows.length && total <= row_index
+        reaches none
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            false -> total,
+            true ->
+                match rows[row_index].machine_id == target_machine {
+                    true -> count_unresolved(rows, row_index + 1u64, target_machine, total + 1u64),
+                    false -> count_unresolved(rows, row_index + 1u64, target_machine, total)
+                }
+        }
+    }
+
+    machine walk_facts(
+        target_machine: u32,
+        rows: @[CheckedFact],
+        row_index: u64,
+        published_seals: @[PublishedSealView],
+        published_guarantees: @[PublishedGuaranteeView],
+        sorted_withheld: @[WithheldGuaranteeFact],
+        preserved: u64,
+        discharged: u64,
+        other_accounted: u64,
+        unexplained_loss: u64,
+        unresolved_count: u64
+    ) -> BoundaryAccountingSummary
+        requires row_index <= rows.length && preserved <= row_index && discharged <= row_index && other_accounted <= row_index && unexplained_loss <= row_index
+        reaches none
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            false ->
+                BoundaryAccountingSummary {
+                    preserved: preserved,
+                    discharged: discharged,
+                    other_accounted: other_accounted,
+                    unexplained_loss: unexplained_loss,
+                    unresolved: unresolved_count,
+                    is_clean: unexplained_loss == 0u64
+                },
+            true -> {
+                let fact: CheckedFact = rows[row_index];
+                match fact.machine_id == target_machine {
+                    false ->
+                        walk_facts(
+                            target_machine,
+                            rows,
+                            row_index + 1u64,
+                            published_seals,
+                            published_guarantees,
+                            sorted_withheld,
+                            preserved,
+                            discharged,
+                            other_accounted,
+                            unexplained_loss,
+                            unresolved_count
+                        ),
+                    true -> {
+                        let disposition: u8 = account_checked_fact_disposition(fact, published_seals, published_guarantees, sorted_withheld);
+                        match disposition {
+                            0u8 ->
+                                walk_facts(
+                                    target_machine,
+                                    rows,
+                                    row_index + 1u64,
+                                    published_seals,
+                                    published_guarantees,
+                                    sorted_withheld,
+                                    preserved + 1u64,
+                                    discharged,
+                                    other_accounted,
+                                    unexplained_loss,
+                                    unresolved_count
+                                ),
+                            3u8 ->
+                                walk_facts(
+                                    target_machine,
+                                    rows,
+                                    row_index + 1u64,
+                                    published_seals,
+                                    published_guarantees,
+                                    sorted_withheld,
+                                    preserved,
+                                    discharged + 1u64,
+                                    other_accounted,
+                                    unexplained_loss,
+                                    unresolved_count
+                                ),
+                            5u8 ->
+                                walk_facts(
+                                    target_machine,
+                                    rows,
+                                    row_index + 1u64,
+                                    published_seals,
+                                    published_guarantees,
+                                    sorted_withheld,
+                                    preserved,
+                                    discharged,
+                                    other_accounted,
+                                    unexplained_loss + 1u64,
+                                    unresolved_count
+                                ),
+                            _ ->
+                                walk_facts(
+                                    target_machine,
+                                    rows,
+                                    row_index + 1u64,
+                                    published_seals,
+                                    published_guarantees,
+                                    sorted_withheld,
+                                    preserved,
+                                    discharged,
+                                    other_accounted + 1u64,
+                                    unexplained_loss,
+                                    unresolved_count
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

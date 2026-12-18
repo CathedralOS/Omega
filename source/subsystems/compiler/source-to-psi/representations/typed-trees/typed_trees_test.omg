@@ -1,8 +1,10 @@
 // Unit & parity tests for `package_openings.omg`, `symbol_rebinding.omg`, and `selection_exclusions.omg`.
 
 use package_openings.omg as po;
+use plan_laid_schema.omg as pls;
 use selection/selection_exclusions.omg as se;
 use storage/symbol_rebinding.omg as sr;
+use typed_trees_entrypoints.omg as tte;
 
 public data TypedTreesTestBufs {
     proj: |po|::PackageProjectionTable;
@@ -128,4 +130,97 @@ public machine test_symbol_rebinding_and_selection_exclusions(
     require_true(|se|::exclusions_contains(@bufs.exclusions, 10u64));
     require_true(|se|::exclusions_contains(@bufs.exclusions, 30u64));
     require_true(!|se|::exclusions_contains(@bufs.exclusions, 20u64));
+}
+
+public machine test_plan_laid_schema_and_fixed_storage_plan_twins(
+    _bufs: @mutable TypedTreesTestBufs
+)
+    satisfies TypedTreesTests::run
+    crashes? Trap
+{
+    let field: |pls|::PlanLaidSchemaField = |pls|::PlanLaidSchemaField {
+        schema_field_slot: 1u32,
+        key: 10u64,
+        declaration_position: 0u32,
+        has_identity: true,
+        identity: 500u64,
+        byte_size: 4u64,
+        byte_alignment: 4u64,
+        kind: |pls|::SCHEMA_FIELD_SCALAR,
+        layout_source: |pls|::LAYOUT_SOURCE_EXPLICIT
+    };
+
+    // Positive twin 1: single direct placement succeeds with exact offset.
+    let direct_entries: [|pls|::LayoutPlacementEntry; 1] = [|pls|::LayoutPlacementEntry { has_member_identity: true, member_identity: 500u64, field_name_id: 1u32, placement_kind: |pls|::PLACEMENT_DIRECT_OFFSET, direct_byte_offset: 8u64, container_byte_offset: 0u64, container_width_bits: 0u16, destination_lsb: 0u16, source_lsb: 0u16, bit_width: 0u16 }];
+    let direct_res: |pls|::RecordStorageResolution = |tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @direct_entries[..]);
+    require_true(direct_res.status == |pls|::STORAGE_OK_DIRECT && direct_res.direct_byte_offset == 8u64);
+
+    // Positive twin 2: two bit fragments succeed as fragmented storage.
+    let frag_entries: [|pls|::LayoutPlacementEntry; 2] = [
+        |pls|::LayoutPlacementEntry {
+            has_member_identity: true,
+            member_identity: 500u64,
+            field_name_id: 1u32,
+            placement_kind: |pls|::PLACEMENT_BIT_FRAGMENT,
+            direct_byte_offset: 0u64,
+            container_byte_offset: 0u64,
+            container_width_bits: 32u16,
+            destination_lsb: 0u16,
+            source_lsb: 0u16,
+            bit_width: 4u16
+        },
+        |pls|::LayoutPlacementEntry {
+            has_member_identity: true,
+            member_identity: 500u64,
+            field_name_id: 1u32,
+            placement_kind: |pls|::PLACEMENT_BIT_FRAGMENT,
+            direct_byte_offset: 0u64,
+            container_byte_offset: 0u64,
+            container_width_bits: 32u16,
+            destination_lsb: 4u16,
+            source_lsb: 4u16,
+            bit_width: 4u16
+        }
+    ];
+    let frag_res: |pls|::RecordStorageResolution = |tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @frag_entries[..]);
+    require_true(frag_res.status == |pls|::STORAGE_OK_FRAGMENTED && frag_res.fragment_count == 2u64);
+
+    // Negative twin 1: missing field fails closed with STORAGE_ERR_OMITTED_FIELD.
+    let empty_entries: [|pls|::LayoutPlacementEntry; 0] = [];
+    require_true(|tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @empty_entries[..]).status == |pls|::STORAGE_ERR_OMITTED_FIELD);
+
+    // Negative twin 2: mixed direct + bit-fragment fails closed.
+    let mixed_entries: [|pls|::LayoutPlacementEntry; 2] = [direct_entries[0u64], frag_entries[0u64]];
+    require_true(|tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @mixed_entries[..]).status == |pls|::STORAGE_ERR_MIXED_OR_REPEATED_WHOLE_FIELD);
+
+    // FixedStoragePlan record & extent checks.
+    let record_plan: |pls|::FixedStoragePlanHeader = |pls|::FixedStoragePlanHeader {
+        kind: |pls|::STORAGE_PLAN_RECORD,
+        has_size: true,
+        byte_size: 16u64,
+        byte_alignment: 8u64,
+        overlay_member_count: 0u64
+    };
+    let overlay_plan: |pls|::FixedStoragePlanHeader = |pls|::FixedStoragePlanHeader {
+        kind: |pls|::STORAGE_PLAN_OVERLAY,
+        has_size: false,
+        byte_size: 0u64,
+        byte_alignment: 8u64,
+        overlay_member_count: 2u64
+    };
+    let tagged_plan: |pls|::FixedStoragePlanHeader = |pls|::FixedStoragePlanHeader {
+        kind: |pls|::STORAGE_PLAN_TAGGED,
+        has_size: true,
+        byte_size: 24u64,
+        byte_alignment: 8u64,
+        overlay_member_count: 0u64
+    };
+    require_true(|tte|::tte_fixed_storage_plan_require_record(record_plan) == |pls|::PLAN_RECORD_OK);
+    require_true(|tte|::tte_fixed_storage_plan_require_record(overlay_plan) == |pls|::PLAN_RECORD_ERR_OVERLAY);
+    require_true(|tte|::tte_fixed_storage_plan_require_record(tagged_plan) == |pls|::PLAN_RECORD_ERR_TAGGED);
+    let rec_ext: |pls|::StorageGeometry = |tte|::tte_fixed_storage_plan_extent(record_plan);
+    require_true(rec_ext.known && rec_ext.byte_size == 16u64 && rec_ext.byte_alignment == 8u64);
+    require_true(!|tte|::tte_fixed_storage_plan_extent(overlay_plan).known);
+    let tag_ext: |pls|::StorageGeometry = |tte|::tte_fixed_storage_plan_extent(tagged_plan);
+    require_true(tag_ext.known && tag_ext.byte_size == 24u64);
 }

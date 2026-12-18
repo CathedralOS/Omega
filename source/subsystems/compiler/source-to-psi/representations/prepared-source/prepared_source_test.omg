@@ -539,4 +539,30 @@ public machine test_wired_all_prepared_source_entrypoints(
     let sym: |val|::SymbolKey = |val|::SymbolKey { arena_index: 3u32, generation: 1u32 };
     require_ok(|entry|::prepared_source_symbol_key_valid(sym));
     require_ok(|entry|::prepared_source_symbol_key_eq(sym, sym));
+
+    // Specialization argument and conformance method symbol codecs (positive + negative twins).
+    let enc_const: u32 = |entry|::prepared_source_encode_spec_const_value(77u32);
+    let dec_const: |pst|::DecodedSpecArg = |entry|::prepared_source_decode_spec_const_value(enc_const);
+    require_ok(dec_const.found && dec_const.value == 77u32);
+    require_ok(|entry|::prepared_source_encode_spec_const_value(0u32) == 0u32);
+    require_ok(!|entry|::prepared_source_decode_spec_const_value(77u32).found);
+
+    let enc_sym: |pst|::DecodedSpecArg = |entry|::prepared_source_encode_spec_symbol(42u32);
+    require_ok(enc_sym.found);
+    let dec_sym: |pst|::DecodedSpecArg = |entry|::prepared_source_decode_spec_symbol(enc_sym.value);
+    require_ok(dec_sym.found && dec_sym.value == 42u32);
+    require_ok(!|entry|::prepared_source_encode_spec_symbol(0u32).found);
+    require_ok(!|entry|::prepared_source_decode_spec_symbol(enc_const).found);
+
+    let enc_call: |pst|::DecodedSpecArg = |entry|::prepared_source_encode_spec_callable(15u32);
+    require_ok(enc_call.found);
+    let dec_call: |pst|::DecodedSpecArg = |entry|::prepared_source_decode_spec_callable(enc_call.value);
+    require_ok(dec_call.found && dec_call.value == 15u32);
+    require_ok(!|entry|::prepared_source_encode_spec_callable(0u32).found);
+    require_ok(!|entry|::prepared_source_decode_spec_callable(enc_sym.value).found);
+
+    let enc_conf: u32 = |entry|::prepared_source_encode_conformance_method_symbol(1234u32, 9u32);
+    let dec_conf: |pst|::DecodedConformanceMethodSymbol = |entry|::prepared_source_decode_conformance_method_symbol(enc_conf);
+    require_ok(dec_conf.found && dec_conf.conformance_symbol_id == 1234u32 && dec_conf.member_index == 9u32);
+    require_ok(!|entry|::prepared_source_decode_conformance_method_symbol(1234u32).found);
 }
