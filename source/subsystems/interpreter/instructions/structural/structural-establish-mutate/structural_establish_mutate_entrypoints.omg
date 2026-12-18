@@ -146,3 +146,48 @@ public machine lookup_scalar_field_contents(
 ) -> |est|::ScalarCellLookup {
     |est|::lookup_scalar_field_contents(stored_present, stored_values, zero_fallback_present, slot)
 }
+
+public machine establish_structural_local_slice(
+    places: @mutable [|est|::PlaceOccupancySlot],
+    place_index: u64,
+    multiplicity: u64
+) -> |est|::EstablishSliceOutcome {
+    |est|::establish_structural_local_slice(places, place_index, multiplicity)
+}
+
+public machine establish_byte_sequence_literal_slice(
+    places: @mutable [|est|::PlaceOccupancySlot],
+    place_index: u64,
+    structural_type: u64,
+    digest: u64,
+    qualifications_hold: bool
+) -> |est|::EstablishSliceOutcome {
+    |est|::establish_byte_sequence_literal_slice(places, place_index, structural_type, digest, qualifications_hold)
+}
+
+public machine validate_host_reference_tree_slice(
+    nodes: @[|est|::HostReferenceNode],
+    node_count: u64
+) -> u64 {
+    |est|::validate_host_reference_tree_slice(nodes, node_count)
+}
+
+public machine lookup_scalar_field_contents_slices(
+    stored_present: @[bool],
+    stored_values: @[u64],
+    zero_fallback_present: @[bool],
+    slot_index: u64
+) -> |est|::ScalarCellLookup {
+    |est|::lookup_scalar_field_contents_slices(stored_present, stored_values, zero_fallback_present, slot_index)
+}
+
+public machine repair_enclosing_memberships_slice(
+    owners: @mutable [|fm|::EnclosingOwner],
+    owner_count: u64,
+    hole_identity: u64,
+    is_aggregate_view: bool,
+    new_whole_mask: u64,
+    new_proj_mask: u64
+) -> |fm|::MembershipRepairSliceOutcome {
+    |fm|::repair_enclosing_memberships_slice(owners, owner_count, hole_identity, is_aggregate_view, new_whole_mask, new_proj_mask)
+}

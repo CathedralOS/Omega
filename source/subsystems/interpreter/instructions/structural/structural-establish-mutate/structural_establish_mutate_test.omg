@@ -535,3 +535,116 @@ public machine test_borrowed_window_array_replacement_routing()
     assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, true, true, true, false, true) == |fm|::WINDOW_ARRAY_STORE_REJECT_MALFORMED);
     assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, false, true, true, true, true) == |fm|::WINDOW_ARRAY_STORE_REJECT_MALFORMED);
 }
+
+machine populate_ref_nodes_12(
+    nodes: @mutable [|est|::HostReferenceNode],
+    node_index: u64,
+    node_count: u64
+)
+    requires node_index <= node_count
+    requires node_count == 12u64
+    requires nodes.length >= 12u64
+    terminates by node_count - node_index
+{
+    transition node_index < node_count {
+        false -> {},
+        true -> {
+            let payload_kind: u64 = match node_index == 0u64 {
+                true -> |est|::PAYLOAD_RESIDENT,
+                false -> |est|::PAYLOAD_AGGREGATE
+            };
+            nodes[node_index] = |est|::HostReferenceNode {
+                payload_kind: payload_kind,
+                first_child: 0u64,
+                child_count: 0u64
+            };
+            populate_ref_nodes_12(nodes, node_index + 1u64, node_count)
+        }
+    }
+}
+
+machine populate_enclosing_owners_12(
+    owners: @mutable [|fm|::EnclosingOwner],
+    owner_index: u64,
+    owner_count: u64
+)
+    requires owner_index <= owner_count
+    requires owner_count == 12u64
+    requires owners.length >= 12u64
+    terminates by owner_count - owner_index
+{
+    transition owner_index < owner_count {
+        false -> {},
+        true -> {
+            let is_exact: bool = owner_index == 11u64;
+            owners[owner_index] = |fm|::EnclosingOwner {
+                present: true,
+                opaque_identity: 42u64,
+                is_prefix_of_hole: true,
+                is_exact_hole: is_exact,
+                restorable: true,
+                whole_qual_mask: 1u64,
+                proj_qual_mask: 2u64
+            };
+            populate_enclosing_owners_12(owners, owner_index + 1u64, owner_count)
+        }
+    }
+}
+
+public machine test_structural_establish_mutate_unbounded_slices()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+{
+    // 1. Place occupancy over 16 places (> legacy MAX_PLACES = 8):
+    //    Linear home at place 12, Affine frontier at place 13, byte-sequence literal at place 15.
+    mutable places_16: [|est|::PlaceOccupancySlot; 16];
+    let lin_ok: |est|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(@mutable places_16[..], 12u64, |est|::MULT_LINEAR);
+    assert_true(lin_ok.status == |est|::EST_OK && lin_ok.routed_to_linear_home && places_16[12u64].has_linear_home);
+    assert_true(|est|::result_place_in_use_slice(@places_16[..], 12u64));
+    // Re-establishing occupied place 12 fails closed.
+    assert_true(|entry|::establish_structural_local_slice(@mutable places_16[..], 12u64, |est|::MULT_AFFINE).status == |est|::EST_MALFORMED);
+
+    let aff_ok: |est|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(@mutable places_16[..], 13u64, |est|::MULT_AFFINE);
+    assert_true(aff_ok.status == |est|::EST_OK && !aff_ok.routed_to_linear_home && places_16[13u64].in_affine_frontier);
+
+    let lit_first: |est|::EstablishSliceOutcome = |entry|::establish_byte_sequence_literal_slice(@mutable places_16[..], 15u64, 700u64, 0xbeefu64, true);
+    assert_true(lit_first.status == |est|::EST_OK);
+    // Idempotent re-establishment with identical type & digest succeeds; mismatched digest fails closed.
+    let lit_same: |est|::EstablishSliceOutcome = |entry|::establish_byte_sequence_literal_slice(@mutable places_16[..], 15u64, 700u64, 0xbeefu64, true);
+    assert_true(lit_same.status == |est|::EST_OK);
+    let lit_diff: |est|::EstablishSliceOutcome = |entry|::establish_byte_sequence_literal_slice(@mutable places_16[..], 15u64, 700u64, 0xdeadu64, true);
+    assert_true(lit_diff.status == |est|::EST_MALFORMED);
+
+    // 2. Host reference tree over 12 nodes (> legacy MAX_REF_NODES = 8).
+    mutable nodes_12: [|est|::HostReferenceNode; 12];
+    populate_ref_nodes_12(@mutable nodes_12[..], 0u64, 12u64);
+    assert_true(|entry|::validate_host_reference_tree_slice(@nodes_12[..], 12u64) == |est|::EST_OK);
+    // Negative twin: nested resident at node 11 is rejected.
+    nodes_12[11u64].payload_kind = |est|::PAYLOAD_RESIDENT;
+    assert_true(|entry|::validate_host_reference_tree_slice(@nodes_12[..], 12u64) == |est|::EST_MALFORMED);
+
+    // 3. Scalar field lookup over 16 slots (> legacy 8): stored hit at slot 14, zero fallback at slot 15.
+    mutable present_16: [bool; 16];
+    mutable values_16: [u64; 16];
+    mutable zero_16: [bool; 16];
+    present_16[14u64] = true;
+    values_16[14u64] = 98765u64;
+    zero_16[15u64] = true;
+    let hit_14: |est|::ScalarCellLookup = |entry|::lookup_scalar_field_contents_slices(@present_16[..], @values_16[..], @zero_16[..], 14u64);
+    assert_true(hit_14.found && hit_14.value == 98765u64 && !hit_14.from_zero_fallback);
+    let hit_15: |est|::ScalarCellLookup = |entry|::lookup_scalar_field_contents_slices(@present_16[..], @values_16[..], @zero_16[..], 15u64);
+    assert_true(hit_15.found && hit_15.value == 0u64 && hit_15.from_zero_fallback);
+
+    // 4. Enclosing membership repair over 12 owners (> legacy MAX_OWNERS = 8).
+    mutable owners_12: [|fm|::EnclosingOwner; 12];
+    populate_enclosing_owners_12(@mutable owners_12[..], 0u64, 12u64);
+    let rep_ok: |fm|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(@mutable owners_12[..], 12u64, 42u64, false, 8u64, 16u64);
+    assert_true(rep_ok.status == |fm|::MUT_OK && rep_ok.repaired_count == 12u64 && !rep_ok.skipped_aggregate_scan);
+    assert_true(owners_12[11u64].whole_qual_mask == 8u64 && owners_12[11u64].proj_qual_mask == 16u64);
+    assert_true(owners_12[0u64].whole_qual_mask == 1u64 && owners_12[0u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
+
+    // Negative twin: non-restorable owner 10 fails closed with MUT_MEMBERSHIP_MISMATCH.
+    owners_12[10u64].restorable = false;
+    let rep_fail: |fm|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(@mutable owners_12[..], 12u64, 42u64, false, 32u64, 64u64);
+    assert_true(rep_fail.status == |fm|::MUT_MEMBERSHIP_MISMATCH && rep_fail.repaired_count == 10u64);
+}

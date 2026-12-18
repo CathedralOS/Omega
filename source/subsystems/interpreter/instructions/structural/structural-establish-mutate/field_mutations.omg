@@ -224,3 +224,107 @@ public machine classify_borrowed_window_array_replacement(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed enclosing membership repair (removes MAX_OWNERS = 8)
+// =========================================================================
+
+public data MembershipRepairSliceOutcome [copy] {
+    status: u64;
+    repaired_count: u64;
+    skipped_aggregate_scan: bool;
+}
+
+machine repair_owners_slice_loop(
+    owners: @mutable [EnclosingOwner],
+    owner_index: u64,
+    owner_count: u64,
+    hole_identity: u64,
+    new_whole_mask: u64,
+    new_proj_mask: u64,
+    repaired_count: u64
+) -> MembershipRepairSliceOutcome
+    requires owner_count <= owners.length
+    requires owner_index <= owner_count
+    requires repaired_count <= owner_index
+    terminates by owner_count - owner_index
+{
+    transition (owner_index >= owner_count) {
+        true -> MembershipRepairSliceOutcome {
+                status: MUT_OK,
+                repaired_count: repaired_count,
+                skipped_aggregate_scan: false
+            },
+        false -> {
+            let owner: EnclosingOwner = owners[owner_index];
+            let matches_hole: bool = owner.present && owner.opaque_identity == hole_identity && owner.is_prefix_of_hole;
+            transition (!matches_hole) {
+                true -> repair_owners_slice_loop(owners, owner_index + 1u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, repaired_count),
+                false -> {
+                    transition (!owner.restorable) {
+                        true -> MembershipRepairSliceOutcome {
+                                status: MUT_MEMBERSHIP_MISMATCH,
+                                repaired_count: repaired_count,
+                                skipped_aggregate_scan: false
+                            },
+                        false -> {
+                            let updated_whole: u64 = match owner.is_exact_hole {
+                                true -> new_whole_mask,
+                                false -> owner.whole_qual_mask
+                            };
+                            let updated_projected: u64 = match owner.is_exact_hole {
+                                true -> new_proj_mask,
+                                false -> owner.proj_qual_mask | new_whole_mask | new_proj_mask
+                            };
+                            owners[owner_index] = EnclosingOwner {
+                                present: owner.present,
+                                opaque_identity: owner.opaque_identity,
+                                is_prefix_of_hole: owner.is_prefix_of_hole,
+                                is_exact_hole: owner.is_exact_hole,
+                                restorable: owner.restorable,
+                                whole_qual_mask: updated_whole,
+                                proj_qual_mask: updated_projected
+                            };
+                            repair_owners_slice_loop(
+                                owners,
+                                owner_index + 1u64,
+                                owner_count,
+                                hole_identity,
+                                new_whole_mask,
+                                new_proj_mask,
+                                repaired_count + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine repair_enclosing_memberships_slice(
+    owners: @mutable [EnclosingOwner],
+    owner_count: u64,
+    hole_identity: u64,
+    is_aggregate_view: bool,
+    new_whole_mask: u64,
+    new_proj_mask: u64
+) -> MembershipRepairSliceOutcome {
+    transition (owner_count > owners.length) {
+        true -> MembershipRepairSliceOutcome {
+                status: MUT_MALFORMED,
+                repaired_count: 0u64,
+                skipped_aggregate_scan: false
+            },
+        false -> {
+            transition (is_aggregate_view) {
+                true -> MembershipRepairSliceOutcome {
+                        status: MUT_OK,
+                        repaired_count: 0u64,
+                        skipped_aggregate_scan: true
+                    },
+                false -> repair_owners_slice_loop(owners, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, 0u64)
+            }
+        }
+    }
+}
