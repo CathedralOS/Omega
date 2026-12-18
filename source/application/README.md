@@ -20,14 +20,14 @@ and selects a handler or prints [usage](arguments/usage.omg).
 
 | Command | Read the request | Handle it | Next decision |
 | --- | --- | --- | --- |
-| `build` and bare inputs | [compile](arguments/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
-| `run` | [run](arguments/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
-| `psi inspect` | [inspect](arguments/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
-| `source` | [source](arguments/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
-| `source analyze` | [analyze](arguments/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
-| `source complexity` | [complexity](arguments/complexity.omg) | [run_complexity](commands/source.omg) | [Check analysis limits](../subsystems/source/source.omg) |
-| `source rewrite` | [rewrite](arguments/rewrite.omg) | [run_rewrite](commands/source.omg) | [Select rules](../subsystems/source/rewrite/rules.omg) and [plan edits](../subsystems/source/rewrite/plan.omg) |
-| `packages` | [packages](arguments/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
+| `build` and bare inputs | [compile](arguments/commands/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
+| `run` | [run](arguments/commands/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
+| `psi inspect` | [inspect](arguments/commands/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
+| `source` | [source](arguments/commands/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
+| `source analyze` | [analyze](arguments/commands/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
+| `source complexity` | [complexity](arguments/commands/complexity.omg) | [run_complexity](commands/source.omg) | [Check analysis limits](../subsystems/source/source.omg) |
+| `source rewrite` | [rewrite](arguments/commands/rewrite.omg) | [run_rewrite](commands/source.omg) | [Select rules](../subsystems/source/rewrite/rules.omg) and [plan edits](../subsystems/source/rewrite/plan.omg) |
+| `packages` | [packages](arguments/commands/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
 
 The [Rust application](../../source-rust/application/README.md) follows the
 same division of work. Shared token rules, validation and compile options
