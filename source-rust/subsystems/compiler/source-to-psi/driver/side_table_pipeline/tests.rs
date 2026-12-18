@@ -393,7 +393,7 @@ machine main() {
 #[test]
 fn publish_modular_psi_via_side_tables_emits_section6_and_opens_aligned_view() {
     let source_text = "\
-data Pair [copy] {
+public data Pair [copy] {
     first: u64;
     second: u64;
 }
@@ -5933,6 +5933,30 @@ fn publish_inline_with_bundled_library(
     let result = publish_sample_entry_with_imports(&temp_dir, "main.omg", &library_root);
     let _ = std::fs::remove_dir_all(&temp_dir);
     result
+}
+
+#[test]
+fn byte_literal_establishes_the_declared_whole_view_predicate() {
+    let view = include_str!("../../tests/fixtures/domains/run/whole_byte_view/main.omg");
+    let array = view
+        .replace("@[u8]", "[u8; 2]")
+        .replace("domain[u8]", "domain [u8; 2]");
+    for source in [view, &array] {
+        for (name, invalid) in [("valid_utf8", r"\xff!"), ("no_nul", r"!\x00")] {
+            let valid = source.replace("valid_utf8", name);
+            let _artifact = publish_inline_with_bundled_library(name, &valid)
+                .unwrap_or_else(|errors| panic!("{errors:?}"));
+            let errors = publish_inline_with_bundled_library(name, &valid.replace("ok", invalid))
+                .err()
+                .expect("invalid byte literal was qualified");
+            assert!(
+                errors.iter().any(|error| error
+                    .message
+                    .contains("a byte literal's contents do not establish")),
+                "{errors:?}"
+            );
+        }
+    }
 }
 
 #[test]

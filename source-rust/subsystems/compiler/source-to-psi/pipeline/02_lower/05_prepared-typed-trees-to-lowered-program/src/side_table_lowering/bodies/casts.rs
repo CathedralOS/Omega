@@ -170,6 +170,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return Ok(operand);
         }
+        // The literal has already been decoded. Check the sealed observation
+        // before coercion can turn it into a view or an owned array.
+        if let ExpressionKind::ByteLiteral(bytes) = &operand.kind
+            && cast
+                .form
+                .entry()
+                .is_some_and(|entry| entry.kind == language_core::cast_form::CastEntryKind::Add)
+            && let Some(domain) = self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, handle)
+            && let Some(predicate) = self.context.whole_byte_predicate(self.machine_id, domain)?
+            && !predicate.holds_for(bytes)
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "a byte literal's contents do not establish its primitive byte-domain qualifications",
+            ));
+        }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && let Some(ValueType::Record(carrier, mut qualification, regions)) = operand.result
             && let Some(domain) = self

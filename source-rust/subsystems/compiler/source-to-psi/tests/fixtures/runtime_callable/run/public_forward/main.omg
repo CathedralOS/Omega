@@ -1,4 +1,4 @@
-data Transform = machine(value: u64) -> u64 reaches none;
+public data Transform = machine(value: u64) -> u64 reaches none;
 machine increment(
     value: u64
 ) -> u64
