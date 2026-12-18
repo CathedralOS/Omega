@@ -2214,3 +2214,304 @@ public machine fe_full_prop_same_commutative_into(
         scalar_steps
     )
 }
+
+// 72. Unbounded scalar_terms slice/into entrypoints
+public machine fe_structural_path_rebase_into(
+    original_segments: @[|sterms|::CanonicalPathSegment],
+    prefix: @[|sterms|::CanonicalPathSegment],
+    out_segments: @mutable [|sterms|::CanonicalPathSegment],
+    out_len: @mutable u64
+) -> u8 {
+    |sterms|::structural_path_rebase_into(original_segments, prefix, out_segments, out_len)
+}
+
+public machine fe_full_scalar_append_operands_slice(
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    arguments: @[u16],
+    node_index: u64,
+    output: @mutable [u16],
+    output_start: u64,
+    overflowed: @mutable bool
+) -> u64 {
+    |sterms|::full_scalar_append_operands_slice(nodes, projections, arguments, node_index, output, output_start, overflowed)
+}
+
+public machine fe_wide_magnitude_slice(
+    limbs: @[u64],
+    limb_start: u16,
+    limb_count: u16
+) -> @[u64] {
+    |sterms|::wide_magnitude_slice(limbs, limb_start, limb_count)
+}
+
+public machine fe_validate_full_scalar_node_slice(
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    node_index: u64
+) -> u8
+    requires node_index < nodes.length
+{
+    |sterms|::validate_full_scalar_node_slice(nodes, projections, path_segments, arguments, limbs, node_index)
+}
+
+public machine fe_validate_full_scalar_arena_slice(
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    limit: u64
+) -> u8 {
+    |sterms|::validate_full_scalar_arena_slice(nodes, projections, path_segments, arguments, limbs, limit)
+}
+
+public machine fe_scalar_arena_push_checked_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: @mutable u64,
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    node: |sterms|::FullScalarNode
+) -> |sterms|::ScalarBuildResult {
+    |sterms|::scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+}
+
+public machine fe_scalar_push_wide_integer_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: @mutable u64,
+    limbs: @mutable [u64],
+    limb_len: @mutable u64,
+    carrier: |sity|::IntegerType,
+    negative: bool,
+    value_limbs: @[u64]
+) -> |sterms|::ScalarBuildResult {
+    |sterms|::scalar_push_wide_integer_into(nodes, node_len, limbs, limb_len, carrier, negative, value_limbs)
+}
+
+public machine fe_scalar_push_ieee_float_bits_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: @mutable u64,
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    format: u8,
+    operand_node: u16
+) -> |sterms|::ScalarBuildResult {
+    |sterms|::scalar_push_ieee_float_bits_into(nodes, node_len, projections, path_segments, arguments, limbs, format, operand_node)
+}
+
+public machine fe_scalar_push_structural_read_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: @mutable u64,
+    projections: @mutable [|sterms|::ScalarReadProjectionEntry],
+    projection_len: @mutable u64,
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    root_place: u64,
+    new_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_type: |sc|::ScalarTypeDesc
+) -> |sterms|::ScalarBuildResult {
+    |sterms|::scalar_push_structural_read_into(
+        nodes,
+        node_len,
+        projections,
+        projection_len,
+        path_segments,
+        arguments,
+        limbs,
+        root_place,
+        new_projections,
+        scalar_type
+    )
+}
+
+public machine fe_scalar_push_field_path_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: @mutable u64,
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @mutable [|sterms|::CanonicalPathSegment],
+    path_segment_len: @mutable u64,
+    arguments: @[u16],
+    limbs: @[u64],
+    kind: u8,
+    version: u8,
+    root_place: u64,
+    segments: @[|sterms|::CanonicalPathSegment],
+    integer_type: |sity|::IntegerType,
+    float_format: u8,
+    byte_predicate: u8
+) -> |sterms|::ScalarBuildResult {
+    |sterms|::scalar_push_field_path_into(
+        nodes,
+        node_len,
+        projections,
+        path_segments,
+        path_segment_len,
+        arguments,
+        limbs,
+        kind,
+        version,
+        root_place,
+        segments,
+        integer_type,
+        float_format,
+        byte_predicate
+    )
+}
+
+public machine fe_scalar_push_decl_application_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: @mutable u64,
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @mutable [u16],
+    argument_len: @mutable u64,
+    limbs: @[u64],
+    declaration_id: u64,
+    new_arguments: @[u16],
+    scalar_type: |sc|::ScalarTypeDesc
+) -> |sterms|::ScalarBuildResult {
+    |sterms|::scalar_push_decl_application_into(
+        nodes,
+        node_len,
+        projections,
+        path_segments,
+        arguments,
+        argument_len,
+        limbs,
+        declaration_id,
+        new_arguments,
+        scalar_type
+    )
+}
+
+public machine fe_normalize_wide_result_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    limbs: @mutable [u64],
+    limb_len: @mutable u64,
+    eval_integers: @[|sterms|::ScalarOptTypedInt],
+    eval_magnitudes: @[|sterms|::EvaluatedMagnitude],
+    eval_limbs: @[u64],
+    eval_limb_len: u64,
+    node_index: u64
+) -> bool {
+    |sterms|::normalize_wide_result_into(nodes, limbs, limb_len, eval_integers, eval_magnitudes, eval_limbs, eval_limb_len, node_index)
+}
+
+public machine fe_eval_full_scalar_arena_into(
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    source_limbs: @[u64],
+    out_integers: @mutable [|sterms|::ScalarOptTypedInt],
+    out_booleans: @mutable [|sterms|::ScalarOptBool],
+    out_magnitudes: @mutable [|sterms|::EvaluatedMagnitude],
+    out_limbs: @mutable [u64],
+    out_limb_len: @mutable u64,
+    tmp_limbs: @mutable [u64],
+    tmp_scratch: @mutable [u64],
+    overflowed: @mutable bool
+) {
+    |sterms|::eval_full_scalar_arena_into(
+        nodes,
+        projections,
+        path_segments,
+        arguments,
+        source_limbs,
+        out_integers,
+        out_booleans,
+        out_magnitudes,
+        out_limbs,
+        out_limb_len,
+        tmp_limbs,
+        tmp_scratch,
+        overflowed
+    );
+}
+
+public machine fe_math_arena_push_into(
+    nodes: @mutable [|sterms|::MathNode],
+    node_len: @mutable u64,
+    node: |sterms|::MathNode
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_arena_push_into(nodes, node_len, node)
+}
+
+public machine fe_math_push_literal_into(
+    nodes: @mutable [|sterms|::MathNode],
+    node_len: @mutable u64,
+    value: |sity|::IntegerVal
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_push_literal_into(nodes, node_len, value)
+}
+
+public machine fe_math_push_value_into(
+    nodes: @mutable [|sterms|::MathNode],
+    node_len: @mutable u64,
+    source_type: |sity|::IntegerType,
+    value_id: u64
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_push_value_into(nodes, node_len, source_type, value_id)
+}
+
+public machine fe_math_push_binary_into(
+    nodes: @mutable [|sterms|::MathNode],
+    node_len: @mutable u64,
+    kind: u8,
+    left_node: u16,
+    right_node: u16
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_push_binary_into(nodes, node_len, kind, left_node, right_node)
+}
+
+public machine fe_math_embed_scalar_into(
+    math_nodes: @mutable [|sterms|::MathNode],
+    math_len: @mutable u64,
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_node_index: u64
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_embed_scalar_into(math_nodes, math_len, scalar_nodes, scalar_node_index)
+}
+
+public machine fe_math_carrier_minimum_into(
+    math_nodes: @mutable [|sterms|::MathNode],
+    math_len: @mutable u64,
+    integer_type: |sity|::IntegerType
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_carrier_minimum_into(math_nodes, math_len, integer_type)
+}
+
+public machine fe_math_carrier_maximum_into(
+    math_nodes: @mutable [|sterms|::MathNode],
+    math_len: @mutable u64,
+    integer_type: |sity|::IntegerType
+) -> |sterms|::MathBuildResult {
+    |sterms|::math_carrier_maximum_into(math_nodes, math_len, integer_type)
+}
+
+public machine fe_validate_math_arena_slice(
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    limit: u64
+) -> u8 {
+    |sterms|::validate_math_arena_slice(math_nodes, scalar_nodes, limit)
+}
+
+public machine fe_scalar_lower_mathematical_comparison_into(
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    eval_integers: @[|sterms|::ScalarOptTypedInt],
+    scalar_node_index: u64,
+    positive: bool,
+    math_nodes: @mutable [|sterms|::MathNode],
+    math_len: @mutable u64
+) -> |sterms|::LoweredMathComparison {
+    |sterms|::scalar_lower_mathematical_comparison_into(scalar_nodes, eval_integers, scalar_node_index, positive, math_nodes, math_len)
+}
