@@ -1,15 +1,15 @@
-// Package facade wiring all 5 `call_inlining` modules:
-// - `baseline_simd_and_provenance`
-// - `call_inlining_eligibility`
-// - `cfg_cleanup`
-// - `copied_calls_audit`
-// - `inlining_policy`
+// Entry point for `call_inlining`.
+//
+// Directory map:
+// - `call_inlining.omg` — package entry point across inlining policy and rewrite mechanics
+// - `policy/` — provenance/SIMD baselines, eligibility budgets, and inlining policy (`baseline_simd_and_provenance`, `call_inlining_eligibility`, `inlining_policy`)
+// - `rewrite/` — CFG fallthrough cleanup and copied-calls stack audit (`cfg_cleanup`, `copied_calls_audit`)
 
-use baseline_simd_and_provenance.omg as bsp;
-use call_inlining_eligibility.omg as elig;
-use cfg_cleanup.omg as cfg;
-use copied_calls_audit.omg as cca;
-use inlining_policy.omg as ip;
+use policy/baseline_simd_and_provenance.omg as bsp;
+use policy/call_inlining_eligibility.omg as elig;
+use rewrite/cfg_cleanup.omg as cfg;
+use rewrite/copied_calls_audit.omg as cca;
+use policy/inlining_policy.omg as ip;
 
 public machine ci_lookup_machine_function(
     index: @|bsp|::MachineIndex,

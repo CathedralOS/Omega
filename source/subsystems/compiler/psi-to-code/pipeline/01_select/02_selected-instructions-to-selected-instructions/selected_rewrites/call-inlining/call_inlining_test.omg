@@ -1,9 +1,9 @@
-use baseline_simd_and_provenance.omg as bsp;
-use call_inlining_eligibility.omg as elig;
-use call_inlining_entrypoints.omg as cie;
-use cfg_cleanup.omg as cfg;
-use copied_calls_audit.omg as cca;
-use inlining_policy.omg as ip;
+use policy/baseline_simd_and_provenance.omg as bsp;
+use policy/call_inlining_eligibility.omg as elig;
+use call_inlining.omg as cie;
+use rewrite/cfg_cleanup.omg as cfg;
+use rewrite/copied_calls_audit.omg as cca;
+use policy/inlining_policy.omg as ip;
 
 public trait CallInliningTests {
     machine run()
