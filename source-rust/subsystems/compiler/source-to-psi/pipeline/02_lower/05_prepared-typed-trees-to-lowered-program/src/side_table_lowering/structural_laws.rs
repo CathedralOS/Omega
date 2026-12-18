@@ -127,6 +127,7 @@ fn statement(
 }
 
 use super::context::SideTableContext;
+pub(super) mod quotient_contracts;
 use crate::{Unserved, refuse};
 use semantic_vocabulary::MachineId;
 use syntax_trees::expression::{
