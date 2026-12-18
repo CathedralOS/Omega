@@ -682,6 +682,7 @@ dependencies = [
  "register-homes",
  "register-model",
  "selected-instructions",
+ "semantic-vocabulary",
  "target",
  "target-aarch64",
  "target-x86_64",

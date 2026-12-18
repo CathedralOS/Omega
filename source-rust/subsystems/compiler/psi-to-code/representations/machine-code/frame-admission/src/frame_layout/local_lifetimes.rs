@@ -292,32 +292,19 @@ pub fn local_storage_overlays(
     let Some(selected) = selected else {
         return Vec::new();
     };
-    // Edge transports may refer to a home outside the instruction roster.
-    if selected.blocks.iter().any(|block| {
-        selected_instructions::terminator_successors(&block.terminator)
-            .iter()
-            .any(|edge| !edge.structural_bindings.is_empty() || edge.structural_case.is_some())
-    }) {
-        return Vec::new();
-    }
-    let direct_structurals = selected.calls.is_empty()
-        && selected.normalized_foreign_calls.is_empty()
-        && selected.boundary_settlements.is_empty()
-        && !super::contains_call(function)
-        && selected
-            .structural
-            .as_ref()
-            .is_none_or(|contract| contract.result.is_none());
     let mut order: Vec<_> = slots
         .iter()
         .enumerate()
         .filter_map(|(local_slot_index, slot)| {
-            (matches!(
+            matches!(
                 slot.id,
                 LocalStorageSlotId::Spill { .. }
                     | LocalStorageSlotId::WideScratch { .. }
                     | LocalStorageSlotId::WideScalar { .. }
-            ) || (direct_structurals && matches!(slot.id, LocalStorageSlotId::Structural { .. })))
+                    | LocalStorageSlotId::Structural { .. }
+                    | LocalStorageSlotId::StructuralCallArgument { .. }
+                    | LocalStorageSlotId::Inlined { .. }
+            )
             .then_some((slot.id, local_slot_index))
         })
         .collect();
@@ -392,6 +379,60 @@ pub fn local_storage_overlays(
         order.sort_unstable();
     }
     let mut spans: Vec<_> = slots.iter().map(|_| Lifetime::default()).collect();
+    let mut pin_slot = |slot_id: LocalStorageSlotId| {
+        if let Ok(order_entry_index) = order.binary_search_by_key(&slot_id, |row| row.0) {
+            spans[order[order_entry_index].1].pinned = true;
+        }
+    };
+    // Pin homes referenced by edge transports outside the instruction roster.
+    for block in &selected.blocks {
+        for edge in selected_instructions::terminator_successors(&block.terminator) {
+            for binding in &edge.structural_bindings {
+                match binding.transport {
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base,
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base,
+                        destination,
+                        ..
+                    } => {
+                        pin_slot(destination);
+                        if let selected_instructions::SelectedAddressBase::Local(source_slot) = base
+                        {
+                            pin_slot(source_slot);
+                        }
+                    }
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        destination,
+                        ..
+                    } => {
+                        pin_slot(destination);
+                    }
+                    selected_instructions::SelectedStructuralTransport::Unused => {}
+                }
+            }
+            if let Some(case) = &edge.structural_case
+                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                    case.source
+            {
+                pin_slot(slot);
+            }
+        }
+    }
+    // Pin structural result homes written by normalized foreign calls.
+    for record in &selected.normalized_foreign_calls {
+        if let Some(home) = record.call.result.structural_home()
+            && let Some(operation) = record.invocation_site.operation()
+        {
+            pin_slot(LocalStorageSlotId::Structural {
+                operation,
+                place: home.place(),
+            });
+        }
+    }
     use selected_instructions::{FrameSlotAccessKind as Kind, InstructionSlotRef};
     for (block, (body, selected_block)) in function.blocks.iter().zip(&selected.blocks).enumerate()
     {
@@ -421,27 +462,43 @@ pub fn local_storage_overlays(
                         Kind::Load { byte_width } => (slot, access.byte_offset, byte_width, false),
                         Kind::Store { byte_width } => (slot, access.byte_offset, byte_width, true),
                         Kind::Address => {
-                            if direct_structurals
-                                && let Ok(order_entry_index) =
-                                    order.binary_search_by_key(&slot, |row| row.0)
-                                && let local_slot_index = order[order_entry_index].1
-                                && let Some(accesses) = address_uses::confined_accesses(
-                                    function,
-                                    selected,
-                                    block,
-                                    point,
-                                    access.byte_offset,
-                                    slots[local_slot_index].byte_size,
-                                )
+                            if let Ok(order_entry_index) =
+                                order.binary_search_by_key(&slot, |row| row.0)
                             {
-                                let last_use =
-                                    accesses.last().map_or(point as u32, |access| access.point);
-                                spans[local_slot_index].occupied.push((
-                                    offsets[block] + point as u32,
-                                    offsets[block] + last_use,
-                                ));
-                                spans[local_slot_index].accesses.extend(accesses);
-                                continue;
+                                let local_slot_index = order[order_entry_index].1;
+                                if !spans[local_slot_index].pinned
+                                    && let Some(accesses) = address_uses::confined_accesses(
+                                        function,
+                                        selected,
+                                        block,
+                                        point,
+                                        slot,
+                                        access.byte_offset,
+                                        slots[local_slot_index].byte_size,
+                                    )
+                                {
+                                    let last_origin_use = accesses
+                                        .iter()
+                                        .filter(|access| access.block == block as u32)
+                                        .map(|access| access.point)
+                                        .max()
+                                        .unwrap_or(point as u32);
+                                    spans[local_slot_index].occupied.push((
+                                        offsets[block] + point as u32,
+                                        offsets[block] + last_origin_use,
+                                    ));
+                                    for confined in &accesses {
+                                        if confined.block != block as u32 {
+                                            let global_point =
+                                                offsets[confined.block as usize] + confined.point;
+                                            spans[local_slot_index]
+                                                .occupied
+                                                .push((global_point, global_point));
+                                        }
+                                    }
+                                    spans[local_slot_index].accesses.extend(accesses);
+                                    continue;
+                                }
                             }
                             (slot, 0, 0, false)
                         }

@@ -1,0 +1,91 @@
+// Expected exit: 0
+data BigBuf {
+    words: [u64; 512];
+}
+
+machine fill_buf(
+    seed: u64
+) -> BigBuf {
+    mutable buf: BigBuf;
+    buf.words[0] = seed;
+    buf.words[511] = seed +% 7;
+    buf
+}
+
+machine sum_buf(
+    buf: @BigBuf
+) -> u64 {
+    buf.words[0] +% buf.words[511]
+}
+
+machine sequential_big(
+    seed: u64
+) -> u64 {
+    let first: BigBuf = fill_buf(seed);
+    let r1: u64 = sum_buf(@first);
+    let second: BigBuf = fill_buf(seed +% r1);
+    let r2: u64 = sum_buf(@second);
+    let third: BigBuf = fill_buf(seed +% r2);
+    let r3: u64 = sum_buf(@third);
+    let fourth: BigBuf = fill_buf(seed +% r3);
+    let r4: u64 = sum_buf(@fourth);
+    r1 +% r2 +% r3 +% r4
+}
+
+machine disjoint_arms_big(
+    arm: u64,
+    seed: u64
+) -> u64 {
+    match arm {
+        0 -> {
+            let first: BigBuf = fill_buf(seed);
+            sum_buf(@first)
+        },
+        1 -> {
+            let second: BigBuf = fill_buf(seed +% 1);
+            sum_buf(@second)
+        },
+        2 -> {
+            let third: BigBuf = fill_buf(seed +% 2);
+            sum_buf(@third)
+        },
+        _ -> {
+            let fourth: BigBuf = fill_buf(seed +% 3);
+            sum_buf(@fourth)
+        }
+    }
+}
+
+machine simultaneous_big(
+    seed: u64
+) -> u64 {
+    let first: BigBuf = fill_buf(seed);
+    let second: BigBuf = fill_buf(seed +% 100);
+    sum_buf(@first) +% sum_buf(@second)
+}
+
+machine main()
+    crashes? Trap
+{
+    let seq: u64 = sequential_big(10);
+    let arm0: u64 = disjoint_arms_big(0, 10);
+    let arm3: u64 = disjoint_arms_big(3, 10);
+    let sim: u64 = simultaneous_big(10);
+    // sequential_big(10):
+    //   r1 = 10 + 17 = 27
+    //   r2 = 37 + 44 = 81
+    //   r3 = 91 + 98 = 189
+    //   r4 = 199 + 206 = 405
+    //   sum = 702
+    transition seq == 702 && arm0 == 27 && arm3 == 33 && sim == 254 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
