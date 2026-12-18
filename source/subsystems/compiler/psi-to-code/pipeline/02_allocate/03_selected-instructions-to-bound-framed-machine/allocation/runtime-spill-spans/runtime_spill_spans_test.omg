@@ -503,3 +503,162 @@ public machine test_plan_reload_spans_csr_multi_block_and_fail_closed()
         @mutable tiny_closes[..]
     ).ok);
 }
+
+public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_blocks()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+{
+    // 72-block CFG (> 64-block bitmask cap):
+    // Spine 0 -> 1 -> ... -> 67 -> 68
+    // Diamond: 68 -> 69 (clobber) -> 71, and 68 -> 70 (call-free) -> 71.
+    mutable succ_offsets: [u64; 73];
+    mutable succ_targets: [u64; 73];
+    mutable block_has_clobber: [bool; 72];
+    mutable call_free: [bool; 72];
+    mutable via_clobber: [bool; 72];
+    mutable strictly_cf: [bool; 72];
+    mutable worklist: [u64; 72];
+    mutable dom_tin: [u32; 72];
+    mutable dom_tout: [u32; 72];
+
+    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable block_has_clobber[..], @mutable dom_tin[..], @mutable dom_tout[..], 0u64);
+
+    // Block 68: edges -> 69, 70; Euler [68, 74]
+    succ_offsets[68u64] = 68u64;
+    succ_targets[68u64] = 69u64;
+    succ_targets[69u64] = 70u64;
+    block_has_clobber[68u64] = false;
+    dom_tin[68u64] = 68u32;
+    dom_tout[68u64] = 74u32;
+
+    // Block 69: clobber block, edge -> 71; Euler [69, 69]
+    succ_offsets[69u64] = 70u64;
+    succ_targets[70u64] = 71u64;
+    block_has_clobber[69u64] = true;
+    dom_tin[69u64] = 69u32;
+    dom_tout[69u64] = 69u32;
+
+    // Block 70: call-free block, edge -> 71; Euler [70, 70]
+    succ_offsets[70u64] = 71u64;
+    succ_targets[71u64] = 71u64;
+    block_has_clobber[70u64] = false;
+    dom_tin[70u64] = 70u32;
+    dom_tout[70u64] = 70u32;
+
+    // Block 71: join (no outgoing edges initially); Euler [71, 72]
+    succ_offsets[71u64] = 72u64;
+    succ_offsets[72u64] = 72u64;
+    succ_targets[72u64] = 68u64;
+    block_has_clobber[71u64] = false;
+    dom_tin[71u64] = 71u32;
+    dom_tout[71u64] = 72u32;
+
+    // Positive 1: def at block 67 without clobber after -> 68, 69, 70 strictly call-free; join 71 both call-free and via-clobber.
+    let ok1: bool = |sp|::compute_call_boundary_reachability_into(
+        72u64,
+        67u64,
+        false,
+        @succ_offsets[..],
+        @succ_targets[0u64..72u64],
+        @block_has_clobber[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable strictly_cf[..],
+        @mutable worklist[..]
+    );
+    require_ok(ok1);
+    require_ok(!call_free[0u64] && !via_clobber[0u64] && !strictly_cf[0u64]);
+    require_ok(call_free[68u64] && !via_clobber[68u64] && strictly_cf[68u64]);
+    require_ok(call_free[69u64] && !via_clobber[69u64] && strictly_cf[69u64]);
+    require_ok(call_free[70u64] && !via_clobber[70u64] && strictly_cf[70u64]);
+    require_ok(call_free[71u64] && via_clobber[71u64] && !strictly_cf[71u64]);
+
+    // Positive 2: def at block 67 WITH clobber after -> all successors reached only via clobber.
+    let ok2: bool = |sp|::compute_call_boundary_reachability_into(
+        72u64,
+        67u64,
+        true,
+        @succ_offsets[..],
+        @succ_targets[0u64..72u64],
+        @block_has_clobber[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable strictly_cf[..],
+        @mutable worklist[..]
+    );
+    require_ok(ok2);
+    require_ok(!call_free[68u64] && via_clobber[68u64] && !strictly_cf[68u64]);
+    require_ok(!call_free[71u64] && via_clobber[71u64] && !strictly_cf[71u64]);
+
+    // Positive 3: acyclic 72-block CFG has no natural-loop back-edge; adding back-edge 71 -> 68 reports true.
+    require_ok(!|sp|::has_any_natural_loop_backedge_euler(72u64, @succ_offsets[..], @succ_targets[0u64..72u64], @dom_tin[..], @dom_tout[..]));
+    succ_offsets[72u64] = 73u64;
+    require_ok(|sp|::has_any_natural_loop_backedge_euler(72u64, @succ_offsets[..], @succ_targets[..], @dom_tin[..], @dom_tout[..]));
+    succ_offsets[72u64] = 72u64;
+
+    // Negative twin 1: out-of-bounds def_block = 72 clears all outputs cleanly and returns true.
+    let ok_oob_def: bool = |sp|::compute_call_boundary_reachability_into(
+        72u64,
+        72u64,
+        false,
+        @succ_offsets[..],
+        @succ_targets[0u64..72u64],
+        @block_has_clobber[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable strictly_cf[..],
+        @mutable worklist[..]
+    );
+    require_ok(ok_oob_def && !call_free[68u64] && !via_clobber[68u64] && !strictly_cf[68u64]);
+
+    // Negative twin 2: malformed CSR target (72 >= block_count) fails closed in both functions.
+    succ_targets[71u64] = 72u64;
+    let bad_csr: bool = |sp|::compute_call_boundary_reachability_into(
+        72u64,
+        67u64,
+        false,
+        @succ_offsets[..],
+        @succ_targets[0u64..72u64],
+        @block_has_clobber[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable strictly_cf[..],
+        @mutable worklist[..]
+    );
+    require_ok(!bad_csr && !call_free[68u64] && via_clobber[68u64] && via_clobber[0u64] && !strictly_cf[68u64]);
+    require_ok(|sp|::has_any_natural_loop_backedge_euler(72u64, @succ_offsets[..], @succ_targets[0u64..72u64], @dom_tin[..], @dom_tout[..]));
+    succ_targets[71u64] = 71u64;
+
+    // Negative twin 3: inverted Euler interval fails closed (returns true, refusing acyclic fast-exit).
+    dom_tin[70u64] = 90u32;
+    require_ok(|sp|::has_any_natural_loop_backedge_euler(72u64, @succ_offsets[..], @succ_targets[0u64..72u64], @dom_tin[..], @dom_tout[..]));
+
+    machine init_spine(
+        succ_offsets: @mutable [u64],
+        succ_targets: @mutable [u64],
+        block_has_clobber: @mutable [bool],
+        dom_tin: @mutable [u32],
+        dom_tout: @mutable [u32],
+        i: u64
+    )
+        requires succ_offsets.length == 73u64
+            && succ_targets.length == 73u64
+            && block_has_clobber.length == 72u64
+            && dom_tin.length == 72u64
+            && dom_tout.length == 72u64
+            && i <= 68u64
+        terminates by 68u64 - i
+    {
+        transition i < 68u64 {
+            false -> {},
+            true -> {
+                succ_offsets[i] = i;
+                succ_targets[i] = i + 1u64;
+                block_has_clobber[i] = false;
+                dom_tin[i] = i as u32;
+                dom_tout[i] = (150u64 - i) as u32;
+                init_spine(succ_offsets, succ_targets, block_has_clobber, dom_tin, dom_tout, i + 1u64)
+            }
+        }
+    }
+}

@@ -612,7 +612,7 @@ machine csr_cfg_valid_loop(
     succ_targets: @[u64],
     block_index: u64
 ) -> bool
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_index <= block_count
+    requires block_count < succ_offsets.length && block_index <= block_count
     terminates by block_count - block_index
 {
     match block_index < block_count {
@@ -1451,6 +1451,394 @@ public machine plan_reload_spans_csr(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded O(V + E) call-boundary reachability & Euler back-edge gate
+// =========================================================================
+
+public const DOM_UNREACHED: u32 = 4294967295u32;
+
+machine fill_bool_slice_loop(
+    flags: @mutable [bool],
+    count: u64,
+    val: bool,
+    idx: u64
+)
+    requires count <= flags.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            flags[idx] = val;
+            fill_bool_slice_loop(flags, count, val, idx + 1u64)
+        }
+    }
+}
+
+// Unbounded O(V + E) CSR worklist counterpart to `compute_call_boundary_reachability`.
+// Computes `call_free_entry`, `via_clobber_entry`, and `strictly_call_free` for
+// arbitrarily many blocks (> 64). Fails closed (returns `false`, setting every block
+// to `via_clobber_entry = true` and `call_free_entry = strictly_call_free = false`)
+// when the CSR CFG is malformed.
+public machine compute_call_boundary_reachability_into(
+    block_count: u64,
+    def_block: u64,
+    def_has_clobber_after: bool,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    block_has_clobber: @[bool],
+    call_free_entry: @mutable [bool],
+    via_clobber_entry: @mutable [bool],
+    strictly_call_free: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires block_count < succ_offsets.length
+        && block_count <= block_has_clobber.length
+        && block_count <= call_free_entry.length
+        && block_count <= via_clobber_entry.length
+        && block_count <= strictly_call_free.length
+        && block_count <= worklist.length
+{
+    match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) {
+        true -> {
+            fill_bool_slice_loop(call_free_entry, block_count, false, 0u64);
+            fill_bool_slice_loop(via_clobber_entry, block_count, true, 0u64);
+            fill_bool_slice_loop(strictly_call_free, block_count, false, 0u64);
+            false
+        },
+        false -> {
+            fill_bool_slice_loop(call_free_entry, block_count, false, 0u64);
+            fill_bool_slice_loop(via_clobber_entry, block_count, false, 0u64);
+            fill_bool_slice_loop(strictly_call_free, block_count, false, 0u64);
+            match def_block >= block_count {
+                true -> true,
+                false -> {
+                    match !def_has_clobber_after {
+                        true -> {
+                            let cf_seed_len: u64 = push_block_succs(def_block, block_count, succ_offsets, succ_targets, call_free_entry, worklist, 0u64);
+                            drain_call_free(block_count, succ_offsets, succ_targets, block_has_clobber, call_free_entry, worklist, cf_seed_len, block_count);
+                        },
+                        false -> {}
+                    };
+                    let via_seed0: u64 = match def_has_clobber_after {
+                        true -> push_block_succs(def_block, block_count, succ_offsets, succ_targets, via_clobber_entry, worklist, 0u64),
+                        false -> 0u64
+                    };
+                    let via_seed_len: u64 = seed_clobber_succs(
+                        block_count,
+                        succ_offsets,
+                        succ_targets,
+                        block_has_clobber,
+                        @call_free_entry[..],
+                        via_clobber_entry,
+                        worklist,
+                        0u64,
+                        via_seed0
+                    );
+                    drain_all(block_count, succ_offsets, succ_targets, via_clobber_entry, worklist, via_seed_len, block_count);
+                    compute_strictly_loop(block_count, @call_free_entry[..], @via_clobber_entry[..], strictly_call_free, 0u64);
+                    true
+                }
+            }
+        }
+    }
+
+    machine push_edges(
+        succ_targets: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        block_count: u64,
+        visited: @mutable [bool],
+        worklist: @mutable [u64],
+        sp: u64
+    ) -> u64
+        requires edge_index <= edge_end
+            && edge_end <= succ_targets.length
+            && block_count <= visited.length
+            && block_count <= worklist.length
+            && sp <= worklist.length
+        ensures result <= worklist.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> sp,
+            true -> {
+                let tgt: u64 = succ_targets[edge_index];
+                let next_sp: u64 = match tgt < block_count {
+                    false -> sp,
+                    true ->
+                        match !visited[tgt] && sp < worklist.length {
+                            true -> {
+                                visited[tgt] = true;
+                                worklist[sp] = tgt;
+                                sp + 1u64
+                            },
+                            false -> sp
+                        }
+                };
+                push_edges(succ_targets, edge_index + 1u64, edge_end, block_count, visited, worklist, next_sp)
+            }
+        }
+    }
+
+    machine push_block_succs(
+        block_index: u64,
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        visited: @mutable [bool],
+        worklist: @mutable [u64],
+        sp: u64
+    ) -> u64
+        requires block_index < block_count
+            && block_count < succ_offsets.length
+            && block_count <= visited.length
+            && block_count <= worklist.length
+            && sp <= worklist.length
+        ensures result <= worklist.length
+    {
+        let start_off: u64 = succ_offsets[block_index];
+        let end_off: u64 = succ_offsets[block_index + 1u64];
+        match start_off <= end_off && end_off <= succ_targets.length {
+            false -> sp,
+            true -> push_edges(succ_targets, start_off, end_off, block_count, visited, worklist, sp)
+        }
+    }
+
+    machine drain_call_free(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_has_clobber: @[bool],
+        visited: @mutable [bool],
+        worklist: @mutable [u64],
+        sp: u64,
+        budget: u64
+    )
+        requires block_count < succ_offsets.length
+            && block_count <= block_has_clobber.length
+            && block_count <= visited.length
+            && block_count <= worklist.length
+            && sp <= worklist.length
+        terminates by budget
+    {
+        transition sp == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = sp - 1u64;
+                let blk: u64 = worklist[top];
+                let next_sp: u64 = match blk < block_count {
+                    false -> top,
+                    true ->
+                        match !block_has_clobber[blk] {
+                            true -> push_block_succs(blk, block_count, succ_offsets, succ_targets, visited, worklist, top),
+                            false -> top
+                        }
+                };
+                drain_call_free(block_count, succ_offsets, succ_targets, block_has_clobber, visited, worklist, next_sp, budget - 1u64)
+            }
+        }
+    }
+
+    machine seed_clobber_succs(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_has_clobber: @[bool],
+        call_free_entry: @[bool],
+        via_clobber_entry: @mutable [bool],
+        worklist: @mutable [u64],
+        block_index: u64,
+        sp: u64
+    ) -> u64
+        requires block_count < succ_offsets.length
+            && block_count <= block_has_clobber.length
+            && block_count <= call_free_entry.length
+            && block_count <= via_clobber_entry.length
+            && block_count <= worklist.length
+            && block_index <= block_count
+            && sp <= worklist.length
+        ensures result <= worklist.length
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> sp,
+            true -> {
+                let next_sp: u64 = match call_free_entry[block_index] && block_has_clobber[block_index] {
+                    true -> push_block_succs(block_index, block_count, succ_offsets, succ_targets, via_clobber_entry, worklist, sp),
+                    false -> sp
+                };
+                seed_clobber_succs(
+                    block_count,
+                    succ_offsets,
+                    succ_targets,
+                    block_has_clobber,
+                    call_free_entry,
+                    via_clobber_entry,
+                    worklist,
+                    block_index + 1u64,
+                    next_sp
+                )
+            }
+        }
+    }
+
+    machine drain_all(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        visited: @mutable [bool],
+        worklist: @mutable [u64],
+        sp: u64,
+        budget: u64
+    )
+        requires block_count < succ_offsets.length && block_count <= visited.length && block_count <= worklist.length && sp <= worklist.length
+        terminates by budget
+    {
+        transition sp == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = sp - 1u64;
+                let blk: u64 = worklist[top];
+                let next_sp: u64 = match blk < block_count {
+                    false -> top,
+                    true -> push_block_succs(blk, block_count, succ_offsets, succ_targets, visited, worklist, top)
+                };
+                drain_all(block_count, succ_offsets, succ_targets, visited, worklist, next_sp, budget - 1u64)
+            }
+        }
+    }
+
+    machine compute_strictly_loop(
+        block_count: u64,
+        call_free_entry: @[bool],
+        via_clobber_entry: @[bool],
+        strictly_call_free: @mutable [bool],
+        idx: u64
+    )
+        requires block_count <= call_free_entry.length
+            && block_count <= via_clobber_entry.length
+            && block_count <= strictly_call_free.length
+            && idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> {},
+            true -> {
+                strictly_call_free[idx] = call_free_entry[idx] && !via_clobber_entry[idx];
+                compute_strictly_loop(block_count, call_free_entry, via_clobber_entry, strictly_call_free, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Unbounded Euler-interval counterpart to `has_any_natural_loop_backedge`.
+// Returns true iff any CSR edge `(src -> tgt)` is a dominating back-edge (`tgt dom src`).
+// Fails closed (returns `true`, refusing the acyclic fast-exit) if the CSR CFG or any
+// Euler dominator interval is malformed.
+public machine has_any_natural_loop_backedge_euler(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    dom_tin: @[u32],
+    dom_tout: @[u32]
+) -> bool
+    requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
+{
+    match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) || !euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
+        true -> true,
+        false -> scan_blocks_euler(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, 0u64)
+    }
+
+    machine euler_intervals_valid(
+        block_count: u64,
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        idx: u64
+    ) -> bool
+        requires block_count <= dom_tin.length && block_count <= dom_tout.length && idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> true,
+            true -> {
+                let tin: u32 = dom_tin[idx];
+                let tout: u32 = dom_tout[idx];
+                let tin_u: bool = tin == DOM_UNREACHED;
+                let tout_u: bool = tout == DOM_UNREACHED;
+                match (tin_u == tout_u) && (tin_u || tin <= tout) {
+                    true -> euler_intervals_valid(block_count, dom_tin, dom_tout, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine scan_edges_euler(
+        src_block: u64,
+        succ_targets: @[u64],
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        edge_index: u64,
+        edge_end: u64,
+        block_count: u64
+    ) -> bool
+        requires src_block < block_count
+            && block_count <= dom_tin.length
+            && block_count <= dom_tout.length
+            && edge_index <= edge_end
+            && edge_end <= succ_targets.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> false,
+            true -> {
+                let tgt: u64 = succ_targets[edge_index];
+                let is_back: bool = match tgt < block_count {
+                    false -> true,
+                    true -> {
+                        let td: u32 = dom_tin[tgt];
+                        let ts: u32 = dom_tin[src_block];
+                        td != DOM_UNREACHED && ts != DOM_UNREACHED && td <= ts && dom_tout[src_block] <= dom_tout[tgt]
+                    }
+                };
+                match is_back {
+                    true -> true,
+                    false -> scan_edges_euler(src_block, succ_targets, dom_tin, dom_tout, edge_index + 1u64, edge_end, block_count)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks_euler(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        src_block: u64
+    ) -> bool
+        requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length && src_block <= block_count
+        terminates by block_count - src_block
+    {
+        transition src_block < block_count {
+            false -> false,
+            true -> {
+                let start_off: u64 = succ_offsets[src_block];
+                let end_off: u64 = succ_offsets[src_block + 1u64];
+                transition start_off <= end_off && end_off <= succ_targets.length {
+                    false -> true,
+                    true ->
+                        match scan_edges_euler(src_block, succ_targets, dom_tin, dom_tout, start_off, end_off, block_count) {
+                            true -> true,
+                            false -> scan_blocks_euler(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, src_block + 1u64)
+                        }
                 }
             }
         }
