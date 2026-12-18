@@ -98,57 +98,57 @@ public data TransportArena [copy] {
 }
 
 machine arena_to_header(
-    a: @TransportArena
+    arena: @TransportArena
 ) -> TransportArenaHeader
     reaches none
 {
     TransportArenaHeader {
-        term_count: a.term_count,
-        two_zero: a.two_zero,
-        two_one: a.two_one
+        term_count: arena.term_count,
+        two_zero: arena.two_zero,
+        two_one: arena.two_one
     }
 }
 
 machine header_to_arena(
-    a: @mutable TransportArena,
-    h: TransportArenaHeader
+    arena: @mutable TransportArena,
+    header: TransportArenaHeader
 )
     reaches none
 {
-    a.term_count = h.term_count;
-    a.two_zero = h.two_zero;
-    a.two_one = h.two_one;
+    arena.term_count = header.term_count;
+    arena.two_zero = header.two_zero;
+    arena.two_one = header.two_one;
 }
 
-machine clear_bool_prefix_loop(
-    arr: @mutable [bool],
+machine clear_bool_prefix(
+    flags: @mutable [bool],
     limit: u64,
-    idx: u64
+    flag_index: u64
 )
-    requires limit <= arr.length && idx <= limit
+    requires limit <= flags.length && flag_index <= limit
     reaches none
-    terminates by limit - idx
+    terminates by limit - flag_index
 {
-    match idx >= limit {
+    match flag_index >= limit {
         true -> {},
         _ -> {
-            arr[idx] = false;
-            clear_bool_prefix_loop(arr, limit, idx + 1u64)
+            flags[flag_index] = false;
+            clear_bool_prefix(flags, limit, flag_index + 1u64)
         }
     }
 }
 
 public machine arena_header_init(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow]
 ) -> bool
     reaches none
 {
     match terms.length < 2u64 {
         true -> {
-            h.term_count = 0u32;
-            h.two_zero = INVALID_U32;
-            h.two_one = INVALID_U32;
+            header.term_count = 0u32;
+            header.two_zero = INVALID_U32;
+            header.two_one = INVALID_U32;
             false
         },
         _ -> {
@@ -168,146 +168,147 @@ public machine arena_header_init(
                 c: 0u32,
                 int_val: 0i64
             };
-            h.two_zero = 0u32;
-            h.two_one = 1u32;
-            h.term_count = 2u32;
+            header.two_zero = 0u32;
+            header.two_one = 1u32;
+            header.term_count = 2u32;
             true
         }
     }
 }
 
 public machine arena_init(
-    a: @mutable TransportArena
+    arena: @mutable TransportArena
 )
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
-    let _ok: bool = arena_header_init(@mutable h, @mutable a.terms[..]);
-    header_to_arena(a, h);
+    mutable header: TransportArenaHeader = arena_to_header(arena);
+    let _initialized: bool = arena_header_init(@mutable header, @mutable arena.terms[..]);
+    header_to_arena(arena, header);
 }
 
 machine term_rows_equal(
-    x: TermRow,
-    y: TermRow
+    left_row: TermRow,
+    right_row: TermRow
 ) -> bool
     reaches none
 {
-    x.kind == y.kind && x.carrier == y.carrier && x.a == y.a && x.b == y.b && x.c == y.c && x.int_val == y.int_val
+    left_row.kind == right_row.kind && left_row.carrier == right_row.carrier && left_row.a == right_row.a && left_row.b == right_row.b && left_row.c == right_row.c
+        && left_row.int_val == right_row.int_val
 }
 
-machine find_term_loop(
+machine find_interned_term(
     terms: @[TermRow],
     term_count: u32,
     row: TermRow,
-    idx: u64
+    term_index: u64
 ) -> u32
-    requires idx <= terms.length
+    requires term_index <= terms.length
     reaches none
-    terminates by terms.length - idx
+    terminates by terms.length - term_index
 {
-    match idx >= (term_count as u64) || idx >= terms.length || idx >= (INVALID_U32 as u64) {
+    match term_index >= (term_count as u64) || term_index >= terms.length || term_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
-            match term_rows_equal(terms[idx], row) {
-                true -> idx as u32,
-                _ -> find_term_loop(terms, term_count, row, idx + 1u64)
+            match term_rows_equal(terms[term_index], row) {
+                true -> term_index as u32,
+                _ -> find_interned_term(terms, term_count, row, term_index + 1u64)
             }
     }
 }
 
 public machine arena_intern_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     row: TermRow
 ) -> u32
     reaches none
 {
-    let existing: u32 = find_term_loop(terms, h.term_count, row, 0u64);
+    let existing: u32 = find_interned_term(terms, header.term_count, row, 0u64);
     match existing != INVALID_U32 {
         true -> existing,
         _ ->
-            match (h.term_count as u64) >= terms.length || h.term_count >= 4294967294u32 {
+            match (header.term_count as u64) >= terms.length || header.term_count >= 4294967294u32 {
                 true -> INVALID_U32,
                 _ -> {
-                    let id: u32 = h.term_count;
-                    terms[id as u64] = row;
-                    h.term_count = id + 1u32;
-                    id
+                    let term_id: u32 = header.term_count;
+                    terms[term_id as u64] = row;
+                    header.term_count = term_id + 1u32;
+                    term_id
                 }
             }
     }
 }
 
 public machine arena_intern(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     row: TermRow
 ) -> u32
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
-    let res: u32 = arena_intern_slice(@mutable h, @mutable a.terms[..], row);
-    header_to_arena(a, h);
-    res
+    mutable header: TransportArenaHeader = arena_to_header(arena);
+    let term_id: u32 = arena_intern_slice(@mutable header, @mutable arena.terms[..], row);
+    header_to_arena(arena, header);
+    term_id
 }
 
 public machine mk_not_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     inner: u32
 ) -> u32
     reaches none
 {
-    let one: u32 = h.two_one;
-    let zero: u32 = h.two_zero;
-    arena_intern_slice(h, terms, TermRow { kind: TK_CASE_TWO, carrier: CARRIER_TWO, a: inner, b: one, c: zero, int_val: 0i64 })
+    let two_one: u32 = header.two_one;
+    let two_zero: u32 = header.two_zero;
+    arena_intern_slice(header, terms, TermRow { kind: TK_CASE_TWO, carrier: CARRIER_TWO, a: inner, b: two_one, c: two_zero, int_val: 0i64 })
 }
 
 public machine mk_not(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     inner: u32
 ) -> u32
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
-    let res: u32 = mk_not_slice(@mutable h, @mutable a.terms[..], inner);
-    header_to_arena(a, h);
-    res
+    mutable header: TransportArenaHeader = arena_to_header(arena);
+    let term_id: u32 = mk_not_slice(@mutable header, @mutable arena.terms[..], inner);
+    header_to_arena(arena, header);
+    term_id
 }
 
 public machine mk_id_two_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     lhs: u32,
     rhs: u32
 ) -> u32
     reaches none
 {
-    arena_intern_slice(h, terms, TermRow { kind: TK_ID, carrier: CARRIER_TWO, a: lhs, b: rhs, c: 0u32, int_val: 0i64 })
+    arena_intern_slice(header, terms, TermRow { kind: TK_ID, carrier: CARRIER_TWO, a: lhs, b: rhs, c: 0u32, int_val: 0i64 })
 }
 
 public machine mk_id_two(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     lhs: u32,
     rhs: u32
 ) -> u32
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
-    let res: u32 = mk_id_two_slice(@mutable h, @mutable a.terms[..], lhs, rhs);
-    header_to_arena(a, h);
-    res
+    mutable header: TransportArenaHeader = arena_to_header(arena);
+    let term_id: u32 = mk_id_two_slice(@mutable header, @mutable arena.terms[..], lhs, rhs);
+    header_to_arena(arena, header);
+    term_id
 }
 
 public machine two_literal_code_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     term: u32
 ) -> u8
     reaches none
 {
-    match term == h.two_zero {
+    match term == header.two_zero {
         true -> 0u8,
         _ ->
-            match term == h.two_one {
+            match term == header.two_one {
                 true -> 1u8,
                 _ -> 2u8
             }
@@ -315,27 +316,27 @@ public machine two_literal_code_slice(
 }
 
 public machine two_literal_code(
-    a: @TransportArena,
+    arena: @TransportArena,
     term: u32
 ) -> u8
     reaches none
 {
-    let h: TransportArenaHeader = arena_to_header(a);
-    two_literal_code_slice(@h, term)
+    let header: TransportArenaHeader = arena_to_header(arena);
+    two_literal_code_slice(@header, term)
 }
 
 public machine two_not_inner_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
     term: u32
 ) -> u32
     reaches none
 {
-    match term >= h.term_count || (term as u64) >= terms.length {
+    match term >= header.term_count || (term as u64) >= terms.length {
         true -> INVALID_U32,
         _ -> {
             let row: TermRow = terms[term as u64];
-            match row.kind == TK_CASE_TWO && row.b == h.two_one && row.c == h.two_zero {
+            match row.kind == TK_CASE_TWO && row.b == header.two_one && row.c == header.two_zero {
                 true -> row.a,
                 _ -> INVALID_U32
             }
@@ -344,41 +345,41 @@ public machine two_not_inner_slice(
 }
 
 public machine two_not_inner(
-    a: @TransportArena,
+    arena: @TransportArena,
     term: u32
 ) -> u32
     reaches none
 {
-    let h: TransportArenaHeader = arena_to_header(a);
-    two_not_inner_slice(@h, @a.terms[..], term)
+    let header: TransportArenaHeader = arena_to_header(arena);
+    two_not_inner_slice(@header, @arena.terms[..], term)
 }
 
 machine simplify_two_step_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     term: u32
 ) -> u32
     reaches none
 {
-    match term >= h.term_count || (term as u64) >= terms.length {
+    match term >= header.term_count || (term as u64) >= terms.length {
         true -> term,
         _ -> {
             let row: TermRow = terms[term as u64];
             match row.kind {
                 5u8 ->
-                    match row.a == h.two_zero {
+                    match row.a == header.two_zero {
                         true -> row.b,
                         _ ->
-                            match row.a == h.two_one {
+                            match row.a == header.two_one {
                                 true -> row.c,
                                 _ -> term
                             }
                     },
                 6u8 ->
-                    match row.a == h.two_zero {
-                        true -> mk_not_slice(h, terms, row.b),
+                    match row.a == header.two_zero {
+                        true -> mk_not_slice(header, terms, row.b),
                         _ ->
-                            match row.a == h.two_one {
+                            match row.a == header.two_one {
                                 true -> row.b,
                                 _ -> term
                             }
@@ -389,146 +390,146 @@ machine simplify_two_step_slice(
     }
 }
 
-machine simplify_two_loop_slice(
-    h: @mutable TransportArenaHeader,
+machine simplify_two_expr_loop(
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     term: u32,
-    rem: u32
+    steps_remaining: u32
 ) -> u32
     reaches none
-    terminates by rem
+    terminates by steps_remaining
 {
-    match rem == 0u32 {
+    match steps_remaining == 0u32 {
         true -> term,
         _ -> {
-            let next: u32 = simplify_two_step_slice(h, terms, term);
-            match next == term || next == INVALID_U32 {
+            let next_term: u32 = simplify_two_step_slice(header, terms, term);
+            match next_term == term || next_term == INVALID_U32 {
                 true -> term,
-                _ -> simplify_two_loop_slice(h, terms, next, rem - 1u32)
+                _ -> simplify_two_expr_loop(header, terms, next_term, steps_remaining - 1u32)
             }
         }
     }
 }
 
 public machine simplify_two_expr_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     term: u32
 ) -> u32
     reaches none
 {
-    simplify_two_loop_slice(h, terms, term, 8u32)
+    simplify_two_expr_loop(header, terms, term, 8u32)
 }
 
 public machine simplify_two_expr(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     term: u32
 ) -> u32
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
-    let res: u32 = simplify_two_expr_slice(@mutable h, @mutable a.terms[..], term);
-    header_to_arena(a, h);
-    res
+    mutable header: TransportArenaHeader = arena_to_header(arena);
+    let simplified_term: u32 = simplify_two_expr_slice(@mutable header, @mutable arena.terms[..], term);
+    header_to_arena(arena, header);
+    simplified_term
 }
 
-machine ctx_has_type_loop(
-    ctx: @[CtxEntry],
+machine context_contains_type(
+    context: @[CtxEntry],
     ctx_len: u32,
-    ty: u32,
-    idx: u32
+    target_type: u32,
+    entry_index: u32
 ) -> bool
-    requires idx <= ctx_len
+    requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - idx
+    terminates by ctx_len - entry_index
 {
-    match idx >= ctx_len || (idx as u64) >= ctx.length {
+    match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> false,
         _ ->
-            match ctx[idx as u64].ty == ty {
+            match context[entry_index as u64].ty == target_type {
                 true -> true,
-                _ -> ctx_has_type_loop(ctx, ctx_len, ty, idx + 1u32)
+                _ -> context_contains_type(context, ctx_len, target_type, entry_index + 1u32)
             }
     }
 }
 
 public machine ctx_has_two_lit_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
-    ctx: @[CtxEntry],
+    context: @[CtxEntry],
     ctx_len: u32,
     atom: u32,
-    idx: u32
+    entry_index: u32
 ) -> bool
-    requires idx <= ctx_len
+    requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - idx
+    terminates by ctx_len - entry_index
 {
-    match idx >= ctx_len || (idx as u64) >= ctx.length {
+    match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> false,
         _ -> {
-            let ty: u32 = ctx[idx as u64].ty;
-            let matched: bool = match ty < h.term_count && (ty as u64) < terms.length {
+            let entry_type: u32 = context[entry_index as u64].ty;
+            let matched: bool = match entry_type < header.term_count && (entry_type as u64) < terms.length {
                 true -> {
-                    let row: TermRow = terms[ty as u64];
-                    row.kind == TK_ID && row.carrier == CARRIER_TWO && ((row.a == atom && two_literal_code_slice(h, row.b) < 2u8) || (row.b == atom
-                        && two_literal_code_slice(h, row.a) < 2u8))
+                    let row: TermRow = terms[entry_type as u64];
+                    row.kind == TK_ID && row.carrier == CARRIER_TWO && ((row.a == atom && two_literal_code_slice(header, row.b) < 2u8) || (row.b == atom
+                        && two_literal_code_slice(header, row.a) < 2u8))
                 },
                 _ -> false
             };
             match matched {
                 true -> true,
-                _ -> ctx_has_two_lit_slice(h, terms, ctx, ctx_len, atom, idx + 1u32)
+                _ -> ctx_has_two_lit_slice(header, terms, context, ctx_len, atom, entry_index + 1u32)
             }
         }
     }
 }
 
 public machine ctx_has_two_lit(
-    a: @TransportArena,
-    ctx: @[CtxEntry],
+    arena: @TransportArena,
+    context: @[CtxEntry],
     ctx_len: u32,
     atom: u32,
-    idx: u32
+    entry_index: u32
 ) -> bool
-    requires idx <= ctx_len
+    requires entry_index <= ctx_len
     reaches none
 {
-    let h: TransportArenaHeader = arena_to_header(a);
-    ctx_has_two_lit_slice(@h, @a.terms[..], ctx, ctx_len, atom, idx)
+    let header: TransportArenaHeader = arena_to_header(arena);
+    ctx_has_two_lit_slice(@header, @arena.terms[..], context, ctx_len, atom, entry_index)
 }
 
 machine first_bool_atom_stack_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
     stack: @mutable [u32],
-    top: u64,
+    stack_depth: u64,
     visited: @mutable [bool],
-    rem_unvisited: u32
+    remaining_unvisited: u32
 ) -> PickSplitResult
-    requires top <= stack.length && top <= 1000000000u64 && rem_unvisited <= 1000000000u32
+    requires stack_depth <= stack.length && stack_depth <= 1000000000u64 && remaining_unvisited <= 1000000000u32
     reaches none
-    terminates by 3u64 * (rem_unvisited as u64) + top
+    terminates by 3u64 * (remaining_unvisited as u64) + stack_depth
 {
-    match top == 0u64 {
+    match stack_depth == 0u64 {
         true -> PickSplitResult { ok: true, atom: INVALID_U32 },
         _ -> {
-            let next_top: u64 = top - 1u64;
-            let term: u32 = stack[next_top];
-            match term >= h.term_count || (term as u64) >= terms.length {
-                true -> first_bool_atom_stack_slice(h, terms, stack, next_top, visited, rem_unvisited),
+            let top_index: u64 = stack_depth - 1u64;
+            let term: u32 = stack[top_index];
+            match term >= header.term_count || (term as u64) >= terms.length {
+                true -> first_bool_atom_stack_slice(header, terms, stack, top_index, visited, remaining_unvisited),
                 _ ->
                     match (term as u64) >= visited.length {
                         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
                         _ ->
                             match visited[term as u64] {
-                                true -> first_bool_atom_stack_slice(h, terms, stack, next_top, visited, rem_unvisited),
+                                true -> first_bool_atom_stack_slice(header, terms, stack, top_index, visited, remaining_unvisited),
                                 _ ->
-                                    match rem_unvisited == 0u32 {
+                                    match remaining_unvisited == 0u32 {
                                         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
                                         _ -> {
                                             visited[term as u64] = true;
-                                            let next_rem: u32 = rem_unvisited - 1u32;
+                                            let next_remaining_unvisited: u32 = remaining_unvisited - 1u32;
                                             let row: TermRow = terms[term as u64];
                                             match row.kind {
                                                 2u8 -> PickSplitResult { ok: true, atom: term },
@@ -536,34 +537,55 @@ machine first_bool_atom_stack_slice(
                                                 8u8 -> PickSplitResult { ok: true, atom: term },
                                                 9u8 -> PickSplitResult { ok: true, atom: term },
                                                 5u8 ->
-                                                    match next_top + 2u64 >= stack.length || next_top + 3u64 > 1000000000u64 {
+                                                    match top_index + 2u64 >= stack.length || top_index + 3u64 > 1000000000u64 {
                                                         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
                                                         _ -> {
-                                                            stack[next_top] = row.c;
-                                                            stack[next_top + 1u64] = row.b;
-                                                            stack[next_top + 2u64] = row.a;
-                                                            first_bool_atom_stack_slice(h, terms, stack, next_top + 3u64, visited, next_rem)
+                                                            stack[top_index] = row.c;
+                                                            stack[top_index + 1u64] = row.b;
+                                                            stack[top_index + 2u64] = row.a;
+                                                            first_bool_atom_stack_slice(
+                                                                header,
+                                                                terms,
+                                                                stack,
+                                                                top_index + 3u64,
+                                                                visited,
+                                                                next_remaining_unvisited
+                                                            )
                                                         }
                                                     },
                                                 6u8 ->
-                                                    match next_top + 1u64 >= stack.length || next_top + 2u64 > 1000000000u64 {
+                                                    match top_index + 1u64 >= stack.length || top_index + 2u64 > 1000000000u64 {
                                                         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
                                                         _ -> {
-                                                            stack[next_top] = row.b;
-                                                            stack[next_top + 1u64] = row.a;
-                                                            first_bool_atom_stack_slice(h, terms, stack, next_top + 2u64, visited, next_rem)
+                                                            stack[top_index] = row.b;
+                                                            stack[top_index + 1u64] = row.a;
+                                                            first_bool_atom_stack_slice(
+                                                                header,
+                                                                terms,
+                                                                stack,
+                                                                top_index + 2u64,
+                                                                visited,
+                                                                next_remaining_unvisited
+                                                            )
                                                         }
                                                     },
                                                 10u8 ->
-                                                    match next_top + 1u64 >= stack.length || next_top + 2u64 > 1000000000u64 {
+                                                    match top_index + 1u64 >= stack.length || top_index + 2u64 > 1000000000u64 {
                                                         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
                                                         _ -> {
-                                                            stack[next_top] = row.b;
-                                                            stack[next_top + 1u64] = row.a;
-                                                            first_bool_atom_stack_slice(h, terms, stack, next_top + 2u64, visited, next_rem)
+                                                            stack[top_index] = row.b;
+                                                            stack[top_index + 1u64] = row.a;
+                                                            first_bool_atom_stack_slice(
+                                                                header,
+                                                                terms,
+                                                                stack,
+                                                                top_index + 2u64,
+                                                                visited,
+                                                                next_remaining_unvisited
+                                                            )
                                                         }
                                                     },
-                                                _ -> first_bool_atom_stack_slice(h, terms, stack, next_top, visited, next_rem)
+                                                _ -> first_bool_atom_stack_slice(header, terms, stack, top_index, visited, next_remaining_unvisited)
                                             }
                                         }
                                     }
@@ -575,7 +597,7 @@ machine first_bool_atom_stack_slice(
 }
 
 machine first_bool_atom_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
     term: u32,
     stack: @mutable [u32],
@@ -583,70 +605,84 @@ machine first_bool_atom_slice(
 ) -> PickSplitResult
     reaches none
 {
-    match stack.length == 0u64 || (h.term_count as u64) > visited.length || h.term_count > 1000000000u32 {
+    match stack.length == 0u64 || (header.term_count as u64) > visited.length || header.term_count > 1000000000u32 {
         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
         _ -> {
-            clear_bool_prefix_loop(visited, h.term_count as u64, 0u64);
+            clear_bool_prefix(visited, header.term_count as u64, 0u64);
             stack[0u64] = term;
-            first_bool_atom_stack_slice(h, terms, stack, 1u64, visited, h.term_count)
+            first_bool_atom_stack_slice(header, terms, stack, 1u64, visited, header.term_count)
         }
     }
 }
 
-machine pick_split_ctx_loop_slice(
-    h: @TransportArenaHeader,
+machine find_split_atom_in_context(
+    header: @TransportArenaHeader,
     terms: @[TermRow],
-    ctx: @[CtxEntry],
+    context: @[CtxEntry],
     ctx_len: u32,
-    idx: u32,
+    entry_index: u32,
     stack: @mutable [u32],
     visited: @mutable [bool]
 ) -> PickSplitResult
-    requires idx <= ctx_len
+    requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - idx
+    terminates by ctx_len - entry_index
 {
-    match idx >= ctx_len || (idx as u64) >= ctx.length {
+    match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> PickSplitResult { ok: true, atom: INVALID_U32 },
         _ -> {
-            let ty: u32 = ctx[idx as u64].ty;
-            let step: PickSplitResult = match ty < h.term_count && (ty as u64) < terms.length {
+            let entry_type: u32 = context[entry_index as u64].ty;
+            let step: PickSplitResult = match entry_type < header.term_count && (entry_type as u64) < terms.length {
                 true -> {
-                    let row: TermRow = terms[ty as u64];
+                    let row: TermRow = terms[entry_type as u64];
                     match row.kind == TK_ID && row.carrier == CARRIER_TWO {
                         true -> {
-                            let l_lit: bool = two_literal_code_slice(h, row.a) < 2u8;
-                            let r_lit: bool = two_literal_code_slice(h, row.b) < 2u8;
-                            match l_lit || r_lit {
+                            let left_is_literal: bool = two_literal_code_slice(header, row.a) < 2u8;
+                            let right_is_literal: bool = two_literal_code_slice(header, row.b) < 2u8;
+                            match left_is_literal || right_is_literal {
                                 true -> {
-                                    let expr: u32 = match l_lit {
+                                    let expr: u32 = match left_is_literal {
                                         true -> row.b,
                                         _ -> row.a
                                     };
-                                    let cand: PickSplitResult = first_bool_atom_slice(h, terms, expr, stack, visited);
-                                    match !cand.ok {
-                                        true -> cand,
+                                    let candidate: PickSplitResult = first_bool_atom_slice(header, terms, expr, stack, visited);
+                                    match !candidate.ok {
+                                        true -> candidate,
                                         _ ->
-                                            match cand.atom != INVALID_U32 && !ctx_has_two_lit_slice(h, terms, ctx, ctx_len, cand.atom, 0u32) {
-                                                true -> cand,
+                                            match candidate.atom != INVALID_U32 && !ctx_has_two_lit_slice(header, terms, context, ctx_len, candidate.atom, 0u32) {
+                                                true -> candidate,
                                                 _ -> PickSplitResult { ok: true, atom: INVALID_U32 }
                                             }
                                     }
                                 },
                                 _ -> {
-                                    let c1: PickSplitResult = first_bool_atom_slice(h, terms, row.a, stack, visited);
-                                    match !c1.ok {
-                                        true -> c1,
+                                    let left_candidate: PickSplitResult = first_bool_atom_slice(header, terms, row.a, stack, visited);
+                                    match !left_candidate.ok {
+                                        true -> left_candidate,
                                         _ ->
-                                            match c1.atom != INVALID_U32 && !ctx_has_two_lit_slice(h, terms, ctx, ctx_len, c1.atom, 0u32) {
-                                                true -> c1,
+                                            match left_candidate.atom != INVALID_U32 && !ctx_has_two_lit_slice(
+                                                    header,
+                                                    terms,
+                                                    context,
+                                                    ctx_len,
+                                                    left_candidate.atom,
+                                                    0u32
+                                                ) {
+                                                true -> left_candidate,
                                                 _ -> {
-                                                    let c2: PickSplitResult = first_bool_atom_slice(h, terms, row.b, stack, visited);
-                                                    match !c2.ok {
-                                                        true -> c2,
+                                                    let right_candidate: PickSplitResult = first_bool_atom_slice(header, terms, row.b, stack, visited);
+                                                    match !right_candidate.ok {
+                                                        true -> right_candidate,
                                                         _ ->
-                                                            match c2.atom != INVALID_U32 && !ctx_has_two_lit_slice(h, terms, ctx, ctx_len, c2.atom, 0u32) {
-                                                                true -> c2,
+                                                            match right_candidate.atom != INVALID_U32 && !ctx_has_two_lit_slice(
+                                                                    header,
+                                                                    terms,
+                                                                    context,
+                                                                    ctx_len,
+                                                                    right_candidate.atom,
+                                                                    0u32
+                                                                ) {
+                                                                true -> right_candidate,
                                                                 _ -> PickSplitResult { ok: true, atom: INVALID_U32 }
                                                             }
                                                     }
@@ -663,16 +699,16 @@ machine pick_split_ctx_loop_slice(
             };
             match !step.ok || step.atom != INVALID_U32 {
                 true -> step,
-                _ -> pick_split_ctx_loop_slice(h, terms, ctx, ctx_len, idx + 1u32, stack, visited)
+                _ -> find_split_atom_in_context(header, terms, context, ctx_len, entry_index + 1u32, stack, visited)
             }
         }
     }
 }
 
 public machine pick_two_split_atom_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
-    ctx: @[CtxEntry],
+    context: @[CtxEntry],
     ctx_len: u32,
     goal: u32,
     stack: @mutable [u32],
@@ -680,15 +716,15 @@ public machine pick_two_split_atom_slice(
 ) -> PickSplitResult
     reaches none
 {
-    let from_ctx: PickSplitResult = pick_split_ctx_loop_slice(h, terms, ctx, ctx_len, 0u32, stack, visited);
+    let from_ctx: PickSplitResult = find_split_atom_in_context(header, terms, context, ctx_len, 0u32, stack, visited);
     match !from_ctx.ok || from_ctx.atom != INVALID_U32 {
         true -> from_ctx,
         _ -> {
-            let from_goal: PickSplitResult = first_bool_atom_slice(h, terms, goal, stack, visited);
+            let from_goal: PickSplitResult = first_bool_atom_slice(header, terms, goal, stack, visited);
             match !from_goal.ok {
                 true -> from_goal,
                 _ ->
-                    match from_goal.atom != INVALID_U32 && !ctx_has_two_lit_slice(h, terms, ctx, ctx_len, from_goal.atom, 0u32) {
+                    match from_goal.atom != INVALID_U32 && !ctx_has_two_lit_slice(header, terms, context, ctx_len, from_goal.atom, 0u32) {
                         true -> from_goal,
                         _ -> PickSplitResult { ok: true, atom: INVALID_U32 }
                     }
@@ -698,44 +734,44 @@ public machine pick_two_split_atom_slice(
 }
 
 public machine pick_two_split_atom(
-    a: @TransportArena,
-    ctx: @[CtxEntry],
+    arena: @TransportArena,
+    context: @[CtxEntry],
     ctx_len: u32,
     goal: u32
 ) -> u32
     reaches none
 {
-    let h: TransportArenaHeader = arena_to_header(a);
+    let header: TransportArenaHeader = arena_to_header(arena);
     mutable stack: [u32; 32];
     mutable visited: [bool; 128] = zero_value::<[bool; 128]>();
-    let res: PickSplitResult = pick_two_split_atom_slice(@h, @a.terms[..], ctx, ctx_len, goal, @mutable stack[..], @mutable visited[..]);
-    res.atom
+    let split_result: PickSplitResult = pick_two_split_atom_slice(@header, @arena.terms[..], context, ctx_len, goal, @mutable stack[..], @mutable visited[..]);
+    split_result.atom
 }
 
-machine lookup_rw_memo(
+machine lookup_rewrite_memo(
     memo: @[RewriteMemoRow],
     memo_len: u32,
     orig: u32,
     depth: u32,
-    idx: u32
+    memo_index: u32
 ) -> u32
-    requires idx <= memo_len
+    requires memo_index <= memo_len
     reaches none
-    terminates by memo_len - idx
+    terminates by memo_len - memo_index
 {
-    match idx >= memo_len || (idx as u64) >= memo.length {
+    match memo_index >= memo_len || (memo_index as u64) >= memo.length {
         true -> INVALID_U32,
         _ -> {
-            let row: RewriteMemoRow = memo[idx as u64];
+            let row: RewriteMemoRow = memo[memo_index as u64];
             match row.valid && row.orig == orig && row.depth == depth {
-                true -> idx,
-                _ -> lookup_rw_memo(memo, memo_len, orig, depth, idx + 1u32)
+                true -> memo_index,
+                _ -> lookup_rewrite_memo(memo, memo_len, orig, depth, memo_index + 1u32)
             }
         }
     }
 }
 
-machine record_rw_memo(
+machine record_rewrite_memo(
     memo: @mutable [RewriteMemoRow],
     memo_len: @mutable [u32],
     orig: u32,
@@ -746,24 +782,24 @@ machine record_rw_memo(
     requires memo_len.length >= 1u64
     reaches none
 {
-    let n: u32 = memo_len[0u64];
-    match (n as u64) < memo.length && n < INVALID_U32 {
+    let memo_count: u32 = memo_len[0u64];
+    match (memo_count as u64) < memo.length && memo_count < INVALID_U32 {
         true -> {
-            memo[n as u64] = RewriteMemoRow {
+            memo[memo_count as u64] = RewriteMemoRow {
                 valid: true,
                 orig: orig,
                 depth: depth,
                 rewritten: rewritten,
                 context: context
             };
-            memo_len[0u64] = n + 1u32;
+            memo_len[0u64] = memo_count + 1u32;
         },
         _ -> {}
     };
 }
 
 public machine intern_unsigned_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     value: u64
 ) -> u32
@@ -773,8 +809,8 @@ public machine intern_unsigned_slice(
         true -> TK_HIGH_UNSIGNED,
         false -> TK_INT_LIT
     };
-    let low: u64 = value & 9223372036854775807u64;
-    arena_intern_slice(h, terms, TermRow { kind: kind, carrier: CARRIER_INT, a: 0u32, b: 0u32, c: 0u32, int_val: low as i64 })
+    let low_bits: u64 = value & 9223372036854775807u64;
+    arena_intern_slice(header, terms, TermRow { kind: kind, carrier: CARRIER_INT, a: 0u32, b: 0u32, c: 0u32, int_val: low_bits as i64 })
 }
 
 public machine intern_unsigned(
@@ -783,10 +819,10 @@ public machine intern_unsigned(
 ) -> u32
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(arena);
-    let res: u32 = intern_unsigned_slice(@mutable h, @mutable arena.terms[..], value);
-    header_to_arena(arena, h);
-    res
+    mutable header: TransportArenaHeader = arena_to_header(arena);
+    let term_id: u32 = intern_unsigned_slice(@mutable header, @mutable arena.terms[..], value);
+    header_to_arena(arena, header);
+    term_id
 }
 
 machine is_integer_literal(
@@ -798,25 +834,25 @@ machine is_integer_literal(
 // Float literals carry a raw integer term in a and the meaning in b.
 // Only the raw component can reduce a bits projection after substitution.
 public machine closed_integer_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
     term: u32
 ) -> u32
     reaches none
 {
     transition {
-        term >= h.term_count || (term as u64) >= terms.length -> INVALID_U32,
+        term >= header.term_count || (term as u64) >= terms.length -> INVALID_U32,
         _ -> {
             let projection: TermRow = terms[term as u64];
             let source: u32 = projection.a;
             transition {
                 is_integer_literal(projection) -> term,
-                projection.kind != TK_FST || projection.carrier != CARRIER_INT || source >= h.term_count || (source as u64) >= terms.length -> INVALID_U32,
+                projection.kind != TK_FST || projection.carrier != CARRIER_INT || source >= header.term_count || (source as u64) >= terms.length -> INVALID_U32,
                 _ -> {
                     let literal: TermRow = terms[source as u64];
                     let bits: u32 = literal.a;
                     transition {
-                        literal.kind != TK_FLOAT_LITERAL || literal.carrier != CARRIER_FLOAT || bits >= h.term_count || (bits as u64) >= terms.length ->
+                        literal.kind != TK_FLOAT_LITERAL || literal.carrier != CARRIER_FLOAT || bits >= header.term_count || (bits as u64) >= terms.length ->
                             INVALID_U32,
                         _ -> {
                             let first: TermRow = terms[bits as u64];
@@ -838,12 +874,12 @@ public machine closed_integer(
 ) -> u32
     reaches none
 {
-    let h: TransportArenaHeader = arena_to_header(arena);
-    closed_integer_slice(@h, @arena.terms[..], term)
+    let header: TransportArenaHeader = arena_to_header(arena);
+    closed_integer_slice(@header, @arena.terms[..], term)
 }
 
 machine closed_order_contradicts_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
     left: u32,
     right: u32,
@@ -851,10 +887,10 @@ machine closed_order_contradicts_slice(
 ) -> bool
     reaches none
 {
-    let lower: u32 = closed_integer_slice(h, terms, left);
-    let upper: u32 = closed_integer_slice(h, terms, right);
+    let lower: u32 = closed_integer_slice(header, terms, left);
+    let upper: u32 = closed_integer_slice(header, terms, right);
     transition {
-        lower >= h.term_count || (lower as u64) >= terms.length || upper >= h.term_count || (upper as u64) >= terms.length -> false,
+        lower >= header.term_count || (lower as u64) >= terms.length || upper >= header.term_count || (upper as u64) >= terms.length -> false,
         _ -> {
             let first: TermRow = terms[lower as u64];
             let last: TermRow = terms[upper as u64];
@@ -870,7 +906,7 @@ machine closed_order_contradicts_slice(
 // Rebuild the rewritten term and its one-hole context using the same
 // child order. Unary projections leave the unused fields intact.
 machine rebuild_children_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     row: TermRow,
     children: @[u32],
@@ -886,16 +922,16 @@ machine rebuild_children_slice(
             mutable rebuilt: TermRow = row;
             rebuilt.a = children[start];
             transition {
-                arity == 1u32 -> arena_intern_slice(h, terms, rebuilt),
+                arity == 1u32 -> arena_intern_slice(header, terms, rebuilt),
                 start + 1u64 >= children.length -> INVALID_U32,
                 _ -> {
                     rebuilt.b = children[start + 1u64];
                     transition {
-                        arity == 2u32 -> arena_intern_slice(h, terms, rebuilt),
+                        arity == 2u32 -> arena_intern_slice(header, terms, rebuilt),
                         start + 2u64 >= children.length -> INVALID_U32,
                         _ -> {
                             rebuilt.c = children[start + 2u64];
-                            arena_intern_slice(h, terms, rebuilt)
+                            arena_intern_slice(header, terms, rebuilt)
                         }
                     }
                 }
@@ -914,7 +950,7 @@ public data RwWorkItem [copy] {
 // Iterative, memoized simultaneous term rewriting + 1-hole de Bruijn context extraction.
 // Mirrors `Denotation::replacement_context_memo` with exact binder depth shift.
 machine replacement_context_stack_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     from: u32,
     to: u32,
@@ -925,11 +961,11 @@ machine replacement_context_stack_slice(
     done_ctx: @mutable [u32],
     work_len: u64,
     done_len: u64,
-    rem_expands: u32
+    remaining_expansions: u32
 ) -> RewritePair
-    requires memo_len.length >= 1u64 && work_len <= work.length && work_len <= 1000000000u64 && rem_expands <= 1000000000u32
+    requires memo_len.length >= 1u64 && work_len <= work.length && work_len <= 1000000000u64 && remaining_expansions <= 1000000000u32
     reaches none
-    terminates by 4u64 * (rem_expands as u64) + work_len
+    terminates by 4u64 * (remaining_expansions as u64) + work_len
 {
     match work_len == 0u64 {
         true ->
@@ -938,13 +974,13 @@ machine replacement_context_stack_slice(
                 _ -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 }
             },
         _ -> {
-            let top_w: u64 = work_len - 1u64;
-            let item: RwWorkItem = work[top_w];
+            let top_index: u64 = work_len - 1u64;
+            let item: RwWorkItem = work[top_index];
             match item.is_close {
                 true -> {
                     let arity: u32 = item.arity as u32;
                     let arity_u64: u64 = arity as u64;
-                    match item.orig >= h.term_count || (item.orig as u64) >= terms.length || done_len < arity_u64 || done_len >= 1000000000u64 {
+                    match item.orig >= header.term_count || (item.orig as u64) >= terms.length || done_len < arity_u64 || done_len >= 1000000000u64 {
                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                         _ -> {
                             let start: u64 = done_len - arity_u64;
@@ -953,16 +989,16 @@ machine replacement_context_stack_slice(
                             match start >= done_rw.length || start >= done_ctx.length {
                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                 false -> {
-                                    let rewritten: u32 = rebuild_children_slice(h, terms, row, done_rw, start, arity);
-                                    let context: u32 = rebuild_children_slice(h, terms, row, done_ctx, start, arity);
+                                    let rewritten: u32 = rebuild_children_slice(header, terms, row, done_rw, start, arity);
+                                    let context: u32 = rebuild_children_slice(header, terms, row, done_ctx, start, arity);
                                     match rewritten == INVALID_U32 || context == INVALID_U32 {
                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                         _ -> {
-                                            record_rw_memo(memo, memo_len, item.orig, item.depth, rewritten, context);
+                                            record_rewrite_memo(memo, memo_len, item.orig, item.depth, rewritten, context);
                                             done_rw[start] = rewritten;
                                             done_ctx[start] = context;
                                             replacement_context_stack_slice(
-                                                h,
+                                                header,
                                                 terms,
                                                 from,
                                                 to,
@@ -971,9 +1007,9 @@ machine replacement_context_stack_slice(
                                                 work,
                                                 done_rw,
                                                 done_ctx,
-                                                top_w,
+                                                top_index,
                                                 next_done,
-                                                rem_expands
+                                                remaining_expansions
                                             )
                                         }
                                     }
@@ -983,18 +1019,18 @@ machine replacement_context_stack_slice(
                     }
                 },
                 _ -> {
-                    let mcount: u32 = memo_len[0u64];
-                    let hit: u32 = lookup_rw_memo(memo, mcount, item.orig, item.depth, 0u32);
-                    match hit != INVALID_U32 && (hit as u64) < memo.length {
+                    let memo_count: u32 = memo_len[0u64];
+                    let hit_index: u32 = lookup_rewrite_memo(memo, memo_count, item.orig, item.depth, 0u32);
+                    match hit_index != INVALID_U32 && (hit_index as u64) < memo.length {
                         true ->
                             match done_len >= done_rw.length || done_len >= done_ctx.length || done_len >= 1000000000u64 {
                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                 _ -> {
-                                    let r: RewriteMemoRow = memo[hit as u64];
-                                    done_rw[done_len] = r.rewritten;
-                                    done_ctx[done_len] = r.context;
+                                    let memo_entry: RewriteMemoRow = memo[hit_index as u64];
+                                    done_rw[done_len] = memo_entry.rewritten;
+                                    done_ctx[done_len] = memo_entry.context;
                                     replacement_context_stack_slice(
-                                        h,
+                                        header,
                                         terms,
                                         from,
                                         to,
@@ -1003,21 +1039,21 @@ machine replacement_context_stack_slice(
                                         work,
                                         done_rw,
                                         done_ctx,
-                                        top_w,
+                                        top_index,
                                         done_len + 1u64,
-                                        rem_expands
+                                        remaining_expansions
                                     )
                                 }
                             },
                         _ ->
-                            match item.orig >= h.term_count || (item.orig as u64) >= terms.length {
+                            match item.orig >= header.term_count || (item.orig as u64) >= terms.length {
                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                 _ ->
                                     match item.orig == from {
                                         true -> {
                                             let hole_carrier: u8 = terms[item.orig as u64].carrier;
                                             let hole: u32 = arena_intern_slice(
-                                                h,
+                                                header,
                                                 terms,
                                                 TermRow {
                                                     kind: TK_VAR,
@@ -1031,11 +1067,11 @@ machine replacement_context_stack_slice(
                                             match hole == INVALID_U32 || done_len >= done_rw.length || done_len >= done_ctx.length || done_len >= 1000000000u64 {
                                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                 _ -> {
-                                                    record_rw_memo(memo, memo_len, item.orig, item.depth, to, hole);
+                                                    record_rewrite_memo(memo, memo_len, item.orig, item.depth, to, hole);
                                                     done_rw[done_len] = to;
                                                     done_ctx[done_len] = hole;
                                                     replacement_context_stack_slice(
-                                                        h,
+                                                        header,
                                                         terms,
                                                         from,
                                                         to,
@@ -1044,9 +1080,9 @@ machine replacement_context_stack_slice(
                                                         work,
                                                         done_rw,
                                                         done_ctx,
-                                                        top_w,
+                                                        top_index,
                                                         done_len + 1u64,
-                                                        rem_expands
+                                                        remaining_expansions
                                                     )
                                                 }
                                             }
@@ -1055,34 +1091,35 @@ machine replacement_context_stack_slice(
                                             let row: TermRow = terms[item.orig as u64];
                                             match row.kind {
                                                 4u8 -> {
-                                                    let shifted_p: u32 = match row.a >= item.depth && row.a < INVALID_U32 {
+                                                    let shifted_index: u32 = match row.a >= item.depth && row.a < INVALID_U32 {
                                                         true -> row.a + 1u32,
                                                         _ -> row.a
                                                     };
-                                                    let ctx_v: u32 = match shifted_p == row.a {
+                                                    let context_var: u32 = match shifted_index == row.a {
                                                         true -> item.orig,
                                                         _ ->
                                                             arena_intern_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 TermRow {
                                                                     kind: TK_VAR,
                                                                     carrier: row.carrier,
-                                                                    a: shifted_p,
+                                                                    a: shifted_index,
                                                                     b: 0u32,
                                                                     c: 0u32,
                                                                     int_val: 0i64
                                                                 }
                                                             )
                                                     };
-                                                    match ctx_v == INVALID_U32 || done_len >= done_rw.length || done_len >= done_ctx.length || done_len >= 1000000000u64 {
+                                                    match context_var == INVALID_U32 || done_len >= done_rw.length || done_len >= done_ctx.length
+                                                            || done_len >= 1000000000u64 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            record_rw_memo(memo, memo_len, item.orig, item.depth, item.orig, ctx_v);
+                                                            record_rewrite_memo(memo, memo_len, item.orig, item.depth, item.orig, context_var);
                                                             done_rw[done_len] = item.orig;
-                                                            done_ctx[done_len] = ctx_v;
+                                                            done_ctx[done_len] = context_var;
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1091,28 +1128,28 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w,
+                                                                top_index,
                                                                 done_len + 1u64,
-                                                                rem_expands
+                                                                remaining_expansions
                                                             )
                                                         }
                                                     }
                                                 },
                                                 5u8 ->
-                                                    match top_w + 3u64 >= work.length || top_w + 4u64 > 1000000000u64 || rem_expands == 0u32 {
+                                                    match top_index + 3u64 >= work.length || top_index + 4u64 > 1000000000u64 || remaining_expansions == 0u32 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            work[top_w] = RwWorkItem {
+                                                            work[top_index] = RwWorkItem {
                                                                 is_close: true,
                                                                 orig: item.orig,
                                                                 depth: item.depth,
                                                                 arity: 3u8
                                                             };
-                                                            work[top_w + 1u64] = RwWorkItem { is_close: false, orig: row.c, depth: item.depth, arity: 0u8 };
-                                                            work[top_w + 2u64] = RwWorkItem { is_close: false, orig: row.b, depth: item.depth, arity: 0u8 };
-                                                            work[top_w + 3u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 1u64] = RwWorkItem { is_close: false, orig: row.c, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 2u64] = RwWorkItem { is_close: false, orig: row.b, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 3u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1121,25 +1158,25 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w + 4u64,
+                                                                top_index + 4u64,
                                                                 done_len,
-                                                                rem_expands - 1u32
+                                                                remaining_expansions - 1u32
                                                             )
                                                         }
                                                     },
                                                 16u8 ->
-                                                    match top_w + 1u64 >= work.length || top_w + 2u64 > 1000000000u64 || rem_expands == 0u32 {
+                                                    match top_index + 1u64 >= work.length || top_index + 2u64 > 1000000000u64 || remaining_expansions == 0u32 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            work[top_w] = RwWorkItem {
+                                                            work[top_index] = RwWorkItem {
                                                                 is_close: true,
                                                                 orig: item.orig,
                                                                 depth: item.depth,
                                                                 arity: 1u8
                                                             };
-                                                            work[top_w + 1u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 1u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1148,32 +1185,38 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w + 2u64,
+                                                                top_index + 2u64,
                                                                 done_len,
-                                                                rem_expands - 1u32
+                                                                remaining_expansions - 1u32
                                                             )
                                                         }
                                                     },
                                                 15u8 -> {
-                                                    let cur_depth: u32 = item.depth;
-                                                    match top_w + 2u64 >= work.length || top_w + 3u64 > 1000000000u64 || rem_expands == 0u32 || cur_depth >= INVALID_U32 {
+                                                    let current_depth: u32 = item.depth;
+                                                    match top_index + 2u64 >= work.length || top_index + 3u64 > 1000000000u64 || remaining_expansions == 0u32
+                                                            || current_depth >= INVALID_U32 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            work[top_w] = RwWorkItem {
+                                                            work[top_index] = RwWorkItem {
                                                                 is_close: true,
                                                                 orig: item.orig,
-                                                                depth: cur_depth,
+                                                                depth: current_depth,
                                                                 arity: 2u8
                                                             };
-                                                            work[top_w + 1u64] = RwWorkItem {
+                                                            work[top_index + 1u64] = RwWorkItem {
                                                                 is_close: false,
                                                                 orig: row.b,
-                                                                depth: cur_depth + 1u32,
+                                                                depth: current_depth + 1u32,
                                                                 arity: 0u8
                                                             };
-                                                            work[top_w + 2u64] = RwWorkItem { is_close: false, orig: row.a, depth: cur_depth, arity: 0u8 };
+                                                            work[top_index + 2u64] = RwWorkItem {
+                                                                is_close: false,
+                                                                orig: row.a,
+                                                                depth: current_depth,
+                                                                arity: 0u8
+                                                            };
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1182,27 +1225,27 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w + 3u64,
+                                                                top_index + 3u64,
                                                                 done_len,
-                                                                rem_expands - 1u32
+                                                                remaining_expansions - 1u32
                                                             )
                                                         }
                                                     }
                                                 },
                                                 6u8 ->
-                                                    match top_w + 2u64 >= work.length || top_w + 3u64 > 1000000000u64 || rem_expands == 0u32 {
+                                                    match top_index + 2u64 >= work.length || top_index + 3u64 > 1000000000u64 || remaining_expansions == 0u32 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            work[top_w] = RwWorkItem {
+                                                            work[top_index] = RwWorkItem {
                                                                 is_close: true,
                                                                 orig: item.orig,
                                                                 depth: item.depth,
                                                                 arity: 2u8
                                                             };
-                                                            work[top_w + 1u64] = RwWorkItem { is_close: false, orig: row.b, depth: item.depth, arity: 0u8 };
-                                                            work[top_w + 2u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 1u64] = RwWorkItem { is_close: false, orig: row.b, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 2u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1211,26 +1254,26 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w + 3u64,
+                                                                top_index + 3u64,
                                                                 done_len,
-                                                                rem_expands - 1u32
+                                                                remaining_expansions - 1u32
                                                             )
                                                         }
                                                     },
                                                 10u8 ->
-                                                    match top_w + 2u64 >= work.length || top_w + 3u64 > 1000000000u64 || rem_expands == 0u32 {
+                                                    match top_index + 2u64 >= work.length || top_index + 3u64 > 1000000000u64 || remaining_expansions == 0u32 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            work[top_w] = RwWorkItem {
+                                                            work[top_index] = RwWorkItem {
                                                                 is_close: true,
                                                                 orig: item.orig,
                                                                 depth: item.depth,
                                                                 arity: 2u8
                                                             };
-                                                            work[top_w + 1u64] = RwWorkItem { is_close: false, orig: row.b, depth: item.depth, arity: 0u8 };
-                                                            work[top_w + 2u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 1u64] = RwWorkItem { is_close: false, orig: row.b, depth: item.depth, arity: 0u8 };
+                                                            work[top_index + 2u64] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1239,9 +1282,9 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w + 3u64,
+                                                                top_index + 3u64,
                                                                 done_len,
-                                                                rem_expands - 1u32
+                                                                remaining_expansions - 1u32
                                                             )
                                                         }
                                                     },
@@ -1249,11 +1292,11 @@ machine replacement_context_stack_slice(
                                                     match done_len >= done_rw.length || done_len >= done_ctx.length || done_len >= 1000000000u64 {
                                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                         _ -> {
-                                                            record_rw_memo(memo, memo_len, item.orig, item.depth, item.orig, item.orig);
+                                                            record_rewrite_memo(memo, memo_len, item.orig, item.depth, item.orig, item.orig);
                                                             done_rw[done_len] = item.orig;
                                                             done_ctx[done_len] = item.orig;
                                                             replacement_context_stack_slice(
-                                                                h,
+                                                                header,
                                                                 terms,
                                                                 from,
                                                                 to,
@@ -1262,9 +1305,9 @@ machine replacement_context_stack_slice(
                                                                 work,
                                                                 done_rw,
                                                                 done_ctx,
-                                                                top_w,
+                                                                top_index,
                                                                 done_len + 1u64,
-                                                                rem_expands
+                                                                remaining_expansions
                                                             )
                                                         }
                                                     }
@@ -1280,7 +1323,7 @@ machine replacement_context_stack_slice(
 }
 
 public machine replacement_context_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     orig: u32,
     from: u32,
@@ -1303,13 +1346,13 @@ public machine replacement_context_slice(
                 true -> max_expands,
                 _ -> 1000000000u32
             };
-            replacement_context_stack_slice(h, terms, from, to, memo, @mutable memo_len[..], work, done_rw, done_ctx, 1u64, 0u64, clamped_expands)
+            replacement_context_stack_slice(header, terms, from, to, memo, @mutable memo_len[..], work, done_rw, done_ctx, 1u64, 0u64, clamped_expands)
         }
     }
 }
 
 public machine replacement_context(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     orig: u32,
     from: u32,
     to: u32,
@@ -1317,14 +1360,14 @@ public machine replacement_context(
 ) -> RewritePair
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
+    mutable header: TransportArenaHeader = arena_to_header(arena);
     mutable memo: [RewriteMemoRow; 64];
     mutable work: [RwWorkItem; 64];
     mutable done_rw: [u32; 64];
     mutable done_ctx: [u32; 64];
-    let res: RewritePair = replacement_context_slice(
-        @mutable h,
-        @mutable a.terms[..],
+    let rewrite_result: RewritePair = replacement_context_slice(
+        @mutable header,
+        @mutable arena.terms[..],
         orig,
         from,
         to,
@@ -1335,8 +1378,8 @@ public machine replacement_context(
         @mutable done_rw[..],
         @mutable done_ctx[..]
     );
-    header_to_arena(a, h);
-    res
+    header_to_arena(arena, header);
+    rewrite_result
 }
 
 machine saturating_add_u32(
@@ -1357,26 +1400,26 @@ data SatState [copy] {
     overflow: bool;
 }
 
-machine push_ctx_if_new(
-    ctx: @mutable [CtxEntry],
+machine push_context_if_new(
+    context: @mutable [CtxEntry],
     state: @mutable SatState,
-    ty: u32,
-    ev: u32
+    entry_type: u32,
+    evidence: u32
 ) -> bool
     reaches none
 {
-    let n: u32 = state.ctx_len;
-    match ty == INVALID_U32 || ctx_has_type_loop(ctx, n, ty, 0u32) {
+    let entry_count: u32 = state.ctx_len;
+    match entry_type == INVALID_U32 || context_contains_type(context, entry_count, entry_type, 0u32) {
         true -> false,
         _ ->
-            match (n as u64) >= ctx.length || n >= 4294967294u32 {
+            match (entry_count as u64) >= context.length || entry_count >= 4294967294u32 {
                 true -> {
                     state.overflow = true;
                     false
                 },
                 _ -> {
-                    ctx[n as u64] = CtxEntry { ty: ty, ev: ev };
-                    state.ctx_len = n + 1u32;
+                    context[entry_count as u64] = CtxEntry { ty: entry_type, ev: evidence };
+                    state.ctx_len = entry_count + 1u32;
                     state.derived = saturating_add_u32(state.derived, 1u32);
                     true
                 }
@@ -1384,31 +1427,31 @@ machine push_ctx_if_new(
     }
 }
 
-machine unpack_hyps_loop_slice(
-    h: @mutable TransportArenaHeader,
+machine unpack_hypotheses_loop(
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     queue: @mutable [CtxEntry],
-    q_len: u64,
-    ctx: @mutable [CtxEntry],
+    queue_length: u64,
+    context: @mutable [CtxEntry],
     state: @mutable SatState,
     unpacked: @mutable [bool],
-    rem_unpacked: u32
+    remaining_unpacked: u32
 ) -> u8
-    requires q_len <= queue.length && q_len <= 1000000000u64 && rem_unpacked <= 1000000000u32
+    requires queue_length <= queue.length && queue_length <= 1000000000u64 && remaining_unpacked <= 1000000000u32
     reaches none
-    terminates by 2u64 * (rem_unpacked as u64) + q_len
+    terminates by 2u64 * (remaining_unpacked as u64) + queue_length
 {
-    match q_len == 0u64 {
+    match queue_length == 0u64 {
         true ->
             match state.overflow {
                 true -> SAT_ERR_CAPACITY,
                 _ -> SAT_OPEN
             },
         _ -> {
-            let top: u64 = q_len - 1u64;
-            let entry: CtxEntry = queue[top];
-            match entry.ty >= h.term_count || (entry.ty as u64) >= terms.length {
-                true -> unpack_hyps_loop_slice(h, terms, queue, top, ctx, state, unpacked, rem_unpacked),
+            let top_index: u64 = queue_length - 1u64;
+            let entry: CtxEntry = queue[top_index];
+            match entry.ty >= header.term_count || (entry.ty as u64) >= terms.length {
+                true -> unpack_hypotheses_loop(header, terms, queue, top_index, context, state, unpacked, remaining_unpacked),
                 _ ->
                     match (entry.ty as u64) >= unpacked.length {
                         true -> {
@@ -1421,31 +1464,40 @@ machine unpack_hyps_loop_slice(
                                 14u8 -> SAT_REFUTED_EMPTY,
                                 13u8 ->
                                     match unpacked[entry.ty as u64] {
-                                        true -> unpack_hyps_loop_slice(h, terms, queue, top, ctx, state, unpacked, rem_unpacked),
+                                        true -> unpack_hypotheses_loop(header, terms, queue, top_index, context, state, unpacked, remaining_unpacked),
                                         _ ->
-                                            match rem_unpacked == 0u32 || top + 1u64 >= queue.length || top + 2u64 > 1000000000u64 {
+                                            match remaining_unpacked == 0u32 || top_index + 1u64 >= queue.length || top_index + 2u64 > 1000000000u64 {
                                                 true -> {
                                                     state.overflow = true;
                                                     SAT_ERR_CAPACITY
                                                 },
                                                 _ -> {
                                                     unpacked[entry.ty as u64] = true;
-                                                    queue[top] = CtxEntry { ty: row.b, ev: saturating_add_u32(entry.ev, 2u32) };
-                                                    queue[top + 1u64] = CtxEntry { ty: row.a, ev: saturating_add_u32(entry.ev, 1u32) };
-                                                    unpack_hyps_loop_slice(h, terms, queue, top + 2u64, ctx, state, unpacked, rem_unpacked - 1u32)
+                                                    queue[top_index] = CtxEntry { ty: row.b, ev: saturating_add_u32(entry.ev, 2u32) };
+                                                    queue[top_index + 1u64] = CtxEntry { ty: row.a, ev: saturating_add_u32(entry.ev, 1u32) };
+                                                    unpack_hypotheses_loop(
+                                                        header,
+                                                        terms,
+                                                        queue,
+                                                        top_index + 2u64,
+                                                        context,
+                                                        state,
+                                                        unpacked,
+                                                        remaining_unpacked - 1u32
+                                                    )
                                                 }
                                             }
                                     },
                                 _ -> {
-                                    _ = push_ctx_if_new(ctx, state, entry.ty, entry.ev);
+                                    _ = push_context_if_new(context, state, entry.ty, entry.ev);
                                     match row.kind == TK_ID && row.carrier == CARRIER_TWO {
                                         true -> {
-                                            let sl: u32 = simplify_two_expr_slice(h, terms, row.a);
-                                            let sr: u32 = simplify_two_expr_slice(h, terms, row.b);
-                                            match sl != row.a || sr != row.b {
+                                            let simplified_left: u32 = simplify_two_expr_slice(header, terms, row.a);
+                                            let simplified_right: u32 = simplify_two_expr_slice(header, terms, row.b);
+                                            match simplified_left != row.a || simplified_right != row.b {
                                                 true -> {
-                                                    let simp: u32 = mk_id_two_slice(h, terms, sl, sr);
-                                                    _ = push_ctx_if_new(ctx, state, simp, entry.ev);
+                                                    let simplified_id: u32 = mk_id_two_slice(header, terms, simplified_left, simplified_right);
+                                                    _ = push_context_if_new(context, state, simplified_id, entry.ev);
                                                 },
                                                 _ -> {}
                                             };
@@ -1454,7 +1506,7 @@ machine unpack_hyps_loop_slice(
                                     };
                                     match state.overflow {
                                         true -> SAT_ERR_CAPACITY,
-                                        _ -> unpack_hyps_loop_slice(h, terms, queue, top, ctx, state, unpacked, rem_unpacked)
+                                        _ -> unpack_hypotheses_loop(header, terms, queue, top_index, context, state, unpacked, remaining_unpacked)
                                     }
                                 }
                             }
@@ -1465,48 +1517,48 @@ machine unpack_hyps_loop_slice(
     }
 }
 
-machine unwrap_not_pass_slice(
-    h: @mutable TransportArenaHeader,
+machine unwrap_negations_pass(
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
-    ctx: @mutable [CtxEntry],
+    context: @mutable [CtxEntry],
     state: @mutable SatState,
     limit: u32,
-    idx: u32
+    entry_index: u32
 )
-    requires idx <= limit
+    requires entry_index <= limit
     reaches none
-    terminates by limit - idx
+    terminates by limit - entry_index
 {
-    match idx >= limit || (idx as u64) >= ctx.length || state.overflow {
+    match entry_index >= limit || (entry_index as u64) >= context.length || state.overflow {
         true -> {},
         _ -> {
-            let entry: CtxEntry = ctx[idx as u64];
-            match entry.ty < h.term_count && (entry.ty as u64) < terms.length {
+            let entry: CtxEntry = context[entry_index as u64];
+            match entry.ty < header.term_count && (entry.ty as u64) < terms.length {
                 true -> {
                     let row: TermRow = terms[entry.ty as u64];
                     match row.kind == TK_ID && row.carrier == CARRIER_TWO {
                         true -> {
-                            let lc: u8 = two_literal_code_slice(h, row.a);
-                            let rc: u8 = two_literal_code_slice(h, row.b);
-                            let expr: u32 = match lc < 2u8 {
+                            let left_code: u8 = two_literal_code_slice(header, row.a);
+                            let right_code: u8 = two_literal_code_slice(header, row.b);
+                            let expr: u32 = match left_code < 2u8 {
                                 true -> row.b,
                                 _ -> row.a
                             };
-                            let lit_code: u8 = match lc < 2u8 {
-                                true -> lc,
-                                _ -> rc
+                            let lit_code: u8 = match left_code < 2u8 {
+                                true -> left_code,
+                                _ -> right_code
                             };
-                            match (lc < 2u8 || rc < 2u8) && !(lc < 2u8 && rc < 2u8) {
+                            match (left_code < 2u8 || right_code < 2u8) && !(left_code < 2u8 && right_code < 2u8) {
                                 true -> {
-                                    let inner: u32 = two_not_inner_slice(h, terms, expr);
+                                    let inner: u32 = two_not_inner_slice(header, terms, expr);
                                     match inner != INVALID_U32 {
                                         true -> {
                                             let flipped: u32 = match lit_code == 0u8 {
-                                                true -> h.two_one,
-                                                _ -> h.two_zero
+                                                true -> header.two_one,
+                                                _ -> header.two_zero
                                             };
-                                            let target: u32 = mk_id_two_slice(h, terms, inner, flipped);
-                                            _ = push_ctx_if_new(ctx, state, target, saturating_add_u32(entry.ev, 100u32));
+                                            let target: u32 = mk_id_two_slice(header, terms, inner, flipped);
+                                            _ = push_context_if_new(context, state, target, saturating_add_u32(entry.ev, 100u32));
                                         },
                                         _ -> {}
                                     };
@@ -1519,57 +1571,57 @@ machine unwrap_not_pass_slice(
                 },
                 _ -> {}
             };
-            unwrap_not_pass_slice(h, terms, ctx, state, limit, idx + 1u32)
+            unwrap_negations_pass(header, terms, context, state, limit, entry_index + 1u32)
         }
     }
 }
 
-machine promote_cmp_pass_slice(
-    h: @mutable TransportArenaHeader,
+machine promote_comparisons_pass(
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
-    ctx: @mutable [CtxEntry],
+    context: @mutable [CtxEntry],
     state: @mutable SatState,
     limit: u32,
-    idx: u32
+    entry_index: u32
 )
-    requires idx <= limit
+    requires entry_index <= limit
     reaches none
-    terminates by limit - idx
+    terminates by limit - entry_index
 {
-    match idx >= limit || (idx as u64) >= ctx.length || state.overflow {
+    match entry_index >= limit || (entry_index as u64) >= context.length || state.overflow {
         true -> {},
         _ -> {
-            let entry: CtxEntry = ctx[idx as u64];
-            match entry.ty < h.term_count && (entry.ty as u64) < terms.length {
+            let entry: CtxEntry = context[entry_index as u64];
+            match entry.ty < header.term_count && (entry.ty as u64) < terms.length {
                 true -> {
                     let row: TermRow = terms[entry.ty as u64];
                     match row.kind == TK_ID && row.carrier == CARRIER_TWO {
                         true -> {
-                            let lc: u8 = two_literal_code_slice(h, row.a);
-                            let rc: u8 = two_literal_code_slice(h, row.b);
-                            let expr: u32 = match lc < 2u8 {
+                            let left_code: u8 = two_literal_code_slice(header, row.a);
+                            let right_code: u8 = two_literal_code_slice(header, row.b);
+                            let expr: u32 = match left_code < 2u8 {
                                 true -> row.b,
                                 _ -> row.a
                             };
-                            let lit_true: bool = match lc < 2u8 {
-                                true -> lc == 1u8,
-                                _ -> rc == 1u8
+                            let lit_true: bool = match left_code < 2u8 {
+                                true -> left_code == 1u8,
+                                _ -> right_code == 1u8
                             };
-                            match (lc < 2u8 || rc < 2u8) && expr < h.term_count && (expr as u64) < terms.length {
+                            match (left_code < 2u8 || right_code < 2u8) && expr < header.term_count && (expr as u64) < terms.length {
                                 true -> {
-                                    let erow: TermRow = terms[expr as u64];
-                                    let promoted: u32 = match erow.kind {
+                                    let expr_row: TermRow = terms[expr as u64];
+                                    let promoted: u32 = match expr_row.kind {
                                         7u8 ->
                                             match lit_true {
                                                 true ->
                                                     arena_intern_slice(
-                                                        h,
+                                                        header,
                                                         terms,
                                                         TermRow {
                                                             kind: TK_ID,
                                                             carrier: CARRIER_INT,
-                                                            a: erow.a,
-                                                            b: erow.b,
+                                                            a: expr_row.a,
+                                                            b: expr_row.b,
                                                             c: 0u32,
                                                             int_val: 0i64
                                                         }
@@ -1580,26 +1632,26 @@ machine promote_cmp_pass_slice(
                                             match lit_true {
                                                 true ->
                                                     arena_intern_slice(
-                                                        h,
+                                                        header,
                                                         terms,
                                                         TermRow {
                                                             kind: TK_LT,
                                                             carrier: CARRIER_INT,
-                                                            a: erow.a,
-                                                            b: erow.b,
+                                                            a: expr_row.a,
+                                                            b: expr_row.b,
                                                             c: 0u32,
                                                             int_val: 0i64
                                                         }
                                                     ),
                                                 _ ->
                                                     arena_intern_slice(
-                                                        h,
+                                                        header,
                                                         terms,
                                                         TermRow {
                                                             kind: TK_LE,
                                                             carrier: CARRIER_INT,
-                                                            a: erow.b,
-                                                            b: erow.a,
+                                                            a: expr_row.b,
+                                                            b: expr_row.a,
                                                             c: 0u32,
                                                             int_val: 0i64
                                                         }
@@ -1609,26 +1661,26 @@ machine promote_cmp_pass_slice(
                                             match lit_true {
                                                 true ->
                                                     arena_intern_slice(
-                                                        h,
+                                                        header,
                                                         terms,
                                                         TermRow {
                                                             kind: TK_LE,
                                                             carrier: CARRIER_INT,
-                                                            a: erow.a,
-                                                            b: erow.b,
+                                                            a: expr_row.a,
+                                                            b: expr_row.b,
                                                             c: 0u32,
                                                             int_val: 0i64
                                                         }
                                                     ),
                                                 _ ->
                                                     arena_intern_slice(
-                                                        h,
+                                                        header,
                                                         terms,
                                                         TermRow {
                                                             kind: TK_LT,
                                                             carrier: CARRIER_INT,
-                                                            a: erow.b,
-                                                            b: erow.a,
+                                                            a: expr_row.b,
+                                                            b: expr_row.a,
                                                             c: 0u32,
                                                             int_val: 0i64
                                                         }
@@ -1636,7 +1688,7 @@ machine promote_cmp_pass_slice(
                                             },
                                         _ -> INVALID_U32
                                     };
-                                    _ = push_ctx_if_new(ctx, state, promoted, saturating_add_u32(entry.ev, 200u32));
+                                    _ = push_context_if_new(context, state, promoted, saturating_add_u32(entry.ev, 200u32));
                                 },
                                 _ -> {}
                             };
@@ -1646,72 +1698,73 @@ machine promote_cmp_pass_slice(
                 },
                 _ -> {}
             };
-            promote_cmp_pass_slice(h, terms, ctx, state, limit, idx + 1u32)
+            promote_comparisons_pass(header, terms, context, state, limit, entry_index + 1u32)
         }
     }
 }
 
-machine check_bool_contradiction_loop_slice(
-    h: @TransportArenaHeader,
+machine check_boolean_contradiction(
+    header: @TransportArenaHeader,
     terms: @[TermRow],
-    ctx: @[CtxEntry],
+    context: @[CtxEntry],
     ctx_len: u32,
-    idx: u32
+    entry_index: u32
 ) -> u8
-    requires idx <= ctx_len
+    requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - idx
+    terminates by ctx_len - entry_index
 {
-    match idx >= ctx_len || (idx as u64) >= ctx.length {
+    match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> SAT_OPEN,
         _ -> {
-            let ty: u32 = ctx[idx as u64].ty;
-            let refuted: bool = match ty < h.term_count && (ty as u64) < terms.length {
+            let entry_type: u32 = context[entry_index as u64].ty;
+            let refuted: bool = match entry_type < header.term_count && (entry_type as u64) < terms.length {
                 true -> {
-                    let row: TermRow = terms[ty as u64];
-                    row.kind == TK_ID && row.carrier == CARRIER_TWO && ((row.a == h.two_zero && row.b == h.two_one) || (row.a == h.two_one && row.b == h.two_zero))
+                    let row: TermRow = terms[entry_type as u64];
+                    row.kind == TK_ID && row.carrier == CARRIER_TWO && ((row.a == header.two_zero && row.b == header.two_one) || (row.a == header.two_one
+                        && row.b == header.two_zero))
                 },
                 _ -> false
             };
             match refuted {
                 true -> SAT_REFUTED_BOOL_NE,
-                _ -> check_bool_contradiction_loop_slice(h, terms, ctx, ctx_len, idx + 1u32)
+                _ -> check_boolean_contradiction(header, terms, context, ctx_len, entry_index + 1u32)
             }
         }
     }
 }
 
-machine check_order_pair_inner_slice(
-    h: @TransportArenaHeader,
+machine check_order_contradiction_pair(
+    header: @TransportArenaHeader,
     terms: @[TermRow],
-    ctx: @[CtxEntry],
+    context: @[CtxEntry],
     ctx_len: u32,
-    s1: bool,
-    x: u32,
-    y: u32,
-    j: u32
+    first_is_strict: bool,
+    first_left: u32,
+    first_right: u32,
+    second_index: u32
 ) -> u8
-    requires j <= ctx_len
+    requires second_index <= ctx_len
     reaches none
-    terminates by ctx_len - j
+    terminates by ctx_len - second_index
 {
-    match j >= ctx_len || (j as u64) >= ctx.length {
+    match second_index >= ctx_len || (second_index as u64) >= context.length {
         true -> SAT_OPEN,
         _ -> {
-            let ty2: u32 = ctx[j as u64].ty;
-            let status: u8 = match ty2 < h.term_count && (ty2 as u64) < terms.length {
+            let second_type: u32 = context[second_index as u64].ty;
+            let status: u8 = match second_type < header.term_count && (second_type as u64) < terms.length {
                 true -> {
-                    let r2: TermRow = terms[ty2 as u64];
-                    match r2.kind == TK_LT || r2.kind == TK_LE {
+                    let second_row: TermRow = terms[second_type as u64];
+                    match second_row.kind == TK_LT || second_row.kind == TK_LE {
                         true -> {
-                            let s2: bool = r2.kind == TK_LT;
-                            let strict: bool = s1 || s2;
-                            match y == r2.a {
+                            let second_is_strict: bool = second_row.kind == TK_LT;
+                            let strict: bool = first_is_strict || second_is_strict;
+                            match first_right == second_row.a {
                                 true ->
-                                    match strict && x == r2.b {
+                                    match strict && first_left == second_row.b {
                                         true -> SAT_REFUTED_ORDER_CYCLE,
                                         _ ->
-                                            match closed_order_contradicts_slice(h, terms, x, r2.b, strict) {
+                                            match closed_order_contradicts_slice(header, terms, first_left, second_row.b, strict) {
                                                 true -> SAT_REFUTED_CLOSED_ORDER,
                                                 _ -> SAT_OPEN
                                             }
@@ -1726,32 +1779,32 @@ machine check_order_pair_inner_slice(
             };
             match status != SAT_OPEN {
                 true -> status,
-                _ -> check_order_pair_inner_slice(h, terms, ctx, ctx_len, s1, x, y, j + 1u32)
+                _ -> check_order_contradiction_pair(header, terms, context, ctx_len, first_is_strict, first_left, first_right, second_index + 1u32)
             }
         }
     }
 }
 
 machine check_order_contradictions_slice(
-    h: @TransportArenaHeader,
+    header: @TransportArenaHeader,
     terms: @[TermRow],
-    ctx: @[CtxEntry],
+    context: @[CtxEntry],
     ctx_len: u32,
-    i: u32
+    first_index: u32
 ) -> u8
-    requires i <= ctx_len
+    requires first_index <= ctx_len
     reaches none
-    terminates by ctx_len - i
+    terminates by ctx_len - first_index
 {
-    match i >= ctx_len || (i as u64) >= ctx.length {
+    match first_index >= ctx_len || (first_index as u64) >= context.length {
         true -> SAT_OPEN,
         _ -> {
-            let ty1: u32 = ctx[i as u64].ty;
-            let status: u8 = match ty1 < h.term_count && (ty1 as u64) < terms.length {
+            let first_type: u32 = context[first_index as u64].ty;
+            let status: u8 = match first_type < header.term_count && (first_type as u64) < terms.length {
                 true -> {
-                    let r1: TermRow = terms[ty1 as u64];
-                    match r1.kind == TK_LT || r1.kind == TK_LE {
-                        true -> check_order_pair_inner_slice(h, terms, ctx, ctx_len, r1.kind == TK_LT, r1.a, r1.b, 0u32),
+                    let first_row: TermRow = terms[first_type as u64];
+                    match first_row.kind == TK_LT || first_row.kind == TK_LE {
+                        true -> check_order_contradiction_pair(header, terms, context, ctx_len, first_row.kind == TK_LT, first_row.a, first_row.b, 0u32),
                         _ -> SAT_OPEN
                     }
                 },
@@ -1759,46 +1812,46 @@ machine check_order_contradictions_slice(
             };
             match status != SAT_OPEN {
                 true -> status,
-                _ -> check_order_contradictions_slice(h, terms, ctx, ctx_len, i + 1u32)
+                _ -> check_order_contradictions_slice(header, terms, context, ctx_len, first_index + 1u32)
             }
         }
     }
 }
 
-machine copy_hyps_rev(
+machine copy_hypotheses_reversed(
     hyps: @[CtxEntry],
-    rem: u64,
+    remaining: u64,
     queue: @mutable [CtxEntry],
-    dst: u64
+    dest_index: u64
 ) -> u64
-    requires rem <= hyps.length && dst <= queue.length
+    requires remaining <= hyps.length && dest_index <= queue.length
     ensures result <= queue.length
     reaches none
-    terminates by rem
+    terminates by remaining
 {
-    match rem == 0u64 || dst >= queue.length {
-        true -> dst,
+    match remaining == 0u64 || dest_index >= queue.length {
+        true -> dest_index,
         _ -> {
-            let src: u64 = rem - 1u64;
-            queue[dst] = hyps[src];
-            copy_hyps_rev(hyps, src, queue, dst + 1u64)
+            let source_index: u64 = remaining - 1u64;
+            queue[dest_index] = hyps[source_index];
+            copy_hypotheses_reversed(hyps, source_index, queue, dest_index + 1u64)
         }
     }
 }
 
 public machine saturate_ctx_slice(
-    h: @mutable TransportArenaHeader,
+    header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
     hyps: @[CtxEntry],
     hyp_len: u32,
-    ctx: @mutable [CtxEntry],
+    context: @mutable [CtxEntry],
     queue: @mutable [CtxEntry],
     unpacked: @mutable [bool]
 ) -> SaturateOutcome
     reaches none
 {
-    match (hyp_len as u64) > hyps.length || (hyp_len as u64) > queue.length || hyp_len > 1000000000u32 || (h.term_count as u64) > unpacked.length
-            || h.term_count > 1000000000u32 {
+    match (hyp_len as u64) > hyps.length || (hyp_len as u64) > queue.length || hyp_len > 1000000000u32 || (header.term_count as u64) > unpacked.length
+            || header.term_count > 1000000000u32 {
         true -> SaturateOutcome {
                 status: SAT_ERR_CAPACITY,
                 ctx_len: 0u32,
@@ -1806,27 +1859,27 @@ public machine saturate_ctx_slice(
                 contradiction_ev: 0u32
             },
         _ -> {
-            let init_q: u64 = copy_hyps_rev(hyps, hyp_len as u64, queue, 0u64);
-            clear_bool_prefix_loop(unpacked, h.term_count as u64, 0u64);
+            let initial_queue_len: u64 = copy_hypotheses_reversed(hyps, hyp_len as u64, queue, 0u64);
+            clear_bool_prefix(unpacked, header.term_count as u64, 0u64);
             mutable state: SatState = SatState { ctx_len: 0u32, derived: 0u32, overflow: false };
-            let st0: u8 = match init_q <= 1000000000u64 {
-                true -> unpack_hyps_loop_slice(h, terms, queue, init_q, ctx, @mutable state, unpacked, h.term_count),
+            let unpack_status: u8 = match initial_queue_len <= 1000000000u64 {
+                true -> unpack_hypotheses_loop(header, terms, queue, initial_queue_len, context, @mutable state, unpacked, header.term_count),
                 _ -> SAT_ERR_CAPACITY
             };
-            match st0 != SAT_OPEN {
+            match unpack_status != SAT_OPEN {
                 true ->
                     SaturateOutcome {
-                        status: st0,
+                        status: unpack_status,
                         ctx_len: state.ctx_len,
                         derived_count: state.derived,
-                        contradiction_ev: match st0 == SAT_ERR_CAPACITY {
+                        contradiction_ev: match unpack_status == SAT_ERR_CAPACITY {
                             true -> 0u32,
                             _ -> 1u32
                         }
                     },
                 _ -> {
-                    let l1: u32 = state.ctx_len;
-                    unwrap_not_pass_slice(h, terms, ctx, @mutable state, l1, 0u32);
+                    let initial_ctx_len: u32 = state.ctx_len;
+                    unwrap_negations_pass(header, terms, context, @mutable state, initial_ctx_len, 0u32);
                     match state.overflow {
                         true -> SaturateOutcome {
                                 status: SAT_ERR_CAPACITY,
@@ -1835,17 +1888,17 @@ public machine saturate_ctx_slice(
                                 contradiction_ev: 0u32
                             },
                         _ -> {
-                            let st1: u8 = check_bool_contradiction_loop_slice(h, terms, ctx, state.ctx_len, 0u32);
-                            match st1 != SAT_OPEN {
+                            let bool_status: u8 = check_boolean_contradiction(header, terms, context, state.ctx_len, 0u32);
+                            match bool_status != SAT_OPEN {
                                 true -> SaturateOutcome {
-                                        status: st1,
+                                        status: bool_status,
                                         ctx_len: state.ctx_len,
                                         derived_count: state.derived,
                                         contradiction_ev: 2u32
                                     },
                                 _ -> {
-                                    let l2: u32 = state.ctx_len;
-                                    promote_cmp_pass_slice(h, terms, ctx, @mutable state, l2, 0u32);
+                                    let post_not_ctx_len: u32 = state.ctx_len;
+                                    promote_comparisons_pass(header, terms, context, @mutable state, post_not_ctx_len, 0u32);
                                     match state.overflow {
                                         true ->
                                             SaturateOutcome {
@@ -1855,12 +1908,12 @@ public machine saturate_ctx_slice(
                                                 contradiction_ev: 0u32
                                             },
                                         _ -> {
-                                            let st2: u8 = check_order_contradictions_slice(h, terms, ctx, state.ctx_len, 0u32);
+                                            let order_status: u8 = check_order_contradictions_slice(header, terms, context, state.ctx_len, 0u32);
                                             SaturateOutcome {
-                                                status: st2,
+                                                status: order_status,
                                                 ctx_len: state.ctx_len,
                                                 derived_count: state.derived,
-                                                contradiction_ev: match st2 != SAT_OPEN {
+                                                contradiction_ev: match order_status != SAT_OPEN {
                                                     true -> 3u32,
                                                     _ -> 0u32
                                                 }
@@ -1878,19 +1931,27 @@ public machine saturate_ctx_slice(
 }
 
 public machine saturate_ctx(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     hyps: @[CtxEntry],
     hyp_len: u32,
-    ctx: @mutable [CtxEntry]
+    context: @mutable [CtxEntry]
 ) -> SaturateOutcome
     reaches none
 {
-    mutable h: TransportArenaHeader = arena_to_header(a);
+    mutable header: TransportArenaHeader = arena_to_header(arena);
     mutable queue: [CtxEntry; 64];
     mutable unpacked: [bool; 128] = zero_value::<[bool; 128]>();
-    let res: SaturateOutcome = saturate_ctx_slice(@mutable h, @mutable a.terms[..], hyps, hyp_len, ctx, @mutable queue[..], @mutable unpacked[..]);
-    header_to_arena(a, h);
-    res
+    let outcome: SaturateOutcome = saturate_ctx_slice(
+        @mutable header,
+        @mutable arena.terms[..],
+        hyps,
+        hyp_len,
+        context,
+        @mutable queue[..],
+        @mutable unpacked[..]
+    );
+    header_to_arena(arena, header);
+    outcome
 }
 
 // Mirrors `transport.rs` incremental new-pair start index for Boolean equality
@@ -1927,11 +1988,11 @@ public machine propagate_closed_equations_csr(
     ensures result <= equation_count
 {
     let initial_len: u64 = seed_closed_equations(equation_count, 0u64, remaining_deps, is_closed, queue_out, 0u64);
-    drain_closed_queue(equation_count, waiting_offsets, waiting_equations, remaining_deps, is_closed, queue_out, 0u64, initial_len, equation_count)
+    drain_closed_queue(equation_count, waiting_offsets, waiting_equations, remaining_deps, is_closed, queue_out, 0u64, initial_len)
 
     machine seed_closed_equations(
         equation_count: u64,
-        eq_index: u64,
+        equation_index: u64,
         remaining_deps: @[u64],
         is_closed: @mutable [bool],
         queue_out: @mutable [u64],
@@ -1940,23 +2001,23 @@ public machine propagate_closed_equations_csr(
         requires equation_count <= remaining_deps.length
         requires equation_count <= is_closed.length
         requires equation_count <= queue_out.length
-        requires eq_index <= equation_count
+        requires equation_index <= equation_count
         requires queue_len <= equation_count
         ensures result <= equation_count
-        terminates by equation_count - eq_index
+        terminates by equation_count - equation_index
     {
-        match eq_index < equation_count {
+        match equation_index < equation_count {
             false -> queue_len,
             true ->
-                match remaining_deps[eq_index] == 0u64 && queue_len < equation_count {
+                match remaining_deps[equation_index] == 0u64 && queue_len < equation_count {
                     true -> {
-                        is_closed[eq_index] = true;
-                        queue_out[queue_len] = eq_index;
-                        seed_closed_equations(equation_count, eq_index + 1u64, remaining_deps, is_closed, queue_out, queue_len + 1u64)
+                        is_closed[equation_index] = true;
+                        queue_out[queue_len] = equation_index;
+                        seed_closed_equations(equation_count, equation_index + 1u64, remaining_deps, is_closed, queue_out, queue_len + 1u64)
                     },
                     false -> {
-                        is_closed[eq_index] = false;
-                        seed_closed_equations(equation_count, eq_index + 1u64, remaining_deps, is_closed, queue_out, queue_len)
+                        is_closed[equation_index] = false;
+                        seed_closed_equations(equation_count, equation_index + 1u64, remaining_deps, is_closed, queue_out, queue_len)
                     }
                 }
         }
@@ -2001,8 +2062,8 @@ public machine propagate_closed_equations_csr(
                                     queue_len
                                 ),
                             false -> {
-                                let rem: u64 = remaining_deps[waiting_index];
-                                match rem > 0u64 {
+                                let remaining_count: u64 = remaining_deps[waiting_index];
+                                match remaining_count > 0u64 {
                                     false ->
                                         wake_waiting_equations(
                                             equation_count,
@@ -2015,9 +2076,9 @@ public machine propagate_closed_equations_csr(
                                             queue_len
                                         ),
                                     true -> {
-                                        let next_rem: u64 = rem - 1u64;
-                                        remaining_deps[waiting_index] = next_rem;
-                                        match next_rem == 0u64 && queue_len < equation_count && queue_len < queue_out.length {
+                                        let next_remaining_count: u64 = remaining_count - 1u64;
+                                        remaining_deps[waiting_index] = next_remaining_count;
+                                        match next_remaining_count == 0u64 && queue_len < equation_count && queue_len < queue_out.length {
                                             true -> {
                                                 is_closed[waiting_index] = true;
                                                 queue_out[queue_len] = waiting_index;
@@ -2061,8 +2122,7 @@ public machine propagate_closed_equations_csr(
         is_closed: @mutable [bool],
         queue_out: @mutable [u64],
         queue_head: u64,
-        queue_len: u64,
-        remaining_pops: u64
+        queue_len: u64
     ) -> u64
         requires equation_count < waiting_offsets.length
         requires equation_count <= remaining_deps.length
@@ -2071,17 +2131,17 @@ public machine propagate_closed_equations_csr(
         requires queue_head <= queue_len
         requires queue_len <= equation_count
         ensures result <= equation_count
-        terminates by remaining_pops
+        terminates by equation_count - queue_head
     {
-        match remaining_pops == 0u64 || queue_head >= queue_len {
+        match queue_head >= queue_len {
             true -> queue_len,
             false -> {
-                let closed_eq: u64 = queue_out[queue_head];
-                let next_len: u64 = match closed_eq < equation_count {
+                let closed_equation: u64 = queue_out[queue_head];
+                let next_len: u64 = match closed_equation < equation_count {
                     false -> queue_len,
                     true -> {
-                        let start_pos: u64 = waiting_offsets[closed_eq];
-                        let end_pos: u64 = waiting_offsets[closed_eq + 1u64];
+                        let start_pos: u64 = waiting_offsets[closed_equation];
+                        let end_pos: u64 = waiting_offsets[closed_equation + 1u64];
                         match start_pos <= end_pos && end_pos <= waiting_equations.length {
                             false -> queue_len,
                             true ->
@@ -2091,18 +2151,7 @@ public machine propagate_closed_equations_csr(
                 };
                 let next_head: u64 = queue_head + 1u64;
                 match next_head <= next_len {
-                    true ->
-                        drain_closed_queue(
-                            equation_count,
-                            waiting_offsets,
-                            waiting_equations,
-                            remaining_deps,
-                            is_closed,
-                            queue_out,
-                            next_head,
-                            next_len,
-                            remaining_pops - 1u64
-                        ),
+                    true -> drain_closed_queue(equation_count, waiting_offsets, waiting_equations, remaining_deps, is_closed, queue_out, next_head, next_len),
                     false -> next_len
                 }
             }
