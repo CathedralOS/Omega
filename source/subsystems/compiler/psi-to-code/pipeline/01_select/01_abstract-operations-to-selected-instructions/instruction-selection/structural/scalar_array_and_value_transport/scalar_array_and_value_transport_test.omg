@@ -1224,3 +1224,160 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     };
     require_true(cap_is_err);
 }
+
+machine init_1100_chain_csr(
+    offsets: @mutable [u32],
+    targets: @mutable [u32],
+    immutable_flags: @mutable [bool],
+    idx: u64
+)
+    requires offsets.length == 1101u64
+    requires targets.length == 1099u64
+    requires immutable_flags.length == 1100u64
+    requires idx <= 1100u64
+    terminates by 1100u64 - idx
+{
+    match idx >= 1100u64 {
+        true -> {
+            offsets[1100u64] = 1099u32;
+        },
+        false -> {
+            immutable_flags[idx] = idx == 0u64;
+            match idx < 1099u64 {
+                true -> {
+                    offsets[idx] = idx as u32;
+                    targets[idx] = (idx + 1u64) as u32;
+                },
+                false -> {
+                    offsets[idx] = 1099u32;
+                }
+            };
+            init_1100_chain_csr(offsets, targets, immutable_flags, idx + 1u64)
+        }
+    }
+}
+
+machine init_1100_sorted_reads(
+    element_values: @mutable [u32],
+    sorted_reads: @mutable [|svt|::BlockByteRead],
+    idx: u64
+)
+    requires element_values.length == 1100u64
+    requires sorted_reads.length == 1100u64
+    requires idx <= 1100u64
+    terminates by 1100u64 - idx
+{
+    match idx >= 1100u64 {
+        true -> {},
+        false -> {
+            let vid: u32 = (idx + 10u64) as u32;
+            element_values[idx] = vid;
+            sorted_reads[idx] = |svt|::BlockByteRead {
+                value_id: vid,
+                operation_id: (idx + 5000u64) as u32,
+                sequence_place_id: 77u32,
+                constant_offset: idx + 100u64
+            };
+            init_1100_sorted_reads(element_values, sorted_reads, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_transport_caps_and_csr_worklists()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    // 1. O(P+E) propagate_immutable_byte_sequences_csr over 1100-place chain (> 1024 legacy cap).
+    mutable offsets: [u32; 1101];
+    mutable targets: [u32; 1099];
+    mutable immutable_flags: [bool; 1100];
+    mutable worklist_places: [u32; 1100];
+    init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
+    let no_writes: [u32; 0] = [];
+    require_true(|ep|::scalar_array_propagate_immutable_byte_sequences_csr(
+        @offsets[..],
+        @targets[..],
+        @no_writes[..],
+        @mutable immutable_flags[..],
+        @mutable worklist_places[..]
+    ));
+    require_true(immutable_flags[0u64] && immutable_flags[550u64] && immutable_flags[1099u64]);
+
+    // Negative twin: writing place 1099 (transitively immutable) fails closed.
+    let write_end: [u32; 1] = [1099u32];
+    init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
+    require_true(!|ep|::scalar_array_propagate_immutable_byte_sequences_csr(
+        @offsets[..],
+        @targets[..],
+        @write_end[..],
+        @mutable immutable_flags[..],
+        @mutable worklist_places[..]
+    ));
+
+    // Negative twin: malformed CSR offsets fail closed.
+    offsets[500u64] = 999u32;
+    init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
+    offsets[500u64] = 999u32;
+    require_true(!|ep|::scalar_array_propagate_immutable_byte_sequences_csr(
+        @offsets[..],
+        @targets[..],
+        @no_writes[..],
+        @mutable immutable_flags[..],
+        @mutable worklist_places[..]
+    ));
+
+    // 2. 1100-element consecutive byte-read array (> 1024 legacy cap) via sorted binary-search entrypoint.
+    mutable elem_vals: [u32; 1100];
+    mutable sorted_reads: [|svt|::BlockByteRead; 1100];
+    mutable matched_ops: [u32; 1100];
+    init_1100_sorted_reads(@mutable elem_vals[..], @mutable sorted_reads[..], 0u64);
+    let m_ok: |svt|::ByteSliceAliasMatch = |ep|::scalar_array_match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]);
+    require_true(m_ok.matched && m_ok.sequence_place_id == 77u32 && m_ok.base_offset == 100u32);
+    require_true(matched_ops[0u64] == 5000u32 && matched_ops[1099u64] == 6099u32);
+
+    // Negative twin: gap in constant_offset at index 1099 rejects match.
+    sorted_reads[1099u64].constant_offset = 1200u64;
+    require_true(!|ep|::scalar_array_match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]).matched);
+
+    // 3. O(V+E) compute_required_values_bitset_csr over 1100-node chain (> 1024 legacy edge cap).
+    init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
+    let roots: [u32; 1] = [0u32];
+    mutable words: [u64; 18];
+    mutable req_worklist: [u32; 1100];
+    let marked: u64 = |ep|::scalar_array_compute_required_values_bitset_csr(
+        @roots[..],
+        @offsets[..],
+        @targets[..],
+        @mutable words[..],
+        @mutable req_worklist[..]
+    );
+    require_true(marked == 1100u64);
+    require_true(|svt|::bitset_contains_value(@words[..], 0u32) && |svt|::bitset_contains_value(@words[..], 550u32) && |svt|::bitset_contains_value(
+        @words[..],
+        1099u32
+    ));
+    require_true(!|svt|::bitset_contains_value(@words[..], 1100u32));
+
+    // Negative twin: undersized words bitset fails closed and clears words.
+    mutable small_words: [u64; 10];
+    small_words[0u64] = 0xffffffffffffffffu64;
+    let marked_fail: u64 = |ep|::scalar_array_compute_required_values_bitset_csr(
+        @roots[..],
+        @offsets[..],
+        @targets[..],
+        @mutable small_words[..],
+        @mutable req_worklist[..]
+    );
+    require_true(marked_fail == 0u64 && small_words[0u64] == 0u64);
+
+    // Negative twin: malformed CSR offsets fail closed and clear words.
+    offsets[500u64] = 999u32;
+    let marked_bad_csr: u64 = |ep|::scalar_array_compute_required_values_bitset_csr(
+        @roots[..],
+        @offsets[..],
+        @targets[..],
+        @mutable words[..],
+        @mutable req_worklist[..]
+    );
+    require_true(marked_bad_csr == 0u64 && words[0u64] == 0u64);
+}

@@ -111,3 +111,52 @@ public machine scalar_array_emit_establish_slices(
 ) -> |sal|::SaEstablishStatus {
     |sal|::emit_scalar_array_establish_slices(input, elements, plan_hdr, plan_aliases, st, insts, local_slots, pointers, views, values, pending_provenance_ops)
 }
+
+public machine scalar_array_propagate_immutable_byte_sequences_csr(
+    csr_offsets: @[u32],
+    csr_destinations: @[u32],
+    written_places: @[u32],
+    is_immutable_sequence: @mutable [bool],
+    worklist: @mutable [u32]
+) -> bool {
+    |svt|::propagate_immutable_byte_sequences_csr(csr_offsets, csr_destinations, written_places, is_immutable_sequence, worklist)
+}
+
+public machine scalar_array_match_consecutive_byte_reads_sorted(
+    element_values: @[u32],
+    sorted_block_reads: @[|svt|::BlockByteRead],
+    matched_read_operations_out: @mutable [u32]
+) -> |svt|::ByteSliceAliasMatch
+    requires element_values.length <= |svt|::MAX_SCALAR_ARRAY_ELEMENTS
+    requires sorted_block_reads.length <= 1048576u64
+    requires matched_read_operations_out.length >= element_values.length
+{
+    |svt|::match_consecutive_byte_reads_sorted(element_values, sorted_block_reads, matched_read_operations_out)
+}
+
+public machine scalar_array_compute_required_values_bitset(
+    initial_roots: @[u32],
+    dependency_edges: @[|svt|::ValueDependencyEdge],
+    words: @mutable [u64],
+    worklist: @mutable [u32]
+) -> u64
+    requires initial_roots.length <= |svt|::MAX_REQUIRED_VALUE_ROOTS
+    requires dependency_edges.length <= |svt|::MAX_REQUIRED_VALUE_EDGES
+    requires worklist.length >= initial_roots.length + dependency_edges.length
+{
+    |svt|::compute_required_values_bitset(initial_roots, dependency_edges, words, worklist)
+}
+
+public machine scalar_array_compute_required_values_bitset_csr(
+    initial_roots: @[u32],
+    csr_offsets: @[u32],
+    csr_arguments: @[u32],
+    words: @mutable [u64],
+    worklist: @mutable [u32]
+) -> u64
+    requires initial_roots.length <= |svt|::MAX_REQUIRED_VALUE_ROOTS
+    requires csr_arguments.length <= |svt|::MAX_REQUIRED_VALUE_EDGES
+    requires worklist.length >= initial_roots.length + csr_arguments.length
+{
+    |svt|::compute_required_values_bitset_csr(initial_roots, csr_offsets, csr_arguments, words, worklist)
+}
