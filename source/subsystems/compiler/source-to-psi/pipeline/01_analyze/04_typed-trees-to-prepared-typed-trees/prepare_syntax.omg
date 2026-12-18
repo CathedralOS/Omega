@@ -39,6 +39,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/substitution.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use layout_queries.omg;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as app_impl;
 use {stage04_call_sites}/call_sites.omg;
@@ -3844,7 +3845,7 @@ machine finish_prep_expr(
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
                             match {
-                                require_const && (caller != 0 || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
+                                require_const && ((caller != 0 && !|rside|::layout_builtin(resolved, resolved.expr_syms[expr_slot])) || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, work.destination_symbol),
                                 // The worklist prepares operands normally. Proof intrinsics
                                 // in contracts do not demand a runtime body.
@@ -3875,9 +3876,18 @@ machine finish_prep_expr(
                                         prepared
                                     )
                             };
-                            match require_const && |pside|::is_ok(prepared) {
-                                false -> |pside|::const_none(),
-                                true -> {
+                            match {
+                                !|pside|::is_ok(prepared) -> |pside|::const_none(),
+                                prepared.calls[expr_slot].target in |pside|::CallTarget::Layout -> {
+                                    let folded: |pside|::ConstValue = |layout_queries|::fold(resolved, typed, prepared.calls[expr_slot].target, require_const);
+                                    match require_const && folded.kind == |pside|::CONST_NONE {
+                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                                        false -> {}
+                                    };
+                                    folded
+                                },
+                                !require_const -> |pside|::const_none(),
+                                _ -> {
                                     let target: u32 = match prepared.calls[expr_slot].target {
                                         |pside|::CallTarget::Machine { spec } ->
                                             match spec > 0 && spec <= prepared.specs.count && spec as u64 <= prepared.specs.template_sym.length {

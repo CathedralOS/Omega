@@ -1,0 +1,152 @@
+// Fixed layouts use the static operand selected by preparation. As in
+// side_table_preparation/layout_queries.rs, unknown geometry stays deferred.
+use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {compiler_psi}/layouts/geometry/packing.omg as pack;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+
+public machine fold(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |pside|::CallTarget,
+    require_const: bool
+) -> |pside|::ConstValue {
+    transition target {
+        |pside|::CallTarget::Layout { type_argument, alignment } -> {
+            let index: u64 = type_argument as u64;
+            transition index > 0 && index <= typed.static_types.length {
+                false -> |pside|::const_none(),
+                true -> {
+                    let subject: u32 = typed.static_types[index - 1];
+                    transition {
+                        |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_DATA ->
+                            record_query(resolved, typed, |tside|::type_data_a(@typed.pool, subject), alignment),
+                        // Runtime scalar queries retain their typed operation.
+                        !require_const -> |pside|::const_none(),
+                        _ -> {
+                            let layout: |tside|::LayoutQueryResult = |tside|::primitive_layout_query(@typed.pool, subject, alignment);
+                            transition layout.known {
+                                true -> |pside|::const_uint(layout.bytes),
+                                false -> |pside|::const_none()
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |pside|::const_none()
+    }
+}
+
+machine record_query(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    owner: u32,
+    alignment: bool
+) -> |pside|::ConstValue {
+    let id: u64 = owner as u64;
+    transition {
+        id == 0 || id > resolved.symbol_count as u64 || id > resolved.symbol_kind.length -> |pside|::const_none(),
+        resolved.symbol_kind[id - 1] != |rside|::KIND_DATA || resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 || resolved.is_layout_storage[id - 1] ->
+            |pside|::const_none(),
+        _ -> {
+            mutable fields: [|geom|::StorageGeometry; |trees|::DATA_MEMBER_CAPACITY];
+            mutable offsets: [u64; |trees|::DATA_MEMBER_CAPACITY];
+            let count: u64 = collect_fields(
+                resolved,
+                typed,
+                owner,
+                |rside|::first_child_symbol(resolved, owner),
+                @mutable fields[..],
+                0,
+                resolved.symbol_count as u64
+            );
+            transition count == 0 || count > fields.length {
+                true -> |pside|::const_none(),
+                false -> {
+                    let packed: |pack|::PackResult = |pack|::conventional_record_geometry(@fields[..count], @mutable offsets[..]);
+                    match {
+                        packed.error != |geom|::AGG_ERR_NONE -> |pside|::const_none(),
+                        alignment -> |pside|::const_uint(packed.geometry.byte_alignment),
+                        _ -> |pside|::const_uint(packed.geometry.byte_size)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolution appends children in declaration order. The symbols and their
+// checked types survive page changes and are available to forward references.
+// Zero means there is no complete nonempty record to pack.
+machine collect_fields(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    owner: u32,
+    child: u32,
+    fields: @mutable [|geom|::StorageGeometry],
+    count: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let id: u64 = child as u64;
+    transition {
+        id == 0 -> count,
+        remaining == 0 || id > resolved.symbol_count as u64 || id > resolved.symbol_kind.length || id > typed.sym_types.length -> 0,
+        resolved.symbol_parent[id - 1] != owner || resolved.symbol_kind[id - 1] == |rside|::KIND_VARIANT -> 0,
+        _ -> {
+            let next: u32 = |rside|::next_sibling_symbol(resolved, child);
+            transition {
+                resolved.symbol_kind[id - 1] != |rside|::KIND_FIELD || resolved.erased_field[id - 1] ->
+                    collect_fields(resolved, typed, owner, next, fields, count, remaining - 1),
+                count >= fields.length -> 0,
+                _ -> {
+                    let storage: |geom|::StorageGeometry = field_geometry(@typed.pool, typed.sym_types[id - 1]);
+                    transition storage.byte_alignment == 0 {
+                        true -> 0,
+                        false -> {
+                            fields[count] = storage;
+                            collect_fields(resolved, typed, owner, next, fields, count + 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_geometry(
+    pool: @|tside|::TypePool,
+    subject: u32
+) -> |geom|::StorageGeometry {
+    let array: bool = |tside|::type_kind(pool, subject) == |tside|::TY_KIND_ARRAY;
+    let carrier: u32 = match array {
+        true -> |tside|::type_data_a(pool, subject),
+        false -> subject
+    };
+    // A direct field takes field alignment. A repeated element uses
+    // the standalone layout before its stride is rounded up.
+    transition |tside|::primitive_geometry(pool, carrier, !array) {
+        |tside|::PrimitiveGeometry::Unknown -> |geom|::StorageGeometry { .. },
+        |tside|::PrimitiveGeometry::Known { size, align } -> {
+            transition array {
+                false -> |geom|::storage_geometry(size, align),
+                true ->
+                    match |tside|::array_length(pool, subject) {
+                        |tside|::FixedArrayLength::Literal { value } -> {
+                            let element: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(size, align, |geom|::TYF_NONE);
+                            let result: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(element, value);
+                            match result.error == |geom|::AGG_ERR_NONE {
+                                true -> result.summary.geometry,
+                                false -> |geom|::StorageGeometry { .. }
+                            }
+                        },
+                        _ -> |geom|::StorageGeometry { .. }
+                    }
+            }
+        }
+    }
+}

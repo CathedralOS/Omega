@@ -674,14 +674,15 @@ machine index_field(
                 false -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, SYMBOL_NONE),
                 true -> {
                     let symbol: u32 = insert_symbol_raw(resolved, KIND_FIELD, scope.parent, name, true, slot, span.start, span.end);
-                    match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length && |stored_view|::uses_binder(
-                            source,
-                            @tables.type_references,
-                            value,
-                            scope.binder
-                        ) {
+                    match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length {
                         true -> {
-                            resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
+                            resolved.erased_field[(symbol - 1) as u64] = value.is_erased;
+                            match |stored_view|::uses_binder(source, @tables.type_references, value, scope.binder) {
+                                true -> {
+                                    resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -3266,11 +3267,10 @@ machine direct_call_group(
         requires scope > 0 && (scope as u64) <= MAX_SYMBOLS
     {
         let kind: u8 = resolved.symbol_kind[(scope - 1) as u64];
-        // resolve_call_target_symbol uses the same free-call fallback from
-        // machine bodies. This retains declaration identity only. A builtin
-        // is neither a bare value nor an executable machine signature.
-        transition kind == |rside|::KIND_MATHEMATICAL_DEFINITION || kind == |rside|::KIND_DOMAIN || kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE
-                || kind == |rside|::KIND_STATE || kind == |rside|::KIND_BLOCK_SCOPE {
+        // A constant initializer starts at the active module, with no
+        // enclosing machine or block. Use the same free-call lookup there.
+        transition scope == resolved.active_module || kind == |rside|::KIND_MATHEMATICAL_DEFINITION || kind == |rside|::KIND_DOMAIN || kind == |rside|::KIND_DATA
+                || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_STATE || kind == |rside|::KIND_BLOCK_SCOPE {
             false -> SYMBOL_NONE,
             true -> {
                 // Blocks and nested machines are not file namespaces.

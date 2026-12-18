@@ -14,7 +14,7 @@ use statements/assembly.omg;
 // Fields and variants share one page across all declarations. Match the
 // type page size, but keep a separate limit for payload-free variants.
 // The compiler uses 165 members in expressions/values.omg alone.
-const DATA_MEMBER_CAPACITY: u64 = 512u64;
+public const DATA_MEMBER_CAPACITY: u64 = 512u64;
 
 // Keep tombstones out of live member and field ranges. A variant can
 // append payload tombstones while its enclosing sum is still open.
