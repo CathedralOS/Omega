@@ -484,3 +484,110 @@ public machine test_unbounded_assembly_scc_and_must_init_80_blocks()
     assert_true(leftover == 0u64);
     assert_true(in_init[0u64] == 0u64 && in_init[1u64] == 1u64 && in_init[50u64] == 1u64 && in_init[51u64] == 3u64 && in_init[78u64] == 3u64 && in_init[79u64] == 3u64);
 }
+
+data LargeOpenLeavesScratch {
+    leaves: [|rej|::OpenLeaf; 2402];
+    visited: [u64; 38];
+}
+
+public machine test_peel_open_parameter_mismatch_into_beyond_1024_leaves()
+    satisfies Stage05AssemblyAndRejectionsTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeOpenLeavesScratch;
+    // Expected chain: 0 -> 1 -> ... -> 1200 (LEAF_PARAM 77), exceeding old 1024 cap.
+    // Found chain: 1201 -> 1202 -> ... -> 2401 (LEAF_CONCRETE).
+    init_ref_chain(@mutable scratch.leaves[..], 0u64, 1200u64);
+    scratch.leaves[1200u64] = |rej|::OpenLeaf { kind: |rej|::LEAF_PARAM, access: 0u64, id_or_referent: 77u64 };
+    init_ref_chain(@mutable scratch.leaves[..], 1201u64, 2401u64);
+    scratch.leaves[2401u64] = |rej|::OpenLeaf {
+        kind: |rej|::LEAF_CONCRETE,
+        access: 0u64,
+        id_or_referent: 0u64
+    };
+    // Dirty visited scratch to verify zeroing before walk.
+    dirty_visited(@mutable scratch.visited[..], 0u64);
+
+    let ok_res: |rej|::OpenParamResult = |ep|::peel_open_parameter_mismatch_into(
+        true,
+        false,
+        true,
+        false,
+        0u64,
+        @scratch.leaves[..],
+        0u64,
+        1201u64,
+        @mutable scratch.visited[..]
+    );
+    assert_true(ok_res.matched && ok_res.parameter_expected && ok_res.param_id == 77u64);
+
+    // Negative twin: undersized visited bitset (16 words = 1,024 bits < 2,402 leaves) fails closed.
+    mutable small_visited: [u64; 16];
+    let bad_visited: |rej|::OpenParamResult = |ep|::peel_open_parameter_mismatch_into(
+        true,
+        false,
+        true,
+        false,
+        0u64,
+        @scratch.leaves[..],
+        0u64,
+        1201u64,
+        @mutable small_visited[..]
+    );
+    assert_true(!bad_visited.matched);
+
+    // Negative twin: cycle closing at depth 1,200 terminates cleanly without match.
+    scratch.leaves[1200u64] = |rej|::OpenLeaf { kind: |rej|::LEAF_REF, access: 1u64, id_or_referent: 0u64 };
+    scratch.leaves[2401u64] = |rej|::OpenLeaf { kind: |rej|::LEAF_REF, access: 1u64, id_or_referent: 1201u64 };
+    let cycle_res: |rej|::OpenParamResult = |ep|::peel_open_parameter_mismatch_into(
+        true,
+        false,
+        true,
+        false,
+        0u64,
+        @scratch.leaves[..],
+        0u64,
+        1201u64,
+        @mutable scratch.visited[..]
+    );
+    assert_true(!cycle_res.matched);
+
+    machine init_ref_chain(
+        leaves: @mutable [|rej|::OpenLeaf],
+        idx: u64,
+        end: u64
+    )
+        requires leaves.length == 2402u64
+        requires idx <= end && end < 2402u64
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> {},
+            true -> {
+                leaves[idx] = |rej|::OpenLeaf {
+                    kind: |rej|::LEAF_REF,
+                    access: 1u64,
+                    id_or_referent: idx + 1u64
+                };
+                init_ref_chain(leaves, idx + 1u64, end)
+            }
+        }
+    }
+
+    machine dirty_visited(
+        visited: @mutable [u64],
+        idx: u64
+    )
+        requires visited.length == 38u64
+        requires idx <= 38u64
+        terminates by 38u64 - idx
+    {
+        transition idx < 38u64 {
+            false -> {},
+            true -> {
+                visited[idx] = 18446744073709551615u64;
+                dirty_visited(visited, idx + 1u64)
+            }
+        }
+    }
+}
