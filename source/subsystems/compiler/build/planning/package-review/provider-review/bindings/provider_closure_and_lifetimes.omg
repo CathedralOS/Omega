@@ -4,8 +4,8 @@
 // installation-reach resolution.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/{crash_and_callables,reference_outputs,structural_data,preparation,projection}.rs` 1:1.
 
-use preparation_and_structural.omg as prep;
-use reference_outputs_and_requirements.omg as ref_out;
+use bindings/preparation_and_structural.omg as prep;
+use calling/reference_outputs_and_requirements.omg as ref_out;
 
 // Target context & role tags (`crash_and_callables.rs::boundary_callable`).
 public const TARGET_CONTEXT_INDEPENDENT: u8 = 0u8;

@@ -1,16 +1,22 @@
-// Package facade wiring all 7 `build_planning_package_review_provider_review`
-// modules (`crash_routes_and_bindings`, `inventory_and_calling`,
-// `native_bindings_and_projection`, `physical_calling`,
-// `preparation_and_structural`, `provider_closure_and_lifetimes`,
-// `reference_outputs_and_requirements`) behind a single package entrypoint.
+// Entrypoint for `build/planning/package-review/provider-review`
+// (`build_planning_package_review_provider_review`).
+//
+// Directory map:
+// - `bindings/`: crash routes & semantic bindings (`crash_routes_and_bindings.omg`),
+//   native bindings & projection (`native_bindings_and_projection.omg`),
+//   provider preparation & structural data (`preparation_and_structural.omg`),
+//   and provider closure & lifetimes (`provider_closure_and_lifetimes.omg`)
+// - `calling/`: service inventory & calling (`inventory_and_calling.omg`),
+//   physical calling compatibility (`physical_calling.omg`), and reference
+//   outputs & requirements (`reference_outputs_and_requirements.omg`)
 
-use crash_routes_and_bindings.omg as crb;
-use inventory_and_calling.omg as ic;
-use native_bindings_and_projection.omg as nbp;
-use physical_calling.omg as pc;
-use preparation_and_structural.omg as ps;
-use provider_closure_and_lifetimes.omg as pcl;
-use reference_outputs_and_requirements.omg as ror;
+use bindings/crash_routes_and_bindings.omg as crb;
+use calling/inventory_and_calling.omg as ic;
+use bindings/native_bindings_and_projection.omg as nbp;
+use calling/physical_calling.omg as pc;
+use bindings/preparation_and_structural.omg as ps;
+use bindings/provider_closure_and_lifetimes.omg as pcl;
+use calling/reference_outputs_and_requirements.omg as ror;
 
 public machine prv_crash_routes_within(
     signatures_match_and_formals_distinct: bool,
