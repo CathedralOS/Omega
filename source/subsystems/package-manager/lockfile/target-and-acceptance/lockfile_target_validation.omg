@@ -86,44 +86,37 @@ machine check_catalog_inputs_slice_loop(
 machine sift_down_u64_slice(
     arr: @mutable [u64],
     root: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires root < end && end <= 576460752303423487u64 && end <= arr.length
-    terminates by remaining
+    requires root < end && end <= arr.length
+    terminates by end - root
 {
-    transition (remaining == 0u64) {
-        true -> {},
-        false -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            transition (left < end) {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match (arr[root] < arr[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match (right < end) {
-                        true ->
-                            match (arr[best_left] < arr[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    transition (best > root && best < end) {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_u64_slice(arr, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[left] < arr[right] {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && arr[root] < arr[best] {
+                true -> {
+                    let tmp: u64 = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    sift_down_u64_slice(arr, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -132,12 +125,12 @@ machine build_heap_u64_slice(
     n: u64,
     pos: u64
 )
-    requires n <= 576460752303423487u64 && n <= arr.length && pos <= n
+    requires n <= arr.length && pos <= n
     terminates by pos
 {
     transition (pos > 0u64) {
         true -> {
-            sift_down_u64_slice(arr, pos - 1u64, n, n);
+            sift_down_u64_slice(arr, pos - 1u64, n);
             build_heap_u64_slice(arr, n, pos - 1u64)
         },
         false -> {}
@@ -148,7 +141,7 @@ machine drain_heap_u64_slice(
     arr: @mutable [u64],
     end: u64
 )
-    requires end <= 576460752303423487u64 && end <= arr.length
+    requires end <= arr.length
     terminates by end
 {
     transition (end > 1u64) {
@@ -157,7 +150,7 @@ machine drain_heap_u64_slice(
             let tmp: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            sift_down_u64_slice(arr, 0u64, last, last);
+            sift_down_u64_slice(arr, 0u64, last);
             drain_heap_u64_slice(arr, last)
         },
         false -> {}
@@ -168,7 +161,7 @@ machine sort_u64_slice(
     arr: @mutable [u64],
     count: u64
 )
-    requires count <= 576460752303423487u64 && count <= arr.length
+    requires count <= arr.length
 {
     transition (count > 1u64) {
         true -> {
@@ -319,7 +312,7 @@ machine ensure_sorted_identities_slice(
     pkg_count: u64,
     index_built: u64
 ) -> u64
-    requires pkg_count <= 576460752303423487u64 && pkg_count <= source_pkg_ids.length && pkg_count <= sorted_pkg_ids.length
+    requires pkg_count <= source_pkg_ids.length && pkg_count <= sorted_pkg_ids.length
 {
     transition (index_built == 0u64) {
         true -> {
@@ -368,7 +361,7 @@ machine validate_occurrences_slice_loop(
     total_searches: u64
 ) -> LockTargetValidationResult
     requires occ_count <= roster.length && occ_count <= occurrences.length && idx <= occ_count
-    requires pkg_count <= 576460752303423487u64 && pkg_count <= source_pkg_ids.length && pkg_count <= sorted_pkg_ids.length
+    requires pkg_count <= source_pkg_ids.length && pkg_count <= sorted_pkg_ids.length
     terminates by occ_count - idx
 {
     transition (idx >= occ_count) {
@@ -539,7 +532,7 @@ public machine validate_lock_target_with_scratch(
                                 binding_binary_searches: 0u64
                             },
                         false -> {
-                            transition (pkg_count > sorted_pkg_ids_scratch.length || pkg_count > 576460752303423487u64) {
+                            transition (pkg_count > sorted_pkg_ids_scratch.length) {
                                 true ->
                                     LockTargetValidationResult {
                                         status: |oa|::ERR_COUNT_LIMIT_EXCEEDED,
