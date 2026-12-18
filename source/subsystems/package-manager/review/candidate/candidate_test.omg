@@ -1985,6 +1985,85 @@ public machine test_unbounded_candidate_two_pass_review_slices(
     assert_true(hit_first.found && hit_first.group_index == 0u64);
     assert_true(hit_last.found && hit_last.group_index == 19u64);
     assert_true(!miss.found);
+
+    // Direct facade tests for review_slice_{count_for,occurrence} (positive hit, miss, and OOB count fail-closed).
+    assert_true(|ce|::cand_review_slice_count_for(@final_reviews[..], final_review_count, 1000u32) == 1u64);
+    assert_true(|ce|::cand_review_slice_count_for(@final_reviews[..], final_review_count, 9999u32) == 0u64);
+    assert_true(|ce|::cand_review_slice_count_for(@final_reviews[..], 41u64, 1000u32) == 0u64);
+    let occ_hit: |rs|::OptReviewIndex = |ce|::cand_review_slice_occurrence(@final_reviews[..], final_review_count, 1000u32, |rs|::PURPOSE_PRODUCT);
+    assert_true(occ_hit.found && occ_hit.index == 39u64);
+    assert_true(!|ce|::cand_review_slice_occurrence(@final_reviews[..], final_review_count, 1000u32, |rs|::PURPOSE_BUILD).found);
+    assert_true(!|ce|::cand_review_slice_occurrence(@final_reviews[..], 41u64, 1000u32, |rs|::PURPOSE_PRODUCT).found);
+
+    // Direct facade tests for cand_decide_occurrence_resolution_slices (carry-forward vs bundled-store hit vs fresh compile).
+    assert_true(|ce|::cand_decide_occurrence_resolution_slices(plan_occurrences[0u64], @bound_obs[0u64], true, @pass1_states[0u64], @bundled_slots[..], 40u64) == |cand|::RESOLVE_ACTION_CARRY_FORWARD);
+    assert_true(|ce|::cand_decide_occurrence_resolution_slices(
+        plan_occurrences[0u64],
+        @discovery_obs[0u64],
+        false,
+        @pass1_states[0u64],
+        @bundled_slots[..],
+        40u64
+    ) == |cand|::RESOLVE_ACTION_BUNDLED_STORE_HIT);
+    assert_true(|ce|::cand_decide_occurrence_resolution_slices(
+        plan_occurrences[39u64],
+        @discovery_obs[39u64],
+        false,
+        @pass1_states[39u64],
+        @bundled_slots[..],
+        40u64
+    ) == |cand|::RESOLVE_ACTION_COMPILE_FRESH);
+
+    // Direct facade tests for cand_run_review_pass_slices (positive 40-occurrence pass + undersized reviews_out fail-closed).
+    mutable direct_reviews_count: u64 = 0u64;
+    let direct_pass_ok: |cand|::RetainedPassResult = |ce|::cand_run_review_pass_slices(
+        @packages[..],
+        0u64,
+        @custody_entries[..],
+        40u64,
+        @plan_occurrences[..],
+        plan_occurrence_count,
+        @discovery_obs[..],
+        false,
+        @pass1_states[..],
+        0u64,
+        @bundled_slots[..],
+        40u64,
+        true,
+        20u32,
+        false,
+        @mutable pass1_reviews[..],
+        @mutable direct_reviews_count,
+        @mutable pass2_states[..],
+        @mutable review_pos_product[..],
+        @mutable review_pos_build[..],
+        @mutable audit_summaries[..]
+    );
+    assert_true(direct_pass_ok.status == |cand|::CAND_OK && direct_reviews_count == 40u64);
+    let direct_pass_short: |cand|::RetainedPassResult = |ce|::cand_run_review_pass_slices(
+        @packages[..],
+        0u64,
+        @custody_entries[..],
+        40u64,
+        @plan_occurrences[..],
+        plan_occurrence_count,
+        @discovery_obs[..],
+        false,
+        @pass1_states[..],
+        0u64,
+        @bundled_slots[..],
+        40u64,
+        true,
+        20u32,
+        false,
+        @mutable pass1_reviews[0u64..16u64],
+        @mutable direct_reviews_count,
+        @mutable pass2_states[..],
+        @mutable review_pos_product[..],
+        @mutable review_pos_build[..],
+        @mutable audit_summaries[..]
+    );
+    assert_true(direct_pass_short.status == |cand|::CAND_ERR_CAPACITY);
 }
 
 public machine test_retained_review_store_heapsort_build_and_merge(
