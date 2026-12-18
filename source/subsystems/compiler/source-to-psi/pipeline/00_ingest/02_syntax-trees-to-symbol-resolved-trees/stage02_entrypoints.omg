@@ -1,7 +1,9 @@
 // Package facade wiring all sibling Stage 02 (`02_syntax-trees-to-symbol-resolved-trees`)
 // modules (`resolve_syntax.omg` and its 7 helper modules + `syntax_trees_to_symbol_resolved_trees.omg`).
+use imported_interface_loader.omg as imported_loader;
 use resolve_syntax.omg as resolver;
 use syntax_trees_to_symbol_resolved_trees.omg as stage02;
+use {symbol_table}/imported_interfaces.omg as imp;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 // resolve_syntax.omg (transitively imports build_prelude, declaration_lookup,
@@ -77,4 +79,30 @@ public machine validate_stage02_resolve_envelope(
 public machine stage02_syntax_trees_to_symbol_resolved_trees_ready(
 ) -> bool {
     |stage02|::stage02_syntax_trees_to_symbol_resolved_trees_ready()
+}
+
+// imported_interface_loader.omg
+
+public data ImportedInterfaceLoadResult = |imported_loader|::ImportedInterfaceLoadResult;
+
+public machine resolve_imported_interfaces_into_side_table(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    interfaces: @[|imp|::ImportedInterfaceHeader],
+    declarations: @[|imp|::ImportedPublicDeclaration],
+    name_bytes: @[u8],
+    machines: @[|imp|::ImportedMachineSummary],
+    bound_machine_flags: @mutable [bool],
+    out_bindings: @mutable [|imp|::ImportedSymbolBinding],
+    out_machines: @mutable [|imp|::ResolvedImportedMachine]
+) -> |imported_loader|::ImportedInterfaceLoadResult {
+    |imported_loader|::resolve_imported_interfaces_into_side_table(
+        resolved,
+        interfaces,
+        declarations,
+        name_bytes,
+        machines,
+        bound_machine_flags,
+        out_bindings,
+        out_machines
+    )
 }

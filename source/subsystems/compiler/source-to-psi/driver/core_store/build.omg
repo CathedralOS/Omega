@@ -1,8 +1,13 @@
+use {omega}/build/dependency.omg;
 use core_store_test.omg as core_store_tests;
+use interface_summary_store_test.omg as sec6_store_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_driver_core_store" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/symbol-resolved-trees/symbol-table" }));
     _ = builder.tests.group::<|core_store_tests|::CompilerDriverCoreStoreTests::run>();
+    _ = builder.tests.group::<|sec6_store_tests|::InterfaceSummaryStoreTests::run, |sec6_store_tests|::with_store_test_bufs>();
 }
