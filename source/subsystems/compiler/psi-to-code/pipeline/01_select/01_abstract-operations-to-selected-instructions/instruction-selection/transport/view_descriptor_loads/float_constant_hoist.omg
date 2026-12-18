@@ -559,8 +559,6 @@ public machine candidate_has_higher_priority(
     }
 }
 
-const FCH_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 machine candidate_index_comes_before(
     candidates: @[FloatConstCandidate],
     left_index: u64,
@@ -780,42 +778,38 @@ public machine select_hoisted_float_constants_with_order(
     machine sift_down_order(
         candidates: @[FloatConstCandidate],
         order: @mutable [u64],
-        root: u64,
-        heap_len: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires heap_len <= order.length && root < heap_len
-        terminates by fuel
+        requires heap_size <= order.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && root <= FCH_HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                transition left < heap_len {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let worst_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let worst: u64 = match right < heap_len {
-                            true ->
-                                match order_worse(candidates, order[right], order[left]) {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                        transition order_worse(candidates, order[worst], order[root]) {
-                            true -> {
-                                let saved: u64 = order[root];
-                                order[root] = order[worst];
-                                order[worst] = saved;
-                                sift_down_order(candidates, order, worst, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match order_worse(candidates, order[right_child], order[left_child]) {
+                            true -> right_child,
+                            false -> left_child
                         }
                     },
-                    false -> {}
+                    false -> left_child
+                };
+                transition heap_size - worst_child < heap_size - root_index && order_worse(candidates, order[worst_child], order[root_index]) {
+                    false -> {},
+                    true -> {
+                        let saved_order: u64 = order[root_index];
+                        order[root_index] = order[worst_child];
+                        order[worst_child] = saved_order;
+                        sift_down_order(candidates, order, worst_child, heap_size)
+                    }
                 }
-            },
-            false -> {}
+            }
         }
     }
 
@@ -830,9 +824,9 @@ public machine select_hoisted_float_constants_with_order(
     {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down_order(candidates, order, idx, count, 64u64);
-                heapify_order(candidates, order, count, idx)
+                let root_index: u64 = remaining - 1u64;
+                sift_down_order(candidates, order, root_index, count);
+                heapify_order(candidates, order, count, root_index)
             },
             false -> {}
         }
@@ -841,19 +835,19 @@ public machine select_hoisted_float_constants_with_order(
     machine extract_order(
         candidates: @[FloatConstCandidate],
         order: @mutable [u64],
-        end: u64
+        end_index: u64
     )
-        requires end <= order.length
-        terminates by end
+        requires end_index <= order.length
+        terminates by end_index
     {
-        transition end > 1u64 {
+        transition end_index > 1u64 {
             true -> {
-                let last: u64 = end - 1u64;
-                let top: u64 = order[0u64];
-                order[0u64] = order[last];
-                order[last] = top;
-                sift_down_order(candidates, order, 0u64, last, 64u64);
-                extract_order(candidates, order, last)
+                let last_index: u64 = end_index - 1u64;
+                let top_order: u64 = order[0u64];
+                order[0u64] = order[last_index];
+                order[last_index] = top_order;
+                sift_down_order(candidates, order, 0u64, last_index);
+                extract_order(candidates, order, last_index)
             },
             false -> {}
         }
