@@ -5,8 +5,6 @@
 //!
 //! For the original license and source details see the comments in `src/checked.rs`.
 
-#![allow(clippy::many_single_char_names, clippy::too_many_arguments)]
-
 use super::BLOCK_SIZE;
 use super::ubc_check::Testt;
 

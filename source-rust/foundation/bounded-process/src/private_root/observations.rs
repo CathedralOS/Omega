@@ -11,8 +11,51 @@ pub struct PrivateFilesystemFiles {
     pub outputs: Vec<Vec<u8>>,
 }
 
+#[derive(Debug, Default)]
+struct FlatOutputPaths {
+    bytes: Vec<u8>,
+    /// Cumulative byte end offsets for each stored relative path.
+    ends: Vec<usize>,
+}
+
+impl FlatOutputPaths {
+    fn from_slices<Item: AsRef<[u8]>>(paths: impl IntoIterator<Item = Item>) -> Self {
+        let iterator = paths.into_iter();
+        let (lower_bound, _) = iterator.size_hint();
+        let mut pool = Self {
+            bytes: Vec::new(),
+            ends: Vec::with_capacity(lower_bound),
+        };
+        for path in iterator {
+            pool.bytes.extend_from_slice(path.as_ref());
+            pool.ends.push(pool.bytes.len());
+        }
+        pool
+    }
+
+    #[cfg(target_os = "linux")]
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn iter(&self) -> impl ExactSizeIterator<Item = &[u8]> {
+        (0..self.ends.len()).map(|index| {
+            let end = self.ends[index];
+            let start = index
+                .checked_sub(1)
+                .map_or(0, |previous_index| self.ends[previous_index]);
+            &self.bytes[start..end]
+        })
+    }
+}
+
 pub struct PrivateFilesystemOutputs {
-    paths: Vec<Vec<u8>>,
+    paths: FlatOutputPaths,
     #[cfg(target_os = "linux")]
     receiver: Option<std::os::unix::net::UnixDatagram>,
 }
@@ -22,11 +65,13 @@ impl PrivateFilesystemOutputs {
     /// supervisor forwards its captured root before exiting. The sponsor
     /// can then wait for the complete namespace to disappear before reading.
     #[cfg(target_os = "linux")]
-    pub fn channel(paths: Vec<Vec<u8>>) -> io::Result<(Self, std::os::fd::OwnedFd)> {
+    pub fn channel<Item: AsRef<[u8]>>(
+        paths: impl IntoIterator<Item = Item>,
+    ) -> io::Result<(Self, std::os::fd::OwnedFd)> {
         let (sender, receiver) = std::os::unix::net::UnixDatagram::pair()?;
         Ok((
             Self {
-                paths,
+                paths: FlatOutputPaths::from_slices(paths),
                 receiver: Some(receiver),
             },
             sender.into(),
@@ -55,10 +100,10 @@ impl PrivateFilesystemOutputs {
             let root = linux::receive_root(socket)?;
             let mut remaining = byte_limit;
             let mut files = Vec::with_capacity(self.paths.len());
-            for path in self.paths {
+            for path in self.paths.iter() {
                 let file = match openat2(
                     &root,
-                    path.as_slice(),
+                    path,
                     OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
                     Mode::empty(),
                     ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS,
@@ -174,7 +219,7 @@ impl Setup {
                 contents,
             },
             PrivateFilesystemOutputs {
-                paths: files.outputs,
+                paths: FlatOutputPaths::from_slices(&files.outputs),
                 #[cfg(target_os = "linux")]
                 receiver,
             },
@@ -454,12 +499,16 @@ mod tests {
             .collect(),
             outputs: vec![b"dir/out.txt".to_vec(), b"dir/sub/extra.txt".to_vec()],
         };
-        let (setup, _outputs) = Setup::new(
+        let (setup, outputs) = Setup::new(
             Path::new("."),
             fixture,
             PrivateFilesystemPurpose::ReviewedProgram,
         )
         .expect("valid protected fixture");
+        assert_eq!(
+            outputs.paths.iter().collect::<Vec<_>>(),
+            vec![b"dir/out.txt".as_slice(), b"dir/sub/extra.txt".as_slice()]
+        );
         let dirs: Vec<&[u8]> = setup
             .contents
             .directories

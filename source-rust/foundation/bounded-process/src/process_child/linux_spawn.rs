@@ -54,7 +54,6 @@ pub(crate) struct LinuxLaunchSpec {
 }
 
 impl LinuxLaunchSpec {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         program: &std::ffi::OsStr,
         args: Vec<OsString>,
