@@ -14,6 +14,7 @@ use machine_effects.omg as me;
 use register_writes.omg as rw;
 use tied_registers.omg as tr;
 use work_accounting.omg as wa;
+use simd_cost.omg as sc;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -221,4 +222,27 @@ public machine an_work_within(
     budget: |wa|::WorkBudget
 ) -> bool {
     |wa|::work_within(usage, budget)
+}
+
+public machine an_simd_profile_for_target(
+    architecture: u8,
+    object_format: u8
+) -> |sc|::SimdProfile {
+    |sc|::simd_profile_for_target(architecture, object_format)
+}
+
+public machine an_simd_profile_loop_issue_q4(
+    profile: @|sc|::SimdProfile,
+    loads: u32,
+    stores: u32,
+    instructions: u32
+) -> u32 {
+    |sc|::simd_profile_loop_issue_q4(profile, loads, stores, instructions)
+}
+
+public machine an_wasm_simd128_group_width(
+    demand: @|sc|::WasmSimd128,
+    max_vectors: u64
+) -> u32 {
+    |sc|::wasm_simd128_group_width(demand, max_vectors)
 }
