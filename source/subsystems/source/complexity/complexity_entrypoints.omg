@@ -48,6 +48,98 @@ public machine complexity_select_helper_machine(
     |rep|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
 }
 
+public machine complexity_detect_machine_control_cycle_slices(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    disc_index_scratch: @mutable [u64],
+    lowlink_scratch: @mutable [u64],
+    flags_scratch: @mutable [u8],
+    tarjan_stack_scratch: @mutable [u64],
+    dfs_node_scratch: @mutable [u64],
+    dfs_edge_cursor_scratch: @mutable [u64],
+    out_cycle_blocks: @mutable [u64],
+    out_start: u64
+) -> |rep|::CycleDetectOutcome
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires out_start <= out_cycle_blocks.length
+{
+    |rep|::detect_machine_control_cycle_slices(
+        blocks,
+        blocks_start,
+        blocks_count,
+        edges,
+        disc_index_scratch,
+        lowlink_scratch,
+        flags_scratch,
+        tarjan_stack_scratch,
+        dfs_node_scratch,
+        dfs_edge_cursor_scratch,
+        out_cycle_blocks,
+        out_start
+    )
+}
+
+public machine complexity_analyze_complexity_program_slices(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|ie|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool,
+    budget: u64,
+    has_analysis_limit: bool,
+    analysis_limit: u64,
+    config: |paths|::WalkConfig,
+    summary_table: @mutable [|ls|::SummaryRecord],
+    call_frames: @mutable [|paths|::CallFrameState],
+    walk_frames: @mutable [|paths|::WalkFrame],
+    active_loops: @mutable [|paths|::LoopEntry],
+    partial_helpers_out: @mutable [|rep|::PartialHelperEntry]
+) -> |rep|::ComplexityReport
+    requires machine_count <= machines.length
+{
+    |rep|::analyze_complexity_program_slices(
+        machines,
+        machine_count,
+        blocks,
+        header_params,
+        structural_params,
+        operations,
+        edges,
+        scalar_args,
+        view_args,
+        cleanup_actions,
+        cycle_blocks,
+        has_entry,
+        entry_machine_index,
+        entry_machine_id,
+        has_budget,
+        budget,
+        has_analysis_limit,
+        analysis_limit,
+        config,
+        summary_table,
+        call_frames,
+        walk_frames,
+        active_loops,
+        partial_helpers_out
+    )
+}
+
 // 5. work_algebra.omg
 public machine complexity_effective_analysis_limit(
     has_override: bool,

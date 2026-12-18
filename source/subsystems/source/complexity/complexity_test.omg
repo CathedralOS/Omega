@@ -1874,3 +1874,364 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     );
     require_true(tight_call_out.status == |ls|::TABLE_ERR_CAPACITY);
 }
+
+machine fill_tarjan_40_blocks(
+    blocks: @mutable [|paths|::PathBlock],
+    edges: @mutable [|paths|::PathEdge],
+    add_cycle_back_edge: bool,
+    add_second_self_loop: bool,
+    block_index: u64
+)
+    requires
+    blocks.length >= 40u64 && edges.length >= 42u64 && block_index <= 40u64
+    terminates by 40u64 - block_index
+{
+    transition block_index == 40u64 {
+        true -> {},
+        false -> {
+            let block_id: u64 = 1000u64 + block_index;
+            // Base chain: block i -> block i+1 (edges[0..38]).
+            // Optional cycle back-edge: block 34 -> block 10 at edges[39] (25-block SCC: 10..34).
+            // Optional second cycle: self-loop block 38 -> block 38 at edges[40].
+            match block_index < 39u64 {
+                true -> {
+                    edges[block_index] = |paths|::PathEdge {
+                        edge_id: block_index,
+                        target_block_id: 1000u64 + block_index + 1u64,
+                        is_true_branch: true,
+                        scalar_args_start: 0u64,
+                        scalar_args_count: 0u64,
+                        view_args_start: 0u64,
+                        view_args_count: 0u64,
+                        cleanup_start: 0u64,
+                        cleanup_count: 0u64
+                    };
+                },
+                false -> {}
+            };
+            let is_cycle_tail: bool = block_index == 34u64 && add_cycle_back_edge;
+            let is_second_cycle: bool = block_index == 38u64 && add_second_self_loop;
+            let edge_start: u64 = match is_cycle_tail {
+                true -> 39u64,
+                false ->
+                    match is_second_cycle {
+                        true -> 41u64,
+                        false -> block_index
+                    }
+            };
+            let edge_count: u64 = match block_index == 39u64 {
+                true -> 0u64,
+                false ->
+                    match is_cycle_tail {
+                        true -> 2u64,
+                        false ->
+                            match is_second_cycle {
+                                true -> 1u64,
+                                false -> 1u64
+                            }
+                    }
+            };
+            match is_cycle_tail {
+                true -> {
+                    edges[39u64] = |paths|::PathEdge {
+                        edge_id: 39u64,
+                        target_block_id: 1035u64,
+                        is_true_branch: true,
+                        scalar_args_start: 0u64,
+                        scalar_args_count: 0u64,
+                        view_args_start: 0u64,
+                        view_args_count: 0u64,
+                        cleanup_start: 0u64,
+                        cleanup_count: 0u64
+                    };
+                    edges[40u64] = |paths|::PathEdge {
+                        edge_id: 40u64,
+                        target_block_id: 1010u64,
+                        is_true_branch: false,
+                        scalar_args_start: 0u64,
+                        scalar_args_count: 0u64,
+                        view_args_start: 0u64,
+                        view_args_count: 0u64,
+                        cleanup_start: 0u64,
+                        cleanup_count: 0u64
+                    };
+                },
+                false -> {}
+            };
+            match is_second_cycle {
+                true -> {
+                    edges[41u64] = |paths|::PathEdge {
+                        edge_id: 41u64,
+                        target_block_id: 1038u64,
+                        is_true_branch: true,
+                        scalar_args_start: 0u64,
+                        scalar_args_count: 0u64,
+                        view_args_start: 0u64,
+                        view_args_count: 0u64,
+                        cleanup_start: 0u64,
+                        cleanup_count: 0u64
+                    };
+                },
+                false -> {}
+            };
+            blocks[block_index] = |paths|::PathBlock {
+                block_id: block_id,
+                params_start: 0u64,
+                params_count: 0u64,
+                structural_params_start: 0u64,
+                structural_params_count: 0u64,
+                ops_start: 0u64,
+                ops_count: 0u64,
+                terminator_kind: match block_index == 39u64 {
+                    true -> |paths|::TERM_RETURN,
+                    false -> |paths|::TERM_JUMP
+                },
+                terminator_work_units: 1u64,
+                condition_value_id: 0u64,
+                invoke_callee_id: 0u64,
+                invoke_args_start: 0u64,
+                invoke_args_count: 0u64,
+                invoke_views_start: 0u64,
+                invoke_views_count: 0u64,
+                edges_start: edge_start,
+                edges_count: edge_count,
+                return_cleanup_start: 0u64,
+                return_cleanup_count: 0u64
+            };
+            fill_tarjan_40_blocks(blocks, edges, add_cycle_back_edge, add_second_self_loop, block_index + 1u64)
+        }
+    }
+}
+
+machine verify_cycle_blocks_25(
+    out_cycle_blocks: @[u64],
+    slot_index: u64
+)
+    requires out_cycle_blocks.length >= 25u64 && slot_index <= 25u64
+    terminates by 25u64 - slot_index
+    crashes? Trap
+{
+    transition slot_index == 25u64 {
+        true -> {},
+        false -> {
+            require_true(out_cycle_blocks[slot_index] == 1010u64 + slot_index);
+            verify_cycle_blocks_25(out_cycle_blocks, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_71_partial_helper_machines(
+    machines: @mutable [|paths|::PathMachine],
+    blocks: @mutable [|paths|::PathBlock],
+    machine_index: u64
+)
+    requires machines.length >= 71u64 &&
+    blocks.length >= 71u64 && machine_index <= 71u64
+    terminates by 71u64 - machine_index
+{
+    transition machine_index == 71u64 {
+        true -> {},
+        false -> {
+            machines[machine_index] = |paths|::PathMachine {
+                machine_id: 2000u64 + machine_index,
+                entry_block_id: 3000u64 + machine_index,
+                blocks_start: machine_index,
+                blocks_count: 1u64,
+                cycle_start: 0u64,
+                cycle_count: 0u64
+            };
+            // Machine 0 (entry) stops via external completion -> triggers partial helper analysis across all 70 helpers (> 64 legacy MAX_PARTIAL_HELPERS).
+            blocks[machine_index] = |paths|::PathBlock {
+                block_id: 3000u64 + machine_index,
+                params_start: 0u64,
+                params_count: 0u64,
+                structural_params_start: 0u64,
+                structural_params_count: 0u64,
+                ops_start: 0u64,
+                ops_count: 0u64,
+                terminator_kind: match machine_index == 0u64 {
+                    true -> |paths|::TERM_EXTERNAL_COMPLETION,
+                    false -> |paths|::TERM_RETURN
+                },
+                terminator_work_units: 2u64,
+                condition_value_id: 0u64,
+                invoke_callee_id: 0u64,
+                invoke_args_start: 0u64,
+                invoke_args_count: 0u64,
+                invoke_views_start: 0u64,
+                invoke_views_count: 0u64,
+                edges_start: 0u64,
+                edges_count: 0u64,
+                return_cleanup_start: 0u64,
+                return_cleanup_count: 0u64
+            };
+            fill_71_partial_helper_machines(machines, blocks, machine_index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. O(V+E) iterative Tarjan SCC over 40 blocks (> 16 legacy MAX_CYCLE_BLOCKS).
+    mutable blocks: [|paths|::PathBlock; 40];
+    mutable edges: [|paths|::PathEdge; 42];
+    mutable disc_scratch: [u64; 40];
+    mutable lowlink_scratch: [u64; 40];
+    mutable flags_scratch: [u8; 40];
+    mutable tarjan_stack_scratch: [u64; 40];
+    mutable dfs_node_scratch: [u64; 40];
+    mutable dfs_edge_cursor_scratch: [u64; 40];
+    mutable out_cycle_blocks: [u64; 40];
+
+    // 1a. Single 25-block cycle inside 40-block CFG -> CYCLE_OK with 25 sorted cycle members.
+    fill_tarjan_40_blocks(@mutable blocks[..], @mutable edges[..], true, false, 0u64);
+    let single_cycle: |report|::CycleDetectOutcome = |cep|::complexity_detect_machine_control_cycle_slices(
+        @blocks[..],
+        0u64,
+        40u64,
+        @edges[..],
+        @mutable disc_scratch[..],
+        @mutable lowlink_scratch[..],
+        @mutable flags_scratch[..],
+        @mutable tarjan_stack_scratch[..],
+        @mutable dfs_node_scratch[..],
+        @mutable dfs_edge_cursor_scratch[..],
+        @mutable out_cycle_blocks[..],
+        0u64
+    );
+    require_true(single_cycle.status == |report|::CYCLE_OK && single_cycle.cycle_count == 25u64);
+    verify_cycle_blocks_25(@out_cycle_blocks[..], 0u64);
+
+    // 1b. Acyclic 40-block chain -> CYCLE_OK with cycle_count == 0.
+    fill_tarjan_40_blocks(@mutable blocks[..], @mutable edges[..], false, false, 0u64);
+    let dag_outcome: |report|::CycleDetectOutcome = |cep|::complexity_detect_machine_control_cycle_slices(
+        @blocks[..],
+        0u64,
+        40u64,
+        @edges[..],
+        @mutable disc_scratch[..],
+        @mutable lowlink_scratch[..],
+        @mutable flags_scratch[..],
+        @mutable tarjan_stack_scratch[..],
+        @mutable dfs_node_scratch[..],
+        @mutable dfs_edge_cursor_scratch[..],
+        @mutable out_cycle_blocks[..],
+        0u64
+    );
+    require_true(dag_outcome.status == |report|::CYCLE_OK && dag_outcome.cycle_count == 0u64);
+
+    // 1c. Two disjoint cycles (25-block SCC + self-loop at block 38) -> CYCLE_MULTIPLE_CYCLES.
+    fill_tarjan_40_blocks(@mutable blocks[..], @mutable edges[..], true, true, 0u64);
+    let multi_cycle: |report|::CycleDetectOutcome = |cep|::complexity_detect_machine_control_cycle_slices(
+        @blocks[..],
+        0u64,
+        40u64,
+        @edges[..],
+        @mutable disc_scratch[..],
+        @mutable lowlink_scratch[..],
+        @mutable flags_scratch[..],
+        @mutable tarjan_stack_scratch[..],
+        @mutable dfs_node_scratch[..],
+        @mutable dfs_edge_cursor_scratch[..],
+        @mutable out_cycle_blocks[..],
+        0u64
+    );
+    require_true(multi_cycle.status == |report|::CYCLE_MULTIPLE_CYCLES);
+
+    // 1d. Legacy 16-block wrapper fails closed with CYCLE_CAPACITY on 40 blocks.
+    let legacy_cycle: |report|::CycleDetectOutcome = |report|::detect_machine_control_cycle(
+        @blocks[..],
+        0u64,
+        40u64,
+        @edges[..],
+        @mutable out_cycle_blocks[..],
+        0u64
+    );
+    require_true(legacy_cycle.status == |report|::CYCLE_CAPACITY);
+
+    // 2. Unbounded analyze_complexity_program_slices over 70 partial helpers (> 64 legacy MAX_PARTIAL_HELPERS) + 18-deep call chain (> 16 legacy MAX_CALL_STACK).
+    mutable helper_machines: [|paths|::PathMachine; 71];
+    mutable helper_blocks: [|paths|::PathBlock; 71];
+    fill_71_partial_helper_machines(@mutable helper_machines[..], @mutable helper_blocks[..], 0u64);
+
+    let empty_params: [|ie|::HeaderParam; 0] = [];
+    let empty_struct_params: [|paths|::StructuralParam; 0] = [];
+    let empty_ops: [|paths|::PathOperation; 0] = [];
+    let empty_edges: [|paths|::PathEdge; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_views: [|paths|::StructuralViewArg; 0] = [];
+    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+
+    mutable summary_table: [|ls|::SummaryRecord; 96];
+    mutable call_frames: [|paths|::CallFrameState; 24];
+    mutable walk_frames: [|paths|::WalkFrame; 32];
+    mutable active_loops: [|paths|::LoopEntry; 24];
+    mutable partial_helpers_70: [|report|::PartialHelperEntry; 70];
+    let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 32u64, max_steps: 4000u64 };
+
+    let helpers_report: |report|::ComplexityReport = |cep|::complexity_analyze_complexity_program_slices(
+        @helper_machines[..],
+        71u64,
+        @helper_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @empty_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        true,
+        0u64,
+        2000u64,
+        false,
+        0u64,
+        true,
+        4000u64,
+        config,
+        @mutable summary_table[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
+        @mutable partial_helpers_70[..]
+    );
+    require_true(helpers_report.status == |wa|::STATUS_MISSING_SUMMARY);
+    require_true(helpers_report.partial_helper_count == 70u64 && !helpers_report.partial_helpers_truncated);
+    require_true(partial_helpers_70[69u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC && partial_helpers_70[69u64].bound.maximum == 2u64);
+
+    // 18-deep call chain via complexity_analyze_complexity_program_slices succeeds with bound 35.
+    mutable call_machines: [|paths|::PathMachine; 18];
+    mutable call_blocks: [|paths|::PathBlock; 18];
+    mutable call_ops: [|paths|::PathOperation; 17];
+    fill_call_chain_machines(@mutable call_machines[..], @mutable call_blocks[..], @mutable call_ops[..], 0u64);
+    let deep_report: |report|::ComplexityReport = |cep|::complexity_analyze_complexity_program_slices(
+        @call_machines[..],
+        18u64,
+        @call_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @call_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        true,
+        0u64,
+        1u64,
+        false,
+        0u64,
+        true,
+        4000u64,
+        config,
+        @mutable summary_table[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
+        @mutable partial_helpers_70[..]
+    );
+    require_true(deep_report.status == |wa|::STATUS_OK && deep_report.bound.has_maximum && deep_report.bound.maximum == 35u64);
+}
