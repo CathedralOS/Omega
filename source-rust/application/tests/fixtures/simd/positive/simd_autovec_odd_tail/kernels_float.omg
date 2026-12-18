@@ -1,0 +1,189 @@
+use {omega}/language/core/float/float.omg as flt;
+
+// --- f32 kernels ---
+
+public machine f32_scale_add(
+    source: @[f32; 144],
+    bias: @[f32; 144],
+    destination: @mutable [f32; 144],
+    factor: f32,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, bias, destination, factor, start, limit);
+    machine walk(
+        source: @[f32; 144],
+        bias: @[f32; 144],
+        destination: @mutable [f32; 144],
+        factor: f32,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                destination[index] = source[index] * factor + bias[index];
+                walk(source, bias, destination, factor, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine f32_dot(
+    left: @[f32; 144],
+    right: @[f32; 144],
+    start: u64,
+    limit: u64,
+    seed: f32
+) -> u32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, start, limit, seed)
+    machine walk(
+        left: @[f32; 144],
+        right: @[f32; 144],
+        index: u64,
+        limit: u64,
+        sum: f32
+    ) -> u32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> walk(left, right, index + 1u64, limit, sum + (left[index] * right[index])),
+            false -> |flt|::to_bits(sum)
+        }
+    }
+}
+
+public machine f32_min_max(
+    source: @[f32; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 1000000.0f32, -1000000.0f32)
+    machine walk(
+        source: @[f32; 144],
+        index: u64,
+        limit: u64,
+        minimum: f32,
+        maximum: f32
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: f32 = source[index];
+                let next_min: f32 = match value < minimum { true -> value, false -> minimum };
+                let next_max: f32 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (|flt|::to_bits(minimum) as u64) | ((|flt|::to_bits(maximum) as u64) << 32u64)
+        }
+    }
+}
+
+// --- f64 kernels ---
+
+public machine f64_scale_add(
+    source: @[f64; 144],
+    bias: @[f64; 144],
+    destination: @mutable [f64; 144],
+    factor: f64,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, bias, destination, factor, start, limit);
+    machine walk(
+        source: @[f64; 144],
+        bias: @[f64; 144],
+        destination: @mutable [f64; 144],
+        factor: f64,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                destination[index] = source[index] * factor + bias[index];
+                walk(source, bias, destination, factor, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine f64_dot(
+    left: @[f64; 144],
+    right: @[f64; 144],
+    start: u64,
+    limit: u64,
+    seed: f64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, start, limit, seed)
+    machine walk(
+        left: @[f64; 144],
+        right: @[f64; 144],
+        index: u64,
+        limit: u64,
+        sum: f64
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> walk(left, right, index + 1u64, limit, sum + (left[index] * right[index])),
+            false -> |flt|::to_bits(sum)
+        }
+    }
+}
+
+public machine f64_min_max(
+    source: @[f64; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 1000000000.0f64, -1000000000.0f64)
+    machine walk(
+        source: @[f64; 144],
+        index: u64,
+        limit: u64,
+        minimum: f64,
+        maximum: f64
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: f64 = source[index];
+                let next_min: f64 = match value < minimum { true -> value, false -> minimum };
+                let next_max: f64 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (|flt|::to_bits(minimum) +% 0x9E3779B97F4A7C15u64) ^ |flt|::to_bits(maximum)
+        }
+    }
+}

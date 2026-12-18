@@ -1,6 +1,6 @@
 // Verifies caller-to-callee operand bindings when an inlined exact arithmetic instruction reads a register supplied by an enclosing caller.
 
-use super::{OperandDefinitions, entry_lengths};
+use super::{OperandDefinitions, entry_lengths, register_fields};
 use legalized_operations::{
     LegalizedOperationPlan, LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarFunction,
     LegalizedScalarInstructionKind, NativeCallOrigin,
@@ -37,6 +37,7 @@ pub(super) fn resolve_inlined_operand(
     resolve_register_for_chain(
         module,
         legalized_plan,
+        selected_plan,
         function,
         &chain,
         owner_machine,
@@ -200,6 +201,7 @@ fn is_single_def(function: &SelectedFunction, register: VirtualRegisterId) -> bo
 fn resolve_register_for_chain(
     module: &TerminalModule,
     legalized_plan: &LegalizedOperationPlan,
+    selected_plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
     chain: &[InlinedCalleeRecord],
     owner_machine: MachineId,
@@ -351,11 +353,54 @@ fn resolve_register_for_chain(
                 }
                 return None;
             }
+            VirtualRegisterOrigin::AbiTransport {
+                instruction: def_id,
+                place,
+                byte_offset,
+            } => {
+                let (_, _, def_inst) = find_instruction(function, def_id)?;
+                if def_inst.provenance.inlined_machine() != Some(owner_machine)
+                    || def_inst.provenance.inlined_call_chain() != chain
+                    || !is_single_def(function, current_register)
+                {
+                    return None;
+                }
+                let semantic_vocabulary::ScalarType::Integer(word) = register.scalar_type else {
+                    return None;
+                };
+                if word.bits() != Some(64) || word.is_address() {
+                    return None;
+                }
+                let valid_def = match def_inst.kind {
+                    SelectedInstructionKind::CopyI64 => true,
+                    SelectedInstructionKind::Load64Frame {
+                        slot:
+                            selected_instructions::FrameStorageSlotId::Local(
+                                selected_instructions::LocalStorageSlotId::Inlined { .. },
+                            ),
+                        byte_offset: load_offset,
+                    }
+                    | SelectedInstructionKind::Load64 {
+                        byte_offset: load_offset,
+                    } => load_offset == byte_offset,
+                    _ => false,
+                };
+                if !valid_def {
+                    return None;
+                }
+                let owner_fn = legalized_function(legalized_plan, owner_machine)?;
+                return register_fields::verified_owned_parameter_field_value(
+                    module,
+                    selected_plan,
+                    owner_fn,
+                    place,
+                    byte_offset,
+                );
+            }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::StructuralObservation { .. }
             | VirtualRegisterOrigin::SpillAddress { .. }
-            | VirtualRegisterOrigin::StructuralParameter { .. }
-            | VirtualRegisterOrigin::AbiTransport { .. } => return None,
+            | VirtualRegisterOrigin::StructuralParameter { .. } => return None,
         }
     }
     None

@@ -1,0 +1,817 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+// --- u8 kernels (capacity 144: supports start <= 3 and len <= 129 with sentinels) ---
+
+public machine u8_sad(
+    left: @[u8; 144],
+    right: @[u8; 144],
+    start: u64,
+    limit: u64,
+    seed: u32
+) -> u32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[u8; 144],
+        right: @[u8; 144],
+        limit: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> step(left, right, limit, index, sum),
+            false -> sum
+        }
+    }
+    machine step(
+        left: @[u8; 144],
+        right: @[u8; 144],
+        limit: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires limit <= 144u64, index < limit
+        terminates?
+    {
+        let first: u8 = left[index];
+        let second: u8 = right[index];
+        let difference: u8 = match first >= second {
+            true -> first - second,
+            false -> second - first
+        };
+        walk(left, right, limit, index + 1u64, sum +% (difference as u32))
+    }
+}
+
+public machine u8_wrap_add_sub(
+    left: @[u8; 144],
+    right: @[u8; 144],
+    destination: @mutable [u8; 144],
+    bias: u8,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, bias, start, limit);
+    machine walk(
+        left: @[u8; 144],
+        right: @[u8; 144],
+        destination: @mutable [u8; 144],
+        bias: u8,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                destination[index] = (left[index] +% right[index]) -% bias;
+                walk(left, right, destination, bias, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine u8_bitwise(
+    left: @[u8; 144],
+    right: @[u8; 144],
+    destination: @mutable [u8; 144],
+    mask: u8,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, mask, start, limit);
+    machine walk(
+        left: @[u8; 144],
+        right: @[u8; 144],
+        destination: @mutable [u8; 144],
+        mask: u8,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let first: u8 = left[index];
+                let second: u8 = right[index];
+                destination[index] = (first & second) ^ (first | mask);
+                walk(left, right, destination, mask, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine u8_sat_clamp(
+    source: @[i32; 144],
+    destination: @mutable [u8; 144],
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, destination, start, limit);
+    machine walk(
+        source: @[i32; 144],
+        destination: @mutable [u8; 144],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: i32 = source[index];
+                let clamped: i32 = match value < 0i32 {
+                    true -> 0i32,
+                    false -> match value > 255i32 {
+                        true -> 255i32,
+                        false -> value
+                    }
+                };
+                destination[index] = |numeric|::narrow_i32_to_u8_wrapping(clamped);
+                walk(source, destination, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine u8_min_max(
+    source: @[u8; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 255u8, 0u8)
+    machine walk(
+        source: @[u8; 144],
+        index: u64,
+        limit: u64,
+        minimum: u8,
+        maximum: u8
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: u8 = source[index];
+                let next_min: u8 = match value < minimum { true -> value, false -> minimum };
+                let next_max: u8 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (minimum as u64) | ((maximum as u64) << 8u64)
+        }
+    }
+}
+
+// --- i16 kernels ---
+
+public machine i16_dot(
+    left: @[i16; 144],
+    right: @[i16; 144],
+    start: u64,
+    limit: u64,
+    seed: i16
+) -> i16
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[i16; 144],
+        right: @[i16; 144],
+        limit: u64,
+        index: u64,
+        sum: i16
+    ) -> i16
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> walk(left, right, limit, index + 1u64, sum +% (left[index] *% right[index])),
+            false -> sum
+        }
+    }
+}
+
+public machine i16_dot_widening(
+    left: @[i16; 144],
+    right: @[i16; 144],
+    start: u64,
+    limit: u64,
+    seed: i32
+) -> i32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[i16; 144],
+        right: @[i16; 144],
+        limit: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let first: i32 = left[index] as i32;
+                let second: i32 = right[index] as i32;
+                walk(left, right, limit, index + 1u64, sum +% (first *% second))
+            },
+            false -> sum
+        }
+    }
+}
+
+public machine i16_sad(
+    left: @[i16; 144],
+    right: @[i16; 144],
+    start: u64,
+    limit: u64,
+    seed: i32
+) -> i32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[i16; 144],
+        right: @[i16; 144],
+        limit: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let difference: i16 = left[index] -% right[index];
+                let magnitude: i16 = match difference < 0i16 {
+                    true -> 0i16 -% difference,
+                    false -> difference
+                };
+                walk(left, right, limit, index + 1u64, sum +% (magnitude as i32))
+            },
+            false -> sum
+        }
+    }
+}
+
+public machine i16_sat_clamp(
+    source: @[i32; 144],
+    destination: @mutable [i16; 144],
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, destination, start, limit);
+    machine walk(
+        source: @[i32; 144],
+        destination: @mutable [i16; 144],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: i32 = source[index];
+                let clamped: i32 = match value < -32768i32 {
+                    true -> -32768i32,
+                    false -> match value > 32767i32 {
+                        true -> 32767i32,
+                        false -> value
+                    }
+                };
+                destination[index] = |numeric|::narrow_i32_to_i16_wrapping(clamped);
+                walk(source, destination, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine i16_wrap_mul_add(
+    left: @[i16; 144],
+    right: @[i16; 144],
+    destination: @mutable [i16; 144],
+    factor: i16,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, factor, start, limit);
+    machine walk(
+        left: @[i16; 144],
+        right: @[i16; 144],
+        destination: @mutable [i16; 144],
+        factor: i16,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                destination[index] = (left[index] *% factor) +% right[index];
+                walk(left, right, destination, factor, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine i16_min_max(
+    source: @[i16; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 32767i16, -32768i16)
+    machine walk(
+        source: @[i16; 144],
+        index: u64,
+        limit: u64,
+        minimum: i16,
+        maximum: i16
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: i16 = source[index];
+                let next_min: i16 = match value < minimum { true -> value, false -> minimum };
+                let next_max: i16 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (|numeric|::narrow_i16_to_u16_wrapping(minimum) as u64)
+                | ((|numeric|::narrow_i16_to_u16_wrapping(maximum) as u64) << 16u64)
+        }
+    }
+}
+
+// --- i32 kernels ---
+
+public machine i32_sum(
+    source: @[i32; 144],
+    start: u64,
+    limit: u64,
+    seed: i32
+) -> i32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, limit, start, seed)
+    machine walk(
+        source: @[i32; 144],
+        limit: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> walk(source, limit, index + 1u64, sum +% source[index]),
+            false -> sum
+        }
+    }
+}
+
+public machine i32_dot(
+    left: @[i32; 144],
+    right: @[i32; 144],
+    start: u64,
+    limit: u64,
+    seed: i32
+) -> i32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[i32; 144],
+        right: @[i32; 144],
+        limit: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> walk(left, right, limit, index + 1u64, sum +% (left[index] *% right[index])),
+            false -> sum
+        }
+    }
+}
+
+public machine i32_wrapped_sad(
+    left: @[i32; 144],
+    right: @[i32; 144],
+    start: u64,
+    limit: u64,
+    seed: i32
+) -> i32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[i32; 144],
+        right: @[i32; 144],
+        limit: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let difference: i32 = left[index] -% right[index];
+                let magnitude: i32 = match difference < 0i32 {
+                    true -> 0i32 -% difference,
+                    false -> difference
+                };
+                walk(left, right, limit, index + 1u64, sum +% magnitude)
+            },
+            false -> sum
+        }
+    }
+}
+
+public machine i32_ordered_abs_diff(
+    left: @[i32; 144],
+    right: @[i32; 144],
+    destination: @mutable [i32; 144],
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, start, limit);
+    machine walk(
+        left: @[i32; 144],
+        right: @[i32; 144],
+        destination: @mutable [i32; 144],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let first: i32 = left[index];
+                let second: i32 = right[index];
+                destination[index] = match first >= second {
+                    true -> first -% second,
+                    false -> second -% first
+                };
+                walk(left, right, destination, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine i32_sat_add_sub(
+    left: @[i32; 144],
+    right: @[i32; 144],
+    destination: @mutable [i32; 144],
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, start, limit);
+    machine walk(
+        left: @[i32; 144],
+        right: @[i32; 144],
+        destination: @mutable [i32; 144],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let wide: i64 = (left[index] as i64) + (right[index] as i64);
+                let clamped: i64 = match wide > 2147483647i64 {
+                    true -> 2147483647i64,
+                    false -> match wide < -2147483648i64 {
+                        true -> -2147483648i64,
+                        false -> wide
+                    }
+                };
+                destination[index] = |numeric|::narrow_i64_to_i32_wrapping(clamped);
+                walk(left, right, destination, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine i32_min_max(
+    source: @[i32; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 2147483647i32, -2147483648i32)
+    machine walk(
+        source: @[i32; 144],
+        index: u64,
+        limit: u64,
+        minimum: i32,
+        maximum: i32
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: i32 = source[index];
+                let next_min: i32 = match value < minimum { true -> value, false -> minimum };
+                let next_max: i32 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (|numeric|::narrow_i32_to_u32_wrapping(minimum) as u64)
+                | ((|numeric|::narrow_i32_to_u32_wrapping(maximum) as u64) << 32u64)
+        }
+    }
+}
+
+// --- u32 kernels ---
+
+public machine u32_bitwise(
+    left: @[u32; 144],
+    right: @[u32; 144],
+    destination: @mutable [u32; 144],
+    mask: u32,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, mask, start, limit);
+    machine walk(
+        left: @[u32; 144],
+        right: @[u32; 144],
+        destination: @mutable [u32; 144],
+        mask: u32,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let first: u32 = left[index];
+                let second: u32 = right[index];
+                destination[index] = ((first ^ second) & mask) | (first & (mask ^ 4294967295u32));
+                walk(left, right, destination, mask, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine u32_wrap_mul_add(
+    left: @[u32; 144],
+    right: @[u32; 144],
+    destination: @mutable [u32; 144],
+    factor: u32,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, factor, start, limit);
+    machine walk(
+        left: @[u32; 144],
+        right: @[u32; 144],
+        destination: @mutable [u32; 144],
+        factor: u32,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                destination[index] = (left[index] *% factor) +% right[index];
+                walk(left, right, destination, factor, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine u32_ordered_sad(
+    left: @[u32; 144],
+    right: @[u32; 144],
+    start: u64,
+    limit: u64,
+    seed: u32
+) -> u32
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, limit, start, seed)
+    machine walk(
+        left: @[u32; 144],
+        right: @[u32; 144],
+        limit: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let first: u32 = left[index];
+                let second: u32 = right[index];
+                let difference: u32 = match first >= second {
+                    true -> first - second,
+                    false -> second - first
+                };
+                walk(left, right, limit, index + 1u64, sum +% difference)
+            },
+            false -> sum
+        }
+    }
+}
+
+public machine u32_min_max(
+    source: @[u32; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 4294967295u32, 0u32)
+    machine walk(
+        source: @[u32; 144],
+        index: u64,
+        limit: u64,
+        minimum: u32,
+        maximum: u32
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: u32 = source[index];
+                let next_min: u32 = match value < minimum { true -> value, false -> minimum };
+                let next_max: u32 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (minimum as u64) | ((maximum as u64) << 32u64)
+        }
+    }
+}
+
+// --- u64 kernels ---
+
+public machine u64_sum_xor(
+    source: @[u64; 144],
+    start: u64,
+    limit: u64,
+    seed: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, seed, 0x9E3779B97F4A7C15u64)
+    machine walk(
+        source: @[u64; 144],
+        index: u64,
+        limit: u64,
+        sum: u64,
+        parity: u64
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: u64 = source[index];
+                walk(source, index + 1u64, limit, sum +% value, parity ^ value)
+            },
+            false -> sum ^ (parity *% 2u64)
+        }
+    }
+}
+
+public machine u64_bitwise_wrap(
+    left: @[u64; 144],
+    right: @[u64; 144],
+    destination: @mutable [u64; 144],
+    mask: u64,
+    start: u64,
+    limit: u64
+)
+    requires limit <= 144u64
+    terminates?
+{
+    walk(left, right, destination, mask, start, limit);
+    machine walk(
+        left: @[u64; 144],
+        right: @[u64; 144],
+        destination: @mutable [u64; 144],
+        mask: u64,
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let first: u64 = left[index];
+                let second: u64 = right[index];
+                destination[index] = (first +% second) ^ (first & mask);
+                walk(left, right, destination, mask, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine u64_min_max(
+    source: @[u64; 144],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= 144u64
+    terminates?
+{
+    walk(source, start, limit, 18446744073709551615u64, 0u64)
+    machine walk(
+        source: @[u64; 144],
+        index: u64,
+        limit: u64,
+        minimum: u64,
+        maximum: u64
+    ) -> u64
+        requires limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                let value: u64 = source[index];
+                let next_min: u64 = match value < minimum { true -> value, false -> minimum };
+                let next_max: u64 = match value > maximum { true -> value, false -> maximum };
+                walk(source, index + 1u64, limit, next_min, next_max)
+            },
+            false -> (minimum +% 0x517CC1B727220A95u64) ^ (maximum *% 0x2545F4914F6CDD1Du64)
+        }
+    }
+}

@@ -1,0 +1,1160 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use kernels_int.omg as kint;
+use kernels_float.omg as kflt;
+use kernels_slice_alias.omg as kslice;
+
+// FNV-1a 64-bit digest mixing helper.
+machine mix_u64(
+    state: u64,
+    value: u64
+) -> u64 {
+    (state ^ value) *% 0x00000100000001B3u64
+}
+
+machine hex_nibble(
+    nibble: u64
+) -> u8
+    requires nibble < 16u64
+{
+    match nibble < 10u64 {
+        true -> 48u8 +% (nibble as u8),
+        false -> 97u8 +% ((nibble - 10u64) as u8)
+    }
+}
+
+machine emit_digest(
+    label: @[u8],
+    digest: u64
+)
+    reaches |process_authority|::StandardOutput
+{
+    mutable hex: [u8; 16];
+    hex[0] = hex_nibble((digest >> 60u64) & 15u64);
+    hex[1] = hex_nibble((digest >> 56u64) & 15u64);
+    hex[2] = hex_nibble((digest >> 52u64) & 15u64);
+    hex[3] = hex_nibble((digest >> 48u64) & 15u64);
+    hex[4] = hex_nibble((digest >> 44u64) & 15u64);
+    hex[5] = hex_nibble((digest >> 40u64) & 15u64);
+    hex[6] = hex_nibble((digest >> 36u64) & 15u64);
+    hex[7] = hex_nibble((digest >> 32u64) & 15u64);
+    hex[8] = hex_nibble((digest >> 28u64) & 15u64);
+    hex[9] = hex_nibble((digest >> 24u64) & 15u64);
+    hex[10] = hex_nibble((digest >> 20u64) & 15u64);
+    hex[11] = hex_nibble((digest >> 16u64) & 15u64);
+    hex[12] = hex_nibble((digest >> 12u64) & 15u64);
+    hex[13] = hex_nibble((digest >> 8u64) & 15u64);
+    hex[14] = hex_nibble((digest >> 4u64) & 15u64);
+    hex[15] = hex_nibble(digest & 15u64);
+    |console|::Console::write(label);
+    |console|::Console::write("=");
+    |console|::Console::write_line(@hex[..]);
+}
+
+// --- Full-buffer sentinel hashing helpers ---
+
+machine hash_u8_144(
+    state: u64,
+    values: @[u8; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[u8; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(mix_u64(state, values[index] as u64), values, index + 1u64),
+            false -> state
+        }
+    }
+}
+
+machine hash_i16_144(
+    state: u64,
+    values: @[i16; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[i16; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(
+                mix_u64(state, |numeric|::narrow_i16_to_u16_wrapping(values[index]) as u64),
+                values,
+                index + 1u64
+            ),
+            false -> state
+        }
+    }
+}
+
+machine hash_i32_144(
+    state: u64,
+    values: @[i32; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[i32; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(
+                mix_u64(state, |numeric|::narrow_i32_to_u32_wrapping(values[index]) as u64),
+                values,
+                index + 1u64
+            ),
+            false -> state
+        }
+    }
+}
+
+machine hash_i32_400(
+    state: u64,
+    values: @[i32; 400]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[i32; 400],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 400u64 {
+            true -> walk(
+                mix_u64(state, |numeric|::narrow_i32_to_u32_wrapping(values[index]) as u64),
+                values,
+                index + 1u64
+            ),
+            false -> state
+        }
+    }
+}
+
+machine hash_u32_144(
+    state: u64,
+    values: @[u32; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[u32; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(mix_u64(state, values[index] as u64), values, index + 1u64),
+            false -> state
+        }
+    }
+}
+
+machine hash_u64_144(
+    state: u64,
+    values: @[u64; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[u64; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(mix_u64(state, values[index]), values, index + 1u64),
+            false -> state
+        }
+    }
+}
+
+machine hash_f32_144(
+    state: u64,
+    values: @[f32; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[f32; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(mix_u64(state, |flt|::to_bits(values[index]) as u64), values, index + 1u64),
+            false -> state
+        }
+    }
+}
+
+machine hash_f64_144(
+    state: u64,
+    values: @[f64; 144]
+) -> u64
+    terminates?
+{
+    walk(state, values, 0u64)
+    machine walk(
+        state: u64,
+        values: @[f64; 144],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> walk(mix_u64(state, |flt|::to_bits(values[index])), values, index + 1u64),
+            false -> state
+        }
+    }
+}
+
+// --- Sentinel fill helpers ---
+
+machine fill_u8_sentinel(
+    destination: @mutable [u8; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64);
+    machine walk(
+        destination: @mutable [u8; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                destination[index] = |numeric|::narrow_u64_to_u8_wrapping(0xA5u64 ^ (index *% 13u64));
+                walk(destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_i16_sentinel(
+    destination: @mutable [i16; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64);
+    machine walk(
+        destination: @mutable [i16; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                let bits: u16 = |numeric|::narrow_u64_to_u16_wrapping(0x5A3Cu64 ^ (index *% 257u64));
+                destination[index] = |numeric|::narrow_u16_to_i16_wrapping(bits);
+                walk(destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_i32_sentinel(
+    destination: @mutable [i32; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64);
+    machine walk(
+        destination: @mutable [i32; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                let bits: u32 = |numeric|::narrow_u64_to_u32_wrapping(0x5A5A3C3Cu64 ^ (index *% 65537u64));
+                destination[index] = |numeric|::narrow_u32_to_i32_wrapping(bits);
+                walk(destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_i32_400_sentinel(
+    destination: @mutable [i32; 400]
+)
+    terminates?
+{
+    walk(destination, 0u64);
+    machine walk(
+        destination: @mutable [i32; 400],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 400u64 {
+            true -> {
+                let bits: u32 = |numeric|::narrow_u64_to_u32_wrapping(0x3C3C5A5Au64 ^ (index *% 131071u64));
+                destination[index] = |numeric|::narrow_u32_to_i32_wrapping(bits);
+                walk(destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_u32_sentinel(
+    destination: @mutable [u32; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64);
+    machine walk(
+        destination: @mutable [u32; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                destination[index] = |numeric|::narrow_u64_to_u32_wrapping(0xC3C3A5A5u64 ^ (index *% 9973u64));
+                walk(destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_u64_sentinel(
+    destination: @mutable [u64; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64);
+    machine walk(
+        destination: @mutable [u64; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                destination[index] = 0xA5A5C3C35A5A3C3Cu64 ^ (index *% 0x9E3779B97F4A7C15u64);
+                walk(destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_f32_sentinel(
+    destination: @mutable [f32; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64, -777.25f32);
+    machine walk(
+        destination: @mutable [f32; 144],
+        index: u64,
+        sentinel: f32
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                destination[index] = sentinel;
+                walk(destination, index + 1u64, sentinel + 0.5f32)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine fill_f64_sentinel(
+    destination: @mutable [f64; 144]
+)
+    terminates?
+{
+    walk(destination, 0u64, -9999.125f64);
+    machine walk(
+        destination: @mutable [f64; 144],
+        index: u64,
+        sentinel: f64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                destination[index] = sentinel;
+                walk(destination, index + 1u64, sentinel + 0.25f64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// --- Test suites organized by element type ---
+
+machine run_u8_suite(
+    lengths: @[u64; 20]
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+{
+    mutable left: [u8; 144];
+    mutable right: [u8; 144];
+    mutable wide_in: [i32; 144];
+    mutable out: [u8; 144];
+    init_u8(@mutable left, @mutable right, @mutable wide_in, 0u64);
+
+    mutable digests: [u64; 5] = [
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64
+    ];
+
+    loop_lengths(lengths, @left, @right, @wide_in, @mutable out, @mutable digests, 0u64);
+
+    emit_digest("u8_sad", digests[0]);
+    emit_digest("u8_wrap_add_sub", digests[1]);
+    emit_digest("u8_bitwise", digests[2]);
+    emit_digest("u8_sat_clamp", digests[3]);
+    emit_digest("u8_min_max", digests[4]);
+
+    machine init_u8(
+        left: @mutable [u8; 144],
+        right: @mutable [u8; 144],
+        wide_in: @mutable [i32; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                left[index] = |numeric|::narrow_u64_to_u8_wrapping((index *% 37u64) +% 11u64);
+                right[index] = |numeric|::narrow_u64_to_u8_wrapping((index *% 193u64) ^ 0x85u64);
+                let signed_val: i32 = (|numeric|::narrow_u64_to_i32_wrapping(index) *% 7i32) -% 320i32;
+                wide_in[index] = signed_val;
+                init_u8(left, right, wide_in, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine loop_lengths(
+        lengths: @[u64; 20],
+        left: @[u8; 144],
+        right: @[u8; 144],
+        wide_in: @[i32; 144],
+        out: @mutable [u8; 144],
+        digests: @mutable [u64; 5],
+        case_index: u64
+    )
+        terminates?
+    {
+        transition case_index < 20u64 {
+            true -> {
+                let len: u64 = lengths[case_index];
+                let start: u64 = case_index % 4u64;
+                transition len <= 129u64 {
+                    true -> {
+                        let limit: u64 = start + len;
+                        let sad0: u32 = |kint|::u8_sad(left, right, 0u64, len, 17u32);
+                        let sad1: u32 = |kint|::u8_sad(left, right, start, limit, 99u32);
+                        digests[0] = mix_u64(mix_u64(digests[0], sad0 as u64), sad1 as u64);
+
+                        fill_u8_sentinel(out);
+                        |kint|::u8_wrap_add_sub(left, right, out, 29u8, start, limit);
+                        digests[1] = hash_u8_144(digests[1], out);
+
+                        fill_u8_sentinel(out);
+                        |kint|::u8_bitwise(left, right, out, 0x6Du8, start, limit);
+                        digests[2] = hash_u8_144(digests[2], out);
+
+                        fill_u8_sentinel(out);
+                        |kint|::u8_sat_clamp(wide_in, out, start, limit);
+                        digests[3] = hash_u8_144(digests[3], out);
+
+                        let mm: u64 = |kint|::u8_min_max(left, start, limit);
+                        digests[4] = mix_u64(digests[4], mm);
+
+                        loop_lengths(lengths, left, right, wide_in, out, digests, case_index + 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine run_i16_suite(
+    lengths: @[u64; 20]
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+{
+    mutable left: [i16; 144];
+    mutable right: [i16; 144];
+    mutable wide_in: [i32; 144];
+    mutable out: [i16; 144];
+    init_i16(@mutable left, @mutable right, @mutable wide_in, 0u64);
+
+    mutable digests: [u64; 6] = [
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64
+    ];
+
+    loop_lengths(lengths, @left, @right, @wide_in, @mutable out, @mutable digests, 0u64);
+
+    emit_digest("i16_dot", digests[0]);
+    emit_digest("i16_dot_widening", digests[1]);
+    emit_digest("i16_sad", digests[2]);
+    emit_digest("i16_sat_clamp", digests[3]);
+    emit_digest("i16_wrap_mul_add", digests[4]);
+    emit_digest("i16_min_max", digests[5]);
+
+    machine init_i16(
+        left: @mutable [i16; 144],
+        right: @mutable [i16; 144],
+        wide_in: @mutable [i32; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                let raw_l: u16 = |numeric|::narrow_u64_to_u16_wrapping((index *% 2573u64) ^ 0x8123u64);
+                let raw_r: u16 = |numeric|::narrow_u64_to_u16_wrapping((index *% 4099u64) +% 17001u64);
+                left[index] = |numeric|::narrow_u16_to_i16_wrapping(raw_l);
+                right[index] = |numeric|::narrow_u16_to_i16_wrapping(raw_r);
+                wide_in[index] = (|numeric|::narrow_u64_to_i32_wrapping(index) *% 1100i32) -% 75000i32;
+                init_i16(left, right, wide_in, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine loop_lengths(
+        lengths: @[u64; 20],
+        left: @[i16; 144],
+        right: @[i16; 144],
+        wide_in: @[i32; 144],
+        out: @mutable [i16; 144],
+        digests: @mutable [u64; 6],
+        case_index: u64
+    )
+        terminates?
+    {
+        transition case_index < 20u64 {
+            true -> {
+                let len: u64 = lengths[case_index];
+                let start: u64 = case_index % 4u64;
+                transition len <= 129u64 {
+                    true -> {
+                        let limit: u64 = start + len;
+                        let dot: i16 = |kint|::i16_dot(left, right, start, limit, -13i16);
+                        digests[0] = mix_u64(digests[0], |numeric|::narrow_i16_to_u16_wrapping(dot) as u64);
+
+                        let wdot: i32 = |kint|::i16_dot_widening(left, right, start, limit, 1021i32);
+                        digests[1] = mix_u64(digests[1], |numeric|::narrow_i32_to_u32_wrapping(wdot) as u64);
+
+                        let sad: i32 = |kint|::i16_sad(left, right, start, limit, 77i32);
+                        digests[2] = mix_u64(digests[2], |numeric|::narrow_i32_to_u32_wrapping(sad) as u64);
+
+                        fill_i16_sentinel(out);
+                        |kint|::i16_sat_clamp(wide_in, out, start, limit);
+                        digests[3] = hash_i16_144(digests[3], out);
+
+                        fill_i16_sentinel(out);
+                        |kint|::i16_wrap_mul_add(left, right, out, -7i16, start, limit);
+                        digests[4] = hash_i16_144(digests[4], out);
+
+                        let mm: u64 = |kint|::i16_min_max(left, start, limit);
+                        digests[5] = mix_u64(digests[5], mm);
+
+                        loop_lengths(lengths, left, right, wide_in, out, digests, case_index + 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine run_i32_u32_u64_suite(
+    lengths: @[u64; 20]
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+{
+    mutable i32_l: [i32; 144];
+    mutable i32_r: [i32; 144];
+    mutable i32_out: [i32; 144];
+    mutable u32_l: [u32; 144];
+    mutable u32_r: [u32; 144];
+    mutable u32_out: [u32; 144];
+    mutable u64_l: [u64; 144];
+    mutable u64_r: [u64; 144];
+    mutable u64_out: [u64; 144];
+    init_wide(@mutable i32_l, @mutable i32_r, @mutable u32_l, @mutable u32_r, @mutable u64_l, @mutable u64_r, 0u64);
+
+    mutable digests: [u64; 13] = [
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64
+    ];
+
+    loop_i32(lengths, @i32_l, @i32_r, @mutable i32_out, @mutable digests, 0u64);
+    loop_u32_u64(lengths, @u32_l, @u32_r, @mutable u32_out, @u64_l, @u64_r, @mutable u64_out, @mutable digests, 0u64);
+
+    emit_digest("i32_sum", digests[0]);
+    emit_digest("i32_dot", digests[1]);
+    emit_digest("i32_wrapped_sad", digests[2]);
+    emit_digest("i32_ordered_abs_diff", digests[3]);
+    emit_digest("i32_sat_add_sub", digests[4]);
+    emit_digest("i32_min_max", digests[5]);
+    emit_digest("u32_bitwise", digests[6]);
+    emit_digest("u32_wrap_mul_add", digests[7]);
+    emit_digest("u32_ordered_sad", digests[8]);
+    emit_digest("u32_min_max", digests[9]);
+    emit_digest("u64_sum_xor", digests[10]);
+    emit_digest("u64_bitwise_wrap", digests[11]);
+    emit_digest("u64_min_max", digests[12]);
+
+    machine init_wide(
+        i32_l: @mutable [i32; 144],
+        i32_r: @mutable [i32; 144],
+        u32_l: @mutable [u32; 144],
+        u32_r: @mutable [u32; 144],
+        u64_l: @mutable [u64; 144],
+        u64_r: @mutable [u64; 144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                let raw32_l: u32 = |numeric|::narrow_u64_to_u32_wrapping((index *% 2654435761u64) ^ 0x80010203u64);
+                let raw32_r: u32 = |numeric|::narrow_u64_to_u32_wrapping((index *% 2246822519u64) +% 0x70000001u64);
+                i32_l[index] = |numeric|::narrow_u32_to_i32_wrapping(raw32_l);
+                i32_r[index] = |numeric|::narrow_u32_to_i32_wrapping(raw32_r);
+                u32_l[index] = raw32_l;
+                u32_r[index] = raw32_r;
+                u64_l[index] = (index *% 0x9E3779B97F4A7C15u64) ^ 0x8000000100000003u64;
+                u64_r[index] = (index *% 0xBF58476D1CE4E5B9u64) +% 0x7000000000000005u64;
+                init_wide(i32_l, i32_r, u32_l, u32_r, u64_l, u64_r, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine loop_i32(
+        lengths: @[u64; 20],
+        left: @[i32; 144],
+        right: @[i32; 144],
+        out: @mutable [i32; 144],
+        digests: @mutable [u64; 13],
+        case_index: u64
+    )
+        terminates?
+    {
+        transition case_index < 20u64 {
+            true -> {
+                let len: u64 = lengths[case_index];
+                let start: u64 = case_index % 4u64;
+                transition len <= 129u64 {
+                    true -> {
+                        let limit: u64 = start + len;
+                        let s0: i32 = |kint|::i32_sum(left, start, limit, -71i32);
+                        digests[0] = mix_u64(digests[0], |numeric|::narrow_i32_to_u32_wrapping(s0) as u64);
+
+                        let d0: i32 = |kint|::i32_dot(left, right, start, limit, 55i32);
+                        digests[1] = mix_u64(digests[1], |numeric|::narrow_i32_to_u32_wrapping(d0) as u64);
+
+                        let ws: i32 = |kint|::i32_wrapped_sad(left, right, start, limit, 13i32);
+                        digests[2] = mix_u64(digests[2], |numeric|::narrow_i32_to_u32_wrapping(ws) as u64);
+
+                        fill_i32_sentinel(out);
+                        |kint|::i32_ordered_abs_diff(left, right, out, start, limit);
+                        digests[3] = hash_i32_144(digests[3], out);
+
+                        fill_i32_sentinel(out);
+                        |kint|::i32_sat_add_sub(left, right, out, start, limit);
+                        digests[4] = hash_i32_144(digests[4], out);
+
+                        let mm: u64 = |kint|::i32_min_max(left, start, limit);
+                        digests[5] = mix_u64(digests[5], mm);
+
+                        loop_i32(lengths, left, right, out, digests, case_index + 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine loop_u32_u64(
+        lengths: @[u64; 20],
+        u32_l: @[u32; 144],
+        u32_r: @[u32; 144],
+        u32_out: @mutable [u32; 144],
+        u64_l: @[u64; 144],
+        u64_r: @[u64; 144],
+        u64_out: @mutable [u64; 144],
+        digests: @mutable [u64; 13],
+        case_index: u64
+    )
+        terminates?
+    {
+        transition case_index < 20u64 {
+            true -> {
+                let len: u64 = lengths[case_index];
+                let start: u64 = case_index % 4u64;
+                transition len <= 129u64 {
+                    true -> {
+                        let limit: u64 = start + len;
+                        fill_u32_sentinel(u32_out);
+                        |kint|::u32_bitwise(u32_l, u32_r, u32_out, 0xA55A0FF0u32, start, limit);
+                        digests[6] = hash_u32_144(digests[6], u32_out);
+
+                        fill_u32_sentinel(u32_out);
+                        |kint|::u32_wrap_mul_add(u32_l, u32_r, u32_out, 29u32, start, limit);
+                        digests[7] = hash_u32_144(digests[7], u32_out);
+
+                        let usad: u32 = |kint|::u32_ordered_sad(u32_l, u32_r, start, limit, 41u32);
+                        digests[8] = mix_u64(digests[8], usad as u64);
+
+                        let umm: u64 = |kint|::u32_min_max(u32_l, start, limit);
+                        digests[9] = mix_u64(digests[9], umm);
+
+                        let sx: u64 = |kint|::u64_sum_xor(u64_l, start, limit, 0x123456789ABCDEF0u64);
+                        digests[10] = mix_u64(digests[10], sx);
+
+                        fill_u64_sentinel(u64_out);
+                        |kint|::u64_bitwise_wrap(u64_l, u64_r, u64_out, 0xF0F00F0F55AA33CCu64, start, limit);
+                        digests[11] = hash_u64_144(digests[11], u64_out);
+
+                        let u64mm: u64 = |kint|::u64_min_max(u64_l, start, limit);
+                        digests[12] = mix_u64(digests[12], u64mm);
+
+                        loop_u32_u64(
+                            lengths, u32_l, u32_r, u32_out, u64_l, u64_r, u64_out, digests,
+                            case_index + 1u64
+                        )
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine run_float_suite(
+    lengths: @[u64; 20]
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+{
+    mutable f32_l: [f32; 144];
+    mutable f32_r: [f32; 144];
+    mutable f32_out: [f32; 144];
+    mutable f64_l: [f64; 144];
+    mutable f64_r: [f64; 144];
+    mutable f64_out: [f64; 144];
+    init_floats(@mutable f32_l, @mutable f32_r, @mutable f64_l, @mutable f64_r, 0u64, -18.0f32, -9.0f64);
+
+    mutable digests: [u64; 6] = [
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64
+    ];
+
+    loop_floats(lengths, @f32_l, @f32_r, @mutable f32_out, @f64_l, @f64_r, @mutable f64_out, @mutable digests, 0u64);
+
+    emit_digest("f32_scale_add", digests[0]);
+    emit_digest("f32_dot", digests[1]);
+    emit_digest("f32_min_max", digests[2]);
+    emit_digest("f64_scale_add", digests[3]);
+    emit_digest("f64_dot", digests[4]);
+    emit_digest("f64_min_max", digests[5]);
+
+    machine init_floats(
+        f32_l: @mutable [f32; 144],
+        f32_r: @mutable [f32; 144],
+        f64_l: @mutable [f64; 144],
+        f64_r: @mutable [f64; 144],
+        index: u64,
+        cur_f32: f32,
+        cur_f64: f64
+    )
+        terminates?
+    {
+        transition index < 144u64 {
+            true -> {
+                f32_l[index] = cur_f32 + 0.125f32;
+                f32_r[index] = -cur_f32 * 0.5f32 + 3.25f32;
+                f64_l[index] = cur_f64 - 0.0625f64;
+                f64_r[index] = -cur_f64 * 0.75f64 + 4.5f64;
+                init_floats(f32_l, f32_r, f64_l, f64_r, index + 1u64, cur_f32 + 0.25f32, cur_f64 + 0.125f64)
+            },
+            false -> {}
+        }
+    }
+
+    machine loop_floats(
+        lengths: @[u64; 20],
+        f32_l: @[f32; 144],
+        f32_r: @[f32; 144],
+        f32_out: @mutable [f32; 144],
+        f64_l: @[f64; 144],
+        f64_r: @[f64; 144],
+        f64_out: @mutable [f64; 144],
+        digests: @mutable [u64; 6],
+        case_index: u64
+    )
+        terminates?
+    {
+        transition case_index < 20u64 {
+            true -> {
+                let len: u64 = lengths[case_index];
+                let start: u64 = case_index % 4u64;
+                transition len <= 129u64 {
+                    true -> {
+                        let limit: u64 = start + len;
+                        fill_f32_sentinel(f32_out);
+                        |kflt|::f32_scale_add(f32_l, f32_r, f32_out, 1.75f32, start, limit);
+                        digests[0] = hash_f32_144(digests[0], f32_out);
+
+                        let fdot: u32 = |kflt|::f32_dot(f32_l, f32_r, start, limit, 0.5f32);
+                        digests[1] = mix_u64(digests[1], fdot as u64);
+
+                        let fmm: u64 = |kflt|::f32_min_max(f32_l, start, limit);
+                        digests[2] = mix_u64(digests[2], fmm);
+
+                        fill_f64_sentinel(f64_out);
+                        |kflt|::f64_scale_add(f64_l, f64_r, f64_out, -2.375f64, start, limit);
+                        digests[3] = hash_f64_144(digests[3], f64_out);
+
+                        let ddot: u64 = |kflt|::f64_dot(f64_l, f64_r, start, limit, -1.25f64);
+                        digests[4] = mix_u64(digests[4], ddot);
+
+                        let dmm: u64 = |kflt|::f64_min_max(f64_l, start, limit);
+                        digests[5] = mix_u64(digests[5], dmm);
+
+                        loop_floats(
+                            lengths, f32_l, f32_r, f32_out, f64_l, f64_r, f64_out, digests,
+                            case_index + 1u64
+                        )
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine run_slice_alias_lanes_suite(
+    lengths: @[u64; 20]
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+{
+    mutable i32_l: [i32; 144];
+    mutable i32_r: [i32; 144];
+    mutable i32_out: [i32; 144];
+    mutable u8_l: [u8; 144];
+    mutable u8_r: [u8; 144];
+    mutable u8_out: [u8; 144];
+    mutable f32_l: [f32; 144];
+    mutable f32_r: [f32; 144];
+    mutable f32_out: [f32; 144];
+    mutable stride_i32_in: [i32; 400];
+    mutable stride_i32_out: [i32; 400];
+    mutable stride_u8_in: [u8; 400];
+    init_all(
+        @mutable i32_l, @mutable i32_r, @mutable u8_l, @mutable u8_r,
+        @mutable f32_l, @mutable f32_r, @mutable stride_i32_in, @mutable stride_u8_in,
+        0u64, -36.0f32
+    );
+
+    mutable digests: [u64; 12] = [
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64,
+        0xCBF29CE484222325u64, 0xCBF29CE484222325u64, 0xCBF29CE484222325u64
+    ];
+
+    loop_cases(
+        lengths, @i32_l, @i32_r, @mutable i32_out, @u8_l, @u8_r, @mutable u8_out,
+        @f32_l, @f32_r, @mutable f32_out, @stride_i32_in, @mutable stride_i32_out, @stride_u8_in,
+        @mutable digests,
+        0u64
+    );
+
+    emit_digest("slice_disjoint_i32", digests[0]);
+    emit_digest("slice_disjoint_u8", digests[1]);
+    emit_digest("alias_raw_dist1_i32", digests[2]);
+    emit_digest("alias_raw_dist2_i32", digests[3]);
+    emit_digest("alias_raw_dist3_u8", digests[4]);
+    emit_digest("alias_war_shift_i32", digests[5]);
+    emit_digest("strided2_gather_i32", digests[6]);
+    emit_digest("strided2_scatter_i32", digests[7]);
+    emit_digest("strided3_gather_u8", digests[8]);
+    emit_digest("lanes_u8x16_tail", digests[9]);
+    emit_digest("lanes_i32x4_tail", digests[10]);
+    emit_digest("lanes_f32x4_tail", digests[11]);
+
+    machine init_all(
+        i32_l: @mutable [i32; 144],
+        i32_r: @mutable [i32; 144],
+        u8_l: @mutable [u8; 144],
+        u8_r: @mutable [u8; 144],
+        f32_l: @mutable [f32; 144],
+        f32_r: @mutable [f32; 144],
+        stride_i32_in: @mutable [i32; 400],
+        stride_u8_in: @mutable [u8; 400],
+        index: u64,
+        cur_f32: f32
+    )
+        terminates?
+    {
+        transition index < 400u64 {
+            true -> {
+                let raw: u32 = |numeric|::narrow_u64_to_u32_wrapping((index *% 1103515245u64) +% 12345u64);
+                stride_i32_in[index] = |numeric|::narrow_u32_to_i32_wrapping(raw);
+                stride_u8_in[index] = |numeric|::narrow_u64_to_u8_wrapping((index *% 73u64) ^ 0x3Du64);
+                transition index < 144u64 {
+                    true -> {
+                        i32_l[index] = |numeric|::narrow_u32_to_i32_wrapping(raw);
+                        i32_r[index] = |numeric|::narrow_u32_to_i32_wrapping(raw ^ 0x55AA33CCu32);
+                        u8_l[index] = |numeric|::narrow_u64_to_u8_wrapping((index *% 53u64) +% 7u64);
+                        u8_r[index] = |numeric|::narrow_u64_to_u8_wrapping((index *% 131u64) ^ 0xC9u64);
+                        f32_l[index] = cur_f32 + 0.25f32;
+                        f32_r[index] = cur_f32 * -0.5f32 + 3.0f32;
+                        init_all(i32_l, i32_r, u8_l, u8_r, f32_l, f32_r, stride_i32_in, stride_u8_in, index + 1u64, cur_f32 + 0.5f32)
+                    },
+                    false -> init_all(i32_l, i32_r, u8_l, u8_r, f32_l, f32_r, stride_i32_in, stride_u8_in, index + 1u64, cur_f32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_i32_144(
+        source: @[i32; 144],
+        destination: @mutable [i32; 144]
+    )
+        terminates?
+    {
+        walk(source, destination, 0u64);
+        machine walk(
+            source: @[i32; 144],
+            destination: @mutable [i32; 144],
+            index: u64
+        )
+            terminates?
+        {
+            transition index < 144u64 {
+                true -> {
+                    destination[index] = source[index];
+                    walk(source, destination, index + 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine copy_u8_144(
+        source: @[u8; 144],
+        destination: @mutable [u8; 144]
+    )
+        terminates?
+    {
+        walk(source, destination, 0u64);
+        machine walk(
+            source: @[u8; 144],
+            destination: @mutable [u8; 144],
+            index: u64
+        )
+            terminates?
+        {
+            transition index < 144u64 {
+                true -> {
+                    destination[index] = source[index];
+                    walk(source, destination, index + 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine loop_cases(
+        lengths: @[u64; 20],
+        i32_l: @[i32; 144],
+        i32_r: @[i32; 144],
+        i32_out: @mutable [i32; 144],
+        u8_l: @[u8; 144],
+        u8_r: @[u8; 144],
+        u8_out: @mutable [u8; 144],
+        f32_l: @[f32; 144],
+        f32_r: @[f32; 144],
+        f32_out: @mutable [f32; 144],
+        stride_i32_in: @[i32; 400],
+        stride_i32_out: @mutable [i32; 400],
+        stride_u8_in: @[u8; 400],
+        digests: @mutable [u64; 12],
+        case_index: u64
+    )
+        terminates?
+    {
+        transition case_index < 20u64 {
+            true -> {
+                let len: u64 = lengths[case_index];
+                let start: u64 = case_index % 4u64;
+                let dst_start: u64 = (case_index + 1u64) % 4u64;
+                transition len <= 129u64 {
+                    true -> {
+                        let src_limit: u64 = start + len;
+                        let dst_limit: u64 = dst_start + len;
+                        fill_i32_sentinel(i32_out);
+                        |kslice|::slice_disjoint_i32(
+                            @i32_l[start..src_limit],
+                            @i32_r[start..src_limit],
+                            @mutable i32_out[dst_start..dst_limit],
+                            -5i32
+                        );
+                        digests[0] = hash_i32_144(digests[0], i32_out);
+
+                        fill_u8_sentinel(u8_out);
+                        |kslice|::slice_disjoint_u8(
+                            @u8_l[start..src_limit],
+                            @u8_r[start..src_limit],
+                            @mutable u8_out[dst_start..dst_limit],
+                            0x3Cu8
+                        );
+                        digests[1] = hash_u8_144(digests[1], u8_out);
+
+                        copy_i32_144(i32_l, i32_out);
+                        |kslice|::alias_raw_dist1_i32(i32_out, 1u64, 1u64 + len);
+                        digests[2] = hash_i32_144(digests[2], i32_out);
+
+                        copy_i32_144(i32_l, i32_out);
+                        |kslice|::alias_raw_dist2_i32(i32_out, 2u64, 2u64 + len);
+                        digests[3] = hash_i32_144(digests[3], i32_out);
+
+                        copy_u8_144(u8_l, u8_out);
+                        |kslice|::alias_raw_dist3_u8(u8_out, 3u64, 3u64 + len);
+                        digests[4] = hash_u8_144(digests[4], u8_out);
+
+                        copy_i32_144(i32_l, i32_out);
+                        |kslice|::alias_war_shift_i32(i32_out, 1u64, 1u64 + len);
+                        digests[5] = hash_i32_144(digests[5], i32_out);
+
+                        fill_i32_sentinel(i32_out);
+                        |kslice|::strided2_gather_i32(stride_i32_in, i32_out, len);
+                        digests[6] = hash_i32_144(digests[6], i32_out);
+
+                        fill_i32_400_sentinel(stride_i32_out);
+                        |kslice|::strided2_scatter_i32(i32_l, stride_i32_out, len);
+                        digests[7] = hash_i32_400(digests[7], stride_i32_out);
+
+                        fill_u8_sentinel(u8_out);
+                        |kslice|::strided3_gather_u8(stride_u8_in, u8_out, len);
+                        digests[8] = hash_u8_144(digests[8], u8_out);
+
+                        fill_u8_sentinel(u8_out);
+                        |kslice|::lanes_u8x16_tail(
+                            @u8_l[start..src_limit],
+                            @u8_r[start..src_limit],
+                            @mutable u8_out[dst_start..dst_limit]
+                        );
+                        digests[9] = hash_u8_144(digests[9], u8_out);
+
+                        fill_i32_sentinel(i32_out);
+                        |kslice|::lanes_i32x4_tail(
+                            @i32_l[start..src_limit],
+                            @i32_r[start..src_limit],
+                            @mutable i32_out[dst_start..dst_limit],
+                            7i32
+                        );
+                        digests[10] = hash_i32_144(digests[10], i32_out);
+
+                        fill_f32_sentinel(f32_out);
+                        |kslice|::lanes_f32x4_tail(
+                            @f32_l[start..src_limit],
+                            @f32_r[start..src_limit],
+                            @mutable f32_out[dst_start..dst_limit],
+                            1.5f32
+                        );
+                        digests[11] = hash_f32_144(digests[11], f32_out);
+
+                        loop_cases(
+                            lengths, i32_l, i32_r, i32_out, u8_l, u8_r, u8_out,
+                            f32_l, f32_r, f32_out, stride_i32_in, stride_i32_out, stride_u8_in,
+                            digests,
+                            case_index + 1u64
+                        )
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine main()
+    terminates?
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+{
+    let lengths: [u64; 20] = [
+        0u64, 1u64, 2u64, 3u64, 4u64,
+        7u64, 8u64, 9u64, 15u64, 16u64,
+        17u64, 31u64, 32u64, 33u64, 63u64,
+        64u64, 65u64, 127u64, 128u64, 129u64
+    ];
+    run_u8_suite(@lengths);
+    run_i16_suite(@lengths);
+    run_i32_u32_u64_suite(@lengths);
+    run_float_suite(@lengths);
+    run_slice_alias_lanes_suite(@lengths);
+    |process_exit|::ProcessExit::exit_process(0);
+}

@@ -1,0 +1,436 @@
+use {system}/simd/simd.omg;
+use {system}/simd/u8x16.omg;
+use {system}/simd/i32x4.omg;
+use {system}/simd/f32x4.omg;
+
+// --- Disjoint dynamic slice transforms ---
+
+public machine slice_disjoint_i32(
+    left: @[i32],
+    right: @[i32],
+    destination: @mutable [i32],
+    factor: i32
+)
+    requires left.length == right.length, destination.length == left.length
+    terminates?
+{
+    walk(left, right, destination, factor, 0u64);
+    machine walk(
+        left: @[i32],
+        right: @[i32],
+        destination: @mutable [i32],
+        factor: i32,
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length
+        terminates?
+    {
+        transition index < left.length {
+            true -> {
+                destination[index] = (left[index] +% factor) ^ right[index];
+                walk(left, right, destination, factor, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine slice_disjoint_u8(
+    left: @[u8],
+    right: @[u8],
+    destination: @mutable [u8],
+    mask: u8
+)
+    requires left.length == right.length, destination.length == left.length
+    terminates?
+{
+    walk(left, right, destination, mask, 0u64);
+    machine walk(
+        left: @[u8],
+        right: @[u8],
+        destination: @mutable [u8],
+        mask: u8,
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length
+        terminates?
+    {
+        transition index < left.length {
+            true -> {
+                destination[index] = (left[index] +% right[index]) ^ mask;
+                walk(left, right, destination, mask, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// --- Aliasing / in-place loop-carried dependencies (MUST stay scalar-exact!) ---
+
+public machine alias_raw_dist1_i32(
+    buffer: @mutable [i32; 144],
+    start: u64,
+    limit: u64
+)
+    requires start >= 1u64, limit <= 144u64
+    terminates?
+{
+    walk(buffer, start, limit);
+    machine walk(
+        buffer: @mutable [i32; 144],
+        index: u64,
+        limit: u64
+    )
+        requires index >= 1u64, limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                buffer[index] = buffer[index - 1u64] +% buffer[index];
+                walk(buffer, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine alias_raw_dist2_i32(
+    buffer: @mutable [i32; 144],
+    start: u64,
+    limit: u64
+)
+    requires start >= 2u64, limit <= 144u64
+    terminates?
+{
+    walk(buffer, start, limit);
+    machine walk(
+        buffer: @mutable [i32; 144],
+        index: u64,
+        limit: u64
+    )
+        requires index >= 2u64, limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                buffer[index] = (buffer[index - 2u64] +% buffer[index - 1u64]) ^ buffer[index];
+                walk(buffer, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine alias_raw_dist3_u8(
+    buffer: @mutable [u8; 144],
+    start: u64,
+    limit: u64
+)
+    requires start >= 3u64, limit <= 144u64
+    terminates?
+{
+    walk(buffer, start, limit);
+    machine walk(
+        buffer: @mutable [u8; 144],
+        index: u64,
+        limit: u64
+    )
+        requires index >= 3u64, limit <= 144u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                buffer[index] = (buffer[index - 3u64] ^ buffer[index]) +% 0x5Au8;
+                walk(buffer, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine alias_war_shift_i32(
+    buffer: @mutable [i32; 144],
+    start: u64,
+    limit: u64
+)
+    requires limit <= 143u64
+    terminates?
+{
+    walk(buffer, start, limit);
+    machine walk(
+        buffer: @mutable [i32; 144],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= 143u64
+        terminates?
+    {
+        transition index < limit {
+            true -> {
+                buffer[index] = buffer[index + 1u64] +% 7i32;
+                walk(buffer, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// --- Strided gather and scatter transforms ---
+
+public machine strided2_gather_i32(
+    source: @[i32; 400],
+    destination: @mutable [i32; 144],
+    count: u64
+)
+    requires count <= 129u64
+    terminates?
+{
+    walk(source, destination, 0u64, count);
+    machine walk(
+        source: @[i32; 400],
+        destination: @mutable [i32; 144],
+        index: u64,
+        count: u64
+    )
+        requires count <= 129u64
+        terminates?
+    {
+        transition index < count {
+            true -> {
+                let offset: u64 = index * 2u64;
+                destination[index] = source[offset] +% source[offset + 1u64];
+                walk(source, destination, index + 1u64, count)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine strided2_scatter_i32(
+    source: @[i32; 144],
+    destination: @mutable [i32; 400],
+    count: u64
+)
+    requires count <= 129u64
+    terminates?
+{
+    walk(source, destination, 0u64, count);
+    machine walk(
+        source: @[i32; 144],
+        destination: @mutable [i32; 400],
+        index: u64,
+        count: u64
+    )
+        requires count <= 129u64
+        terminates?
+    {
+        transition index < count {
+            true -> {
+                destination[index * 2u64] = (source[index] *% 3i32) +% 11i32;
+                walk(source, destination, index + 1u64, count)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine strided3_gather_u8(
+    source: @[u8; 400],
+    destination: @mutable [u8; 144],
+    count: u64
+)
+    requires count <= 129u64
+    terminates?
+{
+    walk(source, destination, 0u64, count);
+    machine walk(
+        source: @[u8; 400],
+        destination: @mutable [u8; 144],
+        index: u64,
+        count: u64
+    )
+        requires count <= 129u64
+        terminates?
+    {
+        transition index < count {
+            true -> {
+                let offset: u64 = index * 3u64;
+                destination[index] = (source[offset] ^ source[offset + 1u64]) +% source[offset + 2u64];
+                walk(source, destination, index + 1u64, count)
+            },
+            false -> {}
+        }
+    }
+}
+
+// --- Explicit SIMD Lanes<T, N> + odd-tail loops ---
+
+public machine lanes_u8x16_tail(
+    left: @[u8],
+    right: @[u8],
+    destination: @mutable [u8]
+)
+    requires left.length == right.length, destination.length == left.length
+    terminates?
+{
+    vector_walk(left, right, destination, 0u64);
+    machine vector_walk(
+        left: @[u8],
+        right: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length, index <= left.length
+        terminates?
+    {
+        transition left.length - index >= 16u64 {
+            true -> {
+                let lhs: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(left, index);
+                let rhs: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(right, index);
+                let sat: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@lhs, @rhs);
+                let mixed: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@sat, @rhs);
+                |u8x16|::store_slice(destination, index, @mixed);
+                vector_walk(left, right, destination, index + 16u64)
+            },
+            false -> tail_walk(left, right, destination, index)
+        }
+    }
+    machine tail_walk(
+        left: @[u8],
+        right: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length, index <= left.length
+        terminates?
+    {
+        transition index < left.length {
+            true -> {
+                let first: u16 = left[index] as u16;
+                let second: u16 = right[index] as u16;
+                let sum: u16 = first + second;
+                let sat_byte: u8 = match sum > 255u16 {
+                    true -> 255u8,
+                    false -> (sum & 255u16) as u8
+                };
+                destination[index] = sat_byte ^ right[index];
+                tail_walk(left, right, destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine lanes_i32x4_tail(
+    left: @[i32],
+    right: @[i32],
+    destination: @mutable [i32],
+    factor: i32
+)
+    requires left.length == right.length, destination.length == left.length
+    terminates?
+{
+    let factor_vec: |simd|::Lanes<i32, 4> = |i32x4|::splat(factor);
+    vector_walk(left, right, destination, factor, @factor_vec, 0u64);
+    machine vector_walk(
+        left: @[i32],
+        right: @[i32],
+        destination: @mutable [i32],
+        factor: i32,
+        factor_vec: @|simd|::Lanes<i32, 4>,
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length, index <= left.length
+        terminates?
+    {
+        transition left.length >= 4u64 && index <= left.length - 4u64 {
+            true -> {
+                let raw_left: @[i32; 4] = @left[index..(index + 4u64)] as @[i32; 4];
+                let raw_right: @[i32; 4] = @right[index..(index + 4u64)] as @[i32; 4];
+                let lhs: |simd|::Lanes<i32, 4> = |i32x4|::load(raw_left);
+                let rhs: |simd|::Lanes<i32, 4> = |i32x4|::load(raw_right);
+                let shifted: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@lhs, factor_vec);
+                let sum: |simd|::Lanes<i32, 4> = |i32x4|::bit_xor(@shifted, @rhs);
+                let raw_out: @mutable [i32; 4] = @mutable destination[index..(index + 4u64)] as @mutable [i32; 4];
+                |i32x4|::store(raw_out, @sum);
+                vector_walk(left, right, destination, factor, factor_vec, index + 4u64)
+            },
+            false -> tail_walk(left, right, destination, factor, index)
+        }
+    }
+    machine tail_walk(
+        left: @[i32],
+        right: @[i32],
+        destination: @mutable [i32],
+        factor: i32,
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length, index <= left.length
+        terminates?
+    {
+        transition index < left.length {
+            true -> {
+                destination[index] = (left[index] +% factor) ^ right[index];
+                tail_walk(left, right, destination, factor, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine lanes_f32x4_tail(
+    left: @[f32],
+    right: @[f32],
+    destination: @mutable [f32],
+    factor: f32
+)
+    requires left.length == right.length, destination.length == left.length
+    terminates?
+{
+    let factor_vec: |simd|::Lanes<f32, 4> = |f32x4|::splat(factor);
+    vector_walk(left, right, destination, factor, @factor_vec, 0u64);
+    machine vector_walk(
+        left: @[f32],
+        right: @[f32],
+        destination: @mutable [f32],
+        factor: f32,
+        factor_vec: @|simd|::Lanes<f32, 4>,
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length, index <= left.length
+        terminates?
+    {
+        transition left.length >= 4u64 && index <= left.length - 4u64 {
+            true -> {
+                let raw_left: @[f32; 4] = @left[index..(index + 4u64)] as @[f32; 4];
+                let raw_right: @[f32; 4] = @right[index..(index + 4u64)] as @[f32; 4];
+                let lhs: |simd|::Lanes<f32, 4> = |f32x4|::load(raw_left);
+                let rhs: |simd|::Lanes<f32, 4> = |f32x4|::load(raw_right);
+                let scaled: |simd|::Lanes<f32, 4> = |f32x4|::mul(@lhs, factor_vec);
+                let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@scaled, @rhs);
+                let raw_out: @mutable [f32; 4] = @mutable destination[index..(index + 4u64)] as @mutable [f32; 4];
+                |f32x4|::store(raw_out, @sum);
+                vector_walk(left, right, destination, factor, factor_vec, index + 4u64)
+            },
+            false -> tail_walk(left, right, destination, factor, index)
+        }
+    }
+    machine tail_walk(
+        left: @[f32],
+        right: @[f32],
+        destination: @mutable [f32],
+        factor: f32,
+        index: u64
+    )
+        requires left.length == right.length, destination.length == left.length, index <= left.length
+        terminates?
+    {
+        transition index < left.length {
+            true -> {
+                destination[index] = left[index] * factor + right[index];
+                tail_walk(left, right, destination, factor, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

@@ -531,6 +531,10 @@ name = "internal_vector128_abi"
 path = "tests/native/optimizations/internal_vector128_abi.rs"
 
 [[test]]
+name = "simd_autovec_odd_tail"
+path = "tests/native/optimizations/simd_autovec_odd_tail.rs"
+
+[[test]]
 name = "fp_and_simd_register_spilling"
 path = "tests/native/optimizations/fp_and_simd_register_spilling.rs"
 

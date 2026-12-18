@@ -1,0 +1,118 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Sse4_1, CpuFeaturePolicy::Guaranteed, false, false);
+}
+
+machine build_profile_sse2(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Sse4_1, CpuFeaturePolicy::Disabled, false, false);
+}
+
+machine build_profile_avx2(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx2, CpuFeaturePolicy::Guaranteed, true, false);
+}
+
+machine build_profile_arm64_dotprod(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Sse4_1, CpuFeaturePolicy::Guaranteed, false, true);
+}
+
+machine configure(
+    builder: @mutable BuildPlan,
+    x86_feature: |x86|::Feature,
+    x86_policy: CpuFeaturePolicy,
+    enable_fma: bool,
+    enable_arm_dotprod: bool
+) {
+    builder.product = BuildProduct::Application { name: "simd_autovec_odd_tail" };
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: x86_feature,
+        policy: x86_policy
+    };
+    builder.cpu_features.macos_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: x86_feature,
+        policy: x86_policy
+    };
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: x86_feature,
+        policy: x86_policy
+    };
+    match enable_fma {
+        true -> {
+            builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+                feature: |x86|::Feature::Fma,
+                policy: CpuFeaturePolicy::Guaranteed
+            };
+            builder.cpu_features.macos_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+                feature: |x86|::Feature::Fma,
+                policy: CpuFeaturePolicy::Guaranteed
+            };
+            builder.cpu_features.windows_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+                feature: |x86|::Feature::Fma,
+                policy: CpuFeaturePolicy::Guaranteed
+            };
+        },
+        false -> {}
+    };
+    match enable_arm_dotprod {
+        true -> {
+            builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+                feature: |arm|::Feature::DotProd,
+                policy: CpuFeaturePolicy::Guaranteed
+            };
+            builder.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+                feature: |arm|::Feature::DotProd,
+                policy: CpuFeaturePolicy::Guaranteed
+            };
+        },
+        false -> {}
+    };
+
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::LoopFusion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::LoopLengthHoisting);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::InvariantBlockParameterElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetInstructionFusion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::AutoVectorize);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedBoundedExactExtraction);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedScalarCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedReductionReassociation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::PostAllocPeephole);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::PostColoringCoalescing);
+
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
