@@ -266,43 +266,36 @@ machine key_pairs_nondecreasing_loop(
 }
 
 machine key_pairs_sift_down(
-    buf: @mutable [KeyPair],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    pairs: @mutable [KeyPair],
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= buf.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_size <= pairs.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < buf.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match key_pair_lt(pairs[left_child], pairs[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && key_pair_lt(pairs[root_index], pairs[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match key_pair_lt(buf[root], buf[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < buf.length {
-                        true ->
-                            match key_pair_lt(buf[best_left], buf[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: KeyPair = buf[root];
-                            buf[root] = buf[best];
-                            buf[best] = saved;
-                            key_pairs_sift_down(buf, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_pair: KeyPair = pairs[root_index];
+                    pairs[root_index] = pairs[largest_child];
+                    pairs[largest_child] = saved_pair;
+                    key_pairs_sift_down(pairs, heap_size, largest_child)
                 }
             }
         }
@@ -310,39 +303,39 @@ machine key_pairs_sift_down(
 }
 
 machine key_pairs_heapify_loop(
-    buf: @mutable [KeyPair],
-    heap_len: u64,
+    pairs: @mutable [KeyPair],
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_len <= buf.length && next_root <= heap_len
+    requires heap_size <= pairs.length && next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_root - 1u64;
-            key_pairs_sift_down(buf, heap_len, root, 64u64);
-            key_pairs_heapify_loop(buf, heap_len, root)
+            let root_index: u64 = next_root - 1u64;
+            key_pairs_sift_down(pairs, heap_size, root_index);
+            key_pairs_heapify_loop(pairs, heap_size, root_index)
         }
     }
 }
 
 machine key_pairs_extract_loop(
-    buf: @mutable [KeyPair],
-    heap_len: u64
+    pairs: @mutable [KeyPair],
+    heap_size: u64
 )
-    requires heap_len <= buf.length
-    terminates by heap_len
+    requires heap_size <= pairs.length
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: KeyPair = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = top;
-            key_pairs_sift_down(buf, last, 0u64, 64u64);
-            key_pairs_extract_loop(buf, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_pair: KeyPair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = top_pair;
+            key_pairs_sift_down(pairs, last_index, 0u64);
+            key_pairs_extract_loop(pairs, last_index)
         }
     }
 }
@@ -457,7 +450,8 @@ machine validate_loop(
                                             match row.kind == ASSUMPTION_BOOTSTRAP {
                                                 true ->
                                                     match boot_len < bootstrap_keys.length {
-                                                        false -> ValidateResult {
+                                                        false ->
+                                                            ValidateResult {
                                                                 code: ERR_CAPACITY_EXCEEDED,
                                                                 bootstrap_count: boot_len,
                                                                 delivery_count: deliv_len
@@ -483,14 +477,16 @@ machine validate_loop(
                                                     },
                                                 false ->
                                                     match row.kind == ASSUMPTION_INTERRUPT_DELIVERY {
-                                                        false -> ValidateResult {
+                                                        false ->
+                                                            ValidateResult {
                                                                 code: ERR_INVALID_DESCRIPTION,
                                                                 bootstrap_count: boot_len,
                                                                 delivery_count: deliv_len
                                                             },
                                                         true ->
                                                             match deliv_len < delivery_keys.length {
-                                                                false -> ValidateResult {
+                                                                false ->
+                                                                    ValidateResult {
                                                                         code: ERR_CAPACITY_EXCEEDED,
                                                                         bootstrap_count: boot_len,
                                                                         delivery_count: deliv_len
@@ -561,7 +557,8 @@ public machine validate_installation_environment_inputs(
                 false -> {
                     let boot_ok: bool = sort_and_check_unique_key_pairs(bootstrap_keys, collected.bootstrap_count);
                     match !boot_ok {
-                        true -> ValidateResult {
+                        true ->
+                            ValidateResult {
                                 code: ERR_DUPLICATE_ASSUMPTION,
                                 bootstrap_count: collected.bootstrap_count,
                                 delivery_count: collected.delivery_count
@@ -569,7 +566,8 @@ public machine validate_installation_environment_inputs(
                         false -> {
                             let deliv_ok: bool = sort_and_check_unique_key_pairs(delivery_keys, collected.delivery_count);
                             match !deliv_ok {
-                                true -> ValidateResult {
+                                true ->
+                                    ValidateResult {
                                         code: ERR_DUPLICATE_ASSUMPTION,
                                         bootstrap_count: collected.bootstrap_count,
                                         delivery_count: collected.delivery_count
