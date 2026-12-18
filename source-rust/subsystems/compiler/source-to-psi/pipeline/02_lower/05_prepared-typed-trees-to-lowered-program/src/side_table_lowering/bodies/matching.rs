@@ -1334,6 +1334,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .effective_expression_symbol(self.active_spec, subject_binding)
             .map(symbol_resolved_trees::side_table::SymbolId::raw);
         let slot = self.scope.push_local(value_type, symbol, binding_name);
+        // Whole-pattern names alias the saved subject. Taking ownership here
+        // would consume it before the arm can move it or lend it. Scalars
+        // are already captured by value and have no storage to observe.
+        if matches!(value_type, ValueType::Record(..)) {
+            return Ok(Some(Statement::Observe {
+                slot,
+                value: subject_expr.clone(),
+                home: None,
+            }));
+        }
         Ok(Some(Statement::Bind {
             slot,
             value: subject_expr.clone(),
