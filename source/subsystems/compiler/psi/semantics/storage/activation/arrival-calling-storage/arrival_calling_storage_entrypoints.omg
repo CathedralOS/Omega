@@ -19,7 +19,37 @@ public machine acs_access_admits_referent(
     |arrival|::access_admits_referent(outer, ceiling)
 }
 
+public machine acs_collect_storage_names(
+    places: @[|arrival|::PlaceDecl],
+    forwards: @[|arrival|::EdgeForwardRow],
+    edges: @[|arrival|::BlockPlacePair],
+    block_id: u64,
+    root_place: u64,
+    pending: @mutable [|arrival|::BlockPlacePair],
+    behind: @mutable [|arrival|::BlockPlacePair],
+    fuel: u64
+) -> |arrival|::CollectStorageNamesResult
+    ensures result.count <= behind.length
+{
+    |arrival|::collect_storage_names(places, forwards, edges, block_id, root_place, pending, behind, fuel)
+}
+
 // 2. calling_storage.omg
+public machine acs_foreign_storage_extent_dependencies(
+    types: @[|calling|::ForeignTypeRow],
+    fields: @[|calling|::RecordFieldEdge],
+    roots: @[u64],
+    states: @mutable [u8],
+    stack: @mutable [|calling|::DfsStepFrame],
+    apps: @mutable [u64],
+    fuel: u64
+) -> |calling|::ExtentDepResult
+    requires states.length == types.length
+    ensures result.count <= apps.length
+{
+    |calling|::foreign_storage_extent_dependencies(types, fields, roots, states, stack, apps, fuel)
+}
+
 public machine acs_callback_storage_has_slots(
     types: @[|calling|::ForeignTypeRow],
     fields: @[|calling|::RecordFieldEdge],

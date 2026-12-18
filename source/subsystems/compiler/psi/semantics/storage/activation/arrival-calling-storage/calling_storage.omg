@@ -77,6 +77,75 @@ machine find_type_row_loop(
     }
 }
 
+machine types_sorted_by_id_loop(
+    types: @[ForeignTypeRow],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    transition (idx == types.length) {
+        true -> true,
+        false -> {
+            let ordered: bool = match idx == 0u64 {
+                true -> true,
+                false -> types[idx - 1u64].type_id < types[idx].type_id
+            };
+            transition (ordered) {
+                false -> false,
+                true -> types_sorted_by_id_loop(types, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine bsearch_type_row_loop(
+    types: @[ForeignTypeRow],
+    type_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= types.length && span <= types.length - lo
+    ensures result <= types.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> types.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < types.length - lo {
+                false -> types.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u64 = types[mid].type_id;
+                    match mid_id == type_id {
+                        true -> mid,
+                        false ->
+                            match mid_id < type_id {
+                                true -> bsearch_type_row_loop(types, type_id, mid + 1u64, span_m1 - half),
+                                false -> bsearch_type_row_loop(types, type_id, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_type_row(
+    types: @[ForeignTypeRow],
+    type_id: u64,
+    types_sorted: bool
+) -> u64
+    ensures result <= types.length
+{
+    match types_sorted {
+        true -> bsearch_type_row_loop(types, type_id, 0u64, types.length),
+        false -> find_type_row_loop(types, type_id, 0u64)
+    }
+}
+
 // Scanning an erased, scalar-backed or non-structural field does not
 // consume a traversal step. Only entries and finishes count against fuel.
 machine next_child(
@@ -163,6 +232,7 @@ machine expand_type(
 machine enter_type(
     type_id: u64,
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     field_count: u64,
     states: @mutable [u8],
     stack: @mutable [DfsStepFrame],
@@ -173,7 +243,7 @@ machine enter_type(
     requires states.length == types.length
     requires count <= apps.length
 {
-    let slot: u64 = find_type_row_loop(types, type_id, 0u64);
+    let slot: u64 = lookup_type_row(types, type_id, types_sorted);
     transition {
         depth >= stack.length -> ExtentProgress { error: EXT_ERR_CAPACITY, .. },
         type_id == 0u64 || slot >= types.length -> ExtentProgress { error: EXT_ERR_MISSING, .. },
@@ -194,6 +264,7 @@ machine enter_type(
 
 machine resume_record(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     fields: @[RecordFieldEdge],
     states: @mutable [u8],
     stack: @mutable [DfsStepFrame],
@@ -222,7 +293,7 @@ machine resume_record(
                 false -> {
                     stack[top].position = child + 1u64;
                     let identity: u64 = fields[child].child_type_id;
-                    enter_type(identity, types, fields.length, states, stack, depth, apps, count)
+                    enter_type(identity, types, types_sorted, fields.length, states, stack, depth, apps, count)
                 }
             }
         }
@@ -231,6 +302,7 @@ machine resume_record(
 
 machine dfs_extent_loop(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     fields: @[RecordFieldEdge],
     states: @mutable [u8],
     stack: @mutable [DfsStepFrame],
@@ -253,13 +325,13 @@ machine dfs_extent_loop(
         fuel == 0u64 -> capacity,
         _ -> {
             let next: ExtentProgress = match pending != 0u64 {
-                true -> enter_type(pending, types, fields.length, states, stack, depth, apps, count),
-                false -> resume_record(types, fields, states, stack, depth, apps, count)
+                true -> enter_type(pending, types, types_sorted, fields.length, states, stack, depth, apps, count),
+                false -> resume_record(types, types_sorted, fields, states, stack, depth, apps, count)
             };
             transition {
                 next.error != EXT_OK -> ExtentDepResult { error: next.error, count: count },
                 next.depth > stack.length || next.count > apps.length -> capacity,
-                _ -> dfs_extent_loop(types, fields, states, stack, apps, next, fuel - 1u64)
+                _ -> dfs_extent_loop(types, types_sorted, fields, states, stack, apps, next, fuel - 1u64)
             }
         }
     }
@@ -268,42 +340,39 @@ machine dfs_extent_loop(
 machine sift_down_u64(
     arr: @mutable [u64],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= arr.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < arr.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - rem_after_left;
+            let largest_with_left: u64 = match arr[root_index] < arr[left_child] {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    match arr[largest_with_left] < arr[right_child] {
+                        true -> right_child,
+                        false -> largest_with_left
+                    }
+                },
+                false -> largest_with_left
+            };
+            transition largest_index > root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match arr[root_index] < arr[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < arr.length {
-                        true ->
-                            match arr[largest_with_left] < arr[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u64 = arr[root_index];
-                            arr[root_index] = arr[largest_index];
-                            arr[largest_index] = saved_root;
-                            sift_down_u64(arr, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = arr[root_index];
+                    arr[root_index] = arr[largest_index];
+                    arr[largest_index] = saved_root;
+                    sift_down_u64(arr, heap_length, largest_index)
                 }
             }
         }
@@ -323,7 +392,7 @@ machine build_u64_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(arr, heap_length, root_index, 64u64);
+            sift_down_u64(arr, heap_length, root_index);
             build_u64_heap(arr, heap_length, root_index)
         }
     }
@@ -343,7 +412,7 @@ machine extract_u64_heap(
             let top_value: u64 = arr[0u64];
             arr[0u64] = arr[last_index];
             arr[last_index] = top_value;
-            sift_down_u64(arr, last_index, 0u64, 64u64);
+            sift_down_u64(arr, last_index, 0u64);
             extract_u64_heap(arr, last_index)
         }
     }
@@ -401,6 +470,7 @@ machine dedup_sorted_u64_loop(
 
 machine run_roots_loop(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     fields: @[RecordFieldEdge],
     roots: @[u64],
     root_index: u64,
@@ -419,18 +489,18 @@ machine run_roots_loop(
     transition (root_index == roots.length) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
         false -> {
-            transition (stack.length == 0u64 || types.length > 4096u64 || stack.length > 4096u64) {
+            transition (stack.length == 0u64) {
                 true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
                 false -> {
                     let root: u64 = roots[root_index];
                     let start: ExtentProgress = ExtentProgress { pending: root, count: app_count, .. };
                     let result: ExtentDepResult = match root == 0u64 {
                         true -> ExtentDepResult { error: EXT_ERR_MISSING, count: app_count },
-                        false -> dfs_extent_loop(types, fields, states, stack, apps, start, fuel)
+                        false -> dfs_extent_loop(types, types_sorted, fields, states, stack, apps, start, fuel)
                     };
                     transition (result.error != EXT_OK) {
                         true -> result,
-                        false -> run_roots_loop(types, fields, roots, root_index + 1u64, states, stack, apps, result.count, fuel)
+                        false -> run_roots_loop(types, types_sorted, fields, roots, root_index + 1u64, states, stack, apps, result.count, fuel)
                     }
                 }
             }
@@ -453,7 +523,8 @@ public machine foreign_storage_extent_dependencies(
     transition (roots.length == 0u64) {
         true -> ExtentDepResult { error: EXT_OK, count: 0u64 },
         false -> {
-            let raw: ExtentDepResult = run_roots_loop(types, fields, roots, 0u64, states, stack, apps, 0u64, fuel);
+            let types_sorted: bool = types_sorted_by_id_loop(types, 0u64);
+            let raw: ExtentDepResult = run_roots_loop(types, types_sorted, fields, roots, 0u64, states, stack, apps, 0u64, fuel);
             transition (raw.error != EXT_OK) {
                 true -> raw,
                 false -> {
@@ -478,7 +549,7 @@ public data SlotFrame [copy] {
 }
 
 // Each pair of bits records entry and completion for one catalog slot.
-// The 4096-row catalog bound needs at most 128 words if caller scratch is short.
+// Inline fallback covers catalogs up to 4096 rows when caller `clear` is short.
 data CallbackVisits {
     words: [u64; 128];
 }
@@ -506,13 +577,14 @@ machine reset_visits(
 
 machine enter_callback_record(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     field_count: u64,
     identity: u64,
     stack: @mutable [SlotFrame],
     depth: u64,
     visits: @mutable [u64]
 ) -> CallbackStep {
-    let slot: u64 = find_type_row_loop(types, identity, 0u64);
+    let slot: u64 = lookup_type_row(types, identity, types_sorted);
     let word: u64 = slot / 32u64;
     let shift: u64 = 2u64 * (slot % 32u64);
     let missing: CallbackStep = CallbackStep::Stop { status: SLOT_ERR_MISSING };
@@ -545,6 +617,7 @@ machine enter_callback_record(
 
 machine callback_step(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     fields: @[RecordFieldEdge],
     stack: @mutable [SlotFrame],
     depth: u64,
@@ -568,7 +641,7 @@ machine callback_step(
             stack[top].next_field = position + 1u64;
             transition field.is_erased || !field.is_structural {
                 true -> CallbackStep::Resume { depth: depth },
-                false -> enter_callback_record(types, fields.length, field.child_type_id, stack, depth, visits)
+                false -> enter_callback_record(types, types_sorted, fields.length, field.child_type_id, stack, depth, visits)
             }
         }
     }
@@ -577,6 +650,7 @@ machine callback_step(
 // Charge one step per field or finished record, including skipped fields.
 machine walk_callback_records(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     fields: @[RecordFieldEdge],
     stack: @mutable [SlotFrame],
     visits: @mutable [u64],
@@ -592,8 +666,8 @@ machine walk_callback_records(
                 depth == 0u64 -> SLOT_FALSE,
                 depth > stack.length || fuel == 0u64 -> SLOT_ERR_CYCLE,
                 _ -> {
-                    let next: CallbackStep = callback_step(types, fields, stack, depth, visits);
-                    walk_callback_records(types, fields, stack, visits, next, fuel - 1u64)
+                    let next: CallbackStep = callback_step(types, types_sorted, fields, stack, depth, visits);
+                    walk_callback_records(types, types_sorted, fields, stack, visits, next, fuel - 1u64)
                 }
             }
         }
@@ -602,6 +676,7 @@ machine walk_callback_records(
 
 machine start_callback_walk(
     types: @[ForeignTypeRow],
+    types_sorted: bool,
     fields: @[RecordFieldEdge],
     root: u64,
     stack: @mutable [SlotFrame],
@@ -613,7 +688,7 @@ machine start_callback_walk(
         false -> SLOT_ERR_MISSING,
         true -> {
             visits[word] = 1u64 << (2u64 * (root % 32u64));
-            walk_callback_records(types, fields, stack, visits, CallbackStep::Resume { depth: 1u64 }, fuel)
+            walk_callback_records(types, types_sorted, fields, stack, visits, CallbackStep::Resume { depth: 1u64 }, fuel)
         }
     }
 }
@@ -626,7 +701,8 @@ public machine callback_storage_has_slots(
     clear: @mutable [u64],
     fuel: u64
 ) -> u8 {
-    let root: u64 = find_type_row_loop(types, record_id, 0u64);
+    let types_sorted: bool = types_sorted_by_id_loop(types, 0u64);
+    let root: u64 = lookup_type_row(types, record_id, types_sorted);
     transition {
         record_id == 0u64 || root >= types.length -> SLOT_ERR_MISSING,
         _ -> {
@@ -639,19 +715,20 @@ public machine callback_storage_has_slots(
                 start > fields.length || length > fields.length - start -> SLOT_ERR_MISSING,
                 row.has_private_callback_demands -> SLOT_TRUE,
                 length == 0u64 -> SLOT_FALSE,
-                stack.length == 0u64 || types.length > 4096u64 || fields.length > 4096u64 -> SLOT_ERR_MISSING,
+                stack.length == 0u64 -> SLOT_ERR_MISSING,
                 _ -> {
                     stack[0u64] = SlotFrame { slot: root, next_field: start, end_field: start + length };
-                    let count: u64 = (types.length + 31u64) / 32u64;
-                    transition count <= clear.length {
-                        true -> {
+                    let count: u64 = (types.length - 1u64) / 32u64 + 1u64;
+                    transition {
+                        count <= clear.length -> {
                             reset_visits(clear, count);
-                            start_callback_walk(types, fields, root, stack, clear, fuel)
+                            start_callback_walk(types, types_sorted, fields, root, stack, clear, fuel)
                         },
-                        false -> {
+                        count <= 128u64 -> {
                             mutable scratch: CallbackVisits = CallbackVisits { .. };
-                            start_callback_walk(types, fields, root, stack, @mutable scratch.words[..], fuel)
-                        }
+                            start_callback_walk(types, types_sorted, fields, root, stack, @mutable scratch.words[..], fuel)
+                        },
+                        _ -> SLOT_ERR_MISSING
                     }
                 }
             }

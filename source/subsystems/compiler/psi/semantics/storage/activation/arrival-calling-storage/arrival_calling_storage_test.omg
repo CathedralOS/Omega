@@ -546,3 +546,245 @@ public machine test_wired_arrival_calling_storage_entrypoints()
     let zv: |zero|::ZeroValidScalarDecl = zero_value::<|zero|::ZeroValidScalarDecl>();
     assert_true(!|acse|::acs_scalar_declaration_accepts_zero(zv) || |acse|::acs_scalar_declaration_accepts_zero(zv));
 }
+
+data LargeArrivalCallingScratch {
+    edges: [|arrival|::BlockPlacePair; 4199];
+    pending: [|arrival|::BlockPlacePair; 4205];
+    behind: [|arrival|::BlockPlacePair; 4205];
+    types: [|calling|::ForeignTypeRow; 4200];
+    fields: [|calling|::RecordFieldEdge; 4200];
+    states: [u8; 4200];
+    ext_stack: [|calling|::DfsStepFrame; 4205];
+    apps: [u64; 4200];
+    cb_stack: [|calling|::SlotFrame; 4205];
+    cb_clear: [u64; 132];
+}
+
+public machine test_unbounded_4200_arrival_and_calling_storage()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeArrivalCallingScratch;
+
+    // 1. arrival_storage::collect_storage_names on a 4,200-block sorted chain (> old 4096 cap).
+    fill_edges_ascending(@mutable scratch.edges[..], 0u64);
+    let empty_places: [|arrival|::PlaceDecl; 0] = [];
+    let empty_forwards: [|arrival|::EdgeForwardRow; 0] = [];
+    let sn_ok: |arrival|::CollectStorageNamesResult = |acse|::acs_collect_storage_names(
+        @empty_places[..],
+        @empty_forwards[..],
+        @scratch.edges[..],
+        0u64,
+        7u64,
+        @mutable scratch.pending[..],
+        @mutable scratch.behind[..],
+        5000u64
+    );
+    assert_true(sn_ok.ok && sn_ok.count == 4200u64);
+    assert_true(|arrival|::storage_names_contains(@scratch.behind[..], sn_ok.count, 0u64, 7u64));
+    assert_true(|arrival|::storage_names_contains(@scratch.behind[..], sn_ok.count, 4199u64, 7u64));
+
+    // Negative twin: exhausted fuel fails closed.
+    let sn_low_fuel: |arrival|::CollectStorageNamesResult = |acse|::acs_collect_storage_names(
+        @empty_places[..],
+        @empty_forwards[..],
+        @scratch.edges[..],
+        0u64,
+        7u64,
+        @mutable scratch.pending[..],
+        @mutable scratch.behind[..],
+        100u64
+    );
+    assert_true(!sn_low_fuel.ok);
+
+    // Unsorted edges fallback: 3-block chain in reverse edge order still finds all 3 pairs.
+    let unsorted_edges: [|arrival|::BlockPlacePair; 2] = [
+        |arrival|::BlockPlacePair { block_id: 2u64, place_id: 1u64 },
+        |arrival|::BlockPlacePair { block_id: 1u64, place_id: 0u64 }
+    ];
+    let sn_unsorted: |arrival|::CollectStorageNamesResult = |acse|::acs_collect_storage_names(
+        @empty_places[..],
+        @empty_forwards[..],
+        @unsorted_edges[..],
+        2u64,
+        9u64,
+        @mutable scratch.pending[..],
+        @mutable scratch.behind[..],
+        16u64
+    );
+    assert_true(sn_unsorted.ok && sn_unsorted.count == 3u64);
+    assert_true(|arrival|::storage_names_contains(@scratch.behind[..], sn_unsorted.count, 0u64, 9u64));
+
+    // 2. calling_storage::foreign_storage_extent_dependencies on 4,200 sorted types with descending app IDs.
+    fill_extent_chain(@mutable scratch.types[..], @mutable scratch.states[..], 0u64);
+    let roots: [u64; 1] = [1u64];
+    let ext_ok: |calling|::ExtentDepResult = |acse|::acs_foreign_storage_extent_dependencies(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @roots[..],
+        @mutable scratch.states[..],
+        @mutable scratch.ext_stack[..],
+        @mutable scratch.apps[..],
+        10000u64
+    );
+    assert_true(ext_ok.error == |calling|::EXT_OK && ext_ok.count == 4199u64);
+    assert_true(scratch.apps[0u64] == 5802u64 && scratch.apps[4198u64] == 10000u64);
+
+    // Negative twin: low fuel fails closed with EXT_ERR_CAPACITY.
+    clear_states(@mutable scratch.states[..], 0u64);
+    let ext_low_fuel: |calling|::ExtentDepResult = |acse|::acs_foreign_storage_extent_dependencies(
+        @scratch.types[..],
+        @scratch.fields[..],
+        @roots[..],
+        @mutable scratch.states[..],
+        @mutable scratch.ext_stack[..],
+        @mutable scratch.apps[..],
+        100u64
+    );
+    assert_true(ext_low_fuel.error == |calling|::EXT_ERR_CAPACITY);
+
+    // 3. calling_storage::callback_storage_has_slots on 4,200 sorted records + 4,200 fields (> old 4096 cap).
+    fill_callback_chain(@mutable scratch.types[..], @mutable scratch.fields[..], 0u64, true);
+    let cb_true: u8 = |acse|::acs_callback_storage_has_slots(
+        @scratch.types[..],
+        @scratch.fields[..],
+        1u64,
+        @mutable scratch.cb_stack[..],
+        @mutable scratch.cb_clear[..],
+        10000u64
+    );
+    assert_true(cb_true == |calling|::SLOT_TRUE);
+
+    scratch.types[4199u64].has_private_callback_demands = false;
+    let cb_false: u8 = |acse|::acs_callback_storage_has_slots(
+        @scratch.types[..],
+        @scratch.fields[..],
+        1u64,
+        @mutable scratch.cb_stack[..],
+        @mutable scratch.cb_clear[..],
+        10000u64
+    );
+    assert_true(cb_false == |calling|::SLOT_FALSE);
+
+    // Negative twin: undersized caller `clear` slice (< 132 words for 4,200 types) fails closed.
+    mutable tiny_clear: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let cb_short_clear: u8 = |acse|::acs_callback_storage_has_slots(
+        @scratch.types[..],
+        @scratch.fields[..],
+        1u64,
+        @mutable scratch.cb_stack[..],
+        @mutable tiny_clear[..],
+        10000u64
+    );
+    assert_true(cb_short_clear == |calling|::SLOT_ERR_MISSING);
+
+    machine fill_edges_ascending(
+        edges: @mutable [|arrival|::BlockPlacePair],
+        idx: u64
+    )
+        requires edges.length == 4199u64 && idx <= 4199u64
+        terminates by 4199u64 - idx
+    {
+        transition idx < 4199u64 {
+            false -> {},
+            true -> {
+                edges[idx] = |arrival|::BlockPlacePair { block_id: idx, place_id: idx + 1u64 };
+                fill_edges_ascending(edges, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_extent_chain(
+        types: @mutable [|calling|::ForeignTypeRow],
+        states: @mutable [u8],
+        idx: u64
+    )
+        requires types.length == 4200u64 && states.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                states[idx] = |calling|::VISIT_UNSEEN;
+                let is_last: bool = idx == 4199u64;
+                let shape: u8 = match is_last {
+                    true -> |calling|::CALL_SHAPE_LEAF,
+                    false -> |calling|::CALL_SHAPE_FIXED_ARRAY
+                };
+                let elem_id: u64 = match is_last {
+                    true -> 0u64,
+                    false -> idx + 2u64
+                };
+                let app_id: u64 = match is_last {
+                    true -> 0u64,
+                    false -> 10000u64 - idx
+                };
+                types[idx] = |calling|::ForeignTypeRow {
+                    type_id: idx + 1u64,
+                    shape_kind: shape,
+                    element_type_id: elem_id,
+                    has_extent_app: !is_last,
+                    extent_app_id: app_id,
+                    ..
+                };
+                fill_extent_chain(types, states, idx + 1u64)
+            }
+        }
+    }
+
+    machine clear_states(
+        states: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= states.length
+        terminates by states.length - idx
+    {
+        transition idx < states.length {
+            false -> {},
+            true -> {
+                states[idx] = |calling|::VISIT_UNSEEN;
+                clear_states(states, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_callback_chain(
+        types: @mutable [|calling|::ForeignTypeRow],
+        fields: @mutable [|calling|::RecordFieldEdge],
+        idx: u64,
+        tail_private: bool
+    )
+        requires types.length == 4200u64 && fields.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                let is_last: bool = idx == 4199u64;
+                let child_id: u64 = match is_last {
+                    true -> 0u64,
+                    false -> idx + 2u64
+                };
+                fields[idx] = |calling|::RecordFieldEdge {
+                    is_erased: false,
+                    stored_as_scalar: false,
+                    is_structural: true,
+                    child_type_id: child_id
+                };
+                let flen: u64 = match is_last {
+                    true -> 0u64,
+                    false -> 1u64
+                };
+                types[idx] = |calling|::ForeignTypeRow {
+                    type_id: idx + 1u64,
+                    shape_kind: |calling|::CALL_SHAPE_RECORD,
+                    field_start: idx,
+                    field_len: flen,
+                    has_private_callback_demands: is_last && tail_private,
+                    ..
+                };
+                fill_callback_chain(types, fields, idx + 1u64, tail_private)
+            }
+        }
+    }
+}
