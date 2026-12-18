@@ -551,3 +551,166 @@ public machine test_wired_review_audit_entrypoints(
     assert_true(|ep|::review_audit_classify_file_content_review("abc", true, same_entry, "xy", true, diff_entry) == |sn|::CONTENT_REVIEW_COMPLETE_TEXT_PATCH);
     let _bufs_used: u64 = bufs.out_buf.length;
 }
+
+machine fill_48_lines(
+    buf: @mutable [u8],
+    idx: u64,
+    mutate_pair: bool
+)
+    requires buf.length == 192u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        true -> {
+            let off: u64 = idx * 4u64;
+            let lead: u8 = match mutate_pair && (idx == 5u64 || idx == 40u64) {
+                true -> 88u8,
+                false -> 76u8
+            };
+            buf[off] = lead;
+            buf[off + 1u64] = (48u64 + (idx / 10u64)) as u8;
+            buf[off + 2u64] = (48u64 + (idx % 10u64)) as u8;
+            buf[off + 3u64] = 10u8;
+            fill_48_lines(buf, idx + 1u64, mutate_pair)
+        },
+        _ -> {}
+    }
+}
+
+machine count_edit_kind(
+    edits: @[|au|::Edit],
+    count: u64,
+    kind: u8,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= edits.length && idx <= count && acc <= idx
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let next_acc: u64 = match edits[idx].kind == kind {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_edit_kind(edits, count, kind, idx + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+public machine test_unbounded_myers_diff_and_streaming_hunks(
+    bufs: @mutable ReviewAuditTestBufs
+)
+    satisfies ReviewAuditTests::run
+    crashes? Trap
+{
+    // 48 lines per side (> MAX_SIDE_LINES = 32), 96 total lines (> MAX_TOTAL_LINES = 64).
+    // Candidate differs on lines 5 and 40 (edit distance d = 4 -> 50 edits across 2 hunks).
+    mutable base_bytes: [u8; 192];
+    mutable cand_bytes: [u8; 192];
+    fill_48_lines(@mutable base_bytes[..], 0u64, false);
+    fill_48_lines(@mutable cand_bytes[..], 0u64, true);
+
+    mutable base_lines: [|au|::SourceLine; 48];
+    mutable cand_lines: [|au|::SourceLine; 48];
+    mutable base_n: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    mutable cand_n: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|ep|::review_audit_split_lines(@base_bytes[..], @mutable base_lines[..], @mutable base_n) == |au|::AUDIT_OK);
+    assert_true(|ep|::review_audit_split_lines(@cand_bytes[..], @mutable cand_lines[..], @mutable cand_n) == |au|::AUDIT_OK);
+    assert_true(base_n.value == 48u64 && cand_n.value == 48u64);
+
+    // Positive: frontier width = 2 * 96 + 1 = 193, compact trace = 32 cells (only 16 needed for d = 4).
+    mutable frontier: [u64; 193];
+    mutable trace: [u64; 32];
+    mutable edits: [|au|::Edit; 64];
+    mutable edit_count: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    mutable budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    let diff_st: u8 = |ep|::review_audit_myers_diff_into(
+        @base_bytes[..],
+        @base_lines[..],
+        48u64,
+        @cand_bytes[..],
+        @cand_lines[..],
+        48u64,
+        @mutable budget,
+        @mutable frontier[..],
+        @mutable trace[..],
+        @mutable edits[..],
+        @mutable edit_count
+    );
+    assert_true(diff_st == |au|::AUDIT_OK && edit_count.value == 50u64);
+    assert_true(count_edit_kind(@edits[..], 50u64, |au|::EDIT_EQUAL, 0u64, 0u64) == 46u64);
+    assert_true(count_edit_kind(@edits[..], 50u64, |au|::EDIT_REMOVE, 0u64, 0u64) == 2u64);
+    assert_true(count_edit_kind(@edits[..], 50u64, |au|::EDIT_ADD, 0u64, 0u64) == 2u64);
+
+    // Stream both hunks directly into out_buf via wired facade.
+    mutable out_st: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
+    let hunk_st: u8 = |ep|::review_audit_render_hunks_streaming(
+        @mutable out_st,
+        @mutable bufs.out_buf[..],
+        @base_bytes[..],
+        @base_lines[..],
+        48u64,
+        @cand_bytes[..],
+        @cand_lines[..],
+        48u64,
+        @edits[..],
+        50u64
+    );
+    assert_true(hunk_st == |au|::AUDIT_OK && out_st.len > 0u64);
+
+    // Negative twin 1: undersized frontier (129 < 193) fails closed with AUDIT_ERR_CAPACITY.
+    mutable short_frontier: [u64; 129];
+    mutable budget2: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    let st_short_f: u8 = |ep|::review_audit_myers_diff_into(
+        @base_bytes[..],
+        @base_lines[..],
+        48u64,
+        @cand_bytes[..],
+        @cand_lines[..],
+        48u64,
+        @mutable budget2,
+        @mutable short_frontier[..],
+        @mutable trace[..],
+        @mutable edits[..],
+        @mutable edit_count
+    );
+    assert_true(st_short_f == |au|::AUDIT_ERR_CAPACITY && edit_count.value == 0u64);
+
+    // Negative twin 2: undersized trace (8 < 16 cells needed for d = 4) fails closed with AUDIT_ERR_CAPACITY.
+    mutable short_trace: [u64; 8];
+    mutable budget3: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    let st_short_t: u8 = |ep|::review_audit_myers_diff_into(
+        @base_bytes[..],
+        @base_lines[..],
+        48u64,
+        @cand_bytes[..],
+        @cand_lines[..],
+        48u64,
+        @mutable budget3,
+        @mutable frontier[..],
+        @mutable short_trace[..],
+        @mutable edits[..],
+        @mutable edit_count
+    );
+    assert_true(st_short_t == |au|::AUDIT_ERR_CAPACITY);
+
+    // Negative twin 3: undersized edits output (20 < 50) fails closed with AUDIT_ERR_DIFF_TRACE_EXCEEDED.
+    mutable short_edits: [|au|::Edit; 20];
+    mutable budget4: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    let st_short_e: u8 = |ep|::review_audit_myers_diff_into(
+        @base_bytes[..],
+        @base_lines[..],
+        48u64,
+        @cand_bytes[..],
+        @cand_lines[..],
+        48u64,
+        @mutable budget4,
+        @mutable frontier[..],
+        @mutable trace[..],
+        @mutable short_edits[..],
+        @mutable edit_count
+    );
+    assert_true(st_short_e == |au|::AUDIT_ERR_DIFF_TRACE_EXCEEDED);
+}
