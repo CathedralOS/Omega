@@ -4460,7 +4460,7 @@ impl<'a> SideTableContext<'a> {
                 owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
-                case_field_names: Vec::new(),
+                case_field_names: CaseFieldNames::default(),
             });
         self.record_metadata.push(meta);
         Ok(id)

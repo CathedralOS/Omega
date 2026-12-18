@@ -309,40 +309,18 @@ impl BoundaryNamespace {
                     } else {
                         vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
                     })
-                } else if source.signature.borrowed.is_empty()
-                    && header.structural_parameters.iter().all(|param| {
-                        param.access == terminal_psi::StructuralAccess::Owned
-                            && terminal_semantics::borrowed_result_leaves(
-                                module.types.structural_types.iter(),
-                                param.structural_type,
-                                param.multiplicity,
-                                4096,
-                            )
-                            .is_ok_and(|leaves| leaves.is_empty())
-                    })
-                    && let BoundaryMachineResult::Structural(output) = &result
-                {
-                    // Inputs that carry no borrows (scalars or owned records with
-                    // no borrowed leaves) cannot supply a loan. The provider still
-                    // owes every returned reference.
-                    let results = terminal_semantics::borrowed_result_leaves(
-                        module.types.structural_types.iter(),
-                        output.structural_type,
-                        output.multiplicity,
-                        4096,
+                } else if let BoundaryMachineResult::Structural(output) = &result {
+                    // An elided result lifetime takes its relation from one
+                    // unambiguous reference input, or is caller-chosen when no
+                    // input carries a borrow (lifetimes.md, "Returned views").
+                    Some(
+                        elided_boundary_result_lifetimes(
+                            &module.types.structural_types,
+                            &header.structural_parameters,
+                            output,
+                        )
+                        .map_err(refusal)?,
                     )
-                    .map_err(refusal)?
-                    .into_iter()
-                    .map(|leaf| leaf.path)
-                    .collect::<Vec<_>>();
-                    Some(if results.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![terminal_psi::DeclaredResultLifetime {
-                            inputs: Vec::new(),
-                            results,
-                        }]
-                    })
                 } else {
                     Some(Vec::new())
                 };
@@ -507,6 +485,86 @@ fn side_table_declared_reference_outputs(
     Ok(declared)
 }
 
+fn elided_boundary_result_lifetimes(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+    output: &BoundaryStructuralResultDeclaration,
+) -> Result<Vec<terminal_psi::DeclaredResultLifetime>, &'static str> {
+    let results = terminal_semantics::borrowed_result_leaves(
+        types.iter(),
+        output.structural_type,
+        output.multiplicity,
+        4096,
+    )?
+    .into_iter()
+    .map(|leaf| leaf.path)
+    .collect::<Vec<_>>();
+    if results.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut candidates = Vec::new();
+    for parameter in parameters {
+        if parameter.access != terminal_psi::StructuralAccess::Owned {
+            candidates.push(terminal_psi::BoundaryLifetimeDependency::Referent {
+                argument_index: parameter.position,
+                access: parameter.access,
+            });
+        }
+        if parameter.access != terminal_psi::StructuralAccess::WriteOnlyBorrow {
+            let direct_view_access = types
+                .iter()
+                .find(|decl| decl.id == parameter.structural_type)
+                .and_then(|decl| match decl.shape {
+                    terminal_psi::StructuralTypeShape::ElementView { access, .. }
+                    | terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
+                    ) => access,
+                    _ => None,
+                });
+            if let Some(view_access) = direct_view_access {
+                if parameter.access == terminal_psi::StructuralAccess::Owned {
+                    candidates.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                        argument_index: parameter.position,
+                        path: Vec::new(),
+                        access: view_access,
+                    });
+                }
+            } else {
+                let leaves = terminal_semantics::borrowed_result_leaves(
+                    types.iter(),
+                    parameter.structural_type,
+                    parameter.multiplicity,
+                    4096,
+                )?;
+                for leaf in leaves {
+                    if parameter.access != terminal_psi::StructuralAccess::Owned
+                        && leaf.path.is_empty()
+                    {
+                        continue;
+                    }
+                    candidates.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                        argument_index: parameter.position,
+                        path: leaf.path,
+                        access: leaf.access,
+                    });
+                }
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    match candidates.len() {
+        0 | 1 => Ok(vec![terminal_psi::DeclaredResultLifetime {
+            inputs: candidates,
+            results,
+        }]),
+        _ => {
+            Err("ambiguous elided boundary result lifetime; write the lifetime relation explicitly")
+        }
+    }
+}
+
 #[cfg(test)]
 mod side_table_boundary_output_tests {
     use super::side_table_declared_reference_outputs;
@@ -564,6 +622,134 @@ mod side_table_boundary_output_tests {
                 path: Vec::new(),
                 access: StructuralAccess::MutableBorrow,
             }]
+        );
+    }
+
+    #[test]
+    fn elided_boundary_result_lifetime_binds_single_borrowed_input_including_linear_view() {
+        let claim_type_id = StructuralTypeId::new(1).expect("type id 1");
+        let slice_type_id = StructuralTypeId::new(2).expect("type id 2");
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                quotient_carrier: None,
+                id: claim_type_id,
+                identity: TerminalIdentityIndex::ABSENT,
+                owns_linear_claim: true,
+                multiplicity: StructuralMultiplicity::Linear,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                quotient_carrier: None,
+                id: slice_type_id,
+                identity: TerminalIdentityIndex::ABSENT,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        let parameters = vec![StructuralParameterDeclaration {
+            position: 0,
+            place: PlaceId::new(1).expect("place 1"),
+            structural_type: claim_type_id,
+            access: StructuralAccess::MutableBorrow,
+            multiplicity: StructuralMultiplicity::Linear,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let output = terminal_psi::BoundaryStructuralResultDeclaration {
+            structural_type: slice_type_id,
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        };
+
+        let lifetimes = super::elided_boundary_result_lifetimes(&types, &parameters, &output)
+            .expect("single borrowed linear-view input must bind elided result lifetime");
+        assert_eq!(
+            lifetimes,
+            vec![terminal_psi::DeclaredResultLifetime {
+                inputs: vec![BoundaryLifetimeDependency::Referent {
+                    argument_index: 0,
+                    access: StructuralAccess::MutableBorrow,
+                }],
+                results: vec![Vec::new()],
+            }]
+        );
+    }
+
+    #[test]
+    fn elided_boundary_result_lifetime_refuses_ambiguous_borrowed_inputs() {
+        let slice_type_id = StructuralTypeId::new(1).expect("type id 1");
+        let types = vec![StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: slice_type_id,
+            identity: TerminalIdentityIndex::ABSENT,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }];
+        let parameters = vec![
+            StructuralParameterDeclaration {
+                position: 0,
+                place: PlaceId::new(1).expect("place 1"),
+                structural_type: slice_type_id,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            },
+            StructuralParameterDeclaration {
+                position: 1,
+                place: PlaceId::new(2).expect("place 2"),
+                structural_type: slice_type_id,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            },
+        ];
+        let output = terminal_psi::BoundaryStructuralResultDeclaration {
+            structural_type: slice_type_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        };
+
+        let error = super::elided_boundary_result_lifetimes(&types, &parameters, &output)
+            .expect_err("two borrowed inputs must reject ambiguous elided result lifetime");
+        assert!(
+            error.contains("ambiguous elided boundary result lifetime"),
+            "unexpected refusal: {error}"
         );
     }
 }

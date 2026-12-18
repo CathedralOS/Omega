@@ -261,6 +261,16 @@ fn finish_storage_inner(
         &elaboration.static_reach_parameters,
         &mut elaboration.generic_callable_declarations,
     )?;
+    // Re-publish suspension crossings and plans after storage, reference-end,
+    // and claim publication so each plan matches the final live frontier that
+    // Stage 06 (`crossings_are_stated`) verifies.
+    lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
+        reason: RefusalReason::Unsupported,
+        site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
+        source_span: None,
+        detail: detail.to_owned(),
+        obligation: None,
+    })?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
     module.execution.unoptimized_behavior = module
