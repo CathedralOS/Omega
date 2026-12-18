@@ -1235,6 +1235,8 @@ pub struct LexError {
 }
 
 impl LexError {
+    #[cold]
+    #[inline(never)]
     fn new(kind: LexRefusalKind, message: impl Into<String>, span: Span) -> Self {
         Self {
             kind,
@@ -1244,6 +1246,8 @@ impl LexError {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn outside_lexical_profile(span: Span) -> Self {
         Self::new(
             LexRefusalKind::OutsideLexicalProfile,
@@ -1261,16 +1265,14 @@ impl LexError {
     }
 
     /// Formats the source location captured by the stage with its error message.
+    #[cold]
+    #[inline(never)]
     pub fn into_diagnostic(self) -> Diagnostic {
         match self.location {
-            Some((path, position)) => Diagnostic::error(format!(
-                "{}:{}:{}: {}",
-                diagnostics::display_diagnostic_path(&path),
-                position.line,
-                position.column,
-                self.message
-            ))
-            .with_refusal_kind(self.kind),
+            Some((path, position)) => {
+                Diagnostic::error(diagnostics::located_message(&path, position, &self.message))
+                    .with_refusal_kind(self.kind)
+            }
             None => Diagnostic::error(self.message).with_refusal_kind(self.kind),
         }
     }

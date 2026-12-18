@@ -66,57 +66,63 @@ impl AcceptedAdvisories {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             // Retain the parts if a diagnostic search panics, just as each
             // accepted closure retains its own deferred warning inputs.
-            if pending.additional.is_empty()
-                && let Some(original) = pending.original_advisories.take()
-            {
-                let result = aggregate(std::iter::once(original));
-                *pending = AdvisoryParts::default();
-                return result;
-            }
-            let mut parts = Vec::with_capacity(
-                usize::from(pending.original_advisories.is_none() && pending.root.is_some())
-                    + pending.additional.len(),
+            let part_results = pending.part_advisories();
+            let result = aggregate(
+                pending
+                    .original_advisories
+                    .take()
+                    .into_iter()
+                    .chain(part_results.into_iter().map(|(_, diagnostics)| diagnostics)),
             );
-            if pending.original_advisories.is_none()
-                && let Some((program, discharge)) = pending.root.as_ref()
-            {
-                parts.push(AcceptedProgram {
-                    elaboration: program.elaboration(),
-                    discharge,
-                });
-            }
-            parts.extend(pending.additional.iter().map(|(elaboration, discharge)| {
-                AcceptedProgram {
-                    elaboration,
-                    discharge,
-                }
-            }));
-            let part_results = part_advisories(&parts);
-            let result = match pending.original_advisories.take() {
-                Some(original) => aggregate(std::iter::once(original).chain(part_results)),
-                None => aggregate(part_results.into_iter()),
-            };
             *pending = AdvisoryParts::default();
             result
         })
     }
 }
 
-/// The advisories of each part, in the order the parts were judged. A large
-/// program has about a hundred generic check forms, each with its own
-/// branch searches, so the parts run on the invocation's workers. Outside
-/// a budget they stay on this thread: Rayon's global pool has small stacks.
-fn part_advisories(parts: &[AcceptedProgram<'_>]) -> Vec<Vec<Diagnostic>> {
-    if worker_budget::current_workers() == 1 || parts.len() < 2 {
-        return parts.iter().map(AcceptedProgram::advisories).collect();
+impl AdvisoryParts {
+    /// Borrow the parts in judgment order. Keep a result buffer only for parts
+    /// that actually report something, including when running in parallel.
+    fn part_advisories(&self) -> Vec<(usize, Vec<Diagnostic>)> {
+        let root_count = usize::from(self.root.is_some());
+        let count = root_count + self.additional.len();
+        let report = |index: usize| {
+            let program = if index == 0
+                && let Some((program, discharge)) = &self.root
+            {
+                AcceptedProgram {
+                    elaboration: program.elaboration(),
+                    discharge,
+                }
+            } else {
+                let (elaboration, discharge) = &self.additional[index - root_count];
+                AcceptedProgram {
+                    elaboration,
+                    discharge,
+                }
+            };
+            let diagnostics = program.advisories();
+            (!diagnostics.is_empty()).then_some((index, diagnostics))
+        };
+        if count < 2 || worker_budget::current_workers() == 1 {
+            return (0..count).filter_map(report).collect();
+        }
+        use worker_budget::prelude::*;
+        // Indexed parallel collect allocates a slot per input even on quiet
+        // builds. Synchronize only on warnings, then restore judgment order.
+        let reported = Mutex::new(Vec::new());
+        (0..count)
+            .into_par_iter()
+            .with_max_len(1)
+            .for_each(|index| {
+                if let Some(part) = report(index) {
+                    reported.lock().unwrap().push(part);
+                }
+            });
+        let mut reported = reported.into_inner().unwrap();
+        reported.sort_unstable_by_key(|(index, _)| *index);
+        reported
     }
-    use worker_budget::prelude::*;
-    // Indexed collection keeps part order, which `aggregate` relies on.
-    parts
-        .par_iter()
-        .with_max_len(1)
-        .map(AcceptedProgram::advisories)
-        .collect()
 }
 
 /// One authored machine may be judged in more than one part, and its advisory
@@ -266,8 +272,13 @@ requires count >= 10u64
         let (_, advisories) =
             crate::judge_publication(compilation, Default::default(), Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
+        let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
+        budget.run(|| {
+            let pending = advisories.pending.lock().unwrap();
+            assert_eq!(pending.part_advisories().capacity(), 0);
+        });
         assert!(advisories.get().is_empty());
-        assert!(advisories.cached.get().is_some());
+        assert_eq!(advisories.cached.get().unwrap().capacity(), 0);
         assert!(advisories.pending.lock().unwrap().additional.is_empty());
         assert!(advisories.get().is_empty());
     }

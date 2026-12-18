@@ -299,14 +299,14 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> PageEnds {
     PageEnds::Split(ends)
 }
 
+#[cold]
+#[inline(never)]
 fn lex_error_diagnostic(source: &LoadedSource, error: source_lexer::LexError) -> Diagnostic {
     let position = SourcePosition::of(&source.source, error.span.start);
-    Diagnostic::error(format!(
-        "{}:{}:{}: {}",
-        diagnostics::display_diagnostic_path(&source.path),
-        position.line,
-        position.column,
-        error.message
+    Diagnostic::error(diagnostics::located_message(
+        &source.path,
+        position,
+        &error.message,
     ))
     .with_refusal_kind(error.kind)
 }

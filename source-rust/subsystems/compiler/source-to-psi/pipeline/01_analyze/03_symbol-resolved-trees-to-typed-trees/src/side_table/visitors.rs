@@ -250,10 +250,14 @@ impl SideTableTyper<'_> {
 }
 
 impl TypedSyntaxProgram {
+    #[cold]
+    #[inline(never)]
     pub fn typing_diagnostics(&self) -> Vec<diagnostics::Diagnostic> {
         self.typing_diagnostics_with_source_names(|_| None)
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn typing_diagnostics_with_source_names<'a>(
         &self,
         source_name: impl Fn(source_text::SourceId) -> Option<&'a str>,
@@ -312,6 +316,8 @@ impl TypedSyntaxProgram {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn typing_refusal_message(&self, index: usize, refusal: &TypeRefusal) -> String {
         let name = || {
             let visitor = self

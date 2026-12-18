@@ -24,6 +24,8 @@ pub enum CallableFormationCause {
 }
 
 impl CallableFormationFailure {
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {
         let refusal_kind = match self.cause {
             CallableFormationCause::NoEntry => CheckingRefusalKind::CallableFormationNoEntry,

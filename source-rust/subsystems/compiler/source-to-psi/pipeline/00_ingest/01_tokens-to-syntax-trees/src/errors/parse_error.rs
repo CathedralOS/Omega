@@ -10,6 +10,8 @@ pub struct ParseError {
 }
 
 impl ParseError {
+    #[cold]
+    #[inline(never)]
     pub(crate) fn with_kind(
         kind: ParseRefusalKind,
         message: impl Into<String>,
@@ -23,6 +25,8 @@ impl ParseError {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn at_source_span(message: impl Into<String>, source_span: SourceSpan) -> Self {
         Self::with_kind(ParseRefusalKind::InvalidSyntax, message, source_span)
     }
@@ -39,17 +43,16 @@ impl ParseError {
         self
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn into_diagnostic(self) -> diagnostics::Diagnostic {
-        let diagnostic = match self.location {
-            Some((path, position)) => diagnostics::Diagnostic::error(format!(
-                "{}:{}:{}: {}",
-                diagnostics::display_diagnostic_path(&path),
-                position.line,
-                position.column,
-                self.message
-            )),
-            None => diagnostics::Diagnostic::error(self.message),
-        };
+        let diagnostic =
+            match self.location {
+                Some((path, position)) => diagnostics::Diagnostic::error(
+                    diagnostics::located_message(&path, position, &self.message),
+                ),
+                None => diagnostics::Diagnostic::error(self.message),
+            };
         diagnostic.with_refusal_kind(self.kind)
     }
 }

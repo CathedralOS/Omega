@@ -49,8 +49,8 @@ pub use refusal_kind::{
     ResolutionRefusalKind, TypingRefusalKind,
 };
 pub use text::{
-    WriteDiagnosticList, display_diagnostic_path, write_bounded_diagnostics, write_diagnostics,
-    write_full_diagnostic, write_one_diagnostic,
+    WriteDiagnosticList, display_diagnostic_path, located_message, write_bounded_diagnostics,
+    write_diagnostics, write_full_diagnostic, write_one_diagnostic,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -145,6 +145,8 @@ impl DiagnosticSeverity {
 }
 
 impl Diagnostic {
+    #[cold]
+    #[inline(never)]
     pub fn error(message: impl Into<String>) -> Self {
         Self {
             severity: DiagnosticSeverity::Error,
@@ -158,6 +160,8 @@ impl Diagnostic {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn incomplete(message: impl Into<String>, provision: ExceededProvision) -> Self {
         Self {
             exceeded_provision: Some(provision),
@@ -165,6 +169,8 @@ impl Diagnostic {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn warning(message: impl Into<String>) -> Self {
         Self {
             severity: DiagnosticSeverity::Warning,
@@ -173,6 +179,8 @@ impl Diagnostic {
     }
 
     /// A further location of the diagnostic listed just before this one.
+    #[cold]
+    #[inline(never)]
     pub fn note(message: impl Into<String>) -> Self {
         Self {
             severity: DiagnosticSeverity::Note,
@@ -197,6 +205,8 @@ impl Diagnostic {
 }
 
 impl fmt::Display for Diagnostic {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.severity.prefix())?;
         formatter.write_str(&self.message)

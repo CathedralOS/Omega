@@ -37,12 +37,27 @@ pub(crate) fn parse_operator_spelling<'tokens, 'source>(
             "a suffixed policy operator such as `+%`, `+|` or `+!` is a compiler-owned integer primitive; a declaration cannot bind one",
         ));
     }
-    let mut message = format!("unknown operator spelling `{symbol}`; expected one of");
+    Err(input.error_here(unknown_operator_message(symbol)))
+}
+
+#[cold]
+#[inline(never)]
+fn unknown_operator_message(symbol: &str) -> String {
+    let prefix = "unknown operator spelling `";
+    let suffix = "`; expected one of";
+    let choices: usize = OperatorSpelling::ALL
+        .iter()
+        .map(|spelling| 1 + spelling.symbol().len())
+        .sum();
+    let mut message = String::with_capacity(prefix.len() + symbol.len() + suffix.len() + choices);
+    message.push_str(prefix);
+    message.push_str(symbol);
+    message.push_str(suffix);
     for spelling in OperatorSpelling::ALL {
         message.push(' ');
         message.push_str(spelling.symbol());
     }
-    Err(input.error_here(message))
+    message
 }
 
 fn is_policy_base(symbol: &str) -> bool {

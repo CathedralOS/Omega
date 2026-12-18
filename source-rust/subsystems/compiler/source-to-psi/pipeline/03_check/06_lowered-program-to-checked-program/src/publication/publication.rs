@@ -495,6 +495,8 @@ fn accept_compilation_judgment(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
     let mut diagnostic = entry
         .reject_diagnostic()
@@ -593,6 +595,8 @@ fn optimization_recheck_errors(mut findings: Vec<Diagnostic>) -> Vec<Diagnostic>
     findings
 }
 
+#[cold]
+#[inline(never)]
 fn route_defect(detail: &str) -> Diagnostic {
     Diagnostic::error(format!(
         "internal compiler error: checker could not verify this program ({detail})"

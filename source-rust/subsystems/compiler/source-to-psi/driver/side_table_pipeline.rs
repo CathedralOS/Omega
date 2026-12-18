@@ -40,6 +40,8 @@ mod tests;
 
 /// Stage 05 reports source violations in the language of the authored rule.
 /// Only compiler failures need the lowering reason and internal site.
+#[cold]
+#[inline(never)]
 pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> Vec<Diagnostic> {
     let mut diagnostic = match refusal.reason {
         terminal_check_tables::RefusalReason::Unestablished => {

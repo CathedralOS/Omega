@@ -48,6 +48,8 @@ macro_rules! failed_display {
     };
 }
 
+#[cold]
+#[inline(never)]
 pub fn error_in_context(context: &str, message: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![Diagnostic::error(format!("{context}: {message}"))]
 }
@@ -78,6 +80,8 @@ where
     bracketed_names
 }
 
+#[cold]
+#[inline(never)]
 pub fn join_messages(diagnostics: &[Diagnostic]) -> String {
     if diagnostics.is_empty() {
         return String::new();

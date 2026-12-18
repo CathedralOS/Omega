@@ -55,6 +55,8 @@ impl DeferredBuildImports {
 
     /// Keep unrelated resolution failures, and report each missing host file at its
     /// import only when the refused name begins at an ordinary use of that alias.
+    #[cold]
+    #[inline(never)]
     pub(super) fn resolution_diagnostics(
         &self,
         program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
@@ -138,6 +140,8 @@ impl DeferredBuildImports {
 }
 
 impl PendingBuildImport {
+    #[cold]
+    #[inline(never)]
     fn refusal(&self) -> Diagnostic {
         let message = if self.target.root.is_none() {
             format!("no admitted logical file `{}`", self.target.path)

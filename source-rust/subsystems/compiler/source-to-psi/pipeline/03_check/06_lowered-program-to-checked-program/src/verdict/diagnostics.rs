@@ -10,6 +10,8 @@ use super::RouteVerdict;
 use crate::refusal;
 
 /// Builds a rejection error, attaching a source span when known.
+#[cold]
+#[inline(never)]
 fn error_at(
     kind: CheckingRefusalKind,
     message: impl Into<String>,
@@ -93,15 +95,6 @@ pub struct UnprovedObligation {
     pub consumed: Option<ConsumptionSite>,
 }
 
-/// `statement` ending with a period.
-fn closed_sentence(statement: &str) -> std::borrow::Cow<'_, str> {
-    if statement.ends_with('.') {
-        std::borrow::Cow::Borrowed(statement)
-    } else {
-        std::borrow::Cow::Owned(format!("{statement}."))
-    }
-}
-
 /// Where an open invariant window is consumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsumptionSite {
@@ -115,37 +108,44 @@ impl UnprovedObligation {
     /// Formats what failed and why (cause and prover note). For an unclosed
     /// window, states that a prior write left the clause unproved, never that
     /// it is false.
+    #[cold]
+    #[inline(never)]
     pub fn message(&self) -> String {
-        match self.consumed {
-            // Keep the unproved condition a complete sentence, separate from
-            // the search cause.
-            None => format!(
-                "{} ({}: {})",
-                closed_sentence(&self.statement),
-                self.cause.describe(),
-                self.detail
-            ),
-            Some(consumption) => {
-                let subject = match consumption.site {
-                    SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn) => {
-                        "the implicit return"
-                    }
-                    _ => "this use",
-                };
-                format!(
-                    "{} inside an open default-domain invariant window: a prior write left the clause \
-                     unproved and {subject} consumes the value before it is proved again ({}: {})",
-                    self.statement,
-                    self.cause.describe(),
-                    self.detail
-                )
-            }
-        }
+        let suffix = match self.consumed {
+            None if self.statement.ends_with('.') => "",
+            None => ".",
+            Some(consumption) => match consumption.site {
+                SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn) => "the implicit return",
+                _ => "this use",
+            },
+        };
+        let (window, consequence) = if self.consumed.is_some() {
+            (
+                " inside an open default-domain invariant window: a prior write left the clause unproved and ",
+                " consumes the value before it is proved again",
+            )
+        } else {
+            ("", "")
+        };
+        [
+            self.statement.as_str(),
+            window,
+            suffix,
+            consequence,
+            " (",
+            self.cause.describe(),
+            ": ",
+            &self.detail,
+            ")",
+        ]
+        .concat()
     }
 
     /// Builds the `Reject` diagnostic for `RouteVerdict::Rejected`. Do not use
     /// for `Incomplete` (see module comment). Places unclosed-window errors at
     /// the consumption point; `opening_diagnostic` points to the opening write.
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {
         let kind = if self.consumed.is_some() {
             CheckingRefusalKind::UnclosedInvariantWindow
@@ -163,6 +163,8 @@ impl UnprovedObligation {
 
     /// Secondary diagnostic for an unclosed window, pointing to the write that
     /// opened it.
+    #[cold]
+    #[inline(never)]
     pub fn opening_diagnostic(&self) -> Option<Diagnostic> {
         self.consumed?;
         Some(error_at(
@@ -197,11 +199,15 @@ pub struct UnestablishedUse {
 
 impl UnestablishedUse {
     /// Formats the message with a stable prefix for test expectations.
+    #[cold]
+    #[inline(never)]
     pub fn message(&self) -> String {
-        format!("unestablished storage: {}", self.detail)
+        ["unestablished storage: ", &self.detail].concat()
     }
 
     /// The `Reject` diagnostic.
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {
         error_at(
             CheckingRefusalKind::UnestablishedStorage,
@@ -211,6 +217,8 @@ impl UnestablishedUse {
     }
 
     /// Point back to the declaration or recast that left validity to be proved.
+    #[cold]
+    #[inline(never)]
     pub fn opening_note(&self) -> Option<Diagnostic> {
         let span = self.declared?.span()?;
         Some(
@@ -233,11 +241,15 @@ pub struct RuleViolation {
 }
 
 impl RuleViolation {
+    #[cold]
+    #[inline(never)]
     pub fn message(&self) -> String {
         self.statement.clone()
     }
 
     /// The `Reject` diagnostic.
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {
         error_at(
             CheckingRefusalKind::RuleViolation,
@@ -262,23 +274,22 @@ pub struct ExceededReach {
 }
 
 impl ExceededReach {
+    #[cold]
+    #[inline(never)]
     pub fn message(&self) -> String {
-        match self.axis {
-            crate::ceilings::Axis::Reach => format!("{} (service reach)", self.statement),
-            crate::ceilings::Axis::Entries => {
-                format!("{} (synchronous invocation)", self.statement)
-            }
-            crate::ceilings::Axis::Suspension => {
-                format!("{} (suspension)", self.statement)
-            }
-            crate::ceilings::Axis::Blocking => format!("{} (blocking)", self.statement),
-            crate::ceilings::Axis::Termination => {
-                format!("{} (termination)", self.statement)
-            }
-        }
+        let suffix = match self.axis {
+            crate::ceilings::Axis::Reach => " (service reach)",
+            crate::ceilings::Axis::Entries => " (synchronous invocation)",
+            crate::ceilings::Axis::Suspension => " (suspension)",
+            crate::ceilings::Axis::Blocking => " (blocking)",
+            crate::ceilings::Axis::Termination => " (termination)",
+        };
+        [self.statement.as_str(), suffix].concat()
     }
 
     /// The `Reject` diagnostic.
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {
         let kind = match self.axis {
             crate::ceilings::Axis::Reach => CheckingRefusalKind::ExceededServiceReach,
@@ -441,11 +452,15 @@ pub struct ConflictingUse {
 }
 
 impl ConflictingUse {
+    #[cold]
+    #[inline(never)]
     pub fn message(&self) -> String {
-        format!("{} (conflicting loans)", self.statement)
+        [self.statement.as_str(), " (conflicting loans)"].concat()
     }
 
     /// The `Reject` diagnostic.
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> Diagnostic {
         error_at(
             CheckingRefusalKind::ConflictingLoan,
@@ -534,6 +549,8 @@ fn retained_access_conflict(
 
 /// Formats one borrow conflict (e.g. "state `two` receives `y` as mutable more
 /// than once"), omitting callee or binding names when unavailable.
+#[cold]
+#[inline(never)]
 pub(super) fn conflict_statement(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -664,6 +681,8 @@ pub(super) fn conflict_statement(
 }
 
 /// Human-readable name for an obligation kind, with 1-based clause indices.
+#[cold]
+#[inline(never)]
 pub(super) fn describe_kind(kind: ObligationKind) -> String {
     match kind {
         ObligationKind::ExecutableMembership { .. } => String::from("retained domain membership"),

@@ -108,17 +108,24 @@ pub struct UnprovedLaw {
 }
 
 impl UnprovedLaw {
+    #[cold]
+    #[inline(never)]
     pub fn message(&self) -> String {
-        format!(
-            "{}. ({}: {})",
-            self.statement,
+        [
+            self.statement.as_str(),
+            ". (",
             self.cause.describe(),
-            self.detail
-        )
+            ": ",
+            &self.detail,
+            ")",
+        ]
+        .concat()
     }
 
     /// An exhausted budget says nothing about the law, so its diagnostic
     /// states that the program is refused without a claim that it is wrong.
+    #[cold]
+    #[inline(never)]
     pub fn reject_diagnostic(&self) -> diagnostics::Diagnostic {
         let (kind, message) = if self.cause.is_incomplete() {
             (
