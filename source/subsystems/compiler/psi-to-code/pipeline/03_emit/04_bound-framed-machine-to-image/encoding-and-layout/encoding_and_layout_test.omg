@@ -813,7 +813,7 @@ public machine test_branch_patching_widening_and_order()
     mutable wide_out: [u64; 40];
     visited[0u64] = true;
     visited[39u64] = true;
-    require_true(|oo|::derive_block_order_with_scratch(
+    require_true(|el_ep|::el_derive_block_order_with_scratch(
         @wide_blocks[..],
         40u64,
         40u64,
@@ -832,7 +832,7 @@ public machine test_branch_patching_widening_and_order()
 
     // Undersized scratch fails closed with false.
     mutable tiny_visited: [bool; 8];
-    require_true(!|oo|::derive_block_order_with_scratch(
+    require_true(!|el_ep|::el_derive_block_order_with_scratch(
         @wide_blocks[..],
         40u64,
         40u64,
@@ -3128,7 +3128,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
         validation_steps: 128u64,
         commits: 128u64
     };
-    let t_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+    let t_res: |jt|::ThreadOutcome = |el_ep|::el_thread_function_jumps_with_scratch(
         @tblocks[..],
         36u64,
         @mutable tinsts[..],
@@ -3140,7 +3140,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     require_true(t_res.status == |jt|::THREAD_OK && tinsts[0u64].target_block == 35u64 && tinsts[0u64].target_offset == 350u64);
     // Undersized exits scratch (32 < 36) fails closed with THREAD_TOO_MANY_BLOCKS.
     mutable short_exits: [|jt|::DestinationEntry; 32];
-    let t_short: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+    let t_short: |jt|::ThreadOutcome = |el_ep|::el_thread_function_jumps_with_scratch(
         @tblocks[..],
         36u64,
         @mutable tinsts[..],
@@ -3160,7 +3160,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     mutable pepilogues: [u64; 1] = [568u64];
     mutable pinsertions: [|bp|::InsertionPoint; 34];
     init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
-    let p_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches_with_scratch(
+    let p_res: |bp|::PatchOutcome = |el_ep|::el_widen_and_patch_branches_with_scratch(
         |tp|::ARCH_X86_64,
         @mutable pblocks[..],
         36u64,
@@ -3177,7 +3177,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     pepilogues[0u64] = 568u64;
     init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
     mutable short_ins: [|bp|::InsertionPoint; 32];
-    let p_short: |bp|::PatchOutcome = |bp|::widen_and_patch_branches_with_scratch(
+    let p_short: |bp|::PatchOutcome = |el_ep|::el_widen_and_patch_branches_with_scratch(
         |tp|::ARCH_X86_64,
         @mutable pblocks[..],
         36u64,

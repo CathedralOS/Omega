@@ -34,6 +34,23 @@ public machine el_shift_offset_by_insertions(
     |bp|::shift_offset_by_insertions(offset, insertions, ins_count)
 }
 
+public machine el_widen_and_patch_branches_with_scratch(
+    arch: u8,
+    blocks: @mutable [|br|::BlockLayout],
+    block_count: u64,
+    insts: @mutable [|br|::InstRow],
+    inst_count: u64,
+    epilogue_offsets: @mutable [u64],
+    epilogue_count: u64,
+    offsets: @mutable [|br|::BlockOffsetEntry],
+    insertions: @mutable [|bp|::InsertionPoint]
+) -> |bp|::PatchOutcome
+    requires block_count <=
+    blocks.length && block_count <= offsets.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length
+{
+    |bp|::widen_and_patch_branches_with_scratch(arch, blocks, block_count, insts, inst_count, epilogue_offsets, epilogue_count, offsets, insertions)
+}
+
 public machine el_build_block_index_table(
     blocks: @[|jt|::ThreadBlock],
     block_count: u64,
@@ -43,6 +60,21 @@ public machine el_build_block_index_table(
     blocks.length && block_count <= indices.length
 {
     |jt|::build_block_index_table(blocks, block_count, indices)
+}
+
+public machine el_thread_function_jumps_with_scratch(
+    blocks: @[|jt|::ThreadBlock],
+    block_count: u64,
+    insts: @mutable [|jt|::ThreadInst],
+    inst_count: u64,
+    indices: @mutable [|jt|::BlockIndexEntry],
+    exits: @mutable [|jt|::DestinationEntry],
+    budget: |br|::RelaxWorkBudget
+) -> |jt|::ThreadOutcome
+    requires block_count <=
+    blocks.length && block_count <= indices.length && inst_count <= insts.length
+{
+    |jt|::thread_function_jumps_with_scratch(blocks, block_count, insts, inst_count, indices, exits, budget)
 }
 
 public machine el_is_valid_fallthrough(
@@ -78,6 +110,41 @@ public machine el_derive_block_order(
     blocks.length && count <= out_order.length
 {
     |oo|::derive_block_order(blocks, count, entry_block_id, single_entry_policy, out_order)
+}
+
+public machine el_derive_block_order_with_scratch(
+    blocks: @[|oo|::OrderBlock],
+    count: u64,
+    entry_block_id: u64,
+    single_entry_policy: bool,
+    positions: @mutable [|jt|::BlockIndexEntry],
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    in_degree: @mutable [u64],
+    jump_target: @mutable [u64],
+    chain_head: @mutable [u64],
+    chain_tail: @mutable [u64],
+    visited: @mutable [bool],
+    out_order: @mutable [u64]
+) -> bool
+    requires count <=
+    blocks.length && count <= out_order.length
+{
+    |oo|::derive_block_order_with_scratch(
+        blocks,
+        count,
+        entry_block_id,
+        single_entry_policy,
+        positions,
+        following,
+        preceding,
+        in_degree,
+        jump_target,
+        chain_head,
+        chain_tail,
+        visited,
+        out_order
+    )
 }
 
 public machine el_text_section_alignment(
