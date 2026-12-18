@@ -99,6 +99,8 @@ use crate::graph::Graph;
 use crate::{Discharged, refusal};
 
 /// Lowering fixes the candidate headers, incoming edges and obligations.
+/// Keep remapping scratch and arena-local substitution prefixes at the kernel
+/// call site. Only checked evidence can survive here across arrival checks.
 pub(crate) struct JoinPlan {
     pub(super) checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
     /// Per-obligation kernel-verified arrival evidence that survives
