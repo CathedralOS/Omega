@@ -712,6 +712,7 @@ machine has_forbidden_path_prefix_or_sep(
 }
 
 data ComponentStackEntry [copy] {
+    parent: bool;
     from_base: bool;
     start_offset: u64;
     segment_length: u64;
@@ -730,147 +731,40 @@ machine apply_relative_segments(
     requires stack.length == MAX_PATH_COMPONENTS
     terminates by relative_path.length - byte_offset
 {
-    transition byte_offset < relative_path.length {
-        false -> NormalizePathOutcome {
-                status: PLAN_OK,
-                normalized_len: depth,
-                is_self_directory: false
-            },
-        true -> {
-            let separator_pos: u64 = find_next_slash(relative_path, byte_offset);
-            let segment_len: u64 = separator_pos - byte_offset;
-            let segment: @[u8] = @relative_path[byte_offset..separator_pos];
-            transition segment_len == 0u64 {
-                true -> NormalizePathOutcome {
-                        status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
-                        normalized_len: 0u64,
-                        is_self_directory: false
-                    },
-                false -> {
-                    let is_current_dir: bool = segment_len == 1u64 && segment[0u64] == 46u8;
-                    let is_parent_dir: bool = segment_len == 2u64 && segment[0u64] == 46u8 && segment[1u64] == 46u8;
-                    transition is_current_dir {
-                        true -> {
-                            transition separator_pos < relative_path.length {
-                                true -> apply_relative_segments(from_base, relative_path, separator_pos + 1u64, stack, depth, extra_base_depth),
-                                false -> NormalizePathOutcome {
-                                        status: PLAN_OK,
-                                        normalized_len: depth,
-                                        is_self_directory: false
-                                    }
-                            }
-                        },
-                        false -> {
-                            transition is_parent_dir {
-                                true -> {
-                                    transition depth == 0u64 {
-                                        true -> {
-                                            transition extra_base_depth == 0u64 {
-                                                true ->
-                                                    NormalizePathOutcome {
-                                                        status: PLAN_ERR_DEPENDENCY_PATH_ESCAPE,
-                                                        normalized_len: 0u64,
-                                                        is_self_directory: false
-                                                    },
-                                                false -> {
-                                                    transition separator_pos < relative_path.length {
-                                                        true ->
-                                                            apply_relative_segments(
-                                                                from_base,
-                                                                relative_path,
-                                                                separator_pos + 1u64,
-                                                                stack,
-                                                                0u64,
-                                                                extra_base_depth - 1u64
-                                                            ),
-                                                        false -> NormalizePathOutcome {
-                                                                status: PLAN_OK,
-                                                                normalized_len: 0u64,
-                                                                is_self_directory: false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition separator_pos < relative_path.length {
-                                                true ->
-                                                    apply_relative_segments(
-                                                        from_base,
-                                                        relative_path,
-                                                        separator_pos + 1u64,
-                                                        stack,
-                                                        depth - 1u64,
-                                                        extra_base_depth
-                                                    ),
-                                                false -> NormalizePathOutcome {
-                                                        status: PLAN_OK,
-                                                        normalized_len: depth - 1u64,
-                                                        is_self_directory: false
-                                                    }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let comp_status: u8 = |portable_paths|::validate_portable_component(segment);
-                                    transition comp_status != |portable_paths|::PATH_OK {
-                                        true ->
-                                            NormalizePathOutcome {
-                                                status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
-                                                normalized_len: 0u64,
-                                                is_self_directory: false
-                                            },
-                                        false -> {
-                                            transition depth < MAX_PATH_COMPONENTS {
-                                                false ->
-                                                    NormalizePathOutcome {
-                                                        status: PLAN_ERR_CAPACITY_EXCEEDED,
-                                                        normalized_len: 0u64,
-                                                        is_self_directory: false
-                                                    },
-                                                true -> {
-                                                    stack[depth] = ComponentStackEntry {
-                                                        from_base: from_base,
-                                                        start_offset: byte_offset,
-                                                        segment_length: segment_len
-                                                    };
-                                                    transition separator_pos < relative_path.length {
-                                                        true -> {
-                                                            let next_offset: u64 = separator_pos + 1u64;
-                                                            transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
-                                                                true ->
-                                                                    apply_relative_segments(
-                                                                        from_base,
-                                                                        relative_path,
-                                                                        next_offset,
-                                                                        stack,
-                                                                        depth + 1u64,
-                                                                        extra_base_depth
-                                                                    ),
-                                                                false ->
-                                                                    NormalizePathOutcome {
-                                                                        status: PLAN_OK,
-                                                                        normalized_len: depth + 1u64,
-                                                                        is_self_directory: false
-                                                                    }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            NormalizePathOutcome {
-                                                                status: PLAN_OK,
-                                                                normalized_len: depth + 1u64,
-                                                                is_self_directory: false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    transition byte_offset == relative_path.length {
+        true -> NormalizePathOutcome { status: PLAN_OK, normalized_len: depth, .. },
+        false -> {
+            let end: u64 = find_next_slash(relative_path, byte_offset);
+            let part: @[u8] = @relative_path[byte_offset..end];
+            let next: u64 = match end < relative_path.length {
+                true -> end + 1u64,
+                false -> end
+            };
+            let parent: bool = |target_prof|::bytes_eq(part, "..");
+            transition {
+                end == byte_offset || next <= byte_offset || next > relative_path.length ->
+                    NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
+                relative_path.length - next >= relative_path.length - byte_offset -> NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
+                |target_prof|::bytes_eq(part, ".") -> apply_relative_segments(from_base, relative_path, next, stack, depth, extra_base_depth),
+                parent && depth > 0 && !stack[depth - 1].parent -> apply_relative_segments(from_base, relative_path, next, stack, depth - 1, extra_base_depth),
+                // A parent beyond the visible base consumes one enclosing
+                // directory. Keep its spelling so ../lib and lib remain distinct.
+                parent && extra_base_depth == 0 -> NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_PATH_ESCAPE, .. },
+                !parent && |portable_paths|::validate_portable_component(part) != |portable_paths|::PATH_OK ->
+                    NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
+                depth >= MAX_PATH_COMPONENTS -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
+                _ -> {
+                    stack[depth] = ComponentStackEntry {
+                        parent: parent,
+                        from_base: from_base,
+                        start_offset: byte_offset,
+                        segment_length: end - byte_offset
+                    };
+                    let remaining: u64 = match parent && extra_base_depth > 0 {
+                        true -> extra_base_depth - 1,
+                        false -> extra_base_depth
+                    };
+                    apply_relative_segments(from_base, relative_path, next, stack, depth + 1, remaining)
                 }
             }
         }
