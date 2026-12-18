@@ -328,6 +328,7 @@ fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
 /// The preheader assigns a distinct adjusted base to each (pointer, stride).
 /// Reuse the resulting address for all reads and writes of that stream.
 struct GroupTransfers {
+    element_index: bool,
     layout: Layout,
     addresses: SmallMap<VirtualRegisterId, VirtualRegisterId>,
 }
@@ -345,6 +346,71 @@ pub(super) struct GroupLoop<'a> {
     pub(super) tail: SelectedBlockId,
     pub(super) tail_update: usize,
     pub(super) exit: SelectedBlockId,
+    pub(super) overlap_entry: Option<(SelectedBlockId, SelectedBlockId)>,
+    pub(super) remaining: Option<VirtualRegisterId>,
+}
+
+// Only reachable after at least one complete group. The recovered scalar
+// index is at most end, and end - width is at least the original start.
+// A second visit must have index == end, so there is no third visit.
+pub(super) fn finish_map(
+    emit: &mut Emitter<'_>,
+    candidate: &VectorizableLoop,
+    mut recovery: Vec<SelectedInstruction>,
+    width: u64,
+    entry: SelectedSuccessor,
+    done: SelectedSuccessor,
+    origin: SelectedBlockOrigin,
+) -> Result<(), VectorizationError> {
+    let LoopLimit::Register(end) = candidate.limit else {
+        return Err(VectorizationError::MalformedLoop);
+    };
+    let check = SelectedBlockId(
+        emit.function
+            .blocks
+            .len()
+            .try_into()
+            .map_err(|_| VectorizationError::MalformedLoop)?,
+    );
+    let rewind = SelectedBlockId(check.0 + 1);
+    let keys = &emit.constraints.keys;
+    recovery.push(emit.compare(candidate.iv, candidate.limit)?);
+    let branch = emit.instruction(
+        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+        keys.conditional_branch,
+        &[],
+    )?;
+    emit.function.blocks.push(SelectedBlock {
+        id: check,
+        origin,
+        instructions: recovery,
+        terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            instruction: branch,
+            when_less: SelectedSuccessor {
+                block: rewind,
+                ..entry.clone()
+            },
+            when_not_less: done,
+        },
+    });
+    let subtract = emit.instruction(
+        SelectedInstructionKind::WrappingSubtractI64Immediate {
+            immediate: IntegerValue::Unsigned(width.into()),
+        },
+        keys.subtract_i64_immediate,
+        &[end, candidate.iv],
+    )?;
+    let jump = emit.instruction(SelectedInstructionKind::Jump, keys.jump, &[])?;
+    emit.function.blocks.push(SelectedBlock {
+        id: rewind,
+        origin,
+        instructions: vec![subtract],
+        terminator: SelectedTerminator::Jump {
+            instruction: jump,
+            successor: entry,
+        },
+    });
+    Ok(())
 }
 
 pub(super) struct Emitter<'a> {
@@ -356,6 +422,37 @@ pub(super) struct Emitter<'a> {
 }
 
 impl Emitter<'_> {
+    // Skip edges keep the original index. Only a completed vector body
+    // converts the byte counter or adds the distance from a biased base.
+    pub(super) fn recover_index(
+        &mut self,
+        candidate: &VectorizableLoop,
+        counter: VirtualRegisterId,
+        counts_elements: bool,
+    ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
+        let keys = &self.constraints.keys;
+        let index = candidate.iv;
+        let shift = candidate.domain.index_shift();
+        let mut recovery = Vec::new();
+        if candidate.widening || candidate.narrow.is_some() {
+            let kind = if counts_elements {
+                SelectedInstructionKind::WrappingAddI64
+            } else {
+                SelectedInstructionKind::AddShiftedLeftI64 {
+                    shift: candidate.domain.vector_lanes().trailing_zeros() as u8,
+                }
+            };
+            recovery.push(self.instruction(kind, keys.add_i64, &[index, counter, index])?);
+        } else if shift != 0 {
+            recovery.push(self.instruction(
+                SelectedInstructionKind::ShiftRightU64Immediate { shift },
+                keys.extend_integer_word,
+                &[counter, index],
+            )?);
+        }
+        Ok(recovery)
+    }
+
     pub(super) fn scratch(
         &mut self,
         like: VirtualRegisterId,
@@ -485,7 +582,7 @@ impl GroupLoop<'_> {
         // Widening counts output vectors. Other NEON loops count bytes
         // and x86 SIB addressing scales an element index.
         let lanes = self.candidate.domain.vector_lanes() * if self.memory.wide { 2 } else { 1 };
-        let step = if self.candidate.widening {
+        let mut step = if self.candidate.widening {
             1
         } else if self.memory.x86 {
             lanes
@@ -554,12 +651,26 @@ impl GroupLoop<'_> {
             ..continuation.clone()
         };
         let mut instructions = Vec::new();
-        let extra = u64::from(layout.vectors - 1) * step;
+        // With a full Q of byte inputs, count elements so the Q load
+        // encodes [base, index] directly. Smaller loops count vectors.
+        let element_index = self.candidate.widening
+            && self.memory.indexed
+            && layout.vectors == 4
+            && demand.quarter_loads != 0;
+        let (bound, extra) = if element_index {
+            step = lanes;
+            (
+                LoopLimit::Register(self.remaining.ok_or(VectorizationError::MalformedLoop)?),
+                u64::from(layout.vectors) * lanes - 1,
+            )
+        } else {
+            (self.cutoff, u64::from(layout.vectors - 1) * step)
+        };
         // Cutoff is the first invalid start in the chosen induction units. Entry already
         // proved counter < cutoff. For short runtime ranges the wider
         // cutoff may wrap, so test the *remaining distance* first. Only
         // the passing edge can ever use the subtracted cutoff.
-        let (group_cutoff, terminator) = match self.cutoff {
+        let (group_cutoff, terminator) = match bound {
             LoopLimit::Constant(bound) => {
                 let cutoff = LoopLimit::Constant(
                     bound
@@ -623,7 +734,7 @@ impl GroupLoop<'_> {
             instructions,
             terminator,
         });
-        let mut body = self.body(&mut emit, layout, &accumulators)?;
+        let mut body = self.body(&mut emit, layout, element_index, &accumulators)?;
         let next = emit.scratch(self.counter, 1)?;
         body.push(emit.instruction(
             SelectedInstructionKind::WrappingAddI64Immediate {
@@ -653,9 +764,31 @@ impl GroupLoop<'_> {
                 when_not_less: edge(cleanup),
             },
         });
+        if let Some((entry, done)) = self.overlap_entry {
+            let recovery = emit.recover_index(self.candidate, self.counter, element_index)?;
+            return finish_map(
+                &mut emit,
+                self.candidate,
+                recovery,
+                lanes * u64::from(layout.vectors),
+                edge(entry),
+                edge(done),
+                origin,
+            );
+        }
         // The single-vector backedge already falls through to the exit.
         // Each block can have only one physical fallthrough predecessor.
-        let compare = emit.compare(self.counter, self.cutoff)?;
+        let mut cleanup_instructions = Vec::new();
+        if element_index {
+            cleanup_instructions.push(emit.instruction(
+                SelectedInstructionKind::ShiftRightU64Immediate {
+                    shift: lanes.trailing_zeros() as u8,
+                },
+                keys.extend_integer_word,
+                &[self.counter, self.counter],
+            )?);
+        }
+        cleanup_instructions.push(emit.compare(self.counter, self.cutoff)?);
         let branch = emit.instruction(
             SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
             keys.conditional_branch,
@@ -664,7 +797,7 @@ impl GroupLoop<'_> {
         emit.function.blocks.push(SelectedBlock {
             id: cleanup,
             origin,
-            instructions: vec![compare],
+            instructions: cleanup_instructions,
             terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
                 instruction: branch,
                 when_less: edge(self.tail),
@@ -788,11 +921,13 @@ impl GroupLoop<'_> {
         &self,
         emit: &mut Emitter<'_>,
         layout: Layout,
+        element_index: bool,
         accumulators: &[VirtualRegisterId],
     ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
         let width = layout.vectors as usize;
         let mut body = Vec::new();
         let mut transfers = GroupTransfers {
+            element_index,
             layout,
             addresses: SmallMap::new(),
         };
@@ -997,14 +1132,22 @@ impl GroupLoop<'_> {
         }
         let group_bytes = u32::from(lane_bytes) * self.candidate.domain.vector_lanes() as u32;
         let layout = transfers.layout;
-        let address = if let Some(&address) = transfers.addresses.get(&base_register) {
+        let element_index = transfers.element_index;
+        let indexed_load = element_index && lane_bytes == 1 && !store;
+        let address = if indexed_load {
+            base_register
+        } else if let Some(&address) = transfers.addresses.get(&base_register) {
             address
         } else {
             let address = emit.scratch(self.counter, 2)?;
             body.push(emit.instruction(
                 if self.candidate.widening {
                     SelectedInstructionKind::AddShiftedLeftI64 {
-                        shift: group_bytes.trailing_zeros() as u8,
+                        shift: if element_index {
+                            lane_bytes.trailing_zeros()
+                        } else {
+                            group_bytes.trailing_zeros()
+                        } as u8,
                     }
                 } else {
                     SelectedInstructionKind::WrappingAddI64
@@ -1027,6 +1170,13 @@ impl GroupLoop<'_> {
         for (chunk, registers) in values.chunks_exact_mut(count).enumerate() {
             let byte_offset = (chunk * count * 16) as u32;
             let (kind, key) = match (store, paired) {
+                (false, false) if indexed_load => (
+                    SelectedInstructionKind::PackedLoad128Indexed {
+                        byte_offset: 0,
+                        scale: 1,
+                    },
+                    Some(self.memory.load),
+                ),
                 (false, false) if bytes == 8 => (
                     SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset },
                     keys.packed_load_64_zero_extend,
@@ -1052,16 +1202,20 @@ impl GroupLoop<'_> {
                 ),
             };
             let mut operands = [address; 3];
+            let first_value = 1 + usize::from(indexed_load);
+            if indexed_load {
+                operands[1] = self.counter;
+            }
             for (position, register) in registers.iter_mut().enumerate() {
                 if !store {
-                    *register = emit.scratch(*register, position as u16 + 1)?;
+                    *register = emit.scratch(*register, (position + first_value) as u16)?;
                 }
-                operands[position + 1] = *register;
+                operands[position + first_value] = *register;
             }
             let instruction = emit.instruction(
                 kind,
                 key.ok_or(VectorizationError::MalformedLoop)?,
-                &operands[..=count],
+                &operands[..count + first_value],
             )?;
             emit.function.memory_accesses.push(SelectedMemoryAccess {
                 instruction: instruction.id,

@@ -311,6 +311,19 @@ pub(super) struct VectorizableLoop {
 }
 
 impl VectorizableLoop {
+    // Analysis has proved a pure lane DAG and disjoint streams, except
+    // that a widening MAC can read its own destination before storing.
+    // Reject every read of the written place, even a separate field.
+    pub(super) fn can_repeat_stores(&self) -> bool {
+        let LoopOutput::Store { place, .. } = self.output else {
+            return false;
+        };
+        !self
+            .dag
+            .iter()
+            .any(|node| matches!(node, VecDagNode::Load { place: source, .. } if *source == place))
+    }
+
     // A store or accumulator consumes its inputs after the full DAG.
     // The same lifetimes price unrolling and protect destructive SSE operands.
     pub(super) fn last_uses(&self) -> Vec<usize> {

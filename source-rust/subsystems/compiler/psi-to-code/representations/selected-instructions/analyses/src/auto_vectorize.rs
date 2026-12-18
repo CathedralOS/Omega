@@ -1,15 +1,17 @@
 //! Proof-driven auto-vectorization (v1) for canonical counted scalar loops.
 //!
 //! Transforms plain unit-stride elementwise scalar loops over disjoint slices
-//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into full vectors followed by the
-//! original scalar tail. Independent integer maps can process two or four
-//! vectors per backedge before single-vector cleanup. Hosted x86 uses scaled
+//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into full vectors. For disjoint, write-only
+//! runtime NEON maps, a partial final group reuses the same body at end minus
+//! its width. Short ranges use a single vector or the original scalar loop.
+//! Accumulators and reductions always process each lane exactly once. Hosted x86 uses scaled
 //! element indices and selects 32-byte integer vectors only with guaranteed
 //! AVX2. NEON shares a byte offset, or a group counter for mixed widths, and
 //! also unrolls independent f32 maps and wrapping word reductions.
 //! See [`reduction`] for the scalar recurrence proof.
-//! Mixed-width maps count groups from zero. Each base absorbs the
-//! starting element once, leaving scales 4, 8 or 16.
+//! Mixed-width maps count groups from zero, except that a full byte-to-word
+//! input uses an element offset for a directly indexed Q load. Each base absorbs the
+//! starting element once before the vector loop.
 //! A widening map can accumulate the old destination at the exact same
 //! index and width. Other input places must be disjoint.
 //!
