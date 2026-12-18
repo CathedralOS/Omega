@@ -30,3 +30,56 @@ public machine sync_progress_structural_type_may_contain_atomic(
 ) -> bool {
     |spin_reach|::structural_type_may_contain_atomic(types, root_id)
 }
+
+public machine sync_progress_structural_type_may_contain_atomic_into(
+    types: @[|spin_reach|::TypeNode],
+    root_id: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64]
+) -> |spin_reach|::SpinBoolResult {
+    |spin_reach|::structural_type_may_contain_atomic_into(types, root_id, seen, queue)
+}
+
+public machine sync_progress_pure_external_boundary_atomic_params_into(
+    types: @[|spin_reach|::TypeNode],
+    boundaries: @[|spin_reach|::BoundarySliceDecl],
+    param_types_pool: @[u64],
+    boundary_id: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64],
+    out_atomic_flags: @mutable [bool]
+) -> |spin_reach|::BoundaryAtomicParamsResult {
+    |spin_reach|::pure_external_boundary_atomic_params_into(types, boundaries, param_types_pool, boundary_id, seen, queue, out_atomic_flags)
+}
+
+public machine sync_progress_is_non_atomic_external_boundary_into(
+    types: @[|spin_reach|::TypeNode],
+    boundaries: @[|spin_reach|::BoundarySliceDecl],
+    param_types_pool: @[u64],
+    boundary_id: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64]
+) -> |spin_reach|::SpinBoolResult {
+    |spin_reach|::is_non_atomic_external_boundary_into(types, boundaries, param_types_pool, boundary_id, seen, queue)
+}
+
+public machine sync_progress_may_any_machine_spin_into(
+    machines: @[|spin_reach|::MachineNode],
+    edges: @[|spin_reach|::CallEdge],
+    observer_flags: @mutable [bool],
+    reached_flags: @mutable [bool],
+    indegree: @mutable [u64],
+    queue: @mutable [u64]
+) -> |spin_reach|::SpinBoolResult {
+    |spin_reach|::may_any_machine_spin_into(machines, edges, observer_flags, reached_flags, indegree, queue)
+}
+
+public machine sync_progress_may_observe_from_into(
+    machines: @[|spin_reach|::MachineNode],
+    edges: @[|spin_reach|::CallEdge],
+    start_slot: u64,
+    seen: @mutable [bool],
+    queue: @mutable [u64]
+) -> |spin_reach|::SpinBoolResult {
+    |spin_reach|::may_observe_from_into(machines, edges, start_slot, seen, queue)
+}
