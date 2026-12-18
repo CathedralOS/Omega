@@ -196,8 +196,7 @@ machine shift_children_right(
             tbl.rows[parent_idx].children[cur] = moved;
             shift_children_right(tbl, parent_idx, pos, prev)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -276,5 +275,345 @@ public machine entry_snapshot_segment(
         _ ->
             owner_kind == OWNER_PARAMETER || segment_kind == SEG_FIELD || segment_kind == SEG_CASE || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_REFERENT
                 || segment_kind == SEG_EXTENT
+    }
+}
+
+// Unbounded flat caller-owned slice representation lifting both
+// `BINDINGS_MAX_PLACES` (64) and `BINDINGS_MAX_CHILDREN` (16):
+// - `nodes`: dense flat `PlaceNode` rows (1-based `ExactPlaceId`)
+// - `slots`: arbitrary/prime 100%-load-safe open-addressed `(parent_id, segment) -> child_id` index
+// - intrusive `first_child` / `last_child` / `next_sibling` chain preserves canonical
+//   `segment_cmp` child order with O(1) monotonic tail append.
+public data PlaceNode [copy] {
+    origin_kind: u8;
+    root_place_id: u64;
+    parent_exact_id: u64;
+    segment: PlaceSegment;
+    child_count: u64;
+    first_child: u64;
+    last_child: u64;
+    next_sibling: u64;
+}
+
+public data PlaceSliceMeta [copy] {
+    len: u64;
+}
+
+public machine place_slice_meta_init(
+) -> PlaceSliceMeta {
+    PlaceSliceMeta { len: 0u64 }
+}
+
+public machine place_slice_clear_slots(
+    slots: @mutable [u64]
+) {
+    clear_loop(slots, 0u64);
+
+    machine clear_loop(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 0u64;
+                clear_loop(buf, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine place_child_slot_start(
+    parent_id: u64,
+    segment: PlaceSegment,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64
+    ensures result < slot_count
+{
+    let k: u64 = segment.kind as u64;
+    let mixed: u64 = (parent_id *% 0x9E37_79B9_7F4A_7C15u64) ^ (segment.value *% 0xBF58_476D_1CE4_E5B9u64) ^ (k *% 0x94D0_49BB_1331_11EBu64);
+    let folded: u64 = mixed ^ (mixed >> 29u64) ^ (mixed >> 17u64);
+    folded % slot_count
+}
+
+machine place_next_slot(
+    slot_index: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64 && slot_index < slot_count
+    ensures result < slot_count
+{
+    match slot_index + 1u64 < slot_count {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine place_probe_child_slot(
+    nodes: @[PlaceNode],
+    len: u64,
+    slots: @[u64],
+    parent_id: u64,
+    segment: PlaceSegment,
+    slot_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires len <= nodes.length && slots.length > 0u64 && slot_index < slots.length
+    ensures result <= slots.length
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> slots.length,
+        false -> {
+            let child_id: u64 = slots[slot_index];
+            match child_id > 0u64 {
+                false -> slot_index,
+                true -> {
+                    let row_idx: u64 = child_id - 1u64;
+                    let is_match: bool = match row_idx < len {
+                        false -> false,
+                        true -> {
+                            let row: PlaceNode = nodes[row_idx];
+                            row.origin_kind == PLACE_ORIGIN_PROJECTION && row.parent_exact_id == parent_id && segment_cmp(row.segment, segment) == 1u8
+                        }
+                    };
+                    match is_match {
+                        true -> slot_index,
+                        false ->
+                            place_probe_child_slot(nodes, len, slots, parent_id, segment, place_next_slot(slot_index, slots.length), steps_remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine place_link_sorted_child(
+    nodes: @mutable [PlaceNode],
+    old_len: u64,
+    parent_idx: u64,
+    child_id: u64,
+    segment: PlaceSegment
+)
+    requires old_len < nodes.length && parent_idx < old_len && child_id == old_len + 1u64
+{
+    let first_id: u64 = nodes[parent_idx].first_child;
+    match first_id == 0u64 {
+        true -> {
+            nodes[parent_idx].first_child = child_id;
+            nodes[parent_idx].last_child = child_id;
+            nodes[parent_idx].child_count = 1u64;
+        },
+        false -> {
+            let last_id: u64 = nodes[parent_idx].last_child;
+            let append_tail: bool = match last_id > 0u64 && last_id <= old_len {
+                true -> segment_cmp(nodes[last_id - 1u64].segment, segment) == 0u8,
+                false -> false
+            };
+            match append_tail {
+                true -> {
+                    nodes[last_id - 1u64].next_sibling = child_id;
+                    nodes[parent_idx].last_child = child_id;
+                },
+                false ->
+                    match first_id <= old_len {
+                        false -> {
+                            nodes[parent_idx].first_child = child_id;
+                            nodes[parent_idx].last_child = child_id;
+                        },
+                        true ->
+                            match segment_cmp(segment, nodes[first_id - 1u64].segment) == 0u8 {
+                                true -> {
+                                    nodes[child_id - 1u64].next_sibling = first_id;
+                                    nodes[parent_idx].first_child = child_id;
+                                },
+                                false -> insert_after_loop(nodes, old_len, parent_idx, child_id, segment, first_id, old_len)
+                            }
+                    }
+            };
+            match nodes[parent_idx].child_count < nodes.length {
+                true -> {
+                    nodes[parent_idx].child_count = nodes[parent_idx].child_count + 1u64;
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine insert_after_loop(
+        nodes: @mutable [PlaceNode],
+        old_len: u64,
+        parent_idx: u64,
+        child_id: u64,
+        segment: PlaceSegment,
+        cur_id: u64,
+        remaining: u64
+    )
+        requires old_len < nodes.length && parent_idx < old_len && child_id == old_len + 1u64 && cur_id > 0u64 && cur_id <= old_len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let next_id: u64 = nodes[cur_id - 1u64].next_sibling;
+                match next_id == 0u64 || next_id > old_len {
+                    true -> {
+                        nodes[cur_id - 1u64].next_sibling = child_id;
+                        nodes[parent_idx].last_child = child_id;
+                    },
+                    false ->
+                        match segment_cmp(segment, nodes[next_id - 1u64].segment) == 0u8 {
+                            true -> {
+                                nodes[child_id - 1u64].next_sibling = next_id;
+                                nodes[cur_id - 1u64].next_sibling = child_id;
+                            },
+                            false -> insert_after_loop(nodes, old_len, parent_idx, child_id, segment, next_id, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine place_push_root_slices(
+    meta: @mutable PlaceSliceMeta,
+    nodes: @mutable [PlaceNode],
+    root_place_id: u64
+) -> u64 {
+    let n: u64 = meta.len;
+    match n < nodes.length {
+        false -> 0u64,
+        true -> {
+            nodes[n] = PlaceNode {
+                origin_kind: PLACE_ORIGIN_ROOT,
+                root_place_id: root_place_id,
+                parent_exact_id: 0u64,
+                segment: PlaceSegment { kind: 0u8, value: 0u64 },
+                child_count: 0u64,
+                first_child: 0u64,
+                last_child: 0u64,
+                next_sibling: 0u64
+            };
+            meta.len = n + 1u64;
+            n + 1u64
+        }
+    }
+}
+
+public machine place_child_slices(
+    meta: @PlaceSliceMeta,
+    nodes: @[PlaceNode],
+    slots: @[u64],
+    parent_id: u64,
+    segment: PlaceSegment
+) -> u64 {
+    let n: u64 = meta.len;
+    match parent_id == 0u64 || parent_id > n || n > nodes.length || slots.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let start_slot: u64 = place_child_slot_start(parent_id, segment, slots.length);
+            let slot_idx: u64 = place_probe_child_slot(nodes, n, slots, parent_id, segment, start_slot, slots.length);
+            match slot_idx < slots.length {
+                false -> 0u64,
+                true -> {
+                    let cid: u64 = slots[slot_idx];
+                    match cid > 0u64 && cid <= n {
+                        true -> cid,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine intern_projection_slices(
+    meta: @mutable PlaceSliceMeta,
+    nodes: @mutable [PlaceNode],
+    slots: @mutable [u64],
+    parent_id: u64,
+    segment: PlaceSegment
+) -> u64 {
+    let n: u64 = meta.len;
+    match parent_id == 0u64 || parent_id > n || n > nodes.length || slots.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let start_slot: u64 = place_child_slot_start(parent_id, segment, slots.length);
+            let slot_idx: u64 = place_probe_child_slot(@nodes[..], n, @slots[..], parent_id, segment, start_slot, slots.length);
+            match slot_idx < slots.length {
+                false -> 0u64,
+                true -> {
+                    let existing: u64 = slots[slot_idx];
+                    match existing > 0u64 {
+                        true ->
+                            match existing <= n {
+                                true -> existing,
+                                false -> 0u64
+                            },
+                        false ->
+                            match n < nodes.length {
+                                false -> 0u64,
+                                true -> {
+                                    let child_id: u64 = n + 1u64;
+                                    nodes[n] = PlaceNode {
+                                        origin_kind: PLACE_ORIGIN_PROJECTION,
+                                        root_place_id: 0u64,
+                                        parent_exact_id: parent_id,
+                                        segment: segment,
+                                        child_count: 0u64,
+                                        first_child: 0u64,
+                                        last_child: 0u64,
+                                        next_sibling: 0u64
+                                    };
+                                    slots[slot_idx] = child_id;
+                                    place_link_sorted_child(nodes, n, parent_id - 1u64, child_id, segment);
+                                    meta.len = child_id;
+                                    child_id
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine place_collect_sorted_children_slices(
+    meta: @PlaceSliceMeta,
+    nodes: @[PlaceNode],
+    parent_id: u64,
+    out_children: @mutable [u64]
+) -> u64
+    ensures result <= out_children.length
+{
+    let n: u64 = meta.len;
+    match parent_id == 0u64 || parent_id > n || n > nodes.length {
+        true -> 0u64,
+        false -> collect_loop(nodes, n, nodes[parent_id - 1u64].first_child, out_children, 0u64, n)
+    }
+
+    machine collect_loop(
+        nodes: @[PlaceNode],
+        len: u64,
+        cur_id: u64,
+        out_children: @mutable [u64],
+        written: u64,
+        remaining: u64
+    ) -> u64
+        requires len <= nodes.length && written <= out_children.length
+        ensures result <= out_children.length
+        terminates by remaining
+    {
+        match remaining == 0u64 || cur_id == 0u64 || cur_id > len || written >= out_children.length {
+            true -> written,
+            false -> {
+                out_children[written] = cur_id;
+                collect_loop(nodes, len, nodes[cur_id - 1u64].next_sibling, out_children, written + 1u64, remaining - 1u64)
+            }
+        }
     }
 }
