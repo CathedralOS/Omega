@@ -444,3 +444,21 @@ public machine test_field_index_store_unbounded_slice()
     header.is_writable = false;
     assert_true(|bs_ep|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 100u64, 128u64, 1u64) == |fis|::FIELD_INDEX_READ_ONLY);
 }
+
+public machine test_byte_write_unbounded_slice_128()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+{
+    // 128-byte buffer (> legacy 8-byte [u8; 8] write cap)
+    mutable buf128: [u8; 128];
+    assert_true(|bs_ep|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 128u64, 120u64, 8u64, 0x0807060504030201u64));
+    assert_true(buf128[120u64] == 1u8 && buf128[123u64] == 4u8 && buf128[127u64] == 8u8);
+    assert_true(|bs_ep|::bs_encode_le_lanes_into(@mutable buf128[..], 64u64, 4u64, 0xaabbccddu64));
+    assert_true(buf128[64u64] == 0xddu8 && buf128[65u64] == 0xccu8 && buf128[66u64] == 0xbbu8 && buf128[67u64] == 0xaau8);
+
+    // Negative twins: out-of-bounds offset, length mismatch, zero width, >8 width fail closed
+    assert_true(!|bs_ep|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 128u64, 121u64, 8u64, 1u64));
+    assert_true(!|bs_ep|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 127u64, 120u64, 8u64, 1u64));
+    assert_true(!|bs_ep|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 0u64, 1u64));
+    assert_true(!|bs_ep|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 9u64, 1u64));
+}

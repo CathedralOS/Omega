@@ -100,3 +100,65 @@ public machine publish_packed_output_admitted(
 ) -> bool {
     |snapshots|::publish_packed_output_admitted(publish_check)
 }
+
+public machine prepare_retirement_vacancy_csr(
+    rows: @[|ai|::InitRowHeader],
+    row_count: u64,
+    row_segments: @[u64],
+    root_identity: u64,
+    root_segments: @[u64]
+) -> |ai|::VacancyResult
+    requires row_count <= rows.length
+{
+    |ai|::prepare_retirement_vacancy_csr(rows, row_count, row_segments, root_identity, root_segments)
+}
+
+public machine resolve_zero_byte_array_csr(
+    rows: @[|ai|::InitRowHeader],
+    row_count: u64,
+    row_segments: @[u64],
+    home_identity: u64,
+    home_segments: @[u64],
+    element_structural_type: u64,
+    is_byte_array: bool,
+    declared_byte_length: u64
+) -> |ai|::ZeroByteArrayResult
+    requires row_count <= rows.length
+{
+    |ai|::resolve_zero_byte_array_csr(rows, row_count, row_segments, home_identity, home_segments, element_structural_type, is_byte_array, declared_byte_length)
+}
+
+public machine zero_primitive_allowed_csr(
+    rows: @[|ai|::InitRowHeader],
+    row_count: u64,
+    row_segments: @[u64],
+    home_identity: u64,
+    home_segments: @[u64],
+    last_segment_is_fixed_index: bool,
+    parent_is_byte_array: bool,
+    parent_byte_length: u64
+) -> bool
+    requires row_count <= rows.length
+{
+    |ai|::zero_primitive_allowed_csr(
+        rows,
+        row_count,
+        row_segments,
+        home_identity,
+        home_segments,
+        last_segment_is_fixed_index,
+        parent_is_byte_array,
+        parent_byte_length
+    )
+}
+
+public machine fixed_array_indices_cover_extent_with_scratch(
+    observed_indices: @[u64],
+    entry_count: u64,
+    array_length: u64,
+    seen: @mutable [bool]
+) -> |ai|::FixedArrayIndexCoverage
+    requires entry_count <= observed_indices.length
+{
+    |ai|::fixed_array_indices_cover_extent_with_scratch(observed_indices, entry_count, array_length, seen)
+}

@@ -479,3 +479,127 @@ public machine test_zero_byte_array_and_primitive_cell_guard()
     };
     assert_true(|ai|::zero_primitive_allowed(table, scalar_field, false, false, 0u64));
 }
+
+machine fill_init_csr_24_loop(
+    rows: @mutable [|ai|::InitRowHeader],
+    segs: @mutable [u64],
+    idx: u64
+)
+    requires rows.length == 24u64 && segs.length == 240u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition (idx >= 24u64) {
+        true -> {},
+        false -> {
+            let base: u64 = idx * 10u64;
+            let is_vacant_override: bool = idx == 23u64;
+            let plen: u64 = match is_vacant_override {
+                true -> 10u64,
+                false -> 9u64
+            };
+            rows[idx] = |ai|::InitRowHeader {
+                opaque_identity: match idx >= 22u64 {
+                    true -> 777u64,
+                    false -> 100u64 + idx
+                },
+                path_offset: base,
+                path_len: plen,
+                structural_type: 500u64 + idx,
+                initialized: !is_vacant_override,
+                value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+            };
+            segs[base] = 1u64;
+            segs[base + 1u64] = 2u64;
+            segs[base + 2u64] = 3u64;
+            segs[base + 3u64] = 4u64;
+            segs[base + 4u64] = 5u64;
+            segs[base + 5u64] = 6u64;
+            segs[base + 6u64] = 7u64;
+            segs[base + 7u64] = 8u64;
+            segs[base + 8u64] = 9u64;
+            segs[base + 9u64] = 99u64;
+            fill_init_csr_24_loop(rows, segs, idx + 1u64)
+        }
+    }
+}
+
+machine fill_indices_96_loop(
+    indices: @mutable [u64],
+    idx: u64
+)
+    requires indices.length == 96u64 && idx <= 96u64
+    terminates by 96u64 - idx
+{
+    transition (idx >= 96u64) {
+        true -> {},
+        false -> {
+            indices[idx] = 95u64 - idx;
+            fill_indices_96_loop(indices, idx + 1u64)
+        }
+    }
+}
+
+public machine test_array_initialization_csr_24_and_coverage_96()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+{
+    // 1. 24-row CSR table with 9/10-segment deep prefixes (> legacy 8-row and 8-segment caps)
+    mutable rows: [|ai|::InitRowHeader; 24];
+    mutable segs: [u64; 240];
+    fill_init_csr_24_loop(@mutable rows[..], @mutable segs[..], 0u64);
+
+    // 12-segment target under row 22 (9-segment initialized prefix, not under row 23's 99)
+    let deep_live: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        42u64,
+        11u64,
+        7u64
+    ];
+    let vac: |ai|::VacancyResult = |entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..]);
+    assert_true(vac.has_vacancy && vac.structural_type == 522u64 && vac.value_kind == |ai|::VALUE_ZEROED_ELEMENTS);
+
+    let zba: |ai|::ZeroByteArrayResult = |entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[0u64..11u64], 88u64, true, 128u64);
+    assert_true(zba.found && zba.structural_type == 88u64 && zba.byte_length == 128u64);
+    assert_true(!|entry|::zero_primitive_allowed_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true, true, 128u64));
+    assert_true(|entry|::zero_primitive_allowed_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true, false, 0u64));
+
+    // Negative twin: 12-segment target under vacant row 23 (longest prefix len 10) fails closed
+    let deep_vacant: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        99u64,
+        11u64,
+        7u64
+    ];
+    assert_true(!|entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]).has_vacancy);
+    assert_true(!|entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..], 88u64, true, 128u64).found);
+
+    // 2. 96-element (> legacy 64-bit mask cap) extent coverage with scratch
+    mutable observed96: [u64; 96];
+    mutable seen96: [bool; 96];
+    fill_indices_96_loop(@mutable observed96[..], 0u64);
+    let cov_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 96u64, 96u64, @mutable seen96[..]);
+    assert_true(!cov_ok.malformed && cov_ok.covered);
+    // Missing last index -> not covered
+    let cov_part: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 95u64, 96u64, @mutable seen96[..]);
+    assert_true(!cov_part.malformed && !cov_part.covered);
+    // Out-of-bounds index -> malformed
+    observed96[0u64] = 96u64;
+    let cov_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 96u64, 96u64, @mutable seen96[..]);
+    assert_true(cov_oob.malformed && !cov_oob.covered);
+}
