@@ -434,3 +434,99 @@ requires secret_relation::<i32, 7>(7i32)
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_match_contracts_struct_consts_and_overloaded_domains_and_refuses_private_match_variant()
+{
+    let positive = project::stage(
+        "pkgrev-match-const-overloaded-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public data Pair {
+    first: u64;
+    second: u64;
+}
+
+public const MAX_PAIR: Pair = Pair {
+    first: 1u64,
+    second: 2u64,
+};
+
+public data Counter {
+    value: AtomicU64;
+}
+
+public data Outcome {
+    case Ready(value: u64);
+    case Empty(code: u64);
+}
+
+public machine wrap<T>(input: u64) -> Outcome
+ensures match result {
+    Outcome::Ready { value as v } -> v == input,
+    Outcome::Empty { code as c } -> c == 0u64
+}
+{
+    Outcome::Ready { value: input }
+}
+
+domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]);
+domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]);
+
+machine check_ascii(buffer: @mutable [u8; 4] in Ascii, input: @[u8] in Ascii) -> u64
+requires input.length <= 4
+ensures buffer in Ascii
+{
+    input.length
+}
+"#,
+            ),
+        ],
+    );
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+    ];
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: a public machine's match contract cannot name a private variant owner.
+    let negative = project::stage(
+        "pkgrev-match-const-overloaded-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"data SecretOutcome {
+    case Hidden(value: u64);
+}
+
+public machine leaked<T>(input: u64) -> SecretOutcome
+ensures match result {
+    SecretOutcome::Hidden { value as v } -> v == input
+}
+{
+    SecretOutcome::Hidden { value: input }
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public match contract naming a private data declaration must fail closed"
+    );
+    assert!(
+        diagnostic.contains("private declaration `SecretOutcome`")
+            || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}

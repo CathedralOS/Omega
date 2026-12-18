@@ -22,6 +22,14 @@ use syntax_trees::{
     types::{TypeReferenceHandle, TypeReferenceNode},
 };
 
+#[derive(Clone)]
+struct MatchArmCaptureBinding {
+    capture: arena::Handle<syntax_trees::expression::MatchSubjectCapture>,
+    depth: u32,
+    case_identity: PackageReviewNominalIdentity,
+    payload: arena::HandleSpan<syntax_trees::item::DataField>,
+}
+
 enum Scope<'a> {
     Data(
         &'a PackageReviewNominalIdentity,
@@ -37,6 +45,7 @@ enum Scope<'a> {
         Option<&'a str>, // Some(owner) for public callables; rejects private domains/callees in public contracts.
         &'a [syntax_trees::item::TypeParameter],
         &'a [syntax_trees::item::TypeParameter],
+        &'a [MatchArmCaptureBinding],
     ),
 }
 
@@ -218,6 +227,7 @@ fn reviewed_crash_routes<'a>(
         owner,
         owner_parameters,
         type_parameters,
+        &[],
     );
     let mut routes: Vec<PackagePolicyCrashRoute> = Vec::new();
     for clause in contracts {
@@ -334,7 +344,15 @@ fn reviewed_clauses<'a>(
         if clause.binding.is_some() || clause.facts.is_empty() {
             return Err(unavailable("the contract's result binder and facts"));
         }
-        let scope = Scope::Callable(state, kind, files, owner, owner_parameters, type_parameters);
+        let scope = Scope::Callable(
+            state,
+            kind,
+            files,
+            owner,
+            owner_parameters,
+            type_parameters,
+            &[],
+        );
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
                 kind,
@@ -369,7 +387,7 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         match fact {
             ProofFact::Membership(membership) => {
-                let Scope::Callable(state, kind, files, public_owner, _, _) = self else {
+                let Scope::Callable(state, kind, files, public_owner, _, _, _) = self else {
                     return Err(unavailable("the exact predicate membership"));
                 };
                 if !membership.domain_arguments.is_empty() {
@@ -387,18 +405,73 @@ impl<'a> Scope<'a> {
                 };
                 let (value, reference) =
                     comparison_binding(declarations, state, *kind, subject.as_str(ast))?;
+                let mut subject_base = reference;
+                for _ in 0..8 {
+                    match ast.type_references.type_reference(subject_base) {
+                        TypeReferenceNode::Constrained { base_type, .. } => {
+                            subject_base = *base_type;
+                        }
+                        TypeReferenceNode::Reference { referee, .. } => {
+                            subject_base = *referee;
+                        }
+                        _ => break,
+                    }
+                }
+                let subject_type = syntax
+                    .type_reference_type(subject_base)
+                    .map(|ty| syntax.typed.type_pool.peel_references(ty))
+                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
                 let domain_idents = ast.items.identifier_path_members(membership.domain);
-                let last_span = domain_idents
+                let last_ident = domain_idents
                     .last()
-                    .ok_or_else(|| unavailable("the exact predicate membership"))?
-                    .source_span();
+                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                let last_span = last_ident.source_span();
                 let mut matches = syntax
                     .resolved
                     .proof_memberships
                     .iter()
                     .filter_map(|&(span, symbol)| (span == last_span).then_some(symbol));
-                let (Some(symbol), None) = (matches.next(), matches.next()) else {
-                    return Err(unavailable("the exact predicate membership"));
+                let symbol = if let (Some(symbol), None) = (matches.next(), matches.next())
+                    && ast.root_item_handles().iter().any(|&handle| {
+                        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+                            && matches!(
+                                ast.root_item(handle),
+                                syntax_trees::item::Item::Domain(candidate)
+                                    if syntax.type_reference_type(candidate.target_type)
+                                        == Some(subject_type)
+                            )
+                    }) {
+                    symbol
+                } else {
+                    let lookup_name = last_ident.as_str(ast);
+                    let mut carrier_matches =
+                        ast.root_item_handles()
+                            .iter()
+                            .copied()
+                            .filter_map(|handle| {
+                                let syntax_trees::item::Item::Domain(candidate) =
+                                    ast.root_item(handle)
+                                else {
+                                    return None;
+                                };
+                                let sym =
+                                    syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
+                                if candidate.name.as_str(ast) != lookup_name
+                                    && !syntax.resolved.domain_named(sym.raw(), lookup_name)
+                                {
+                                    return None;
+                                }
+                                if syntax.type_reference_type(candidate.target_type)
+                                    != Some(subject_type)
+                                {
+                                    return None;
+                                }
+                                Some(sym)
+                            });
+                    match (carrier_matches.next(), carrier_matches.next()) {
+                        (Some(symbol), None) => symbol,
+                        _ => return Err(unavailable("the exact predicate membership")),
+                    }
                 };
                 let mut owners = ast.root_item_handles().iter().copied().filter(|&handle| {
                     syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
@@ -422,15 +495,8 @@ impl<'a> Scope<'a> {
                 if public_owner.is_some() && !domain.is_public && !file.origin.is_toolchain() {
                     return Err(unavailable("the exact predicate membership"));
                 }
-                let subject_base = match ast.type_references.type_reference(reference) {
-                    TypeReferenceNode::Reference { referee, .. } => *referee,
-                    _ => reference,
-                };
                 let target_type = syntax
                     .type_reference_type(domain.target_type)
-                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
-                let subject_type = syntax
-                    .type_reference_type(subject_base)
                     .ok_or_else(|| unavailable("the exact predicate membership"))?;
                 if target_type != subject_type {
                     return Err(unavailable("the exact predicate membership"));
@@ -520,6 +586,71 @@ impl<'a> Scope<'a> {
                 case,
             });
         }
+        if let (
+            Scope::Callable(_, _, files, public_owner, _, _, _),
+            ExpressionNode::Membership(test),
+        ) = (self, syntax.ast.expressions.expression(handle))
+        {
+            let incomplete = || unavailable("the resolved case of a contract membership test");
+            let ast = &syntax.ast;
+            if !test.domain_arguments.is_empty() {
+                return Err(incomplete());
+            }
+            let (parent, ordinal) = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, handle)
+                .and_then(|symbol| syntax.resolved.variant_owner(symbol))
+                .ok_or_else(incomplete)?;
+            let mut owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(parent)
+            });
+            let (Some(data_handle), None) = (owners.next(), owners.next()) else {
+                return Err(incomplete());
+            };
+            let syntax_trees::item::Item::Data(data) = ast.root_item(data_handle) else {
+                return Err(incomplete());
+            };
+            let data_file = files
+                .file_at(data.name.source_span())
+                .filter(|f| files.source_is_selected(f.source_id))
+                .ok_or_else(incomplete)?;
+            if let Some(owner_name) = *public_owner
+                && !data.is_public
+                && !data_file.origin.is_toolchain()
+            {
+                return Err(unavailable(format!(
+                    "private declaration `{}` in the public contract of `{owner_name}`",
+                    data.name.as_str(ast)
+                )));
+            }
+            let variant = ast
+                .items
+                .data_members(data.members)
+                .iter()
+                .filter_map(|member| match member {
+                    DataMember::Variant(variant) => Some(variant),
+                    _ => None,
+                })
+                .nth(ordinal as usize)
+                .ok_or_else(incomplete)?;
+            let (subject, _) = self.place_expression(declarations, test.value)?;
+            let data_path = format!(
+                "{}::{}",
+                data_file.logical_filename().map_err(unavailable)?,
+                data.name.as_str(ast)
+            );
+            let mut case = super::declarations::nominal_identity_from_parts(
+                data_file,
+                &data_path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            case.path.push_str("::");
+            case.path.push_str(variant.name.as_str(ast));
+            return Ok(Expression::CaseMembership {
+                subject: Box::new(subject),
+                case,
+            });
+        }
         if let ExpressionNode::Unary(unary) = syntax.ast.expressions.expression(handle)
             && unary.operator == UnaryOperator::LogicalNot
         {
@@ -529,9 +660,180 @@ impl<'a> Scope<'a> {
             });
         }
         let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
+            if let (
+                Scope::Callable(
+                    state,
+                    kind,
+                    files,
+                    public_owner,
+                    owner_parameters,
+                    type_parameters,
+                    arm_bindings,
+                ),
+                ExpressionNode::Match(match_expr),
+            ) = (self, syntax.ast.expressions.expression(handle))
+            {
+                use review_evidence::record::{
+                    PackageReviewMatchArm, PackageReviewMatchField, PackageReviewMatchFieldAction,
+                    PackageReviewMatchPattern,
+                };
+                use syntax_trees::expression::{MatchFieldAction, MatchPattern};
+                let ast = &syntax.ast;
+                let incomplete = || unavailable("a contract match expression");
+                let subject_handles = ast.expressions.match_subject_values(*match_expr);
+                let mut subjects = Vec::new();
+                for subject_handle in subject_handles {
+                    let (subject_expr, _) = self.place_expression(declarations, subject_handle)?;
+                    subjects.push(subject_expr);
+                }
+                let captures = ast.expressions.match_captures(*match_expr);
+                let mut arms = Vec::new();
+                for arm in ast.expressions.match_arms(match_expr.arms) {
+                    if arm.guard.is_valid() {
+                        return Err(incomplete());
+                    }
+                    let mut local_bindings: Vec<MatchArmCaptureBinding> = arm_bindings.to_vec();
+                    let mut patterns = Vec::new();
+                    for (subject_depth, pattern) in ast
+                        .expressions
+                        .match_patterns(arm.patterns)
+                        .iter()
+                        .enumerate()
+                    {
+                        match pattern {
+                            MatchPattern::Wildcard => {
+                                patterns.push(PackageReviewMatchPattern::Wildcard);
+                            }
+                            MatchPattern::Destructure(dest) => {
+                                if dest.subject_binding.is_valid()
+                                    || dest.application_type.is_valid()
+                                    || dest.guard.is_valid()
+                                    || !dest.proof_selectors.is_empty()
+                                    || !dest.head.is_valid()
+                                {
+                                    return Err(incomplete());
+                                }
+                                let (parent, ordinal) = syntax
+                                    .resolved
+                                    .expression_symbol(&syntax.dense_index, dest.head)
+                                    .and_then(|sym| syntax.resolved.variant_owner(sym))
+                                    .ok_or_else(incomplete)?;
+                                let mut owners =
+                                    ast.root_item_handles().iter().copied().filter(|&item| {
+                                        syntax.resolved.item_symbol(&syntax.dense_index, item)
+                                            == Some(parent)
+                                    });
+                                let (Some(data_handle), None) = (owners.next(), owners.next())
+                                else {
+                                    return Err(incomplete());
+                                };
+                                let syntax_trees::item::Item::Data(data) =
+                                    ast.root_item(data_handle)
+                                else {
+                                    return Err(incomplete());
+                                };
+                                let data_file = files
+                                    .file_at(data.name.source_span())
+                                    .filter(|f| files.source_is_selected(f.source_id))
+                                    .ok_or_else(incomplete)?;
+                                if let Some(owner_name) = *public_owner
+                                    && !data.is_public
+                                    && !data_file.origin.is_toolchain()
+                                {
+                                    return Err(unavailable(format!(
+                                        "private declaration `{}` in the public contract of `{owner_name}`",
+                                        data.name.as_str(ast)
+                                    )));
+                                }
+                                let variant = ast
+                                    .items
+                                    .data_members(data.members)
+                                    .iter()
+                                    .filter_map(|member| match member {
+                                        DataMember::Variant(variant) => Some(variant),
+                                        _ => None,
+                                    })
+                                    .nth(ordinal as usize)
+                                    .ok_or_else(incomplete)?;
+                                let data_path = format!(
+                                    "{}::{}",
+                                    data_file.logical_filename().map_err(unavailable)?,
+                                    data.name.as_str(ast)
+                                );
+                                let mut case_identity =
+                                    super::declarations::nominal_identity_from_parts(
+                                        data_file,
+                                        &data_path,
+                                        files.toolchain_source_identities().map_err(unavailable)?,
+                                    )?;
+                                case_identity.path.push_str("::");
+                                case_identity.path.push_str(variant.name.as_str(ast));
+                                let capture =
+                                    *captures.get(subject_depth).ok_or_else(incomplete)?;
+                                local_bindings.push(MatchArmCaptureBinding {
+                                    capture,
+                                    depth: subject_depth as u32,
+                                    case_identity: case_identity.clone(),
+                                    payload: variant.payload,
+                                });
+                                let payload_fields = ast.items.data_payload_fields(variant.payload);
+                                let mut fields = Vec::new();
+                                for match_field in ast.expressions.match_fields(dest.fields) {
+                                    let field_name = match_field.member.as_str(ast);
+                                    let _payload_field = payload_fields
+                                        .iter()
+                                        .find(|f| f.name.as_str(ast) == field_name)
+                                        .ok_or_else(incomplete)?;
+                                    let mut field_identity = case_identity.clone();
+                                    field_identity.path.push_str("::");
+                                    field_identity.path.push_str(field_name);
+                                    let action = match &match_field.action {
+                                        MatchFieldAction::Waive => {
+                                            PackageReviewMatchFieldAction::Waive
+                                        }
+                                        MatchFieldAction::Bind(_) => {
+                                            PackageReviewMatchFieldAction::Bind
+                                        }
+                                        MatchFieldAction::Equal(_) => return Err(incomplete()),
+                                    };
+                                    fields.push(PackageReviewMatchField {
+                                        field: field_identity,
+                                        case_component: true,
+                                        action,
+                                    });
+                                }
+                                patterns.push(PackageReviewMatchPattern::Destructure {
+                                    head: Some(case_identity),
+                                    application_type: None,
+                                    fields,
+                                    has_rest: dest.has_rest,
+                                    guard: None,
+                                });
+                            }
+                            MatchPattern::Value(_) => return Err(incomplete()),
+                        }
+                    }
+                    let child_scope = Scope::Callable(
+                        state,
+                        *kind,
+                        files,
+                        *public_owner,
+                        owner_parameters,
+                        type_parameters,
+                        &local_bindings,
+                    );
+                    let value = child_scope.predicate(declarations, arm.value, depth + 1)?;
+                    arms.push(PackageReviewMatchArm {
+                        patterns,
+                        guard: None,
+                        value,
+                    });
+                }
+                return Ok(Expression::Match { subjects, arms });
+            }
             if let ExpressionNode::Call(call) = syntax.ast.expressions.expression(handle) {
                 match self {
-                    Scope::Callable(_, _, files, public_owner, _, _) => {
+                    Scope::Callable(_, _, files, public_owner, _, _, _) => {
                         if let Some(expr) = self.mathematical_predicate_call(
                             declarations,
                             files,
@@ -878,7 +1180,7 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(_, _, _, files)
             | Scope::Domain(_, files)
-            | Scope::Callable(_, _, files, _, _, _) => files,
+            | Scope::Callable(_, _, files, _, _, _, _) => files,
         }
     }
 
@@ -886,7 +1188,7 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(identity, _, _, _) => Some(identity.path.as_str()),
             Scope::Domain(..) => None,
-            Scope::Callable(_, _, _, public_owner, _, _) => *public_owner,
+            Scope::Callable(_, _, _, public_owner, _, _, _) => *public_owner,
         }
     }
 
@@ -986,6 +1288,84 @@ impl<'a> Scope<'a> {
                     && (file.origin.is_toolchain() || file.package_identity.is_some())
             })
             .ok_or_else(incomplete)?;
+        if callee.bodyless
+            && file.origin.is_toolchain()
+            && matches!(
+                file.logical_filename().ok().as_deref(),
+                Some("hardware/x86_64.omg" | "hardware/aarch64.omg")
+            )
+            && callee.name.as_str(ast) == "cpu_supports"
+        {
+            let actual = ast.expressions.expression_handles(call.arguments);
+            let [argument] = actual else {
+                return Err(incomplete());
+            };
+            let (parent, ordinal) = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, *argument)
+                .and_then(|sym| syntax.resolved.variant_owner(sym))
+                .ok_or_else(incomplete)?;
+            let mut data_owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(parent)
+            });
+            let (Some(data_handle), None) = (data_owners.next(), data_owners.next()) else {
+                return Err(incomplete());
+            };
+            let syntax_trees::item::Item::Data(feature_data) = ast.root_item(data_handle) else {
+                return Err(incomplete());
+            };
+            let variant = ast
+                .items
+                .data_members(feature_data.members)
+                .iter()
+                .filter_map(|member| match member {
+                    DataMember::Variant(variant) => Some(variant),
+                    _ => None,
+                })
+                .nth(ordinal as usize)
+                .ok_or_else(incomplete)?;
+            let data_file = files
+                .file_at(feature_data.name.source_span())
+                .filter(|f| files.source_is_selected(f.source_id))
+                .ok_or_else(incomplete)?;
+            let data_path = format!(
+                "{}::{}",
+                data_file.logical_filename().map_err(unavailable)?,
+                feature_data.name.as_str(ast)
+            );
+            let data_identity = super::declarations::nominal_identity_from_parts(
+                data_file,
+                &data_path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            let mut case_identity = data_identity.clone();
+            case_identity.path.push_str("::");
+            case_identity.path.push_str(variant.name.as_str(ast));
+            let callee_path = format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                callee.name.as_str(ast)
+            );
+            let callee_identity = super::declarations::nominal_identity_from_parts(
+                file,
+                &callee_path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            return Ok((
+                Expression::Call {
+                    receiver: None,
+                    target: PackageReviewContractCallTarget::Nominal(callee_identity),
+                    static_arguments: Vec::new(),
+                    evidence_arguments: Vec::new(),
+                    arguments: vec![Expression::Constructor {
+                        data: data_identity,
+                        case: Some(case_identity),
+                        fields: Vec::new(),
+                    }],
+                },
+                OperandType::Boolean,
+            ));
+        }
         if callee.bodyless
             && file.origin.is_toolchain()
             && file.logical_filename().ok().as_deref() == Some("collections/byte_observation.omg")
@@ -1094,7 +1474,37 @@ impl<'a> Scope<'a> {
 
         let ast = &declarations.syntax.ast;
         let ExpressionNode::Borrow(borrow) = ast.expressions.expression(handle) else {
-            return Err(unavailable("a checked predicate operand"));
+            let (place_expr, mut place_ref) = self.place_expression(declarations, handle)?;
+            while let TypeReferenceNode::Constrained { base_type, .. } =
+                ast.type_references.type_reference(place_ref)
+            {
+                place_ref = *base_type;
+            }
+            let TypeReferenceNode::Reference {
+                access: ReferenceAccess::Shared,
+                referee,
+                ..
+            } = ast.type_references.type_reference(place_ref)
+            else {
+                return Err(unavailable("a checked predicate operand"));
+            };
+            let mut slice_ref = *referee;
+            while let TypeReferenceNode::Constrained { base_type, .. } =
+                ast.type_references.type_reference(slice_ref)
+            {
+                slice_ref = *base_type;
+            }
+            let TypeReferenceNode::Slice { element_type } =
+                ast.type_references.type_reference(slice_ref)
+            else {
+                return Err(unavailable("a checked predicate operand"));
+            };
+            if comparison_scalar(declarations, *element_type)?
+                != OperandType::Integer(LandedIntegerType::U8)
+            {
+                return Err(unavailable("a checked predicate operand"));
+            }
+            return Ok(place_expr);
         };
         if borrow.access != ReferenceAccess::Shared {
             return Err(unavailable("a checked predicate operand"));
@@ -1315,24 +1725,30 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
-            Scope::Callable(state, kind, files, _, _, _) => {
+            Scope::Callable(state, kind, files, _, _, _, _arm_bindings) => {
                 let (mut current, mut reference) =
                     comparison_binding(declarations, state, *kind, receiver)?;
                 while let Some(next_field) = fields.pop() {
                     if syntax.type_reference_type(reference).is_none() {
                         return Err(unavailable("a checked field receiver"));
                     }
-                    let owner = match ast.type_references.type_reference(reference) {
-                        TypeReferenceNode::Reference {
-                            referee, access, ..
-                        } => {
-                            if *access == language_core::ReferenceAccess::WriteOnly {
-                                return Err(unavailable("a readable field receiver"));
+                    let mut owner = reference;
+                    for _ in 0..8 {
+                        match ast.type_references.type_reference(owner) {
+                            TypeReferenceNode::Constrained { base_type, .. } => {
+                                owner = *base_type;
                             }
-                            *referee
+                            TypeReferenceNode::Reference {
+                                referee, access, ..
+                            } => {
+                                if *access == language_core::ReferenceAccess::WriteOnly {
+                                    return Err(unavailable("a readable field receiver"));
+                                }
+                                owner = *referee;
+                            }
+                            _ => break,
                         }
-                        _ => reference,
-                    };
+                    }
                     let (field_identity, child) =
                         comparison_field(declarations, files, owner, next_field)?;
                     current = Expression::Member {
@@ -1372,7 +1788,7 @@ impl<'a> Scope<'a> {
                 }
                 let (value, carrier) =
                     self.arithmetic_operand(declarations, *argument, depth + 1)?;
-                if !matches!(carrier, OperandType::Integer(_)) {
+                if !matches!(carrier, OperandType::Integer(_) | OperandType::Address) {
                     return Err(unavailable("a checked integer to embed"));
                 }
                 Ok((Expression::Call {
@@ -1525,11 +1941,19 @@ impl<'a> Scope<'a> {
         if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle) {
             use language_core::cast_form::{CastEntryKind, CastForm};
             if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
-                && let Scope::Callable(state, kind, files, _, _, _) = self
+                && let Scope::Callable(state, kind, files, public_owner, _, _, _) = self
                 && let Some(subject) = name(cast.value)
             {
                 let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
-                return domain_removal(declarations, files, handle, cast, value, reference);
+                return domain_removal(
+                    declarations,
+                    files,
+                    *public_owner,
+                    handle,
+                    cast,
+                    value,
+                    reference,
+                );
             }
             if cast.form == CastForm::Value
                 && cast.semantic_domain.is_empty()
@@ -1629,7 +2053,7 @@ impl<'a> Scope<'a> {
             ExpressionNode::Indexed(indexed)
                 if dereferenced.is_none() && matches!(self, Scope::Callable(..)) =>
             {
-                let Scope::Callable(state, kind, files, _, _, _) = self else {
+                let Scope::Callable(state, kind, files, _, _, _, _) = self else {
                     unreachable!();
                 };
                 let (collection, collection_ref) =
@@ -1717,25 +2141,38 @@ impl<'a> Scope<'a> {
                     comparison_scalar(declarations, field.type_reference)?,
                 ))
             }
-            Scope::Domain(domain, files) => match member {
-                None if name(handle) == Some("self") => Ok((
-                    Expression::DomainSubject,
-                    comparison_scalar(declarations, domain.target_type)?,
-                )),
-                Some((Some("self"), field_name)) => {
-                    let (field_identity, field_type) =
-                        comparison_field(declarations, files, domain.target_type, field_name)?;
-                    Ok((
-                        Expression::Member {
-                            receiver: Box::new(Expression::DomainSubject),
-                            member: field_identity,
-                            case_variant: None,
-                        },
-                        comparison_scalar(declarations, field_type)?,
-                    ))
+            Scope::Domain(domain, files) => {
+                if member.is_none()
+                    && dereferenced.is_none()
+                    && let Some(constant) = constant_operand(
+                        declarations,
+                        files,
+                        Some(domain.name.as_str(ast)),
+                        handle,
+                    )?
+                {
+                    return Ok(constant);
                 }
-                _ => Err(unavailable("the domain predicate receiver")),
-            },
+                match member {
+                    None if name(handle) == Some("self") => Ok((
+                        Expression::DomainSubject,
+                        comparison_scalar(declarations, domain.target_type)?,
+                    )),
+                    Some((Some("self"), field_name)) => {
+                        let (field_identity, field_type) =
+                            comparison_field(declarations, files, domain.target_type, field_name)?;
+                        Ok((
+                            Expression::Member {
+                                receiver: Box::new(Expression::DomainSubject),
+                                member: field_identity,
+                                case_variant: None,
+                            },
+                            comparison_scalar(declarations, field_type)?,
+                        ))
+                    }
+                    _ => Err(unavailable("the domain predicate receiver")),
+                }
+            }
             Scope::Callable(
                 state,
                 kind,
@@ -1743,6 +2180,7 @@ impl<'a> Scope<'a> {
                 public_owner,
                 owner_parameters,
                 type_parameters,
+                arm_bindings,
             ) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();
@@ -1764,32 +2202,82 @@ impl<'a> Scope<'a> {
                 {
                     return Ok(constant);
                 }
-                let receiver =
-                    name(root).ok_or_else(|| unavailable("the parameter of a comparison"))?;
-                if fields.is_empty()
-                    && dereferenced.is_none()
-                    && let Some((ordinal, type_reference)) = owner_parameters
-                        .iter()
-                        .chain(type_parameters.iter())
-                        .enumerate()
-                        .find_map(|(ordinal, parameter)| {
-                            (parameter.name.as_str(ast) == receiver)
-                                .then_some((ordinal, &parameter.kind))
-                        })
-                        .and_then(|(ordinal, kind)| match kind {
-                            syntax_trees::item::TypeParameterKind::Const { type_reference } => {
-                                Some((ordinal, *type_reference))
-                            }
-                            _ => None,
-                        })
+                let (mut parameter, mut reference) = if let ExpressionNode::SavedSubject(saved) =
+                    ast.expressions.expression(root)
                 {
-                    return Ok((
-                        Expression::GenericBinder(ordinal as u32),
-                        comparison_scalar(declarations, type_reference)?,
-                    ));
-                }
-                let (mut parameter, mut reference) =
-                    comparison_binding(declarations, state, *kind, receiver)?;
+                    let binding = arm_bindings
+                        .iter()
+                        .rev()
+                        .find(|binding| binding.capture == saved.capture)
+                        .ok_or_else(|| unavailable("a bound match subject in a comparison"))?;
+                    let first_field = fields
+                        .pop()
+                        .ok_or_else(|| unavailable("a bound match payload field"))?;
+                    let payload_field = ast
+                        .items
+                        .data_payload_fields(binding.payload)
+                        .iter()
+                        .find(|field| field.name.as_str(ast) == first_field)
+                        .ok_or_else(|| unavailable("a bound match payload field"))?;
+                    let mut field_identity = binding.case_identity.clone();
+                    field_identity.path.push_str("::");
+                    field_identity.path.push_str(first_field);
+                    (
+                        Expression::Member {
+                            receiver: Box::new(Expression::SavedSubject {
+                                depth: binding.depth,
+                                case_component: saved.component
+                                    == language_core::PatternComponent::Fields,
+                                pattern_head: Some(binding.case_identity.clone()),
+                            }),
+                            member: field_identity,
+                            case_variant: Some(binding.case_identity.clone()),
+                        },
+                        payload_field.type_reference,
+                    )
+                } else {
+                    if fields.is_empty()
+                        && dereferenced.is_none()
+                        && let ExpressionNode::Name {
+                            members,
+                            application: None,
+                        } = ast.expressions.expression(root)
+                        && let [owner_ident, member_ident] =
+                            ast.expressions.identifier_path_members(*members)
+                        && owner_ident.as_str(ast) == "address"
+                        && member_ident.as_str(ast) == "Bound"
+                    {
+                        return Ok((
+                            Expression::BuiltinTypeMember(symbols::BuiltinTypeMember::AddressBound),
+                            OperandType::MathematicalInteger,
+                        ));
+                    }
+                    let receiver =
+                        name(root).ok_or_else(|| unavailable("the parameter of a comparison"))?;
+                    if fields.is_empty()
+                        && dereferenced.is_none()
+                        && let Some((ordinal, type_reference)) = owner_parameters
+                            .iter()
+                            .chain(type_parameters.iter())
+                            .enumerate()
+                            .find_map(|(ordinal, parameter)| {
+                                (parameter.name.as_str(ast) == receiver)
+                                    .then_some((ordinal, &parameter.kind))
+                            })
+                            .and_then(|(ordinal, kind)| match kind {
+                                syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                                    Some((ordinal, *type_reference))
+                                }
+                                _ => None,
+                            })
+                    {
+                        return Ok((
+                            Expression::GenericBinder(ordinal as u32),
+                            comparison_scalar(declarations, type_reference)?,
+                        ));
+                    }
+                    comparison_binding(declarations, state, *kind, receiver)?
+                };
                 if dereferenced.is_some() {
                     let TypeReferenceNode::Reference {
                         access, referee, ..
@@ -1812,17 +2300,23 @@ impl<'a> Scope<'a> {
                     if syntax.type_reference_type(reference).is_none() {
                         return Err(unavailable("a checked field receiver"));
                     }
-                    let owner = match ast.type_references.type_reference(reference) {
-                        TypeReferenceNode::Reference {
-                            referee, access, ..
-                        } => {
-                            if *access == language_core::ReferenceAccess::WriteOnly {
-                                return Err(unavailable("a readable field receiver"));
+                    let mut owner = reference;
+                    for _ in 0..8 {
+                        match ast.type_references.type_reference(owner) {
+                            TypeReferenceNode::Constrained { base_type, .. } => {
+                                owner = *base_type;
                             }
-                            *referee
+                            TypeReferenceNode::Reference {
+                                referee, access, ..
+                            } => {
+                                if *access == language_core::ReferenceAccess::WriteOnly {
+                                    return Err(unavailable("a readable field receiver"));
+                                }
+                                owner = *referee;
+                            }
+                            _ => break,
                         }
-                        _ => reference,
-                    };
+                    }
                     if field == "length"
                         && fields.is_empty()
                         && matches!(
@@ -2055,9 +2549,29 @@ fn comparison_scalar(
     let TypeReferenceNode::Named(identifier) = ast.type_references.type_reference(reference) else {
         return Err(unavailable("a scalar comparison carrier"));
     };
-    let carrier = syntax
-        .type_reference_type(reference)
-        .ok_or_else(|| unavailable("a typed comparison carrier"))?;
+    let Some(carrier) = syntax.type_reference_type(reference) else {
+        let name = identifier.as_str(ast);
+        let is_unshadowed_builtin = syntax
+            .resolved
+            .type_symbol(&syntax.dense_index, reference)
+            .is_some_and(|symbol| {
+                !ast.root_item_handles().iter().any(|&item| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
+                })
+            });
+        if !is_unshadowed_builtin {
+            return Err(unavailable("a typed comparison carrier"));
+        }
+        return match name {
+            "address" => Ok(OperandType::Address),
+            "bool" => Ok(OperandType::Boolean),
+            "f32" => Ok(OperandType::Float(numeric_literals::FloatFormat::F32)),
+            "f64" => Ok(OperandType::Float(numeric_literals::FloatFormat::F64)),
+            _ => LandedIntegerType::from_name(name)
+                .map(OperandType::Integer)
+                .ok_or_else(|| unavailable("a typed comparison carrier")),
+        };
+    };
     let pool = &syntax.typed.type_pool;
     if identifier.as_str(ast) == "address" && pool.is_integer(carrier) {
         return Ok(OperandType::Address);
@@ -2076,6 +2590,7 @@ fn comparison_scalar(
 fn domain_removal(
     declarations: &PackageDeclarations,
     files: &SourceMap,
+    public_owner: Option<&str>,
     handle: ExpressionHandle,
     cast: &syntax_trees::expression::TableCastExpression,
     value: Expression,
@@ -2126,8 +2641,20 @@ fn domain_removal(
     };
     let file = files
         .file_at(domain.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id) && file.origin.is_toolchain())
+        .filter(|file| {
+            files.source_is_selected(file.source_id)
+                && (file.origin.is_toolchain() || file.package_identity.is_some())
+        })
         .ok_or_else(incomplete)?;
+    if let Some(owner_name) = public_owner
+        && !domain.is_public
+        && !file.origin.is_toolchain()
+    {
+        return Err(unavailable(format!(
+            "private declaration `{}` in the public contract of `{owner_name}`",
+            domain.name.as_str(ast)
+        )));
+    }
     let path = format!(
         "{}::{}",
         file.logical_filename().map_err(unavailable)?,
@@ -2162,27 +2689,66 @@ fn domain_removal(
 fn comparison_field(
     declarations: &PackageDeclarations,
     files: &SourceMap,
-    owner: TypeReferenceHandle,
+    mut owner: TypeReferenceHandle,
     field: &str,
 ) -> Result<(PackageReviewNominalIdentity, TypeReferenceHandle), Vec<Diagnostic>> {
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || unavailable("the comparison field on its checked owner");
-    let symbol = syntax
-        .resolved
-        .type_symbol(&syntax.dense_index, owner)
-        .ok_or_else(incomplete)?;
-    let mut owners =
-        ast.root_item_handles().iter().copied().filter(|&handle| {
+    let mut data = None;
+    for _ in 0..16 {
+        match ast.type_references.type_reference(owner) {
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                owner = *base_type;
+                continue;
+            }
+            TypeReferenceNode::Reference {
+                referee, access, ..
+            } if *access != language_core::ReferenceAccess::WriteOnly => {
+                owner = *referee;
+                continue;
+            }
+            _ => {}
+        }
+        let symbol = syntax
+            .resolved
+            .type_symbol(&syntax.dense_index, owner)
+            .ok_or_else(incomplete)?;
+        let mut owners = ast.root_item_handles().iter().copied().filter(|&handle| {
             syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
         });
-    let (Some(handle), None) = (owners.next(), owners.next()) else {
+        let (Some(handle), None) = (owners.next(), owners.next()) else {
+            return Err(incomplete());
+        };
+        match ast.root_item(handle) {
+            syntax_trees::item::Item::TypeAlias(alias) => {
+                owner = alias.expansion;
+                continue;
+            }
+            syntax_trees::item::Item::Data(definition) => {
+                if definition.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
+                    && definition.name.as_str(ast) == "LayoutStorage"
+                    && files
+                        .file_at(definition.name.source_span())
+                        .is_some_and(|file| file.origin.is_toolchain())
+                    && let TypeReferenceNode::Generic { arguments, .. } =
+                        ast.type_references.type_reference(owner)
+                    && let [subject, _policy] =
+                        ast.type_references.type_reference_handles(*arguments)
+                {
+                    owner = *subject;
+                    continue;
+                }
+                data = Some(definition);
+                break;
+            }
+            _ => return Err(incomplete()),
+        }
+    }
+    let Some(data) = data else {
         return Err(incomplete());
     };
-    let syntax_trees::item::Item::Data(data) = ast.root_item(handle) else {
-        return Err(incomplete());
-    };
-    if !data.type_parameters.is_empty() || data.generic_instance.is_some() {
+    if data.generic_instance.is_some() {
         return Err(incomplete());
     }
     let mut fields =
@@ -2250,6 +2816,9 @@ impl OperandType {
         match (self, other) {
             (Self::Literal(_), Self::MathematicalInteger)
             | (Self::MathematicalInteger, Self::Literal(_)) => true,
+            (Self::Literal(value), Self::Address) | (Self::Address, Self::Literal(value)) => {
+                u64::try_from(value).is_ok()
+            }
             (Self::Literal(value), Self::Integer(carrier))
             | (Self::Integer(carrier), Self::Literal(value)) => carrier.admits_i128(value),
             (Self::Literal(left), Self::Literal(right)) => {

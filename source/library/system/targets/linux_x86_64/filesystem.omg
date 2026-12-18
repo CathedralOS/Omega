@@ -142,7 +142,7 @@ machine linux_x86_64_posix_directory_descent_flags(
 }
 
 // The linux_x86_64 record layouts and constants. system's Build selects them for linux_x86_64.
-public LinuxX8664PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
+LinuxX8664PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     machine encode_open_options(
         filesystem: @mutable |adapter|::PosixFilesystem
     )

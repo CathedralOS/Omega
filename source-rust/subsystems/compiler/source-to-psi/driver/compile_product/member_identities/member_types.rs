@@ -203,31 +203,72 @@ impl Encoder<'_> {
                     }
                     for (ordinal, constraint) in types.constraints(*constraints).iter().enumerate()
                     {
-                        let symbol = program
-                            .resolved
-                            .constraint_domain(&program.dense_index, base, ordinal)
-                            .ok_or("member type lost a resolved domain")?;
-                        let Item::Domain(domain) = self.declaration(symbol)? else {
-                            return Err("member constraint does not select a domain".into());
+                        let symbol = if let Some(symbol) =
+                            program
+                                .resolved
+                                .constraint_domain(&program.dense_index, base, ordinal)
+                        {
+                            symbol
+                        } else {
+                            // Overloaded domain names (e.g. `domain [u8]::Ascii` and
+                            // `domain [u8; 32]::Ascii`) disambiguate by carrier type.
+                            let raw_name = constraint.name.as_str(&program.ast);
+                            let lookup_name = raw_name
+                                .strip_prefix('|')
+                                .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                                .unwrap_or(raw_name);
+                            let subject_carrier = program.typed.type_pool.peel_references(
+                                program.type_reference_type(*base_type).unwrap_or(carrier),
+                            );
+                            let mut exact_matches = Vec::new();
+                            let mut compat_matches = Vec::new();
+                            for &handle in &program.ast.roots.items {
+                                let Item::Domain(domain) = program.ast.items.item(handle) else {
+                                    continue;
+                                };
+                                let Some(symbol) =
+                                    program.resolved.item_symbol(&program.dense_index, handle)
+                                else {
+                                    continue;
+                                };
+                                if domain.name.as_str(&program.ast) != lookup_name
+                                    && !program.resolved.domain_named(symbol.raw(), lookup_name)
+                                {
+                                    continue;
+                                }
+                                let Some(target) = program.type_reference_type(domain.target_type)
+                                else {
+                                    continue;
+                                };
+                                if target == subject_carrier {
+                                    exact_matches.push(symbol);
+                                } else if self.domain_carrier_matches(target, subject_carrier) {
+                                    compat_matches.push(symbol);
+                                }
+                            }
+                            if let [symbol] = exact_matches.as_slice() {
+                                *symbol
+                            } else if exact_matches.is_empty()
+                                && let [symbol] = compat_matches.as_slice()
+                            {
+                                *symbol
+                            } else {
+                                return Err("member type lost a resolved domain".into());
+                            }
                         };
                         // The bundled policy domains infer their single type argument
-                        // from the constrained integer. Retain that carrier below.
+                        // from the constrained integer. Retain that carrier before
+                        // looking up an AST item (builtin intrinsics may have none).
                         use symbol_resolved_trees::side_table::IntrinsicDeclaration;
-                        if self.qualification == Qualification::PackageQualified
-                            && matches!(
-                                program.resolved.intrinsic(symbol.raw()),
-                                Some(
-                                    IntrinsicDeclaration::Wrapping
-                                        | IntrinsicDeclaration::Trapping
-                                        | IntrinsicDeclaration::Saturating
-                                )
-                            )
+                        if let Some(intrinsic_name) = match program.resolved.intrinsic(symbol.raw())
+                        {
+                            Some(IntrinsicDeclaration::Wrapping) => Some("Wrapping"),
+                            Some(IntrinsicDeclaration::Trapping) => Some("Trapping"),
+                            Some(IntrinsicDeclaration::Saturating) => Some("Saturating"),
+                            _ => None,
+                        } && self.qualification == Qualification::PackageQualified
                         {
                             if !constraint.arguments.is_empty()
-                                || !domain.index_arguments.is_empty()
-                                || domain.alias.is_some()
-                                || !matches!(program.ast.items.type_parameters(domain.type_parameters),
-                                    [parameter] if matches!(parameter.kind, TypeParameterKind::Type))
                                 || !program.typed.type_pool.is_integer(carrier)
                                 || program.type_reference_type(*base_type) != Some(carrier)
                             {
@@ -237,10 +278,33 @@ impl Encoder<'_> {
                             }
                             domains.push(compound(
                                 ConstraintForm::ArithmeticDomain,
-                                [atom(Label::Name, domain.name.as_str(&program.ast))],
+                                [atom(Label::Name, intrinsic_name)],
                             ));
                             continue;
                         }
+                        if let Some(compiler_domain_name) =
+                            match program.resolved.intrinsic(symbol.raw()) {
+                                Some(IntrinsicDeclaration::Strict) => Some("Strict"),
+                                Some(IntrinsicDeclaration::Binary32) => Some("Binary32"),
+                                Some(IntrinsicDeclaration::Binary64) => Some("Binary64"),
+                                _ => None,
+                            }
+                        {
+                            if !constraint.arguments.is_empty() {
+                                return Err("member type requires a closed declared domain".into());
+                            }
+                            domains.push(compound(
+                                ConstraintForm::CompilerDomain,
+                                [
+                                    atom(Label::Family, "value"),
+                                    atom(Label::Domain, compiler_domain_name),
+                                ],
+                            ));
+                            continue;
+                        }
+                        let Item::Domain(domain) = self.declaration(symbol)? else {
+                            return Err("member constraint does not select a domain".into());
+                        };
                         let domain_params =
                             program.ast.items.type_parameters(domain.type_parameters);
                         let constraint_args = types.type_reference_handles(constraint.arguments);
@@ -263,7 +327,7 @@ impl Encoder<'_> {
                         // A qualified target may itself impose predicates. Never
                         // compare just its erased carrier in that case.
                         self.check_arguments(domain.target_type, depth + 1)?;
-                        if target != carrier && self.layout_subject(carrier)? != target {
+                        if !self.domain_carrier_matches(target, carrier) {
                             return Err("member domain requires its exact declared carrier".into());
                         }
                         let domain_name = self.domain_name(domain)?;
@@ -318,6 +382,35 @@ impl Encoder<'_> {
             }
             TypeReferenceNode::Unit => self.closed(carrier, false, depth),
             TypeReferenceNode::Named(name) => {
+                let text = name.as_str(&program.ast);
+                if matches!(
+                    text,
+                    "AtomicBool"
+                        | "AtomicU8"
+                        | "AtomicU16"
+                        | "AtomicU32"
+                        | "AtomicU64"
+                        | "AtomicU128"
+                        | "AtomicI8"
+                        | "AtomicI16"
+                        | "AtomicI32"
+                        | "AtomicI64"
+                        | "AtomicI128"
+                        | "AtomicAddress"
+                        | "AtomicUsize"
+                        | "AtomicIsize"
+                ) && program
+                    .resolved
+                    .type_symbol(&program.dense_index, reference)
+                    .is_some_and(|symbol| self.declaration(symbol).is_err())
+                {
+                    return Ok(match self.qualification {
+                        Qualification::Ordinary => {
+                            compound(TypeForm::Named, [atom(Label::Name, text)])
+                        }
+                        Qualification::PackageQualified => compiler_type_identity(text),
+                    });
+                }
                 if let Some(symbol) = program
                     .resolved
                     .type_symbol(&program.dense_index, reference)
@@ -537,6 +630,54 @@ impl Encoder<'_> {
 
     // Only the authenticated core placement constructor exposes its first
     // argument as a domain subject. Keep the whole application in the identity.
+    fn domain_carrier_matches(&self, target: TypeId, carrier: TypeId) -> bool {
+        let matches_value = |candidate: TypeId| -> bool {
+            if candidate == target {
+                return true;
+            }
+            if self.layout_subject(candidate).ok() == Some(target) {
+                return true;
+            }
+            let pool = &self.program.typed.type_pool;
+            match (pool.row(target), pool.row(candidate)) {
+                (Some(t), Some(c))
+                    if t.kind == TypeKind::Slice
+                        && c.kind == TypeKind::Array
+                        && t.data_first == c.data_first =>
+                {
+                    true
+                }
+                (Some(t), Some(c))
+                    if t.kind == TypeKind::GenericInstance
+                        && c.kind == TypeKind::GenericInstance
+                        && t.data_first == c.data_first
+                        && t.data_third == c.data_third =>
+                {
+                    let target_args = pool.arguments_slice(t.data_second, t.data_third);
+                    let carrier_args = pool.arguments_slice(c.data_second, c.data_third);
+                    target_args.iter().zip(carrier_args).all(|(&targ, &carg)| {
+                        targ == carg
+                            || TypeId::new(targ)
+                                .and_then(|id| pool.row(id))
+                                .is_some_and(|row| row.kind == TypeKind::GenericParam)
+                    })
+                }
+                _ => false,
+            }
+        };
+        if matches_value(carrier) {
+            return true;
+        }
+        let pool = &self.program.typed.type_pool;
+        if let Some(row) = pool.row(carrier)
+            && row.kind == TypeKind::Reference
+            && let Some(referee) = TypeId::new(row.data_first)
+        {
+            return matches_value(referee);
+        }
+        false
+    }
+
     fn layout_subject(&self, carrier: TypeId) -> Result<TypeId, String> {
         let pool = &self.program.typed.type_pool;
         let Some(row) = pool
@@ -568,9 +709,23 @@ impl Encoder<'_> {
         let policy = TypeId::new(*policy)
             .and_then(|id| pool.row(id))
             .ok_or("layout lost its policy application")?;
-        if policy.kind != TypeKind::GenericInstance
-            || pool.arguments_slice(policy.data_second, policy.data_third) != [*subject]
+        let subject_id =
+            TypeId::new(*subject).ok_or_else(|| "layout lost its semantic type".to_owned())?;
+        let policy_matches_subject = if policy.kind == TypeKind::GenericInstance {
+            pool.arguments_slice(policy.data_second, policy.data_third) == [*subject]
+        } else if let Some(policy_sym) = SymbolId::new(policy.data_first)
+            && let Ok(Item::Conformance(conformance)) = self.declaration(policy_sym)
+            && let [trait_arg] = self
+                .program
+                .ast
+                .type_references
+                .type_reference_handles(conformance.trait_arguments)
         {
+            self.program.type_reference_type(*trait_arg) == Some(subject_id)
+        } else {
+            false
+        };
+        if !policy_matches_subject {
             return Err("layout requires a policy applied to its semantic type".into());
         }
         TypeId::new(*subject).ok_or_else(|| "layout lost its semantic type".into())
@@ -620,6 +775,58 @@ impl Encoder<'_> {
         if !index {
             if carrier == TypeId::UNIT {
                 return Ok(bare(TypeForm::Unit));
+            }
+            if row.kind == TypeKind::Reference {
+                let referent =
+                    TypeId::new(row.data_first).ok_or("member type lost reference target")?;
+                let form = match row.data_second {
+                    0 => TypeForm::Reference,
+                    1 => TypeForm::MutableReference,
+                    2 => TypeForm::WriteOnlyReference,
+                    _ => return Err("member type lost reference access".into()),
+                };
+                let encoded = self.closed(referent, false, depth + 1)?;
+                return Ok(if self.in_callable.get() {
+                    let ordinal = self.fresh_region_ordinal();
+                    compound(form, [encoded, schema_region(ordinal)])
+                } else {
+                    match self.qualification {
+                        Qualification::Ordinary => compound(form, [encoded]),
+                        Qualification::PackageQualified => {
+                            compound(form, [encoded, bare(RegionForm::Elided)])
+                        }
+                    }
+                });
+            }
+            if row.kind == TypeKind::Machine {
+                let previous = self.in_callable.replace(true);
+                let result = (|| {
+                    let mut children = Vec::new();
+                    for &param_raw in pool.arguments_slice(row.data_first, row.data_second) {
+                        let param_id =
+                            TypeId::new(param_raw).ok_or("member type lost callable parameter")?;
+                        let encoded = self.closed(param_id, false, depth + 1)?;
+                        children.push(compound(
+                            CallableForm::Type,
+                            [atom(Label::Kind, "param"), encoded],
+                        ));
+                    }
+                    let return_id =
+                        TypeId::new(row.data_third).ok_or("member type lost callable return")?;
+                    if return_id != TypeId::UNIT {
+                        let encoded = self.closed(return_id, false, depth + 1)?;
+                        children.push(compound(
+                            CallableForm::Type,
+                            [atom(Label::Kind, "return"), encoded],
+                        ));
+                    }
+                    Ok(compound(
+                        TypeForm::Callable,
+                        [compound(CallableForm::Record, children)],
+                    ))
+                })();
+                self.in_callable.set(previous);
+                return result;
             }
             if row.kind == TypeKind::Slice {
                 let element =
@@ -675,6 +882,36 @@ impl Encoder<'_> {
             _ => return Err("member type requires a closed nominal application".into()),
         };
         let symbol = SymbolId::new(row.data_first).ok_or("member type lost its nominal owner")?;
+        if !index
+            && let Some(builtin_name) = match self.program.resolved.intrinsic(symbol.raw()) {
+                Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Atomic) => {
+                    Some("Atomic")
+                }
+                Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness) => {
+                    Some("Type")
+                }
+                _ => None,
+            }
+        {
+            let [argument] = arguments else {
+                return Err("member type lost a builtin constructor argument".into());
+            };
+            let arg_id = TypeId::new(*argument).ok_or("member type lost a type argument")?;
+            let nominal = match self.qualification {
+                Qualification::Ordinary => builtin_name.to_owned(),
+                Qualification::PackageQualified => compound(
+                    application_identity::type_identity::vocabulary::NameForm::CompilerType,
+                    [atom(Label::Atom, builtin_name)],
+                ),
+            };
+            return Ok(compound(
+                TypeForm::Generic,
+                [
+                    atom(Label::Name, &nominal),
+                    self.closed(arg_id, false, depth + 1)?,
+                ],
+            ));
+        }
         let (name, parameters) = match self.declaration(symbol)? {
             Item::Data(data) if !index && data.generic_instance.is_none() => {
                 (&data.name, data.type_parameters)

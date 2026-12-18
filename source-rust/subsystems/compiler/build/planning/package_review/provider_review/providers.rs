@@ -476,15 +476,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                         row.method, plan.name
                     ))
                 })?;
-            if !surface_method.synchronous_invocations.is_empty()
-                || !surface_method.termination_premises.is_empty()
-                || !surface_method.domain_memberships.is_empty()
-            {
-                return Err(unavailable(format!(
-                    "method claims on `{}` in provider plan `{}`",
-                    row.method, plan.name
-                )));
-            }
+
             let mut sig_matches = ast
                 .items
                 .state_signatures(trait_def.machines)
@@ -671,16 +663,16 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 entry_claims: surface_method.entry_claims.clone(),
                 has_result: surface_method.has_result,
                 result_type_identity,
-                domain_memberships: Vec::new(),
+                domain_memberships: surface_method.domain_memberships.clone(),
                 result_claims: surface_method.result_claims.clone(),
                 service_reach: surface_method.service_reach.clone(),
-                synchronous_invocations: Vec::new(),
+                synchronous_invocations: surface_method.synchronous_invocations.clone(),
                 may_suspend: surface_method.may_suspend,
                 may_block: surface_method.may_block,
                 admitted_same_stack_bytes: surface_method.admitted_same_stack_bytes,
                 terminates_guarantee: surface_method.terminates_guarantee,
-                termination_premises: Vec::new(),
-                identities: Default::default(),
+                termination_premises: surface_method.termination_premises.clone(),
+                identities: plan.schema.declaration.identities.clone(),
                 calling: Vec::new(),
             });
             rows.push(PackagePolicyProviderRow {
@@ -722,13 +714,13 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
     Ok((plans, covered_services))
 }
 
-struct ProviderRegions<'a> {
-    names: &'a [syntax_trees::identifier::Identifier],
-    count: usize,
+pub(super) struct ProviderRegions<'a> {
+    pub(super) names: &'a [syntax_trees::identifier::Identifier],
+    pub(super) count: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn provider_member_type(
+pub(super) fn provider_member_type(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     trait_params: &[TypeParameter],
@@ -770,6 +762,11 @@ fn provider_member_type(
                     ordinal
                 }
                 None if regions.count == 1 => 0,
+                None if regions.count == 0 => {
+                    let ordinal = regions.count;
+                    regions.count += 1;
+                    ordinal
+                }
                 None => {
                     return Err(unavailable(
                         "a unique input lifetime for the returned provider borrow",

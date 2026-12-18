@@ -351,6 +351,65 @@ fn target_dependent_const_expression(
                 arguments: Vec::new(),
             })
         }
+        ExpressionNode::StructLiteral(ctor) if !ctor.zero_omitted_fields => {
+            use review_evidence::record::PackageReviewConstructorField;
+            let symbol = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, handle)
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let mut owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
+            });
+            let (Some(item_handle), None) = (owners.next(), owners.next()) else {
+                return Err(unavailable("the evaluated constant"));
+            };
+            let syntax_trees::item::Item::Data(data) = ast.root_item(item_handle) else {
+                return Err(unavailable("the evaluated constant"));
+            };
+            let data_file = files
+                .file_at(data.name.source_span())
+                .filter(|file| files.source_is_selected(file.source_id))
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            if !data.is_public && !data_file.origin.is_toolchain() {
+                return Err(unavailable(format!(
+                    "private declaration `{}` in the public constant `{owner_path}`",
+                    data.name.as_str(ast)
+                )));
+            }
+            let data_path = format!(
+                "{}::{}",
+                data_file.logical_filename().map_err(unavailable)?,
+                data.name.as_str(ast)
+            );
+            let data_identity = super::declarations::nominal_identity_from_parts(
+                data_file,
+                &data_path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            let mut fields = Vec::new();
+            for field_init in ast.expressions.struct_fields(ctor.fields) {
+                let mut field_identity = data_identity.clone();
+                field_identity.path.push_str("::");
+                field_identity.path.push_str(field_init.name.as_str(ast));
+                let value = target_dependent_const_expression(
+                    declarations,
+                    files,
+                    owner_path,
+                    field_init.value,
+                    depth + 1,
+                )?;
+                fields.push(PackageReviewConstructorField {
+                    field: field_identity,
+                    value,
+                });
+            }
+            fields.sort_by(|left, right| left.field.cmp(&right.field));
+            Ok(PackageReviewContractExpression::Constructor {
+                data: data_identity,
+                case: None,
+                fields,
+            })
+        }
         _ => Err(unavailable("the evaluated constant")),
     }
 }
@@ -411,7 +470,10 @@ pub(super) fn constant(
             };
             PackageReviewConstMeaning::Evaluated(format_float_bits(format, bits))
         }
-        ExpressionNode::Call(_) | ExpressionNode::Binary(_) | ExpressionNode::Name { .. } => {
+        ExpressionNode::Call(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::StructLiteral(_) => {
             PackageReviewConstMeaning::TargetDependent(target_dependent_const_expression(
                 declarations,
                 files,
