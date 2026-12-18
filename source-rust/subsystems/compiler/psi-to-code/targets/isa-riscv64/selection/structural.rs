@@ -92,6 +92,56 @@ impl Selector<'_> {
         Ok(slot)
     }
 
+    /// Compute `destination += index * stride` using shift/add strength reduction for
+    /// power-of-two strides and unit strides, falling back to `mul` otherwise.
+    fn add_scaled_index(&mut self, destination: Register, index: Register, stride: u32) {
+        if stride == 0 {
+            return;
+        }
+        if stride == 1 {
+            self.emit(Operation::Binary(Alu::Add), destination, destination, index);
+        } else if stride.is_power_of_two() {
+            self.unary(
+                Operation::ShiftLeft(stride.trailing_zeros() as u8),
+                THIRD,
+                index,
+            );
+            self.emit(Operation::Binary(Alu::Add), destination, destination, THIRD);
+        } else {
+            self.constant(THIRD, i64::from(stride));
+            self.emit(Operation::Binary(Alu::Mul), THIRD, index, THIRD);
+            self.emit(Operation::Binary(Alu::Add), destination, destination, THIRD);
+        }
+    }
+
+    /// Compute unsigned `reg /= stride`, strength-reducing power-of-two strides to `srli`.
+    fn div_unsigned_by_stride(&mut self, reg: Register, stride: u32) {
+        if stride <= 1 {
+            return;
+        }
+        if stride.is_power_of_two() {
+            self.unary(
+                Operation::ShiftRight(stride.trailing_zeros() as u8, false),
+                reg,
+                reg,
+            );
+        } else {
+            self.constant(TEMP, i64::from(stride));
+            self.emit(Operation::Binary(Alu::Divu), reg, reg, TEMP);
+        }
+    }
+
+    fn flush_addr_offset(&mut self, destination: Register, pending_offset: &mut i64) {
+        if *pending_offset != 0 {
+            self.unary(
+                Operation::AddImmediate(*pending_offset),
+                destination,
+                destination,
+            );
+            *pending_offset = 0;
+        }
+    }
+
     /// Compute the address of `place` followed by `path` and `indices` into `destination`.
     /// Note: uses `TEMP` and `THIRD` as scratch; `destination` should not be `TEMP` or `THIRD`
     /// if `path` is non-empty (or caller can pass `SECOND` / `Fixed(A0+1)`).
@@ -109,6 +159,7 @@ impl Selector<'_> {
         let mut current_type = slot.structural_type;
         let mut current_case: Option<semantic_vocabulary::StructuralCaseId> = None;
         let mut runtime_iter = indices.iter();
+        let mut pending_offset = 0i64;
         for segment in path {
             match *segment {
                 StructuralPathSegment::Field(field_identity) => {
@@ -117,12 +168,12 @@ impl Selector<'_> {
                         current_case,
                         field_identity,
                     )?;
-                    if offset != 0 {
-                        self.unary(
-                            Operation::AddImmediate(i64::from(offset)),
-                            destination,
-                            destination,
-                        );
+                    let delta = i64::from(offset);
+                    if let Some(sum) = pending_offset.checked_add(delta) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        pending_offset = delta;
                     }
                     current_type = field_ty;
                     current_case = None;
@@ -132,18 +183,20 @@ impl Selector<'_> {
                 }
                 StructuralPathSegment::FixedIndex(index) => {
                     let ty = current_type.ok_or("missing structural type for index projection")?;
-                    self.deref_if_view_descriptor(ty, destination);
+                    if self.is_view_descriptor_type(ty) {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        self.unary(Operation::Load(Access::Double, 0), destination, destination);
+                    }
                     let (stride, elem_ty) = self.resolve_array_stride_and_element(ty)?;
                     let byte_offset = index
                         .checked_mul(u64::from(stride))
                         .and_then(|v| i64::try_from(v).ok())
                         .ok_or("RISC-V fixed index byte offset overflow")?;
-                    if byte_offset != 0 {
-                        self.unary(
-                            Operation::AddImmediate(byte_offset),
-                            destination,
-                            destination,
-                        );
+                    if let Some(sum) = pending_offset.checked_add(byte_offset) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        pending_offset = byte_offset;
                     }
                     current_type = elem_ty;
                     current_case = None;
@@ -152,6 +205,7 @@ impl Selector<'_> {
                     let runtime = runtime_iter
                         .next()
                         .ok_or("missing runtime index operand in RISC-V path")?;
+                    self.flush_addr_offset(destination, &mut pending_offset);
                     if let Some(ty) = current_type {
                         self.deref_if_view_descriptor(ty, destination);
                     }
@@ -160,20 +214,16 @@ impl Selector<'_> {
                             .ok()
                             .and_then(|(_, elem)| elem)
                     });
-                    if runtime.stride != 0 {
-                        self.constant(THIRD, i64::from(runtime.stride));
-                        self.emit(
-                            Operation::Binary(Alu::Mul),
-                            THIRD,
-                            Value(runtime.operand.value),
-                            THIRD,
-                        );
-                        self.emit(Operation::Binary(Alu::Add), destination, destination, THIRD);
-                    }
+                    self.add_scaled_index(
+                        destination,
+                        Value(runtime.operand.value),
+                        runtime.stride,
+                    );
                     current_type = elem_ty;
                     current_case = None;
                 }
                 StructuralPathSegment::Referent => {
+                    self.flush_addr_offset(destination, &mut pending_offset);
                     self.unary(Operation::Load(Access::Double, 0), destination, destination);
                     current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
                     current_case = None;
@@ -182,23 +232,26 @@ impl Selector<'_> {
                 | StructuralPathSegment::RepresentationView { .. } => {}
                 StructuralPathSegment::FixedRange { start, .. } => {
                     let ty = current_type.ok_or("missing structural type for range projection")?;
-                    self.deref_if_view_descriptor(ty, destination);
+                    if self.is_view_descriptor_type(ty) {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        self.unary(Operation::Load(Access::Double, 0), destination, destination);
+                    }
                     let (stride, _) = self.resolve_array_stride_and_element(ty)?;
                     let byte_offset = start
                         .checked_mul(u64::from(stride))
                         .and_then(|v| i64::try_from(v).ok())
                         .ok_or("RISC-V fixed range byte offset overflow")?;
-                    if byte_offset != 0 {
-                        self.unary(
-                            Operation::AddImmediate(byte_offset),
-                            destination,
-                            destination,
-                        );
+                    if let Some(sum) = pending_offset.checked_add(byte_offset) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        pending_offset = byte_offset;
                     }
                     current_case = None;
                 }
             }
         }
+        self.flush_addr_offset(destination, &mut pending_offset);
         Ok(current_type)
     }
 
@@ -211,6 +264,7 @@ impl Selector<'_> {
         let slot = self.address_of_place(place, destination)?;
         let mut current_type = slot.structural_type;
         let mut current_case = None;
+        let mut pending_offset = 0i64;
         for segment in segments {
             match *segment {
                 CanonicalStructuralPathSegment::Field(field_id) => {
@@ -219,12 +273,12 @@ impl Selector<'_> {
                         current_case,
                         field_id,
                     )?;
-                    if offset != 0 {
-                        self.unary(
-                            Operation::AddImmediate(i64::from(offset)),
-                            destination,
-                            destination,
-                        );
+                    let delta = i64::from(offset);
+                    if let Some(sum) = pending_offset.checked_add(delta) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        pending_offset = delta;
                     }
                     current_type = field_ty;
                     current_case = None;
@@ -237,23 +291,24 @@ impl Selector<'_> {
                         current_type.ok_or("missing structural type for canonical index")?,
                     )?;
                     let byte_offset = (index as i64) * i64::from(stride);
-                    if byte_offset != 0 {
-                        self.unary(
-                            Operation::AddImmediate(byte_offset),
-                            destination,
-                            destination,
-                        );
+                    if let Some(sum) = pending_offset.checked_add(byte_offset) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(destination, &mut pending_offset);
+                        pending_offset = byte_offset;
                     }
                     current_type = elem_ty;
                     current_case = None;
                 }
                 CanonicalStructuralPathSegment::Referent => {
+                    self.flush_addr_offset(destination, &mut pending_offset);
                     self.unary(Operation::Load(Access::Double, 0), destination, destination);
                     current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
                     current_case = None;
                 }
             }
         }
+        self.flush_addr_offset(destination, &mut pending_offset);
         Ok(current_type)
     }
 
@@ -538,23 +593,26 @@ impl Selector<'_> {
             self.copy_tail_bytes(dst, src, offset, total);
             return;
         }
-        // Word loop for bulk 8-byte chunks + inline power-of-two tail copy.
+        // Bottom-tested word loop for bulk 8-byte chunks (`byte_size > 64` guarantees
+        // `word_bytes >= 64 > 0`) + inline power-of-two tail copy.
         let word_bytes = i64::from(byte_size & !7);
         let tail_bytes = i64::from(byte_size & 7);
         self.copy(AUX, src);
         self.copy(AUX2, dst);
         self.constant(THIRD, word_bytes);
         let loop_head = self.label();
-        let done = self.label();
         self.simple(Operation::Label(loop_head));
-        self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
         self.unary(Operation::Load(Access::Double, 0), TEMP, AUX);
         self.emit(Operation::Store(Access::Double, 0), NONE, AUX2, TEMP);
         self.unary(Operation::AddImmediate(8), AUX, AUX);
         self.unary(Operation::AddImmediate(8), AUX2, AUX2);
         self.unary(Operation::AddImmediate(-8), THIRD, THIRD);
-        self.simple(Operation::Jump(loop_head));
-        self.simple(Operation::Label(done));
+        self.emit(
+            Operation::Branch(Condition::NotEqual, loop_head),
+            NONE,
+            THIRD,
+            NONE,
+        );
         if tail_bytes > 0 {
             self.copy_tail_bytes(AUX2, AUX, 0, tail_bytes);
         }
@@ -574,19 +632,22 @@ impl Selector<'_> {
             self.zero_tail_bytes(dst, offset, total);
             return;
         }
+        // Bottom-tested word loop (`byte_size > 64` guarantees `word_bytes >= 64 > 0`).
         let word_bytes = i64::from(byte_size & !7);
         let tail_bytes = i64::from(byte_size & 7);
         self.copy(AUX2, dst);
         self.constant(THIRD, word_bytes);
         let loop_head = self.label();
-        let done = self.label();
         self.simple(Operation::Label(loop_head));
-        self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
         self.emit(Operation::Store(Access::Double, 0), NONE, AUX2, NONE);
         self.unary(Operation::AddImmediate(8), AUX2, AUX2);
         self.unary(Operation::AddImmediate(-8), THIRD, THIRD);
-        self.simple(Operation::Jump(loop_head));
-        self.simple(Operation::Label(done));
+        self.emit(
+            Operation::Branch(Condition::NotEqual, loop_head),
+            NONE,
+            THIRD,
+            NONE,
+        );
         if tail_bytes > 0 {
             self.zero_tail_bytes(AUX2, 0, tail_bytes);
         }
@@ -1046,7 +1107,6 @@ impl Selector<'_> {
                 let elem_ty = storage.element();
                 self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
                 self.zero_bytes(SECOND, shape.byte_size);
-                self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
                 for (ordinal, &element) in elements.iter().enumerate() {
                     let offset = storage
                         .element_byte_offset(ordinal)
@@ -1289,10 +1349,7 @@ impl Selector<'_> {
                             Value(*end),
                             Value(*start),
                         );
-                        if stride > 1 {
-                            self.constant(TEMP, i64::from(stride));
-                            self.emit(Operation::Binary(Alu::Divu), THIRD, THIRD, TEMP);
-                        }
+                        self.div_unsigned_by_stride(THIRD, stride);
                         (SECOND, THIRD)
                     }
                 };
@@ -1329,9 +1386,7 @@ impl Selector<'_> {
                 let (stride, _) = self.resolve_array_stride_and_element(res.structural_type)?;
                 self.address_of_path(source.place, &source.path, indices, SECOND)?;
                 self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
-                self.constant(THIRD, i64::from(stride));
-                self.emit(Operation::Binary(Alu::Mul), THIRD, Value(*start), THIRD);
-                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, THIRD);
+                self.add_scaled_index(SECOND, Value(*start), stride);
                 self.emit(
                     Operation::Binary(Alu::Sub),
                     THIRD,
@@ -1358,9 +1413,7 @@ impl Selector<'_> {
                 let (stride, elem_ty) = self.resolve_array_stride_and_element(view_ty)?;
                 // Dereference view pointer at +0 and add index * stride.
                 self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
-                self.constant(THIRD, i64::from(stride));
-                self.emit(Operation::Binary(Alu::Mul), THIRD, Value(*index), THIRD);
-                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, THIRD);
+                self.add_scaled_index(SECOND, Value(*index), stride);
                 // Apply any trailing field path within the element.
                 self.apply_subpath(SECOND, elem_ty, path)?;
                 self.load_scalar_from_addr(Value(result.value), SECOND, 0, result.scalar_type);
@@ -1380,9 +1433,7 @@ impl Selector<'_> {
                     .ok_or("missing ElementView type")?;
                 let (stride, elem_ty) = self.resolve_array_stride_and_element(view_ty)?;
                 self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
-                self.constant(THIRD, i64::from(stride));
-                self.emit(Operation::Binary(Alu::Mul), THIRD, Value(*index), THIRD);
-                self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, THIRD);
+                self.add_scaled_index(SECOND, Value(*index), stride);
                 self.apply_subpath(SECOND, elem_ty, path)?;
                 let val_ty = self
                     .value_type(*value)
@@ -1425,6 +1476,7 @@ impl Selector<'_> {
         path: &[StructuralPathSegment],
     ) -> Result<(), String> {
         let mut current_case = None;
+        let mut pending_offset = 0i64;
         for segment in path {
             match *segment {
                 StructuralPathSegment::Field(field_identity) => {
@@ -1433,8 +1485,12 @@ impl Selector<'_> {
                         current_case,
                         field_identity,
                     )?;
-                    if offset != 0 {
-                        self.unary(Operation::AddImmediate(i64::from(offset)), addr, addr);
+                    let delta = i64::from(offset);
+                    if let Some(sum) = pending_offset.checked_add(delta) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(addr, &mut pending_offset);
+                        pending_offset = delta;
                     }
                     current_type = field_ty;
                     current_case = None;
@@ -1447,13 +1503,17 @@ impl Selector<'_> {
                         current_type.ok_or("missing type for element view fixed index")?,
                     )?;
                     let offset = (index as i64) * i64::from(stride);
-                    if offset != 0 {
-                        self.unary(Operation::AddImmediate(offset), addr, addr);
+                    if let Some(sum) = pending_offset.checked_add(offset) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(addr, &mut pending_offset);
+                        pending_offset = offset;
                     }
                     current_type = elem_ty;
                     current_case = None;
                 }
                 StructuralPathSegment::Referent => {
+                    self.flush_addr_offset(addr, &mut pending_offset);
                     self.unary(Operation::Load(Access::Double, 0), addr, addr);
                     current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
                     current_case = None;
@@ -1468,13 +1528,17 @@ impl Selector<'_> {
                         current_type.ok_or("missing type for element view range")?,
                     )?;
                     let offset = (start as i64) * i64::from(stride);
-                    if offset != 0 {
-                        self.unary(Operation::AddImmediate(offset), addr, addr);
+                    if let Some(sum) = pending_offset.checked_add(offset) {
+                        pending_offset = sum;
+                    } else {
+                        self.flush_addr_offset(addr, &mut pending_offset);
+                        pending_offset = offset;
                     }
                     current_case = None;
                 }
             }
         }
+        self.flush_addr_offset(addr, &mut pending_offset);
         Ok(())
     }
 
@@ -1631,5 +1695,56 @@ mod tests {
         assert_eq!(tag_access_for_bytes(4), Some(Access::Word));
         assert_eq!(tag_access_for_bytes(8), Some(Access::Double));
         assert_eq!(tag_access_for_bytes(3), None);
+    }
+
+    #[test]
+    fn stride_strength_reduction_and_bottom_tested_bulk_loops_work() {
+        let mut data = Vec::new();
+        let machine = MachineId::new(1).unwrap();
+        let mut selector = Selector {
+            machine,
+            code: Vec::new(),
+            locals: Vec::new(),
+            local_layouts: Vec::new(),
+            sret_slot: None,
+            parallel_scalar_slots: Vec::new(),
+            parallel_structural_slots: Vec::new(),
+            float_values: Vec::new(),
+            value_types: Vec::new(),
+            resolver: None,
+            layouts: None,
+            data: &mut data,
+            label_count: 0,
+        };
+        let idx = Value(ValueId::new(1).unwrap());
+        selector.add_scaled_index(SECOND, idx, 1);
+        assert_eq!(selector.code.len(), 1);
+        assert_eq!(selector.code[0].operation, Operation::Binary(Alu::Add));
+
+        selector.code.clear();
+        selector.add_scaled_index(SECOND, idx, 8);
+        assert_eq!(selector.code.len(), 2);
+        assert_eq!(selector.code[0].operation, Operation::ShiftLeft(3));
+        assert_eq!(selector.code[1].operation, Operation::Binary(Alu::Add));
+
+        selector.code.clear();
+        selector.div_unsigned_by_stride(THIRD, 16);
+        assert_eq!(selector.code.len(), 1);
+        assert_eq!(selector.code[0].operation, Operation::ShiftRight(4, false));
+
+        selector.code.clear();
+        selector.zero_bytes(Fixed(A0), 75);
+        // Bottom-tested 7-inst word loop + 2-byte + 1-byte inline tail = 9 insts, 0 Jumps.
+        assert_eq!(selector.code.len(), 9);
+        assert!(
+            !selector
+                .code
+                .iter()
+                .any(|i| matches!(i.operation, Operation::Jump(_)))
+        );
+        assert!(matches!(
+            selector.code[6].operation,
+            Operation::Branch(Condition::NotEqual, _)
+        ));
     }
 }
