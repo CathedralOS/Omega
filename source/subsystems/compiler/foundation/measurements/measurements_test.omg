@@ -5,6 +5,7 @@
 use measurements/source.omg as ms;
 use measurements/counters.omg as mc;
 use measurements/compile_timings.omg as ct;
+use foundation_entrypoints.omg as fe;
 
 const KIND_FILES: [u8; 5] = "files";
 const KIND_BYTES: [u8; 5] = "bytes";
@@ -175,7 +176,7 @@ public machine test_shared_work_extends_local_without_enabling_disabled(
     // A phase initially added via raw label slice still merges with stage_id updates.
     let empty: [u8; 1] = [0u8];
     |ct|::timings_init_enabled(@mutable bufs.c);
-    |ct|::timings_add_phase_slice(
+    |fe|::fe_timings_add_phase_slice(
         @mutable bufs.c,
         @LABEL_PARSE[..],
         0u64,

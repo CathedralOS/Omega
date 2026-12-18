@@ -1,5 +1,6 @@
 use worker-budget/worker_budget.omg as wb;
 use worker-budget/parallel.omg as par;
+use foundation_entrypoints.omg as fe;
 
 public data BudgetTestBufs {
     pool: |wb|::BudgetPoolState;
@@ -574,11 +575,14 @@ public machine test_worker_budget_unbounded_slices_over_64(
     mutable merged_len: u64 = 0u64;
     require_ok(|wb|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable merged_rows[..], @mutable merged_len));
     require_ok(merged_len == 96u64);
-    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 0u64) == 3u64);
-    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 1u64) == 5u64);
-    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 64u64) == 8u64);
-    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 126u64) == 8u64);
-    require_ok(|wb|::event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 127u64) == 0u64);
+    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 0u64) == 3u64);
+    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 1u64) == 5u64);
+    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 64u64) == 8u64);
+    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 126u64) == 8u64);
+    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 127u64) == 0u64);
+    let ev_hit: |wb|::EventLookup = |fe|::fe_event_table_lookup_slice(@merged_rows[..], 96u64, 1u64, 64u64);
+    let ev_miss: |wb|::EventLookup = |fe|::fe_event_table_lookup_slice(@merged_rows[..], 96u64, 1u64, 127u64);
+    require_ok(ev_hit.found && ev_hit.index < 96u64 && !ev_miss.found);
 
     // Negative twin: undersized output slice (95 < 96) fails closed.
     mutable small_out: [|wb|::EventCountRow; 95];
@@ -600,13 +604,13 @@ public machine test_worker_budget_unbounded_slices_over_64(
 
     mutable q_state: |wb|::LineageQueueState = |wb|::lineage_queue_state_new();
     mutable q_entries: [|wb|::LineageTaskEntry; 80];
-    let batch_78: |wb|::PushManyResult = |wb|::lineage_queue_push_many_slice(@mutable q_state, @mutable q_entries[..], 1000u64, 78u64, false, 0u64);
+    let batch_78: |wb|::PushManyResult = |fe|::fe_lineage_queue_push_many_slice(@mutable q_state, @mutable q_entries[..], 1000u64, 78u64, false, 0u64);
     require_ok(batch_78.pushed == 78u64 && batch_78.notify_all);
-    require_ok(|wb|::lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2001u64, true, 79u64));
-    require_ok(|wb|::lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2002u64, true, 79u64));
+    require_ok(|fe|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2001u64, true, 79u64));
+    require_ok(|fe|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2002u64, true, 79u64));
     require_ok(q_state.len == 80u64);
     // Negative twin: 81st push fails closed.
-    require_ok(!|wb|::lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2003u64, false, 0u64));
+    require_ok(!|fe|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2003u64, false, 0u64));
 
     // LIFO descendant stealing reaches depth 79 descendant of lineage id 65, then misses with epoch skip.
     let pop1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
@@ -646,6 +650,6 @@ public machine test_worker_budget_unbounded_slices_over_64(
     );
     require_ok(!skipped.found && skipped.skipped_by_epoch);
 
-    let front: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front_slice(@mutable q_state, @mutable q_entries[..]);
+    let front: |wb|::PopLineageTaskResult = |fe|::fe_lineage_queue_pop_front_slice(@mutable q_state, @mutable q_entries[..]);
     require_ok(front.found && front.task_id == 1000u64 && q_state.len == 77u64);
 }

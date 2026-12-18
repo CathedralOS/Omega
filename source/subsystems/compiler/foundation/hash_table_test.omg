@@ -3,6 +3,7 @@
 
 use hash_table.omg as ht;
 use {compiler_hash_table}/fnv_table.omg as fnv_ht;
+use foundation_entrypoints.omg as fe;
 
 public data FoundationHashTableTestBufs {
     small_buckets: [|fnv_ht|::FnvBucketEntry; 8];
@@ -85,7 +86,7 @@ public machine test_wired_foundation_hash_table_insert_rehash_reset_and_refusals
     require_ok(need_grow.status == |fnv_ht|::FNV_STATUS_NEED_GROW);
 
     // Rehash into 16-slot table in O(dirty) and insert the 6th key.
-    let rehashed: |fnv_ht|::FnvRehashResult = |ht|::rehash_span_table_into(
+    let rehashed: |fnv_ht|::FnvRehashResult = |fe|::fe_rehash_span_table_into(
         state,
         @bufs.small_buckets[..],
         @bufs.small_dirty[..],
@@ -129,7 +130,7 @@ public machine test_wired_foundation_hash_table_insert_rehash_reset_and_refusals
     // Negative 2: non-power-of-two capacity (6) fails closed on insert and rehash.
     mutable odd_state: |fnv_ht|::FnvTableState = |ht|::init_span_hash_table();
     require_ok(|ht|::insert_span_key(@mutable odd_state, @mutable bufs.odd_buckets[..], @mutable bufs.odd_dirty[..], pool, 0u64, 2u64, 1u32, 21u32).status == |fnv_ht|::FNV_STATUS_INVALID);
-    require_ok(!|ht|::rehash_span_table_into(
+    require_ok(!|fe|::fe_rehash_span_table_into(
         state,
         @bufs.small_buckets[..],
         @bufs.small_dirty[..],

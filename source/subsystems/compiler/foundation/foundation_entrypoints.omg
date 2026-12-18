@@ -876,3 +876,239 @@ public machine fe_int_type_supported_address(
 ) -> |sity|::IntegerType {
     |sity|::int_type_supported_address()
 }
+
+// 69. Unbounded core/infra slice, into, csr, and scratch entrypoints
+public machine fe_normalize_relative_path_separators_slice(
+    buf: @mutable [u8]
+) {
+    |ci|::normalize_relative_path_separators_slice(buf);
+}
+
+public machine fe_is_tracked_cargo_env_prefix_slice(
+    name: @[u8]
+) -> bool {
+    |ci|::is_tracked_cargo_env_prefix_slice(name)
+}
+
+public machine fe_symbol_name_source_slice(
+    text_start: u32,
+    text_len: u32,
+    span: |sym|::SourceSpan
+) -> |sym|::SymbolName
+    reaches none
+{
+    |sym|::symbol_name_source_slice(text_start, text_len, span)
+}
+
+public machine fe_scope_find_package_slice(
+    packages: @[|sprov|::PackageKeyIdentity],
+    package_count: u64,
+    key: |sprov|::PackageKeyIdentity
+) -> u64
+    requires package_count <= packages.length
+    ensures result <= package_count
+{
+    |dscope|::scope_find_package_slice(packages, package_count, key)
+}
+
+public machine fe_name_table_find_slice(
+    entries: @[|dscope|::PackageNameEntry],
+    entry_count: u64,
+    key: |sprov|::PackageKeyIdentity
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    |dscope|::name_table_find_slice(entries, entry_count, key)
+}
+
+public machine fe_name_table_append_unsorted_slice(
+    header: @mutable |dscope|::PackageNameTableHeader,
+    entries: @mutable [|dscope|::PackageNameEntry],
+    bytes: @mutable [u8],
+    key: |sprov|::PackageKeyIdentity,
+    name: @[u8]
+) -> bool {
+    |dscope|::name_table_append_unsorted_slice(header, entries, bytes, key, name)
+}
+
+public machine fe_name_table_finalize_slices(
+    header: @mutable |dscope|::PackageNameTableHeader,
+    entries: @mutable [|dscope|::PackageNameEntry]
+) -> bool {
+    |dscope|::name_table_finalize_slices(header, entries)
+}
+
+public machine fe_reach_resolve_csr(
+    row_count: u64,
+    in_fixed: @[u32],
+    row_fixed_start: @[u32],
+    row_fixed_end: @[u32],
+    in_deps: @mutable [u32],
+    row_dep_start: @[u32],
+    row_dep_end: @mutable [u32],
+    parent_offsets: @mutable [u32],
+    parent_edges: @mutable [u32],
+    remaining: @mutable [u32],
+    ready: @mutable [u32],
+    row_acc: @mutable [u32],
+    out_items: @mutable [u32],
+    out_start: @mutable [u32],
+    out_end: @mutable [u32],
+    unresolved_rows: @mutable [u32],
+    unresolved_rem: @mutable [u32]
+) -> |greach|::ReachCsrResult {
+    |greach|::reach_resolve_csr(
+        row_count,
+        in_fixed,
+        row_fixed_start,
+        row_fixed_end,
+        in_deps,
+        row_dep_start,
+        row_dep_end,
+        parent_offsets,
+        parent_edges,
+        remaining,
+        ready,
+        row_acc,
+        out_items,
+        out_start,
+        out_end,
+        unresolved_rows,
+        unresolved_rem
+    )
+}
+
+public machine fe_rehash_span_table_into(
+    old_state: |fnv_ht|::FnvTableState,
+    old_buckets: @[|fnv_ht|::FnvBucketEntry],
+    old_dirty_buckets: @[u32],
+    source_pool: @[u8],
+    new_buckets: @mutable [|fnv_ht|::FnvBucketEntry],
+    new_dirty_buckets: @mutable [u32]
+) -> |fnv_ht|::FnvRehashResult {
+    |ht|::rehash_span_table_into(old_state, old_buckets, old_dirty_buckets, source_pool, new_buckets, new_dirty_buckets)
+}
+
+public machine fe_x86_feature_set_from_slice(
+    features: @[u8]
+) -> |lccf|::X86FeatureSet
+    reaches none
+{
+    |lccf|::x86_feature_set_from_slice(features)
+}
+
+public machine fe_aarch64_feature_set_from_slice(
+    features: @[u8]
+) -> |lccf|::Aarch64FeatureSet
+    reaches none
+{
+    |lccf|::aarch64_feature_set_from_slice(features)
+}
+
+public machine fe_timings_add_phase_slice(
+    t: @mutable |ct|::CompileTimings,
+    label: @[u8],
+    l_off: u64,
+    l_len: u64,
+    microseconds: u64,
+    measurements: u64,
+    has_input: bool,
+    in_units: u64,
+    in_kind: @[u8],
+    in_off: u64,
+    in_len: u64,
+    has_output: bool,
+    out_units: u64,
+    out_kind: @[u8],
+    out_off: u64,
+    out_len: u64
+) {
+    |ct|::timings_add_phase_slice(
+        t,
+        label,
+        l_off,
+        l_len,
+        microseconds,
+        measurements,
+        has_input,
+        in_units,
+        in_kind,
+        in_off,
+        in_len,
+        has_output,
+        out_units,
+        out_kind,
+        out_off,
+        out_len
+    );
+}
+
+public machine fe_evaluate_predicate_nodes_with_scratch(
+    root: u32,
+    nodes: @[|sp|::PredicateNode],
+    leaf_present: @[bool],
+    leaf_values: @[|sp|::ScalarValue],
+    allow_bool_cmp: bool,
+    st_kind: @mutable [u8],
+    st_ref: @mutable [u32],
+    st_op: @mutable [u8],
+    st_val: @mutable [|sp|::ScalarValue],
+    active: @mutable [u32],
+    max_steps: u64
+) -> |sp|::EvalScalarResult
+    requires leaf_present.length == leaf_values.length
+{
+    |sp|::evaluate_predicate_nodes_with_scratch(root, nodes, leaf_present, leaf_values, allow_bool_cmp, st_kind, st_ref, st_op, st_val, active, max_steps)
+}
+
+public machine fe_event_table_lookup_slice(
+    rows: @[|wbud|::EventCountRow],
+    len: u64,
+    machine_id: u64,
+    event_tag: u64
+) -> |wbud|::EventLookup
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    |wbud|::event_table_lookup_slice(rows, len, machine_id, event_tag)
+}
+
+public machine fe_event_table_get_count_slice(
+    rows: @[|wbud|::EventCountRow],
+    len: u64,
+    machine_id: u64,
+    event_tag: u64
+) -> u64
+    requires len <= rows.length
+{
+    |wbud|::event_table_get_count_slice(rows, len, machine_id, event_tag)
+}
+
+public machine fe_lineage_queue_push_one_slice(
+    state: @mutable |wbud|::LineageQueueState,
+    entries: @mutable [|wbud|::LineageTaskEntry],
+    task_id: u64,
+    has_lineage: bool,
+    lineage_node_index: u64
+) -> bool {
+    |wbud|::lineage_queue_push_one_slice(state, entries, task_id, has_lineage, lineage_node_index)
+}
+
+public machine fe_lineage_queue_push_many_slice(
+    state: @mutable |wbud|::LineageQueueState,
+    entries: @mutable [|wbud|::LineageTaskEntry],
+    first_task_id: u64,
+    count: u64,
+    has_lineage: bool,
+    lineage_node_index: u64
+) -> |wbud|::PushManyResult {
+    |wbud|::lineage_queue_push_many_slice(state, entries, first_task_id, count, has_lineage, lineage_node_index)
+}
+
+public machine fe_lineage_queue_pop_front_slice(
+    state: @mutable |wbud|::LineageQueueState,
+    entries: @mutable [|wbud|::LineageTaskEntry]
+) -> |wbud|::PopLineageTaskResult {
+    |wbud|::lineage_queue_pop_front_slice(state, entries)
+}

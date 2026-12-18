@@ -6,6 +6,7 @@
 
 use language-core/bundled_files.omg;
 use language-core/machine/cpu_features.omg;
+use foundation_entrypoints.omg as fe;
 use language-core/machine/inline_assembly.omg as inline_asm;
 use language-core/machine/native_arch.omg;
 use language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
@@ -177,7 +178,21 @@ public machine test_cpu_feature_sets_implications_and_policies()
         |cpu_features|::X86_FEATURE_AVX2,
         |cpu_features|::X86_FEATURE_FMA3
     ];
-    let avx2_fma: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_from_slice(@x86_slice[..]);
+    let avx2_fma: |cpu_features|::X86FeatureSet = |fe|::fe_x86_feature_set_from_slice(@x86_slice[..]);
+    let a64_slice: [u8; 2] = [
+        |cpu_features|::AARCH64_FEATURE_NEON,
+        |cpu_features|::AARCH64_FEATURE_DOT_PROD
+    ];
+    let a64_set: |cpu_features|::Aarch64FeatureSet = |fe|::fe_aarch64_feature_set_from_slice(@a64_slice[..]);
+    let a64_empty_slice: [u8; 0] = [];
+    let a64_empty: |cpu_features|::Aarch64FeatureSet = |fe|::fe_aarch64_feature_set_from_slice(@a64_empty_slice[..]);
+    require_true(|cpu_features|::aarch64_feature_set_contains(a64_set, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::aarch64_feature_set_contains(
+        a64_set,
+        |cpu_features|::AARCH64_FEATURE_DOT_PROD
+    ) && !|cpu_features|::aarch64_feature_set_contains(a64_set, |cpu_features|::AARCH64_FEATURE_SVE) && !|cpu_features|::aarch64_feature_set_contains(
+        a64_empty,
+        |cpu_features|::AARCH64_FEATURE_NEON
+    ));
     let without_fma: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_without(avx2_fma, |cpu_features|::X86_FEATURE_FMA3);
 
     let x86_ok: bool = |cpu_features|::x86_feature_set_is_empty(empty_x86) && |cpu_features|::x86_feature_set_is_empty(|cpu_features|::x86_feature_set_with_implied(empty_x86))

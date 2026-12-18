@@ -7,6 +7,7 @@ use numerics/integer_carrier.omg as ic;
 use numerics/integer_policy.omg as ip;
 use numerics/integer_bounds.omg as ib;
 use numerics/scalar_predicates.omg as sp;
+use foundation_entrypoints.omg as fe;
 use numerics/float_projection.omg as fp;
 use numerics/core_integer_operators.omg as cio;
 use numerics/intrinsics.omg as intr;
@@ -649,7 +650,7 @@ public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps
     mutable st_val: [|sp|::ScalarValue; 400];
     mutable active: [u32; 200];
 
-    let ok_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+    let ok_res: |sp|::EvalScalarResult = |fe|::fe_evaluate_predicate_nodes_with_scratch(
         175u32,
         @nodes[..],
         @lp[..],
@@ -669,7 +670,7 @@ public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps
     require_true(!legacy_res.some);
 
     // Negative twin 2: 512-step fuel cap fails closed on the 527-step evaluation.
-    let fuel_cap_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+    let fuel_cap_res: |sp|::EvalScalarResult = |fe|::fe_evaluate_predicate_nodes_with_scratch(
         175u32,
         @nodes[..],
         @lp[..],
@@ -685,7 +686,7 @@ public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps
     require_true(!fuel_cap_res.some);
 
     // Negative twin 3: mismatched stack scratch slice length fails closed.
-    let mismatch_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+    let mismatch_res: |sp|::EvalScalarResult = |fe|::fe_evaluate_predicate_nodes_with_scratch(
         175u32,
         @nodes[..],
         @lp[..],
