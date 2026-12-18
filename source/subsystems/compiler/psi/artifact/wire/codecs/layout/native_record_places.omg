@@ -242,13 +242,8 @@ public data CaseFields [copy] {
     count: u64;
 }
 
-public data Requirements [copy] {
-    start: u64;
-    end: u64;
-}
-
 public data Place [copy] {
-    requirements: Requirements;
+    requirements: |inputs|::RequirementSpan;
     multiplicity: u8;
     // A constructor identifies one case of this place. A zero tag
     // supplies no evidence, even for a case with an empty payload.
@@ -537,6 +532,12 @@ machine read_parameters(
                     parameters[index].identity = records[row].header.identity;
                     parameters[index].count = home.count;
                     parameters[index].array_extent = home.extent;
+                    match home.primitive && home.count == 1 && start < locals.scalars.length {
+                        true -> {
+                            parameters[index].primitive = locals.scalars[start];
+                        },
+                        false -> {}
+                    };
                     locals.slots[index] = home;
                     match {
                         |inputs|::borrowed(parameter.access) -> {
@@ -876,10 +877,10 @@ machine packed_record(
 
 machine requirements(
     row: @|catalog|::StructuralRow
-) -> Requirements {
+) -> |inputs|::RequirementSpan {
     transition row.clause_count != 0 {
-        true -> Requirements { start: row.payload_end, end: row.end },
-        false -> Requirements { .. }
+        true -> |inputs|::RequirementSpan { start: row.payload_end, end: row.end },
+        false -> |inputs|::RequirementSpan { .. }
     }
 }
 

@@ -3,6 +3,7 @@
 // and the proved postconditions, never a particular initializer.
 use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/layout/native_record_places.omg as homes;
+use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/field_sources.omg as sources;
@@ -45,7 +46,7 @@ public machine prove(
             let start: u64 = pos.offset -| 4;
             let consumed: u64 = |rules|::proves_return(@bytes[start..], root, @fields[..count]);
             let end: u64 = start +| consumed;
-            let span: |homes|::Requirements = locals.slots[source - 1].requirements;
+            let span: |inputs|::RequirementSpan = locals.slots[source - 1].requirements;
             transition {
                 consumed == 0 || end < start || end > bytes.length || end -| start != consumed -> bad,
                 span.start > span.end || span.end > bytes.length -> bad,

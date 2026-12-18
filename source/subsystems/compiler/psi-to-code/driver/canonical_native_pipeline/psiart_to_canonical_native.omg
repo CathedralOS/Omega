@@ -247,6 +247,7 @@ machine lower_compare_scalar_op(
 // Compaction reserves the record registers first. The remaining
 // positions correspond exactly to the wire list of scalar arguments.
 machine pack_call_arguments(
+    operation: u64,
     locals: @mutable |record_fields|::LocalFields,
     records: @|inputs|::Table,
     span: |inputs|::Span,
@@ -259,7 +260,7 @@ machine pack_call_arguments(
     let fields: u64 = |dense_values|::arity(records, span);
     transition {
         fields > values.length -> false,
-        !|record_fields|::call_arguments(locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
+        !|record_fields|::call_arguments(operation, locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
             false,
         _ -> {
             let tail: @mutable [u64] = @mutable values[fields..];
@@ -434,6 +435,7 @@ machine lower_one_scalar_op(
                     let end: u64 = start + arg_count;
                     mutable call_at: u64 = dest_cursor;
                     let packed: bool = pack_call_arguments(
+                        op.id,
                         locals,
                         records,
                         op.record_arguments,
