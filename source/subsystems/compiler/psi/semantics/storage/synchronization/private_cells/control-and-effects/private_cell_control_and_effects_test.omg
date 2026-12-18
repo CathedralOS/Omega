@@ -535,3 +535,162 @@ public machine test_wired_all_private_cell_control_and_effects_entrypoints()
     assert_true(|ep|::attempt_case_resident_kind(|neca|::OUTCOME_EXCHANGED, true, false) == |neca|::RES_COMMITTED);
     assert_true(|ep|::attempt_case_resident_kind(|neca|::OUTCOME_MISMATCHED, false, false) == |neca|::RES_SKIP);
 }
+
+machine queue_descending_loop(
+    pending: @mutable [|fst|::FrontierEntry],
+    p_len: u64,
+    visited: @[u64],
+    v_len: u64,
+    step: u64,
+    total: u64
+) -> u64
+    requires step <= total && total <= 32u64
+    terminates by total - step
+    crashes? Trap
+{
+    transition step < total {
+        false -> p_len,
+        true -> {
+            let coord: u64 = (total - step) * 10u64;
+            let res: |fst|::FrontierQueueSliceResult = |ep|::frontier_queue_slices(pending, p_len, visited, v_len, coord, 1u64);
+            assert_true(res.status == |fst|::FRONTIER_QUEUED && res.next_pending_len == step + 1u64);
+            queue_descending_loop(pending, res.next_pending_len, visited, v_len, step + 1u64, total)
+        }
+    }
+}
+
+machine pop_all_in_order_loop(
+    pending: @mutable [|fst|::FrontierEntry],
+    p_len: u64,
+    visited: @mutable [u64],
+    v_len: u64,
+    step: u64,
+    total: u64
+) -> u64
+    requires step <= total && total <= 32u64
+    terminates by total - step
+    crashes? Trap
+{
+    transition step < total {
+        false -> v_len,
+        true -> {
+            let pop: |fst|::FrontierPopSliceResult = |ep|::frontier_pop_first_slices(pending, p_len, visited, v_len);
+            let expected_coord: u64 = (step + 1u64) * 10u64;
+            assert_true(pop.found && pop.coord == expected_coord);
+            pop_all_in_order_loop(pending, pop.next_pending_len, visited, pop.next_visited_len, step + 1u64, total)
+        }
+    }
+}
+
+machine record_stable_words_loop(
+    keys: @mutable [|fst|::StableWordKey],
+    counts: @mutable [u64],
+    len: u64,
+    step: u64,
+    total: u64
+) -> u64
+    requires step <= total && total <= 32u64
+    terminates by total - step
+    crashes? Trap
+{
+    transition step < total {
+        false -> len,
+        true -> {
+            let k: |fst|::StableWordKey = |fst|::StableWordKey {
+                home_id: 100u64 + step,
+                scalar_ty: 1u64,
+                has_mask: false,
+                mask_val: 0u64
+            };
+            let res: |fst|::StableWordsRecordResult = |ep|::stable_words_record_slices(keys, counts, len, k);
+            assert_true(res.ok && res.index == step && res.next_len == step + 1u64);
+            record_stable_words_loop(keys, counts, res.next_len, step + 1u64, total)
+        }
+    }
+}
+
+machine add_incoming_edges_loop(
+    rows: @mutable [|fst|::IncomingRow],
+    len: u64,
+    step: u64,
+    total: u64
+) -> u64
+    requires step <= total && total <= 32u64
+    terminates by total - step
+    crashes? Trap
+{
+    transition step < total {
+        false -> len,
+        true -> {
+            let block_id: u64 = (total - step) * 5u64;
+            let res: |fst|::IncomingEdgeUpdateResult = |ep|::incoming_add_edge_slices(rows, len, block_id);
+            assert_true(res.ready_or_first && res.next_len == step + 1u64);
+            add_incoming_edges_loop(rows, res.next_len, step + 1u64, total)
+        }
+    }
+}
+
+public machine test_unbounded_flat_sync_tables_past_16()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    // 1. Frontier slices scale past FS_MAX_ROWS=16 (24 distinct coordinates).
+    mutable pending: [|fst|::FrontierEntry; 24];
+    mutable visited: [u64; 24];
+    let p_len: u64 = queue_descending_loop(@mutable pending[..], 0u64, @visited[..], 0u64, 0u64, 24u64);
+    assert_true(p_len == 24u64);
+
+    // Negative twin: 25th unique coordinate overflows 24-slot buffer cleanly without mutation.
+    let ovf_q: |fst|::FrontierQueueSliceResult = |ep|::frontier_queue_slices(@mutable pending[..], p_len, @visited[..], 0u64, 999u64, 1u64);
+    assert_true(ovf_q.status == |fst|::FRONTIER_FULL && ovf_q.next_pending_len == 24u64);
+
+    // Joining an existing coordinate at capacity succeeds in place.
+    let join_q: |fst|::FrontierQueueSliceResult = |ep|::frontier_queue_slices(@mutable pending[..], p_len, @visited[..], 0u64, 240u64, 8u64);
+    assert_true(join_q.status == |fst|::FRONTIER_JOINED && join_q.next_pending_len == 24u64);
+
+    // Pop all 24 in ascending coordinate order into 24-slot visited slice.
+    let v_len: u64 = pop_all_in_order_loop(@mutable pending[..], p_len, @mutable visited[..], 0u64, 0u64, 24u64);
+    assert_true(v_len == 24u64);
+
+    // Negative twin: re-queuing visited coord 240 reports cycle.
+    let cyc_q: |fst|::FrontierQueueSliceResult = |ep|::frontier_queue_slices(@mutable pending[..], 0u64, @visited[..], v_len, 240u64, 1u64);
+    assert_true(cyc_q.status == |fst|::FRONTIER_CYCLE && cyc_q.next_pending_len == 0u64);
+
+    // 2. Stable words slices scale past FS_MAX_ROWS=16 (24 distinct groups).
+    mutable sw_keys: [|fst|::StableWordKey; 24];
+    mutable sw_counts: [u64; 24];
+    let sw_len: u64 = record_stable_words_loop(@mutable sw_keys[..], @mutable sw_counts[..], 0u64, 0u64, 24u64);
+    assert_true(sw_len == 24u64);
+    let dup_key: |fst|::StableWordKey = |fst|::StableWordKey {
+        home_id: 123u64,
+        scalar_ty: 1u64,
+        has_mask: false,
+        mask_val: 0u64
+    };
+    let dup_res: |fst|::StableWordsRecordResult = |ep|::stable_words_record_slices(@mutable sw_keys[..], @mutable sw_counts[..], sw_len, dup_key);
+    assert_true(dup_res.ok && dup_res.index == 23u64 && sw_counts[23u64] == 2u64);
+
+    // Negative twin: 25th distinct key fails closed.
+    let extra_key: |fst|::StableWordKey = |fst|::StableWordKey {
+        home_id: 999u64,
+        scalar_ty: 1u64,
+        has_mask: false,
+        mask_val: 0u64
+    };
+    let sw_full: |fst|::StableWordsRecordResult = |ep|::stable_words_record_slices(@mutable sw_keys[..], @mutable sw_counts[..], sw_len, extra_key);
+    assert_true(!sw_full.ok && sw_full.next_len == 24u64);
+
+    // 3. Incoming Kahn table slices scale past FS_MAX_ROWS=16 (24 blocks).
+    mutable inc_rows: [|fst|::IncomingRow; 24];
+    let inc_len: u64 = add_incoming_edges_loop(@mutable inc_rows[..], 0u64, 0u64, 24u64);
+    assert_true(inc_len == 24u64);
+    // Increment existing 24th block (id 120) and release twice to reach 0.
+    let add_dup: |fst|::IncomingEdgeUpdateResult = |ep|::incoming_add_edge_slices(@mutable inc_rows[..], inc_len, 120u64);
+    assert_true(!add_dup.ready_or_first && add_dup.next_len == 24u64);
+    assert_true(!|ep|::incoming_release_edge_slices(@mutable inc_rows[..], inc_len, 120u64));
+    assert_true(|ep|::incoming_release_edge_slices(@mutable inc_rows[..], inc_len, 120u64));
+
+    // Negative twin: 25th distinct block fails closed without mutating length.
+    let inc_full: |fst|::IncomingEdgeUpdateResult = |ep|::incoming_add_edge_slices(@mutable inc_rows[..], inc_len, 999u64);
+    assert_true(!inc_full.ready_or_first && inc_full.next_len == 24u64);
+}

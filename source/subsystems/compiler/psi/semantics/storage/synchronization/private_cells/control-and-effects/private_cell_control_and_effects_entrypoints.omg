@@ -73,6 +73,70 @@ public machine incoming_add_edge(
     |fst|::incoming_add_edge(tbl, block_id)
 }
 
+public machine incoming_release_edge(
+    tbl: @mutable |fst|::FlatIncomingTable,
+    block_id: u64
+) -> bool
+    reaches none
+{
+    |fst|::incoming_release_edge(tbl, block_id)
+}
+
+public machine frontier_queue_slices(
+    pending: @mutable [|fst|::FrontierEntry],
+    pending_len: u64,
+    visited: @[u64],
+    visited_len: u64,
+    coord: u64,
+    payload_mask: u64
+) -> |fst|::FrontierQueueSliceResult
+    reaches none
+{
+    |fst|::frontier_queue_slices(pending, pending_len, visited, visited_len, coord, payload_mask)
+}
+
+public machine frontier_pop_first_slices(
+    pending: @mutable [|fst|::FrontierEntry],
+    pending_len: u64,
+    visited: @mutable [u64],
+    visited_len: u64
+) -> |fst|::FrontierPopSliceResult
+    reaches none
+{
+    |fst|::frontier_pop_first_slices(pending, pending_len, visited, visited_len)
+}
+
+public machine stable_words_record_slices(
+    keys: @mutable [|fst|::StableWordKey],
+    counts: @mutable [u64],
+    len: u64,
+    key: |fst|::StableWordKey
+) -> |fst|::StableWordsRecordResult
+    reaches none
+{
+    |fst|::stable_words_record_slices(keys, counts, len, key)
+}
+
+public machine incoming_add_edge_slices(
+    rows: @mutable [|fst|::IncomingRow],
+    len: u64,
+    block_id: u64
+) -> |fst|::IncomingEdgeUpdateResult
+    reaches none
+{
+    |fst|::incoming_add_edge_slices(rows, len, block_id)
+}
+
+public machine incoming_release_edge_slices(
+    rows: @mutable [|fst|::IncomingRow],
+    len: u64,
+    block_id: u64
+) -> bool
+    reaches none
+{
+    |fst|::incoming_release_edge_slices(rows, len, block_id)
+}
+
 public machine effect_requires_progress(
     kind: u64
 ) -> bool {
