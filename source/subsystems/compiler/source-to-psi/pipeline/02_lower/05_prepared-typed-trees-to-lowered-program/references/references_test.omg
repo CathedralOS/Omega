@@ -694,3 +694,320 @@ public machine test_references_entrypoints_wiring()
     let r: |defo|::ReferentReadOut = |entry|::referent_read_path(op, @segs[0u64..0u64], @mutable out_segs[..]);
     require_true(!r.matched);
 }
+
+machine init_many_ops_and_ends_step(
+    in_ops: @mutable [|re|::OperationRecord],
+    ends: @mutable [|re|::ReferenceEndSpec],
+    count: u64,
+    idx: u64
+)
+    requires count <= in_ops.length
+    requires count <= ends.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            in_ops[idx] = |re|::OperationRecord {
+                op_id: idx + 1u64,
+                kind: |re|::OP_OTHER,
+                source_place: 0u64,
+                path_start: 0u64,
+                path_count: 0u64
+            };
+            ends[idx] = |re|::ReferenceEndSpec {
+                block_id: 20u64,
+                position: idx,
+                root_place: 0u64,
+                path_start: 0u64,
+                path_count: 1u64
+            };
+            init_many_ops_and_ends_step(in_ops, ends, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_reference_ends_unbounded_relocations_and_capacity_refusal()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    mutable blocks: [|re|::BlockSpan; 1];
+    blocks[0u64] = |re|::BlockSpan { block_id: 20u64, op_start: 0u64, op_count: 70u64 };
+
+    mutable in_ops: [|re|::OperationRecord; 70];
+    mutable ends: [|re|::ReferenceEndSpec; 70];
+    init_many_ops_and_ends_step(@mutable in_ops[..], @mutable ends[..], 70u64, 0u64);
+
+    mutable segments: [|re|::PathSegment; 1];
+    segments[0u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 7u64 };
+
+    mutable out_blocks: [|re|::BlockSpan; 1];
+    mutable out_ops: [|re|::OperationRecord; 160];
+    mutable places: [|re|::PlaceNode; 8];
+    places[0u64] = |re|::PlaceNode { parent_place: 0u64, seg_kind: 0u8, seg_value: 0u64 };
+
+    mutable obligations: [|re|::ObligationEntry; 1];
+    obligations[0u64] = |re|::ObligationEntry {
+        precedes_execution: true,
+        created_at: |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 69u64 }
+    };
+    mutable contracts: [|re|::CollectionContractEntry; 1];
+    contracts[0u64] = |re|::CollectionContractEntry {
+        point: |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: 20u64 }
+    };
+
+    // Positive twin: caller-owned 80-entry relocation scratch handles 70 (>64) relocations.
+    mutable relocated_80: [|re|::RelocationPair; 80];
+    let ok_res: |re|::InstallEndsResult = |entry|::install_machine_reference_ends_into(
+        @blocks[..],
+        @in_ops[..],
+        70u64,
+        @ends[..],
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..],
+        @mutable relocated_80[..]
+    );
+    require_true(ok_res.status == |re|::REFUSAL_OK);
+    require_true(ok_res.error_code == |re|::ENDS_ERR_NONE);
+    require_true(ok_res.dirty);
+    require_true(ok_res.new_op_count == 70u64);
+    require_true(ok_res.out_op_count == 140u64);
+    require_true(ok_res.relocated_count == 70u64);
+    require_true(contracts[0u64].point.kind == |re|::POINT_AFTER_OP && contracts[0u64].point.id == 71u64);
+    require_true(obligations[0u64].created_at.kind == |re|::POINT_AFTER_OP && obligations[0u64].created_at.id == 140u64);
+
+    // Negative twin: undersized 64-entry relocation scratch fails closed with ENDS_ERR_CAPACITY.
+    mutable relocated_64: [|re|::RelocationPair; 64];
+    let cap_res: |re|::InstallEndsResult = |entry|::install_machine_reference_ends_into(
+        @blocks[..],
+        @in_ops[..],
+        70u64,
+        @ends[..],
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..],
+        @mutable relocated_64[..]
+    );
+    require_true(cap_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
+    require_true(cap_res.error_code == |re|::ENDS_ERR_CAPACITY);
+
+    // Legacy 64-entry wrapper also fails closed instead of silently dropping relocations.
+    let legacy_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+        @blocks[..],
+        @in_ops[..],
+        70u64,
+        @ends[..],
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..]
+    );
+    require_true(legacy_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
+    require_true(legacy_res.error_code == |re|::ENDS_ERR_CAPACITY);
+}
+
+machine init_many_places_step(
+    places: @mutable [|re|::PlaceNode],
+    count: u64,
+    idx: u64
+)
+    requires count <= places.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            places[idx] = match idx == 0u64 {
+                true -> |re|::PlaceNode { parent_place: 0u64, seg_kind: 0u8, seg_value: 0u64 },
+                false -> |re|::PlaceNode {
+                        parent_place: 0u64,
+                        seg_kind: |re|::SEG_FIELD,
+                        seg_value: idx
+                    }
+            };
+            init_many_places_step(places, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_long_referent_segments_step(
+    segments: @mutable [|re|::PathSegment],
+    count: u64,
+    idx: u64
+)
+    requires count <= segments.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            segments[idx] = match idx == 18u64 {
+                true -> |re|::PathSegment { kind: |re|::SEG_REFERENT, value: 0u64 },
+                false -> |re|::PathSegment { kind: |re|::SEG_FIELD, value: idx + 1u64 }
+            };
+            init_long_referent_segments_step(segments, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_bools_step(
+    dst: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            fill_bools_step(dst, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_default_obligations_unbounded_path_and_places_slices()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    // 72 places (>64): place 70 is named in values; place 71 is interned but unnamed.
+    mutable places: [|re|::PlaceNode; 72];
+    init_many_places_step(@mutable places[..], 72u64, 0u64);
+
+    mutable values: [|defo|::ValueOriginEntry; 1];
+    values[0u64] = |defo|::ValueOriginEntry { is_storage_content: true, place_idx: 70u64 };
+
+    // 20-segment referent path (>16) followed by backing paths for place 70 and place 71.
+    mutable segments: [|re|::PathSegment; 22];
+    init_long_referent_segments_step(@mutable segments[..], 20u64, 0u64);
+    segments[20u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 70u64 };
+    segments[21u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 71u64 };
+
+    mutable clauses: [|defo|::RequiredClauseSpec; 1];
+    mutable backings: [|defo|::ResolvedBackingSpec; 2];
+    backings[0u64] = |defo|::ResolvedBackingSpec { backing_root: 0u64, path_start: 20u64, path_count: 1u64 };
+    backings[1u64] = |defo|::ResolvedBackingSpec { backing_root: 0u64, path_start: 21u64, path_count: 1u64 };
+
+    mutable blocks: [|re|::BlockSpan; 1];
+    blocks[0u64] = |re|::BlockSpan { block_id: 5u64, op_start: 0u64, op_count: 1u64 };
+
+    mutable ops: [|defo|::DefaultOpSpec; 1];
+    ops[0u64] = |defo|::DefaultOpSpec {
+        op_id: 10u64,
+        kind: |defo|::READ_OP_SCALAR_STRUCTURAL_FIELD,
+        has_scalar_result: true,
+        scalar_type_id: 64u64,
+        source_place: 0u64,
+        path_start: 0u64,
+        path_count: 20u64,
+        field_id: 99u64,
+        clause_start: 0u64,
+        clause_count: 0u64,
+        backing_start: 0u64,
+        backing_count: 2u64,
+        origin_id: 100u64
+    };
+
+    mutable out_obs: [|defo|::DataDomainObligation; 4];
+    mutable out_origins: [u64; 4];
+    mutable out_extra_clauses: [|defo|::ExtraClauseDemand; 4];
+    mutable out_extra_reads: [|defo|::ExtraReadDemand; 4];
+
+    // Positive twin: pre-dirty contents scratch verifies lazy zeroing and >64 place lookup + >16 path buffer.
+    mutable read_path_24: [|re|::PathSegment; 24];
+    mutable contents_80: [bool; 80];
+    fill_bools_step(@mutable contents_80[..], true, 0u64);
+    let ok_res: |defo|::InstallDefaultsResult = |entry|::install_machine_default_obligations_into(
+        @blocks[..],
+        @ops[..],
+        true,
+        @clauses[0u64..0u64],
+        @backings[..],
+        @places[..],
+        @segments[..],
+        @values[..],
+        @mutable out_obs[..],
+        @mutable out_origins[..],
+        @mutable out_extra_clauses[..],
+        @mutable out_extra_reads[..],
+        @mutable read_path_24[..],
+        @mutable contents_80[..]
+    );
+    require_true(ok_res.ok);
+    require_true(ok_res.built_contents_mask);
+    require_true(ok_res.extra_read_count == 1u64);
+    require_true(out_extra_reads[0u64].path_start == 21u64);
+
+    // Negative twin 1: undersized 16-segment path buffer fails closed.
+    mutable read_path_16: [|re|::PathSegment; 16];
+    let short_path_res: |defo|::InstallDefaultsResult = |entry|::install_machine_default_obligations_into(
+        @blocks[..],
+        @ops[..],
+        true,
+        @clauses[0u64..0u64],
+        @backings[..],
+        @places[..],
+        @segments[..],
+        @values[..],
+        @mutable out_obs[..],
+        @mutable out_origins[..],
+        @mutable out_extra_clauses[..],
+        @mutable out_extra_reads[..],
+        @mutable read_path_16[..],
+        @mutable contents_80[..]
+    );
+    require_true(!short_path_res.ok);
+
+    // Negative twin 2: undersized 64-entry contents slice fails closed for 72 places.
+    mutable contents_64: [bool; 64];
+    let short_places_res: |defo|::InstallDefaultsResult = |entry|::install_machine_default_obligations_into(
+        @blocks[..],
+        @ops[..],
+        true,
+        @clauses[0u64..0u64],
+        @backings[..],
+        @places[..],
+        @segments[..],
+        @values[..],
+        @mutable out_obs[..],
+        @mutable out_origins[..],
+        @mutable out_extra_clauses[..],
+        @mutable out_extra_reads[..],
+        @mutable read_path_24[..],
+        @mutable contents_64[..]
+    );
+    require_true(!short_places_res.ok);
+
+    // Negative twin 3: legacy wrapper fails closed instead of silently dropping the 20-segment read.
+    let legacy_res: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations(
+        @blocks[..],
+        @ops[..],
+        true,
+        @clauses[0u64..0u64],
+        @backings[..],
+        @places[..],
+        @segments[..],
+        @values[..],
+        @mutable out_obs[..],
+        @mutable out_origins[..],
+        @mutable out_extra_clauses[..],
+        @mutable out_extra_reads[..]
+    );
+    require_true(!legacy_res.ok);
+}

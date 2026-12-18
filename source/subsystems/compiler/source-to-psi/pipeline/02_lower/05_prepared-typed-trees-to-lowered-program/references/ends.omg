@@ -557,63 +557,75 @@ machine rebuild_block_positions_step(
                 relocated_count: relocated_count
             },
         false -> {
-            let next_reloc: u64 = match !point_eq(emitted.revised_before, before) {
+            let needs_reloc: bool = !point_eq(emitted.revised_before, before);
+            match needs_reloc && relocated_count >= relocated.length {
                 true ->
-                    match relocated_count < relocated.length {
+                    RebuildBlockOut {
+                        status: REFUSAL_FOREIGN_IDENTITY,
+                        error_code: ENDS_ERR_CAPACITY,
+                        end_cursor: emitted.end_cursor,
+                        out_op_cursor: emitted.out_op_cursor,
+                        new_op_count: emitted.new_op_count,
+                        place_count: emitted.place_count,
+                        relocated_count: relocated_count
+                    },
+                false -> {
+                    let next_reloc: u64 = match needs_reloc {
                         true -> {
                             relocated[relocated_count] = RelocationPair { before: before, after: emitted.revised_before };
                             relocated_count + 1u64
                         },
                         false -> relocated_count
-                    },
-                false -> relocated_count
-            };
-            match pos == op_count {
-                true ->
-                    RebuildBlockOut {
-                        status: REFUSAL_OK,
-                        error_code: ENDS_ERR_NONE,
-                        end_cursor: emitted.end_cursor,
-                        out_op_cursor: emitted.out_op_cursor,
-                        new_op_count: emitted.new_op_count,
-                        place_count: emitted.place_count,
-                        relocated_count: next_reloc
-                    },
-                false ->
-                    match block.op_start <= in_ops.length && pos < in_ops.length - block.op_start && emitted.out_op_cursor < out_ops.length && emitted.end_cursor <= ends.length {
-                        true -> {
-                            let orig_op: OperationRecord = in_ops[block.op_start + pos];
-                            out_ops[emitted.out_op_cursor] = orig_op;
-                            rebuild_block_positions_step(
-                                block,
-                                in_ops,
-                                base_op_count,
-                                ends,
-                                emitted.end_cursor,
-                                segments,
-                                pos + 1u64,
-                                op_count,
-                                ProgramPoint { kind: POINT_AFTER_OP, id: orig_op.op_id },
-                                out_ops,
-                                emitted.out_op_cursor + 1u64,
-                                emitted.new_op_count,
-                                places,
-                                emitted.place_count,
-                                relocated,
-                                next_reloc
-                            )
-                        },
-                        false ->
+                    };
+                    match pos == op_count {
+                        true ->
                             RebuildBlockOut {
-                                status: REFUSAL_FOREIGN_IDENTITY,
-                                error_code: ENDS_ERR_CAPACITY,
+                                status: REFUSAL_OK,
+                                error_code: ENDS_ERR_NONE,
                                 end_cursor: emitted.end_cursor,
                                 out_op_cursor: emitted.out_op_cursor,
                                 new_op_count: emitted.new_op_count,
                                 place_count: emitted.place_count,
                                 relocated_count: next_reloc
+                            },
+                        false ->
+                            match block.op_start <= in_ops.length && pos < in_ops.length - block.op_start && emitted.out_op_cursor < out_ops.length
+                                    && emitted.end_cursor <= ends.length {
+                                true -> {
+                                    let orig_op: OperationRecord = in_ops[block.op_start + pos];
+                                    out_ops[emitted.out_op_cursor] = orig_op;
+                                    rebuild_block_positions_step(
+                                        block,
+                                        in_ops,
+                                        base_op_count,
+                                        ends,
+                                        emitted.end_cursor,
+                                        segments,
+                                        pos + 1u64,
+                                        op_count,
+                                        ProgramPoint { kind: POINT_AFTER_OP, id: orig_op.op_id },
+                                        out_ops,
+                                        emitted.out_op_cursor + 1u64,
+                                        emitted.new_op_count,
+                                        places,
+                                        emitted.place_count,
+                                        relocated,
+                                        next_reloc
+                                    )
+                                },
+                                false ->
+                                    RebuildBlockOut {
+                                        status: REFUSAL_FOREIGN_IDENTITY,
+                                        error_code: ENDS_ERR_CAPACITY,
+                                        end_cursor: emitted.end_cursor,
+                                        out_op_cursor: emitted.out_op_cursor,
+                                        new_op_count: emitted.new_op_count,
+                                        place_count: emitted.place_count,
+                                        relocated_count: next_reloc
+                                    }
                             }
                     }
+                }
             }
         }
     }
@@ -962,7 +974,7 @@ machine relocate_contracts_inplace_step(
     }
 }
 
-public machine install_machine_reference_ends(
+public machine install_machine_reference_ends_into(
     blocks: @[BlockSpan],
     in_ops: @[OperationRecord],
     base_op_count: u64,
@@ -973,7 +985,8 @@ public machine install_machine_reference_ends(
     places: @mutable [PlaceNode],
     initial_place_count: u64,
     obligations: @mutable [ObligationEntry],
-    contracts: @mutable [CollectionContractEntry]
+    contracts: @mutable [CollectionContractEntry],
+    relocated: @mutable [RelocationPair]
 ) -> InstallEndsResult {
     match ends.length == 0u64 {
         true ->
@@ -988,7 +1001,6 @@ public machine install_machine_reference_ends(
                 dirty: false
             },
         false -> {
-            mutable relocated: [RelocationPair; 64];
             let proc: ProcessBlocksOut = process_blocks_step(
                 blocks,
                 in_ops,
@@ -1003,7 +1015,7 @@ public machine install_machine_reference_ends(
                 0u64,
                 places,
                 initial_place_count,
-                @mutable relocated[..],
+                relocated,
                 0u64,
                 0u64
             );
@@ -1033,16 +1045,16 @@ public machine install_machine_reference_ends(
                                 dirty: false
                             },
                         false -> {
-                            match proc.relocated_count > 1u64 && !is_relocated_sorted_step(@relocated[..], proc.relocated_count, 0u64) {
+                            match proc.relocated_count > 1u64 && !is_relocated_sorted_step(relocated, proc.relocated_count, 0u64) {
                                 true -> {
-                                    _ = sort_relocated_step(@mutable relocated[..], proc.relocated_count, 1u64);
+                                    _ = sort_relocated_step(relocated, proc.relocated_count, 1u64);
                                 },
                                 false -> {}
                             };
                             match proc.relocated_count > 0u64 {
                                 true -> {
-                                    _ = relocate_obligations_inplace_step(obligations, @relocated[..], proc.relocated_count, 0u64);
-                                    _ = relocate_contracts_inplace_step(contracts, @relocated[..], proc.relocated_count, 0u64);
+                                    _ = relocate_obligations_inplace_step(obligations, relocated, proc.relocated_count, 0u64);
+                                    _ = relocate_contracts_inplace_step(contracts, relocated, proc.relocated_count, 0u64);
                                 },
                                 false -> {}
                             };
@@ -1061,6 +1073,36 @@ public machine install_machine_reference_ends(
             }
         }
     }
+}
+
+public machine install_machine_reference_ends(
+    blocks: @[BlockSpan],
+    in_ops: @[OperationRecord],
+    base_op_count: u64,
+    ends: @[ReferenceEndSpec],
+    segments: @[PathSegment],
+    out_blocks: @mutable [BlockSpan],
+    out_ops: @mutable [OperationRecord],
+    places: @mutable [PlaceNode],
+    initial_place_count: u64,
+    obligations: @mutable [ObligationEntry],
+    contracts: @mutable [CollectionContractEntry]
+) -> InstallEndsResult {
+    mutable relocated: [RelocationPair; 64];
+    install_machine_reference_ends_into(
+        blocks,
+        in_ops,
+        base_op_count,
+        ends,
+        segments,
+        out_blocks,
+        out_ops,
+        places,
+        initial_place_count,
+        obligations,
+        contracts,
+        @mutable relocated[..]
+    )
 }
 
 // Mirrors Rust `references/ends.rs::install`: skip planning and source-table

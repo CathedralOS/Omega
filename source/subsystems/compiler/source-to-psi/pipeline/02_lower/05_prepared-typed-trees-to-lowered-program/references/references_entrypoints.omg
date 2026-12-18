@@ -21,3 +21,67 @@ public machine should_plan_reference_ends(
 ) -> bool {
     |re|::should_plan_reference_ends(active_machine_count)
 }
+
+public machine install_machine_reference_ends_into(
+    blocks: @[|re|::BlockSpan],
+    in_ops: @[|re|::OperationRecord],
+    base_op_count: u64,
+    ends: @[|re|::ReferenceEndSpec],
+    segments: @[|re|::PathSegment],
+    out_blocks: @mutable [|re|::BlockSpan],
+    out_ops: @mutable [|re|::OperationRecord],
+    places: @mutable [|re|::PlaceNode],
+    initial_place_count: u64,
+    obligations: @mutable [|re|::ObligationEntry],
+    contracts: @mutable [|re|::CollectionContractEntry],
+    relocated: @mutable [|re|::RelocationPair]
+) -> |re|::InstallEndsResult {
+    |re|::install_machine_reference_ends_into(
+        blocks,
+        in_ops,
+        base_op_count,
+        ends,
+        segments,
+        out_blocks,
+        out_ops,
+        places,
+        initial_place_count,
+        obligations,
+        contracts,
+        relocated
+    )
+}
+
+public machine install_machine_default_obligations_into(
+    blocks: @[|re|::BlockSpan],
+    ops: @[|defo|::DefaultOpSpec],
+    resolve_reads: bool,
+    clauses: @[|defo|::RequiredClauseSpec],
+    backings: @[|defo|::ResolvedBackingSpec],
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    values: @[|defo|::ValueOriginEntry],
+    out_obligations: @mutable [|defo|::DataDomainObligation],
+    out_ob_origins: @mutable [u64],
+    out_extra_clauses: @mutable [|defo|::ExtraClauseDemand],
+    out_extra_reads: @mutable [|defo|::ExtraReadDemand],
+    read_path_buf: @mutable [|re|::PathSegment],
+    contents_present: @mutable [bool]
+) -> |defo|::InstallDefaultsResult {
+    |defo|::install_machine_default_obligations_into(
+        blocks,
+        ops,
+        resolve_reads,
+        clauses,
+        backings,
+        places,
+        segments,
+        values,
+        out_obligations,
+        out_ob_origins,
+        out_extra_clauses,
+        out_extra_reads,
+        read_path_buf,
+        contents_present
+    )
+}

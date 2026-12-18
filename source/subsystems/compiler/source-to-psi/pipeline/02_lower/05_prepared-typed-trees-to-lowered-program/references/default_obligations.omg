@@ -86,15 +86,6 @@ public data InstallDefaultsResult [copy] {
     built_contents_mask: bool;
 }
 
-machine bit_mask(
-    bit: u64
-) -> u64 {
-    match bit < 64u64 {
-        true -> 1u64 << bit,
-        false -> 0u64
-    }
-}
-
 machine path_contains_referent_step(
     segments: @[|re|::PathSegment],
     start: u64,
@@ -232,24 +223,110 @@ machine resolve_interned_place_step(
     }
 }
 
-machine build_existing_contents_mask_step(
+machine clear_bool_slice_step(
+    dst: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= dst.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> {},
+        false -> {
+            dst[idx] = false;
+            clear_bool_slice_step(dst, limit, idx + 1u64)
+        }
+    }
+}
+
+machine mark_existing_contents_step(
     values: @[ValueOriginEntry],
     idx: u64,
-    mask: u64
-) -> u64
+    place_limit: u64,
+    contents_present: @mutable [bool]
+)
     requires idx <= values.length
+    requires place_limit <= contents_present.length
     terminates by values.length - idx
 {
     match idx == values.length {
-        true -> mask,
+        true -> {},
         false -> {
             let entry: ValueOriginEntry = values[idx];
-            let next_mask: u64 = match entry.is_storage_content {
-                true -> mask | bit_mask(entry.place_idx),
-                false -> mask
+            match entry.is_storage_content && entry.place_idx < place_limit {
+                true -> {
+                    contents_present[entry.place_idx] = true;
+                },
+                false -> {}
             };
-            build_existing_contents_mask_step(values, idx + 1u64, next_mask)
+            mark_existing_contents_step(values, idx + 1u64, place_limit, contents_present)
         }
+    }
+}
+
+data CheckedReferentReadOut [copy] {
+    ok: bool;
+    matched: bool;
+    source_place: u64;
+    path_count: u64;
+}
+
+machine referent_read_path_checked(
+    op: DefaultOpSpec,
+    segments: @[|re|::PathSegment],
+    out_segments: @mutable [|re|::PathSegment]
+) -> CheckedReferentReadOut {
+    let is_direct_read: bool = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
+    let is_field_read: bool = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
+    match (is_direct_read || is_field_read) && path_contains_referent_step(segments, op.path_start, op.path_count, 0u64) {
+        false -> CheckedReferentReadOut {
+                ok: true,
+                matched: false,
+                source_place: 0u64,
+                path_count: 0u64
+            },
+        true ->
+            match is_field_read {
+                true ->
+                    match op.path_count < out_segments.length {
+                        true -> {
+                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
+                            out_segments[op.path_count] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: op.field_id };
+                            CheckedReferentReadOut {
+                                ok: true,
+                                matched: true,
+                                source_place: op.source_place,
+                                path_count: op.path_count + 1u64
+                            }
+                        },
+                        false -> CheckedReferentReadOut {
+                                ok: false,
+                                matched: false,
+                                source_place: 0u64,
+                                path_count: 0u64
+                            }
+                    },
+                false ->
+                    match op.path_count <= out_segments.length {
+                        true -> {
+                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
+                            CheckedReferentReadOut {
+                                ok: true,
+                                matched: true,
+                                source_place: op.source_place,
+                                path_count: op.path_count
+                            }
+                        },
+                        false -> CheckedReferentReadOut {
+                                ok: false,
+                                matched: false,
+                                source_place: 0u64,
+                                path_count: 0u64
+                            }
+                    }
+            }
     }
 }
 
@@ -294,9 +371,9 @@ machine collect_extra_clauses_step(
 }
 
 data ReadBackingsOut [copy] {
+    ok: bool;
     extra_read_count: u64;
     contents_mask_built: bool;
-    contents_mask: u64;
 }
 
 machine collect_extra_reads_step(
@@ -309,7 +386,7 @@ machine collect_extra_reads_step(
     segments: @[|re|::PathSegment],
     values: @[ValueOriginEntry],
     contents_mask_built: bool,
-    contents_mask: u64,
+    contents_present: @mutable [bool],
     out_extra_reads: @mutable [ExtraReadDemand],
     extra_read_count: u64
 ) -> ReadBackingsOut
@@ -318,55 +395,94 @@ machine collect_extra_reads_step(
 {
     match offset == backing_count {
         true -> ReadBackingsOut {
+                ok: true,
                 extra_read_count: extra_read_count,
-                contents_mask_built: contents_mask_built,
-                contents_mask: contents_mask
+                contents_mask_built: contents_mask_built
             },
         false ->
             match backing_start <= backings.length && offset < backings.length - backing_start {
                 true -> {
                     let backing: ResolvedBackingSpec = backings[backing_start + offset];
                     let leaf: u64 = resolve_interned_place_step(places, segments, backing.path_start, backing.path_count, 0u64, backing.backing_root);
-                    let mask_built_now: bool = match leaf < places.length {
-                        true -> true,
-                        false -> contents_mask_built
-                    };
-                    let mask_now: u64 = match leaf < places.length && !contents_mask_built {
-                        true -> build_existing_contents_mask_step(values, 0u64, 0u64),
-                        false -> contents_mask
-                    };
-                    let named: bool = leaf < places.length && (mask_now & bit_mask(leaf)) != 0u64;
-                    let next_er: u64 = match !named && extra_read_count < out_extra_reads.length {
-                        true -> {
-                            out_extra_reads[extra_read_count] = ExtraReadDemand {
-                                backing_root: backing.backing_root,
-                                path_start: backing.path_start,
-                                path_count: backing.path_count,
-                                scalar_type_id: scalar_type_id
+                    match leaf < places.length {
+                        true ->
+                            match places.length <= contents_present.length {
+                                false -> ReadBackingsOut {
+                                        ok: false,
+                                        extra_read_count: extra_read_count,
+                                        contents_mask_built: contents_mask_built
+                                    },
+                                true -> {
+                                    match !contents_mask_built {
+                                        true -> {
+                                            clear_bool_slice_step(contents_present, places.length, 0u64);
+                                            mark_existing_contents_step(values, 0u64, places.length, contents_present);
+                                        },
+                                        false -> {}
+                                    };
+                                    let named: bool = contents_present[leaf];
+                                    let next_er: u64 = match !named && extra_read_count < out_extra_reads.length {
+                                        true -> {
+                                            out_extra_reads[extra_read_count] = ExtraReadDemand {
+                                                backing_root: backing.backing_root,
+                                                path_start: backing.path_start,
+                                                path_count: backing.path_count,
+                                                scalar_type_id: scalar_type_id
+                                            };
+                                            extra_read_count + 1u64
+                                        },
+                                        false -> extra_read_count
+                                    };
+                                    collect_extra_reads_step(
+                                        backings,
+                                        backing_start,
+                                        backing_count,
+                                        offset + 1u64,
+                                        scalar_type_id,
+                                        places,
+                                        segments,
+                                        values,
+                                        true,
+                                        contents_present,
+                                        out_extra_reads,
+                                        next_er
+                                    )
+                                }
+                            },
+                        false -> {
+                            let next_er: u64 = match extra_read_count < out_extra_reads.length {
+                                true -> {
+                                    out_extra_reads[extra_read_count] = ExtraReadDemand {
+                                        backing_root: backing.backing_root,
+                                        path_start: backing.path_start,
+                                        path_count: backing.path_count,
+                                        scalar_type_id: scalar_type_id
+                                    };
+                                    extra_read_count + 1u64
+                                },
+                                false -> extra_read_count
                             };
-                            extra_read_count + 1u64
-                        },
-                        false -> extra_read_count
-                    };
-                    collect_extra_reads_step(
-                        backings,
-                        backing_start,
-                        backing_count,
-                        offset + 1u64,
-                        scalar_type_id,
-                        places,
-                        segments,
-                        values,
-                        mask_built_now,
-                        mask_now,
-                        out_extra_reads,
-                        next_er
-                    )
+                            collect_extra_reads_step(
+                                backings,
+                                backing_start,
+                                backing_count,
+                                offset + 1u64,
+                                scalar_type_id,
+                                places,
+                                segments,
+                                values,
+                                contents_mask_built,
+                                contents_present,
+                                out_extra_reads,
+                                next_er
+                            )
+                        }
+                    }
                 },
                 false -> ReadBackingsOut {
+                        ok: true,
                         extra_read_count: extra_read_count,
-                        contents_mask_built: contents_mask_built,
-                        contents_mask: contents_mask
+                        contents_mask_built: contents_mask_built
                     }
             }
     }
@@ -410,7 +526,6 @@ data DefaultsLoopOut [copy] {
     extra_clause_count: u64;
     extra_read_count: u64;
     contents_mask_built: bool;
-    contents_mask: u64;
 }
 
 machine install_block_ops_defaults_step(
@@ -433,7 +548,8 @@ machine install_block_ops_defaults_step(
     out_extra_reads: @mutable [ExtraReadDemand],
     extra_read_count: u64,
     contents_mask_built: bool,
-    contents_mask: u64
+    read_path_buf: @mutable [|re|::PathSegment],
+    contents_present: @mutable [bool]
 ) -> DefaultsLoopOut
     requires pos <= op_count
     terminates by op_count - pos
@@ -445,8 +561,7 @@ machine install_block_ops_defaults_step(
                 ob_count: ob_count,
                 extra_clause_count: extra_clause_count,
                 extra_read_count: extra_read_count,
-                contents_mask_built: contents_mask_built,
-                contents_mask: contents_mask
+                contents_mask_built: contents_mask_built
             },
         false ->
             match op_start <= ops.length && pos < ops.length - op_start {
@@ -457,76 +572,104 @@ machine install_block_ops_defaults_step(
                             collect_extra_clauses_step(clauses, op.clause_start, op.clause_count, 0u64, places, segments, out_extra_clauses, extra_clause_count),
                         false -> extra_clause_count
                     };
-                    mutable read_path_buf: [|re|::PathSegment; 16];
-                    let read_out: ReferentReadOut = match resolve_reads && op.has_scalar_result {
-                        true -> referent_read_path(op, segments, @mutable read_path_buf[..]),
-                        false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 }
-                    };
-                    let reads_res: ReadBackingsOut = match read_out.matched {
-                        true ->
-                            collect_extra_reads_step(
-                                backings,
-                                op.backing_start,
-                                op.backing_count,
-                                0u64,
-                                op.scalar_type_id,
-                                places,
-                                segments,
-                                values,
-                                contents_mask_built,
-                                contents_mask,
-                                out_extra_reads,
-                                extra_read_count
-                            ),
-                        false -> ReadBackingsOut {
-                                extra_read_count: extra_read_count,
-                                contents_mask_built: contents_mask_built,
-                                contents_mask: contents_mask
+                    let read_out: CheckedReferentReadOut = match resolve_reads && op.has_scalar_result {
+                        true -> referent_read_path_checked(op, segments, read_path_buf),
+                        false -> CheckedReferentReadOut {
+                                ok: true,
+                                matched: false,
+                                source_place: 0u64,
+                                path_count: 0u64
                             }
                     };
-                    let ob_res: PushObsOut = push_data_domain_obligations_step(
-                        op.op_id,
-                        op.origin_id,
-                        at,
-                        op.clause_count,
-                        0u64,
-                        out_obligations,
-                        out_ob_origins,
-                        ob_count
-                    );
-                    match ob_res.ok {
-                        true ->
-                            install_block_ops_defaults_step(
-                                ops,
-                                op_start,
-                                op_count,
-                                pos + 1u64,
-                                |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: op.op_id },
-                                resolve_reads,
-                                clauses,
-                                backings,
-                                places,
-                                segments,
-                                values,
-                                out_obligations,
-                                out_ob_origins,
-                                ob_res.ob_count,
-                                out_extra_clauses,
-                                next_ec,
-                                out_extra_reads,
-                                reads_res.extra_read_count,
-                                reads_res.contents_mask_built,
-                                reads_res.contents_mask
-                            ),
+                    match read_out.ok {
                         false ->
                             DefaultsLoopOut {
                                 ok: false,
-                                ob_count: ob_res.ob_count,
+                                ob_count: ob_count,
                                 extra_clause_count: next_ec,
-                                extra_read_count: reads_res.extra_read_count,
-                                contents_mask_built: reads_res.contents_mask_built,
-                                contents_mask: reads_res.contents_mask
+                                extra_read_count: extra_read_count,
+                                contents_mask_built: contents_mask_built
+                            },
+                        true -> {
+                            let reads_res: ReadBackingsOut = match read_out.matched {
+                                true ->
+                                    collect_extra_reads_step(
+                                        backings,
+                                        op.backing_start,
+                                        op.backing_count,
+                                        0u64,
+                                        op.scalar_type_id,
+                                        places,
+                                        segments,
+                                        values,
+                                        contents_mask_built,
+                                        contents_present,
+                                        out_extra_reads,
+                                        extra_read_count
+                                    ),
+                                false -> ReadBackingsOut {
+                                        ok: true,
+                                        extra_read_count: extra_read_count,
+                                        contents_mask_built: contents_mask_built
+                                    }
+                            };
+                            match reads_res.ok {
+                                false ->
+                                    DefaultsLoopOut {
+                                        ok: false,
+                                        ob_count: ob_count,
+                                        extra_clause_count: next_ec,
+                                        extra_read_count: reads_res.extra_read_count,
+                                        contents_mask_built: reads_res.contents_mask_built
+                                    },
+                                true -> {
+                                    let ob_res: PushObsOut = push_data_domain_obligations_step(
+                                        op.op_id,
+                                        op.origin_id,
+                                        at,
+                                        op.clause_count,
+                                        0u64,
+                                        out_obligations,
+                                        out_ob_origins,
+                                        ob_count
+                                    );
+                                    match ob_res.ok {
+                                        true ->
+                                            install_block_ops_defaults_step(
+                                                ops,
+                                                op_start,
+                                                op_count,
+                                                pos + 1u64,
+                                                |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: op.op_id },
+                                                resolve_reads,
+                                                clauses,
+                                                backings,
+                                                places,
+                                                segments,
+                                                values,
+                                                out_obligations,
+                                                out_ob_origins,
+                                                ob_res.ob_count,
+                                                out_extra_clauses,
+                                                next_ec,
+                                                out_extra_reads,
+                                                reads_res.extra_read_count,
+                                                reads_res.contents_mask_built,
+                                                read_path_buf,
+                                                contents_present
+                                            ),
+                                        false ->
+                                            DefaultsLoopOut {
+                                                ok: false,
+                                                ob_count: ob_res.ob_count,
+                                                extra_clause_count: next_ec,
+                                                extra_read_count: reads_res.extra_read_count,
+                                                contents_mask_built: reads_res.contents_mask_built
+                                            }
+                                    }
+                                }
                             }
+                        }
                     }
                 },
                 false ->
@@ -535,8 +678,7 @@ machine install_block_ops_defaults_step(
                         ob_count: ob_count,
                         extra_clause_count: extra_clause_count,
                         extra_read_count: extra_read_count,
-                        contents_mask_built: contents_mask_built,
-                        contents_mask: contents_mask
+                        contents_mask_built: contents_mask_built
                     }
             }
     }
@@ -560,7 +702,8 @@ machine install_blocks_defaults_step(
     out_extra_reads: @mutable [ExtraReadDemand],
     extra_read_count: u64,
     contents_mask_built: bool,
-    contents_mask: u64
+    read_path_buf: @mutable [|re|::PathSegment],
+    contents_present: @mutable [bool]
 ) -> DefaultsLoopOut
     requires block_idx <=
     blocks.length
@@ -574,8 +717,7 @@ machine install_blocks_defaults_step(
                 ob_count: ob_count,
                 extra_clause_count: extra_clause_count,
                 extra_read_count: extra_read_count,
-                contents_mask_built: contents_mask_built,
-                contents_mask: contents_mask
+                contents_mask_built: contents_mask_built
             },
         false -> {
             let block: |re|::BlockSpan = blocks[block_idx];
@@ -599,7 +741,8 @@ machine install_blocks_defaults_step(
                 out_extra_reads,
                 extra_read_count,
                 contents_mask_built,
-                contents_mask
+                read_path_buf,
+                contents_present
             );
             match block_res.ok {
                 true ->
@@ -621,7 +764,8 @@ machine install_blocks_defaults_step(
                         out_extra_reads,
                         block_res.extra_read_count,
                         block_res.contents_mask_built,
-                        block_res.contents_mask
+                        read_path_buf,
+                        contents_present
                     ),
                 false -> block_res
             }
@@ -629,7 +773,7 @@ machine install_blocks_defaults_step(
     }
 }
 
-public machine install_machine_default_obligations(
+public machine install_machine_default_obligations_into(
     blocks: @[|re|::BlockSpan],
     ops: @[DefaultOpSpec],
     resolve_reads: bool,
@@ -641,7 +785,9 @@ public machine install_machine_default_obligations(
     out_obligations: @mutable [DataDomainObligation],
     out_ob_origins: @mutable [u64],
     out_extra_clauses: @mutable [ExtraClauseDemand],
-    out_extra_reads: @mutable [ExtraReadDemand]
+    out_extra_reads: @mutable [ExtraReadDemand],
+    read_path_buf: @mutable [|re|::PathSegment],
+    contents_present: @mutable [bool]
 ) -> InstallDefaultsResult {
     let res: DefaultsLoopOut = install_blocks_defaults_step(
         blocks,
@@ -661,7 +807,8 @@ public machine install_machine_default_obligations(
         out_extra_reads,
         0u64,
         false,
-        0u64
+        read_path_buf,
+        contents_present
     );
     InstallDefaultsResult {
         ok: res.ok,
@@ -670,4 +817,38 @@ public machine install_machine_default_obligations(
         extra_read_count: res.extra_read_count,
         built_contents_mask: res.contents_mask_built
     }
+}
+
+public machine install_machine_default_obligations(
+    blocks: @[|re|::BlockSpan],
+    ops: @[DefaultOpSpec],
+    resolve_reads: bool,
+    clauses: @[RequiredClauseSpec],
+    backings: @[ResolvedBackingSpec],
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    values: @[ValueOriginEntry],
+    out_obligations: @mutable [DataDomainObligation],
+    out_ob_origins: @mutable [u64],
+    out_extra_clauses: @mutable [ExtraClauseDemand],
+    out_extra_reads: @mutable [ExtraReadDemand]
+) -> InstallDefaultsResult {
+    mutable read_path_buf: [|re|::PathSegment; 16];
+    mutable contents_present: [bool; 64];
+    install_machine_default_obligations_into(
+        blocks,
+        ops,
+        resolve_reads,
+        clauses,
+        backings,
+        places,
+        segments,
+        values,
+        out_obligations,
+        out_ob_origins,
+        out_extra_clauses,
+        out_extra_reads,
+        @mutable read_path_buf[..],
+        @mutable contents_present[..]
+    )
 }
