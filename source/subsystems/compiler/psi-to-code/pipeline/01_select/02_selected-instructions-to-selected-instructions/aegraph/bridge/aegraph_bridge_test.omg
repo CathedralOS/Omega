@@ -10409,3 +10409,301 @@ public machine test_replay_audit_unbounded_slices(
         }
     }
 }
+
+public machine test_shift_catalog_and_call_literal_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Part 1: 72-class e-graph (> SHIFT_MAX_CLASSES=64):
+    //   class 0: Input leaf (reg 9)
+    //   class 1: AND_MASK(width=5, cost_tag=1, 5B, child=0)
+    //   class 2: SHL_IMM(2, 7B) + MUL_IMM(4, 4B) on child=1
+    //   classes 3..71: linear chain of SHIFT_ACTION_OTHER nodes rooting at class 71
+    //     so DFS walks all 72 classes (71 -> 70 -> ... -> 2 -> 1 -> 0)!
+    mutable classes: [|sc|::ShiftGraphClassSpan; 72];
+    mutable actions: [|sc|::ShiftGraphAction; 73];
+    actions[0u64] = |sc|::ShiftGraphAction {
+        action_kind: |sc|::SHIFT_ACTION_INPUT,
+        param_value: 0u64,
+        cost_tag: 0u8,
+        has_bytes: false,
+        encoded_bytes: 0u32,
+        child_count: 0u8,
+        child0: 0u64,
+        child1: 0u64
+    };
+    classes[0u64] = |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 1u32 };
+    actions[1u64] = |sc|::ShiftGraphAction {
+        action_kind: |sc|::SHIFT_ACTION_AND_MASK,
+        param_value: 5u64,
+        cost_tag: 1u8,
+        has_bytes: true,
+        encoded_bytes: 5u32,
+        child_count: 1u8,
+        child0: 0u64,
+        child1: 0u64
+    };
+    classes[1u64] = |sc|::ShiftGraphClassSpan { actions_start: 1u32, actions_len: 1u32 };
+    actions[2u64] = |sc|::ShiftGraphAction {
+        action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
+        param_value: 2u64,
+        cost_tag: 1u8,
+        has_bytes: true,
+        encoded_bytes: 7u32,
+        child_count: 1u8,
+        child0: 1u64,
+        child1: 0u64
+    };
+    actions[3u64] = |sc|::ShiftGraphAction {
+        action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
+        param_value: 4u64,
+        cost_tag: 3u8,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        child_count: 1u8,
+        child0: 1u64,
+        child1: 0u64
+    };
+    classes[2u64] = |sc|::ShiftGraphClassSpan { actions_start: 2u32, actions_len: 2u32 };
+    fill_shift_chain_72(@mutable classes[..], @mutable actions[..], 3u64);
+
+    let roots_chain: [u64; 1] = [71u64];
+    let leaves: [u64; 1] = [9u64];
+    mutable reachable: [bool; 72];
+    mutable dfs_stack: [u64; 80];
+
+    // Masked pair rooted directly at class 2 inside a 72-class graph (> 64).
+    let roots_masked: [u64; 1] = [2u64];
+    require_true(|abe|::ab_shift_check_masked_pair_slice(
+        72u64,
+        @classes[..],
+        @actions[..],
+        @roots_masked[..],
+        @leaves[..],
+        9u64,
+        5u32,
+        2u32,
+        @mutable reachable[..],
+        @mutable dfs_stack[..]
+    ) == |sc|::SHIFT_VERDICT_VALID);
+
+    // Pair check on 72-class graph walking chain 71 -> ... -> 2 -> 1 -> 0 (replace mask with input leaf).
+    mutable pair_actions: [|sc|::ShiftGraphAction; 73] = actions;
+    pair_actions[2u64].child0 = 0u64;
+    pair_actions[3u64].child0 = 0u64;
+    require_true(|abe|::ab_shift_check_pair_slice(
+        72u64,
+        @classes[..],
+        @pair_actions[..],
+        @roots_chain[..],
+        @leaves[..],
+        9u64,
+        2u32,
+        @mutable reachable[..],
+        @mutable dfs_stack[..]
+    ) == |sc|::SHIFT_VERDICT_VALID);
+
+    // Fail-closed twin 1: undersized reachable slice (< 72) returns SKIP.
+    require_true(|sc|::shift_check_pair_slice(
+        72u64,
+        @classes[..],
+        @pair_actions[..],
+        @roots_chain[..],
+        @leaves[..],
+        9u64,
+        2u32,
+        @mutable reachable[0u64..71u64],
+        @mutable dfs_stack[..]
+    ) == |sc|::SHIFT_VERDICT_SKIP);
+
+    // Fail-closed twin 2: undersized stack slice (0 slots < 1 root, and 1 slot overflowing on 2-action class 2) returns SKIP.
+    require_true(|sc|::shift_check_pair_slice(
+        72u64,
+        @classes[..],
+        @pair_actions[..],
+        @roots_chain[..],
+        @leaves[..],
+        9u64,
+        2u32,
+        @mutable reachable[..],
+        @mutable dfs_stack[0u64..1u64]
+    ) == |sc|::SHIFT_VERDICT_SKIP);
+
+    // Part 2: 70-block CFG (> 64 blocks) with a 68-step cross-block copy chain (> 64 steps)
+    // from dominating block 0 literal 0xBEEFu64 to call in block 69.
+    mutable blocks: [|fd|::FlowBlockSpec; 70];
+    mutable block_starts: [u64; 71];
+    mutable regs: [|sc|::ShiftRegisterInfo; 70];
+    mutable rows: [|sc|::ShiftRegionRow; 140];
+    fill_call_literal_chain_70(@mutable blocks[..], @mutable block_starts[..], @mutable regs[..], @mutable rows[..], 0u64);
+    block_starts[70u64] = 140u64;
+
+    mutable seen: [bool; 70];
+    mutable dom_stack: [u64; 140];
+    let lit_ok: |sc|::CallLiteralResult = |abe|::ab_call_resolve_dominating_literal_slice(
+        0u64,
+        70u64,
+        @blocks[..],
+        @block_starts[..],
+        @regs[..],
+        @rows[..],
+        139u64,
+        68u64,
+        @mutable seen[..],
+        @mutable dom_stack[..]
+    );
+    require_true(lit_ok.found && lit_ok.literal_value == 0xBEEFu64 && lit_ok.crossed_block);
+
+    // Fail-closed twin 3: undersized seen (< 70) returns not-found.
+    let small_seen: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal_slice(
+        0u64,
+        70u64,
+        @blocks[..],
+        @block_starts[..],
+        @regs[..],
+        @rows[..],
+        139u64,
+        68u64,
+        @mutable seen[0u64..69u64],
+        @mutable dom_stack[..]
+    );
+    require_true(!small_seen.found);
+
+    // Fail-closed twin 4: undersized dfs_stack (< 2 * 70 = 140) returns not-found.
+    let small_dom: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal_slice(
+        0u64,
+        70u64,
+        @blocks[..],
+        @block_starts[..],
+        @regs[..],
+        @rows[..],
+        139u64,
+        68u64,
+        @mutable seen[..],
+        @mutable dom_stack[0u64..139u64]
+    );
+    require_true(!small_dom.found);
+
+    machine fill_shift_chain_72(
+        out_classes: @mutable [|sc|::ShiftGraphClassSpan],
+        out_actions: @mutable [|sc|::ShiftGraphAction],
+        cls: u64
+    )
+        requires out_classes.length == 72u64 && out_actions.length == 73u64 && cls >= 3u64 && cls <= 72u64
+        terminates by 72u64 - cls
+    {
+        transition cls < 72u64 {
+            false -> {},
+            true -> {
+                let apos: u64 = cls + 1u64;
+                out_actions[apos] = |sc|::ShiftGraphAction {
+                    action_kind: |sc|::SHIFT_ACTION_OTHER,
+                    param_value: 0u64,
+                    cost_tag: 0u8,
+                    has_bytes: false,
+                    encoded_bytes: 0u32,
+                    child_count: 1u8,
+                    child0: cls - 1u64,
+                    child1: 0u64
+                };
+                out_classes[cls] = |sc|::ShiftGraphClassSpan { actions_start: apos as u32, actions_len: 1u32 };
+                fill_shift_chain_72(out_classes, out_actions, cls + 1u64)
+            }
+        }
+    }
+
+    machine fill_call_literal_chain_70(
+        out_blocks: @mutable [|fd|::FlowBlockSpec],
+        out_starts: @mutable [u64],
+        out_regs: @mutable [|sc|::ShiftRegisterInfo],
+        out_rows: @mutable [|sc|::ShiftRegionRow],
+        blk: u64
+    )
+        requires out_blocks.length == 70u64 && out_starts.length == 71u64 && out_regs.length == 70u64 && out_rows.length == 140u64 && blk <= 70u64
+        terminates by 70u64 - blk
+    {
+        transition blk < 70u64 {
+            false -> {},
+            true -> {
+                let next_blk: u64 = match blk < 69u64 {
+                    true -> blk + 1u64,
+                    false -> 69u64
+                };
+                let succ_cnt: u8 = match blk < 69u64 {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                out_blocks[blk] = |fd|::FlowBlockSpec {
+                    succ_count: succ_cnt,
+                    succ0: next_blk,
+                    succ1: 0u64,
+                    has_test: false,
+                    test_source: 0u64,
+                    test_limit: 0u16,
+                    test_flags: 0u32,
+                    test_taken_less: false,
+                    test_unsigned: false
+                };
+                let row0: u64 = blk * 2u64;
+                let row1: u64 = row0 + 1u64;
+                out_starts[blk] = row0;
+                match blk == 0u64 {
+                    true -> {
+                        out_rows[row0] = |sc|::ShiftRegionRow {
+                            row_kind: |sc|::SHIFT_ROW_MATERIALIZE_LITERAL,
+                            read_count: 0u8,
+                            read0: 0u64,
+                            write_count: 1u8,
+                            write0: 0u64,
+                            shift_or_width: 0u32,
+                            has_op_ref: false
+                        };
+                        out_regs[0u64] = |sc|::ShiftRegisterInfo {
+                            is_integer: true,
+                            reg_class: 0u16,
+                            definition_count: 1u32,
+                            use_count: 1u32,
+                            has_literal: true,
+                            literal_value: 0xBEEFu64,
+                            has_producer: true,
+                            producer_row: row0
+                        };
+                    },
+                    false -> {
+                        out_rows[row0] = |sc|::ShiftRegionRow {
+                            row_kind: |sc|::SHIFT_ROW_COPY_I64,
+                            read_count: 1u8,
+                            read0: blk - 1u64,
+                            write_count: 1u8,
+                            write0: blk,
+                            shift_or_width: 0u32,
+                            has_op_ref: false
+                        };
+                        out_regs[blk] = |sc|::ShiftRegisterInfo {
+                            is_integer: true,
+                            reg_class: 0u16,
+                            definition_count: 1u32,
+                            use_count: 1u32,
+                            has_literal: false,
+                            literal_value: 0u64,
+                            has_producer: true,
+                            producer_row: row0
+                        };
+                    }
+                };
+                out_rows[row1] = |sc|::ShiftRegionRow {
+                    row_kind: |sc|::SHIFT_ROW_OTHER,
+                    read_count: 0u8,
+                    read0: 0u64,
+                    write_count: 0u8,
+                    write0: 0u64,
+                    shift_or_width: 0u32,
+                    has_op_ref: false
+                };
+                fill_call_literal_chain_70(out_blocks, out_starts, out_regs, out_rows, blk + 1u64)
+            }
+        }
+    }
+}
