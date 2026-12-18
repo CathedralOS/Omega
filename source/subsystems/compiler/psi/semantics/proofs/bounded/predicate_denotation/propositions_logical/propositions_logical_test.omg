@@ -396,3 +396,255 @@ public machine test_unknown_prop_kind_rejected()
     );
     require_true(bad_child.status != |pl|::LOGICAL_OK);
 }
+
+public machine test_propositions_logical_unbounded_slices()
+    satisfies PropositionsLogicalTests::run
+    crashes? Trap
+{
+    // 1. 50-atom nested implication chain (99 proposition nodes, depth 50 > old 32-node / 64-work caps!):
+    //    props[0..49] = Atom(100 + i)
+    //    props[50]    = Imp(48 -> 49)
+    //    props[50+k]  = Imp((48-k) -> (50+k-1)) for k = 1..48 -> root is props[98] = A0 -> (A1 -> ... -> A49).
+    //    props[99]    = Conj(0..39) (40-child conjunction > old 32-node cap!)
+    //    props[100]   = Conj(0..39) (structural duplicate of props[99]!)
+    mutable props: [|pl|::PropNode; 101] = zero_value::<[|pl|::PropNode; 101]>();
+    fill_atoms50(@mutable props[..], 0u32);
+    props[50u64] = |pl|::PropNode {
+        kind: |pl|::PROP_IMPLICATION,
+        atom_tag: 0u32,
+        lhs: 48u32,
+        rhs: 49u32,
+        child_start: 0u32,
+        child_len: 0u32
+    };
+    fill_imps(@mutable props[..], 1u32);
+    props[99u64] = |pl|::PropNode {
+        kind: |pl|::PROP_CONJUNCTION,
+        atom_tag: 0u32,
+        lhs: 0u32,
+        rhs: 0u32,
+        child_start: 0u32,
+        child_len: 40u32
+    };
+    props[100u64] = |pl|::PropNode {
+        kind: |pl|::PROP_CONJUNCTION,
+        atom_tag: 0u32,
+        lhs: 0u32,
+        rhs: 0u32,
+        child_start: 0u32,
+        child_len: 40u32
+    };
+
+    mutable prop_children: [u32; 40] = zero_value::<[u32; 40]>();
+    fill_children40(@mutable prop_children[..], 0u32);
+
+    mutable atoms: [|pl|::AtomInternRow; 64] = zero_value::<[|pl|::AtomInternRow; 64]>();
+    mutable atom_len: [u32; 1] = [0u32];
+    mutable compounds: [|pl|::CompoundInternRow; 64] = zero_value::<[|pl|::CompoundInternRow; 64]>();
+    mutable compound_len: [u32; 1] = [0u32];
+    mutable key_pool: [u32; 256] = zero_value::<[u32; 256]>();
+    mutable key_pool_len: [u32; 1] = [0u32];
+    mutable key_terms: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable key_count: [u32; 1] = [0u32];
+    mutable terms: [|pl|::LogicalTerm; 256] = zero_value::<[|pl|::LogicalTerm; 256]>();
+    mutable term_count: [u32; 1] = [0u32];
+
+    mutable prepared: [|pl|::PreparedNode; 128] = zero_value::<[|pl|::PreparedNode; 128]>();
+    mutable child_pool: [u32; 256] = zero_value::<[u32; 256]>();
+    mutable done_stack: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable work: [|pl|::WorkItem; 256] = zero_value::<[|pl|::WorkItem; 256]>();
+    mutable pending: [|pl|::PendingDenote; 128] = zero_value::<[|pl|::PendingDenote; 128]>();
+    mutable child_term_stack: [u32; 256] = zero_value::<[u32; 256]>();
+
+    // Legacy denote_proposition overflows on the 99-node chain, whereas denote_proposition_into succeeds!
+    let legacy_oom: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        98u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(legacy_oom.status == |pl|::LOGICAL_ERR_POOL_OVERFLOW);
+
+    // Reset tables and run unbounded denote_proposition_into on the 99-node implication chain.
+    atom_len[0u64] = 0u32;
+    compound_len[0u64] = 0u32;
+    key_pool_len[0u64] = 0u32;
+    key_count[0u64] = 0u32;
+    term_count[0u64] = 0u32;
+
+    let imp_ok: |pl|::DenoteOutcome = |pl|::denote_proposition_into(
+        @props[..],
+        @prop_children[..],
+        98u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..],
+        @mutable prepared[..],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..],
+        @mutable child_term_stack[..]
+    );
+    require_true(imp_ok.status == |pl|::LOGICAL_OK);
+    require_true(imp_ok.leaf_denotations == 50u32);
+    require_true(imp_ok.terms_allocated == 99u32);
+    require_true(imp_ok.term_id == 98u32 && terms[98u64].kind == |pl|::TERM_PI);
+
+    // 2. 40-child conjunction reuses all 40 already-cached atoms (40 cache hits, 0 leaf denotations!)
+    //    and allocates 39 right-nested SigmaPair terms (99 + 39 = 138 total terms).
+    let conj1: |pl|::DenoteOutcome = |pl|::denote_proposition_into(
+        @props[..],
+        @prop_children[..],
+        99u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..],
+        @mutable prepared[..],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..],
+        @mutable child_term_stack[..]
+    );
+    require_true(conj1.status == |pl|::LOGICAL_OK);
+    require_true(conj1.leaf_denotations == 0u32 && conj1.cache_hits == 40u32 && conj1.terms_allocated == 138u32);
+
+    // Structurally identical 40-child conjunction at props[100] hits top-level compound cache immediately.
+    let conj2: |pl|::DenoteOutcome = |pl|::denote_proposition_into(
+        @props[..],
+        @prop_children[..],
+        100u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..],
+        @mutable prepared[..],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..],
+        @mutable child_term_stack[..]
+    );
+    require_true(conj2.status == |pl|::LOGICAL_OK && conj2.term_id == conj1.term_id && conj2.cache_hits == 1u32 && conj2.terms_allocated == 138u32);
+
+    // 3. Undersized pending stack (32 < 50) fails closed on fresh tables.
+    atom_len[0u64] = 0u32;
+    compound_len[0u64] = 0u32;
+    key_pool_len[0u64] = 0u32;
+    key_count[0u64] = 0u32;
+    term_count[0u64] = 0u32;
+    let pend_oom: |pl|::DenoteOutcome = |pl|::denote_proposition_into(
+        @props[..],
+        @prop_children[..],
+        98u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..],
+        @mutable prepared[..],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..32u64],
+        @mutable child_term_stack[..]
+    );
+    require_true(pend_oom.status == |pl|::LOGICAL_ERR_POOL_OVERFLOW);
+
+    machine fill_atoms50(
+        props: @mutable [|pl|::PropNode],
+        i: u32
+    )
+        requires props.length >= 50u64 && i <= 50u32
+        terminates by 50u32 - i
+    {
+        transition i < 50u32 {
+            false -> {},
+            true -> {
+                props[i as u64] = |pl|::PropNode {
+                    kind: |pl|::PROP_ATOM,
+                    atom_tag: 100u32 + i,
+                    lhs: 0u32,
+                    rhs: 0u32,
+                    child_start: 0u32,
+                    child_len: 0u32
+                };
+                fill_atoms50(props, i + 1u32)
+            }
+        }
+    }
+
+    machine fill_imps(
+        props: @mutable [|pl|::PropNode],
+        k: u32
+    )
+        requires props.length >= 99u64 && k >= 1u32 && k <= 49u32
+        terminates by 49u32 - k
+    {
+        transition k < 49u32 {
+            false -> {},
+            true -> {
+                props[(50u32 + k) as u64] = |pl|::PropNode {
+                    kind: |pl|::PROP_IMPLICATION,
+                    atom_tag: 0u32,
+                    lhs: 48u32 - k,
+                    rhs: 49u32 + k,
+                    child_start: 0u32,
+                    child_len: 0u32
+                };
+                fill_imps(props, k + 1u32)
+            }
+        }
+    }
+
+    machine fill_children40(
+        children: @mutable [u32],
+        i: u32
+    )
+        requires children.length >= 40u64 && i <= 40u32
+        terminates by 40u32 - i
+    {
+        transition i < 40u32 {
+            false -> {},
+            true -> {
+                children[i as u64] = i;
+                fill_children40(children, i + 1u32)
+            }
+        }
+    }
+}

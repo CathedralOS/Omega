@@ -14,6 +14,7 @@ Includes winning zero-allocation designs:
 */
 
 public const INVALID_U32: u32 = 4294967295u32;
+public const MAX_UNBOUNDED_LOGICAL_SCRATCH: u64 = 16384u64;
 
 public const PROP_ATOM: u8 = 0u8;
 public const PROP_CONJUNCTION: u8 = 1u8;
@@ -371,7 +372,9 @@ machine prepare_loop(
     work: @mutable [WorkItem],
     done_len: u32,
     work_len: u32,
-    rem_expands: u32
+    rem_expands: u32,
+    work_cap: u64,
+    stride: u64
 ) -> u32
     requires atom_len.length >= 1u64
         && compound_len.length >= 1u64
@@ -379,10 +382,12 @@ machine prepare_loop(
         && key_count.length >= 1u64
         && prepared_len.length >= 1u64
         && child_pool_len.length >= 1u64
-        && work_len <= 64u32
-        && rem_expands <= 32u32
+        && work_cap <= MAX_UNBOUNDED_LOGICAL_SCRATCH
+        && stride == work_cap + 1u64
+        && (work_len as u64) <= work_cap
+        && (rem_expands as u64) <= MAX_UNBOUNDED_LOGICAL_SCRATCH
     reaches none
-    terminates by 65u32 * rem_expands + work_len
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
 {
     match work_len == 0u32 {
         true ->
@@ -472,7 +477,9 @@ machine prepare_loop(
                                                 work,
                                                 next_done,
                                                 top_w,
-                                                rem_expands
+                                                rem_expands,
+                                                work_cap,
+                                                stride
                                             )
                                         }
                                     }
@@ -494,7 +501,7 @@ machine prepare_loop(
                                                         _ -> {
                                                             work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: p.child_len };
                                                             let next_w: u32 = push_children_rev(prop_children, p.child_start, p.child_len, work, work_len);
-                                                            match next_w == INVALID_U32 || next_w > 64u32 || 65u32 * (rem_expands - 1u32) + next_w >= 65u32 * rem_expands + work_len {
+                                                            match next_w == INVALID_U32 || (next_w as u64) > work_cap || stride * ((rem_expands - 1u32) as u64) + (next_w as u64) >= stride * (rem_expands as u64) + (work_len as u64) {
                                                                 true -> INVALID_U32,
                                                                 _ ->
                                                                     prepare_loop(
@@ -516,7 +523,9 @@ machine prepare_loop(
                                                                         work,
                                                                         done_len,
                                                                         next_w,
-                                                                        rem_expands - 1u32
+                                                                        rem_expands - 1u32,
+                                                                        work_cap,
+                                                                        stride
                                                                     )
                                                             }
                                                         }
@@ -554,7 +563,9 @@ machine prepare_loop(
                                                                 work,
                                                                 done_len + 1u32,
                                                                 top_w,
-                                                                rem_expands
+                                                                rem_expands,
+                                                                work_cap,
+                                                                stride
                                                             )
                                                         }
                                                     }
@@ -568,7 +579,7 @@ machine prepare_loop(
                                                         _ -> {
                                                             work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: p.child_len };
                                                             let next_w: u32 = push_children_rev(prop_children, p.child_start, p.child_len, work, work_len);
-                                                            match next_w == INVALID_U32 || next_w > 64u32 || 65u32 * (rem_expands - 1u32) + next_w >= 65u32 * rem_expands + work_len {
+                                                            match next_w == INVALID_U32 || (next_w as u64) > work_cap || stride * ((rem_expands - 1u32) as u64) + (next_w as u64) >= stride * (rem_expands as u64) + (work_len as u64) {
                                                                 true -> INVALID_U32,
                                                                 _ ->
                                                                     prepare_loop(
@@ -590,7 +601,9 @@ machine prepare_loop(
                                                                         work,
                                                                         done_len,
                                                                         next_w,
-                                                                        rem_expands - 1u32
+                                                                        rem_expands - 1u32,
+                                                                        work_cap,
+                                                                        stride
                                                                     )
                                                             }
                                                         }
@@ -628,7 +641,9 @@ machine prepare_loop(
                                                                 work,
                                                                 done_len + 1u32,
                                                                 top_w,
-                                                                rem_expands
+                                                                rem_expands,
+                                                                work_cap,
+                                                                stride
                                                             )
                                                         }
                                                     }
@@ -637,33 +652,41 @@ machine prepare_loop(
                                         3u8 -> {
                                             let w1: u64 = work_len as u64;
                                             let w2: u64 = w1 + 1u64;
-                                            match w2 >= work.length || work_len > 62u32 || rem_expands == 0u32 {
+                                            match w2 >= work.length || w1 + 2u64 > work_cap || rem_expands == 0u32 {
                                                 true -> INVALID_U32,
                                                 _ -> {
-                                                    work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: 2u32 };
-                                                    work[w1] = WorkItem { is_close: false, prop_id: p.rhs, count: 0u32 };
-                                                    work[w2] = WorkItem { is_close: false, prop_id: p.lhs, count: 0u32 };
-                                                    prepare_loop(
-                                                        props,
-                                                        prop_children,
-                                                        atoms,
-                                                        atom_len,
-                                                        compounds,
-                                                        compound_len,
-                                                        key_pool,
-                                                        key_pool_len,
-                                                        key_terms,
-                                                        key_count,
-                                                        prepared,
-                                                        prepared_len,
-                                                        child_pool,
-                                                        child_pool_len,
-                                                        done_stack,
-                                                        work,
-                                                        done_len,
-                                                        work_len + 2u32,
-                                                        rem_expands - 1u32
-                                                    )
+                                                    let next_w: u32 = work_len + 2u32;
+                                                    match stride * ((rem_expands - 1u32) as u64) + (next_w as u64) >= stride * (rem_expands as u64) + (work_len as u64) {
+                                                        true -> INVALID_U32,
+                                                        _ -> {
+                                                            work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: 2u32 };
+                                                            work[w1] = WorkItem { is_close: false, prop_id: p.rhs, count: 0u32 };
+                                                            work[w2] = WorkItem { is_close: false, prop_id: p.lhs, count: 0u32 };
+                                                            prepare_loop(
+                                                                props,
+                                                                prop_children,
+                                                                atoms,
+                                                                atom_len,
+                                                                compounds,
+                                                                compound_len,
+                                                                key_pool,
+                                                                key_pool_len,
+                                                                key_terms,
+                                                                key_count,
+                                                                prepared,
+                                                                prepared_len,
+                                                                child_pool,
+                                                                child_pool_len,
+                                                                done_stack,
+                                                                work,
+                                                                done_len,
+                                                                next_w,
+                                                                rem_expands - 1u32,
+                                                                work_cap,
+                                                                stride
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         },
@@ -701,7 +724,9 @@ machine prepare_loop(
                                                         work,
                                                         done_len + 1u32,
                                                         top_w,
-                                                        rem_expands
+                                                        rem_expands,
+                                                        work_cap,
+                                                        stride
                                                     )
                                                 }
                                             }
@@ -806,11 +831,16 @@ machine denote_enter_loop(
     ct_len: u32,
     leaf_count: u32,
     cache_hits: u32,
-    rem_enters: u32
+    rem_enters: u32,
+    pending_cap: u64
 ) -> DenoteOutcome
-    requires key_count.length >= 1u64 && term_count.length >= 1u64 && pending_len <= 32u32 && rem_enters <= 32u32
+    requires key_count.length >= 1u64
+        && term_count.length >= 1u64
+        && pending_cap <= MAX_UNBOUNDED_LOGICAL_SCRATCH
+        && (pending_len as u64) <= pending_cap
+        && (rem_enters as u64) <= MAX_UNBOUNDED_LOGICAL_SCRATCH
     reaches none
-    terminates by 66u32 * rem_enters + 2u32 * pending_len + 1u32
+    terminates by 32770u64 * (rem_enters as u64) + 2u64 * (pending_len as u64) + 1u64
 {
     match (cur_node_idx as u64) >= prepared.length {
         true ->
@@ -843,7 +873,8 @@ machine denote_enter_loop(
                         ct_len,
                         leaf_count,
                         cache_hits +% 1u32,
-                        rem_enters
+                        rem_enters,
+                        pending_cap
                     )
                 },
                 _ ->
@@ -872,7 +903,8 @@ machine denote_enter_loop(
                                                 terms_allocated: term_count[0u64]
                                             },
                                         _ ->
-                                            match rem_enters == 0u32 || (pending_len as u64) >= pending.length || pending_len >= 32u32 || (node.child_start as u64) >= child_pool.length {
+                                            match rem_enters == 0u32 || (pending_len as u64) >= pending.length || (pending_len as u64) >= pending_cap
+                                                    || (node.child_start as u64) >= child_pool.length {
                                                 true ->
                                                     DenoteOutcome {
                                                         status: LOGICAL_ERR_POOL_OVERFLOW,
@@ -900,7 +932,8 @@ machine denote_enter_loop(
                                                         ct_len,
                                                         leaf_count,
                                                         cache_hits,
-                                                        rem_enters - 1u32
+                                                        rem_enters - 1u32,
+                                                        pending_cap
                                                     )
                                                 }
                                             }
@@ -917,7 +950,8 @@ machine denote_enter_loop(
                                                 terms_allocated: term_count[0u64]
                                             },
                                         _ ->
-                                            match rem_enters == 0u32 || (pending_len as u64) >= pending.length || pending_len >= 32u32 || (node.child_start as u64) >= child_pool.length {
+                                            match rem_enters == 0u32 || (pending_len as u64) >= pending.length || (pending_len as u64) >= pending_cap
+                                                    || (node.child_start as u64) >= child_pool.length {
                                                 true ->
                                                     DenoteOutcome {
                                                         status: LOGICAL_ERR_POOL_OVERFLOW,
@@ -945,13 +979,15 @@ machine denote_enter_loop(
                                                         ct_len,
                                                         leaf_count,
                                                         cache_hits,
-                                                        rem_enters - 1u32
+                                                        rem_enters - 1u32,
+                                                        pending_cap
                                                     )
                                                 }
                                             }
                                     },
                                 3u8 ->
-                                    match rem_enters == 0u32 || (pending_len as u64) >= pending.length || pending_len >= 32u32 || (node.child_start as u64) >= child_pool.length {
+                                    match rem_enters == 0u32 || (pending_len as u64) >= pending.length || (pending_len as u64) >= pending_cap
+                                            || (node.child_start as u64) >= child_pool.length {
                                         true ->
                                             DenoteOutcome {
                                                 status: LOGICAL_ERR_POOL_OVERFLOW,
@@ -979,7 +1015,8 @@ machine denote_enter_loop(
                                                 ct_len,
                                                 leaf_count,
                                                 cache_hits,
-                                                rem_enters - 1u32
+                                                rem_enters - 1u32,
+                                                pending_cap
                                             )
                                         }
                                     },
@@ -1012,7 +1049,8 @@ machine denote_enter_loop(
                                                 ct_len,
                                                 leaf_count +% 1u32,
                                                 cache_hits,
-                                                rem_enters
+                                                rem_enters,
+                                                pending_cap
                                             )
                                         }
                                     }
@@ -1049,11 +1087,16 @@ machine denote_unwind_loop(
     ct_len: u32,
     leaf_count: u32,
     cache_hits: u32,
-    rem_enters: u32
+    rem_enters: u32,
+    pending_cap: u64
 ) -> DenoteOutcome
-    requires key_count.length >= 1u64 && term_count.length >= 1u64 && pending_len <= 32u32 && rem_enters <= 32u32
+    requires key_count.length >= 1u64
+        && term_count.length >= 1u64
+        && pending_cap <= MAX_UNBOUNDED_LOGICAL_SCRATCH
+        && (pending_len as u64) <= pending_cap
+        && (rem_enters as u64) <= MAX_UNBOUNDED_LOGICAL_SCRATCH
     reaches none
-    terminates by 66u32 * rem_enters + 2u32 * pending_len
+    terminates by 32770u64 * (rem_enters as u64) + 2u64 * (pending_len as u64)
 {
     match pending_len == 0u32 {
         true ->
@@ -1128,7 +1171,8 @@ machine denote_unwind_loop(
                                                 next_ct_len,
                                                 leaf_count,
                                                 cache_hits,
-                                                rem_enters - 1u32
+                                                rem_enters - 1u32,
+                                                pending_cap
                                             )
                                         }
                                     }
@@ -1174,7 +1218,8 @@ machine denote_unwind_loop(
                                                         frame.term_base,
                                                         leaf_count,
                                                         cache_hits,
-                                                        rem_enters
+                                                        rem_enters,
+                                                        pending_cap
                                                     )
                                                 }
                                             }
@@ -1189,7 +1234,12 @@ machine denote_unwind_loop(
     }
 }
 
-public machine denote_proposition(
+/// Unbounded caller-scratch version of `denote_proposition`: lifts the
+/// 32-node / 64-work / 32-pending stack-array caps up to
+/// `MAX_UNBOUNDED_LOGICAL_SCRATCH` (16,384) using caller-owned scratch slices.
+/// Fails closed with `LOGICAL_ERR_POOL_OVERFLOW` when any scratch slice is
+/// undersized.
+public machine denote_proposition_into(
     props: @[PropNode],
     prop_children: @[u32],
     root_prop: u32,
@@ -1202,7 +1252,13 @@ public machine denote_proposition(
     key_terms: @mutable [u32],
     key_count: @mutable [u32],
     terms: @mutable [LogicalTerm],
-    term_count: @mutable [u32]
+    term_count: @mutable [u32],
+    prepared: @mutable [PreparedNode],
+    child_pool: @mutable [u32],
+    done_stack: @mutable [u32],
+    work: @mutable [WorkItem],
+    pending: @mutable [PendingDenote],
+    child_term_stack: @mutable [u32]
 ) -> DenoteOutcome
     requires atom_len.length >= 1u64 && compound_len.length >= 1u64 && key_pool_len.length >= 1u64 && key_count.length >= 1u64 && term_count.length >= 1u64
     reaches none
@@ -1285,36 +1341,8 @@ public machine denote_proposition(
                                 }
                             }
                         },
-                        _ -> {
-                            mutable prepared: [PreparedNode; 32];
-                            mutable prepared_len: [u32; 1] = [0u32];
-                            mutable child_pool: [u32; 64];
-                            mutable child_pool_len: [u32; 1] = [0u32];
-                            mutable done_stack: [u32; 32];
-                            mutable work: [WorkItem; 64];
-                            work[0u64] = WorkItem { is_close: false, prop_id: root_prop, count: 0u32 };
-                            let prep_root: u32 = prepare_loop(
-                                props,
-                                prop_children,
-                                atoms,
-                                atom_len,
-                                compounds,
-                                compound_len,
-                                key_pool,
-                                key_pool_len,
-                                key_terms,
-                                key_count,
-                                @mutable prepared[..],
-                                @mutable prepared_len[..],
-                                @mutable child_pool[..],
-                                @mutable child_pool_len[..],
-                                @mutable done_stack[..],
-                                @mutable work[..],
-                                0u32,
-                                1u32,
-                                32u32
-                            );
-                            match prep_root == INVALID_U32 {
+                        _ ->
+                            match work.length == 0u64 || prepared.length == 0u64 {
                                 true ->
                                     DenoteOutcome {
                                         status: LOGICAL_ERR_POOL_OVERFLOW,
@@ -1325,34 +1353,130 @@ public machine denote_proposition(
                                         terms_allocated: term_count[0u64]
                                     },
                                 _ -> {
-                                    mutable pending: [PendingDenote; 32];
-                                    mutable child_term_stack: [u32; 64];
-                                    let init_enters: u32 = match prepared_len[0u64] <= 32u32 {
-                                        true -> prepared_len[0u64],
-                                        _ -> 32u32
+                                    let work_cap: u64 = match work.length <= MAX_UNBOUNDED_LOGICAL_SCRATCH {
+                                        true -> work.length,
+                                        _ -> MAX_UNBOUNDED_LOGICAL_SCRATCH
                                     };
-                                    denote_enter_loop(
+                                    let prep_cap: u64 = match prepared.length <= MAX_UNBOUNDED_LOGICAL_SCRATCH {
+                                        true -> prepared.length,
+                                        _ -> MAX_UNBOUNDED_LOGICAL_SCRATCH
+                                    };
+                                    let pend_cap: u64 = match pending.length <= MAX_UNBOUNDED_LOGICAL_SCRATCH {
+                                        true -> pending.length,
+                                        _ -> MAX_UNBOUNDED_LOGICAL_SCRATCH
+                                    };
+                                    mutable prepared_len: [u32; 1] = [0u32];
+                                    mutable child_pool_len: [u32; 1] = [0u32];
+                                    work[0u64] = WorkItem { is_close: false, prop_id: root_prop, count: 0u32 };
+                                    let prep_root: u32 = prepare_loop(
                                         props,
-                                        @prepared[..],
-                                        @child_pool[..],
+                                        prop_children,
+                                        atoms,
+                                        atom_len,
+                                        compounds,
+                                        compound_len,
+                                        key_pool,
+                                        key_pool_len,
                                         key_terms,
                                         key_count,
-                                        terms,
-                                        term_count,
-                                        @mutable pending[..],
-                                        @mutable child_term_stack[..],
-                                        prep_root,
+                                        prepared,
+                                        @mutable prepared_len[..],
+                                        child_pool,
+                                        @mutable child_pool_len[..],
+                                        done_stack,
+                                        work,
                                         0u32,
-                                        0u32,
-                                        0u32,
-                                        0u32,
-                                        init_enters
-                                    )
+                                        1u32,
+                                        prep_cap as u32,
+                                        work_cap,
+                                        work_cap + 1u64
+                                    );
+                                    match prep_root == INVALID_U32 {
+                                        true ->
+                                            DenoteOutcome {
+                                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                term_id: INVALID_U32,
+                                                leaf_denotations: 0u32,
+                                                cache_hits: 0u32,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            },
+                                        _ -> {
+                                            let init_enters: u32 = match (prepared_len[0u64] as u64) <= MAX_UNBOUNDED_LOGICAL_SCRATCH {
+                                                true -> prepared_len[0u64],
+                                                _ -> MAX_UNBOUNDED_LOGICAL_SCRATCH as u32
+                                            };
+                                            denote_enter_loop(
+                                                props,
+                                                @prepared[..],
+                                                @child_pool[..],
+                                                key_terms,
+                                                key_count,
+                                                terms,
+                                                term_count,
+                                                pending,
+                                                child_term_stack,
+                                                prep_root,
+                                                0u32,
+                                                0u32,
+                                                0u32,
+                                                0u32,
+                                                init_enters,
+                                                pend_cap
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
             }
         }
     }
+}
+
+public machine denote_proposition(
+    props: @[PropNode],
+    prop_children: @[u32],
+    root_prop: u32,
+    atoms: @mutable [AtomInternRow],
+    atom_len: @mutable [u32],
+    compounds: @mutable [CompoundInternRow],
+    compound_len: @mutable [u32],
+    key_pool: @mutable [u32],
+    key_pool_len: @mutable [u32],
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32],
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32]
+) -> DenoteOutcome
+    requires atom_len.length >= 1u64 && compound_len.length >= 1u64 && key_pool_len.length >= 1u64 && key_count.length >= 1u64 && term_count.length >= 1u64
+    reaches none
+{
+    mutable prepared: [PreparedNode; 32] = zero_value::<[PreparedNode; 32]>();
+    mutable child_pool: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable done_stack: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable work: [WorkItem; 64] = zero_value::<[WorkItem; 64]>();
+    mutable pending: [PendingDenote; 32] = zero_value::<[PendingDenote; 32]>();
+    mutable child_term_stack: [u32; 64] = zero_value::<[u32; 64]>();
+    denote_proposition_into(
+        props,
+        prop_children,
+        root_prop,
+        atoms,
+        atom_len,
+        compounds,
+        compound_len,
+        key_pool,
+        key_pool_len,
+        key_terms,
+        key_count,
+        terms,
+        term_count,
+        @mutable prepared[..],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..],
+        @mutable child_term_stack[..]
+    )
 }
