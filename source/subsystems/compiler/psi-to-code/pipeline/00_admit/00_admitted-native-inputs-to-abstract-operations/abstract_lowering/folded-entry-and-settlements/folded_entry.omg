@@ -1,7 +1,7 @@
 // Bind the captured logical entry to the checked target plans.
-use {backend_target_providers}/composition.omg as fc;
-use {backend_target_providers}/synchronous_invocations.omg as si;
-use {backend_target_providers}/selections.omg as sel;
+use {backend_target_providers}/providers/composition.omg as fc;
+use {backend_target_providers}/providers/synchronous_invocations.omg as si;
+use {backend_target_providers}/providers/selections.omg as sel;
 use {omega}/language/core/math/nat.omg;
 
 public const FOLD_OK: u64 = 0u64;

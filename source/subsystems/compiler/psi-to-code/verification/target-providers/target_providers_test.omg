@@ -1,8 +1,7 @@
-use synchronous_invocations.omg as si;
-use selections.omg as sel;
-use composition.omg as comp;
+use providers/synchronous_invocations.omg as si;
+use providers/selections.omg as sel;
+use providers/composition.omg as comp;
 use target_providers.omg as tp;
-use target_providers_entrypoints.omg as ep;
 
 // Shared identity constants for fixture scenarios (matching Rust `tests.rs` 1:1).
 const TGT_MACOS_ARM64: u64 = 10u64;
@@ -2203,21 +2202,21 @@ public machine test_wired_target_providers_entrypoints(
     satisfies TargetProvidersTests::run
     crashes? Trap
 {
-    let cok: |comp|::CompositionResult = |ep|::target_providers_comp_ok();
+    let cok: |comp|::CompositionResult = |tp|::target_providers_comp_ok();
     require_true(cok.status == |comp|::COMP_OK);
 
     mutable good_plan: |si|::ProviderPlanSpec;
     good_plan.target_id = 1u64;
     mutable bad_plan: |si|::ProviderPlanSpec;
-    require_true(|ep|::target_providers_selected_plan_target_ok(good_plan));
-    require_true(!|ep|::target_providers_selected_plan_target_ok(bad_plan));
+    require_true(|tp|::target_providers_selected_plan_target_ok(good_plan));
+    require_true(!|tp|::target_providers_selected_plan_target_ok(bad_plan));
 
     let d1: |si|::Digest32 = |si|::digest_from_u64(1u64);
     let d2: |si|::Digest32 = |si|::digest_from_u64(2u64);
-    require_true(|ep|::target_providers_digest_eq(d1, d1));
-    require_true(!|ep|::target_providers_digest_eq(d1, d2));
+    require_true(|tp|::target_providers_digest_eq(d1, d1));
+    require_true(!|tp|::target_providers_digest_eq(d1, d2));
 
-    let tpok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_tp_ok(2u64, 1u64);
+    let tpok: |tp|::TargetProviderAdmitResult = |tp|::target_providers_tp_ok(2u64, 1u64);
     require_true(tpok.status == |tp|::TP_OK && tpok.admitted_installations == 2u64);
     let _bufs_used: u64 = bufs.inv_rows.length;
 }
@@ -2666,7 +2665,7 @@ public machine test_unbounded_synchronous_composition_slices(
     mutable stack: [u64; 640];
 
     // 1. Valid 80-plan / 320-row chain passes via entrypoint slice API.
-    let ok_res: |si|::SyncValidationResult = |ep|::target_providers_validate_selected_synchronous_composition_slices(
+    let ok_res: |si|::SyncValidationResult = |tp|::target_providers_validate_selected_synchronous_composition_slices(
         @plans[..],
         @receivers[..],
         @methods[..],
@@ -2694,7 +2693,7 @@ public machine test_unbounded_synchronous_composition_slices(
 
     // 2. Uncovered deep leaf entry at plan 79 triggers SYNC_ERR_CEILING_EXCEEDED across 320 rows.
     checked_entries[0u64].application_id = 50001u64;
-    let ceiling_res: |si|::SyncValidationResult = |ep|::target_providers_validate_selected_synchronous_composition_slices(
+    let ceiling_res: |si|::SyncValidationResult = |tp|::target_providers_validate_selected_synchronous_composition_slices(
         @plans[..],
         @receivers[..],
         @methods[..],
@@ -2740,7 +2739,7 @@ public machine test_unbounded_synchronous_composition_slices(
         entries_start: 0u64,
         entries_len: 1u64
     };
-    let cycle_res: |si|::SyncValidationResult = |ep|::target_providers_validate_selected_synchronous_composition_slices(
+    let cycle_res: |si|::SyncValidationResult = |tp|::target_providers_validate_selected_synchronous_composition_slices(
         @plans[..],
         @receivers[..],
         @methods[..],
@@ -2950,7 +2949,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     mutable entries_out: [|si|::SynchronousEntryIdentity; 80];
     mutable slot_count: u64 = 0u64;
     mutable entry_count: u64 = 0u64;
-    let inventory_status: u8 = |ep|::target_providers_derive_provider_realization_inventory_slices(
+    let inventory_status: u8 = |tp|::target_providers_derive_provider_realization_inventory_slices(
         1001u64,
         @machines[..],
         0u64,
@@ -2999,7 +2998,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     mutable projected_positions_scratch: [u64; 140];
     mutable out_roster: [|sel|::ProviderInstallationSelection; 140];
     mutable out_roster_count: u64 = 0u64;
-    let selection_result: |tp|::TargetProviderAdmitResult = |ep|::target_providers_selection_from_plans_slices(
+    let selection_result: |tp|::TargetProviderAdmitResult = |tp|::target_providers_selection_from_plans_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3018,7 +3017,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     require_true(out_roster[0u64].boundary_id == 1u64 && out_roster[139u64].boundary_id == 140u64);
 
     mutable direct_roster_count: u64 = 0u64;
-    let direct_roster_status: u8 = |ep|::target_providers_checked_candidate_roster_slices(
+    let direct_roster_status: u8 = |tp|::target_providers_checked_candidate_roster_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3037,7 +3036,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     mutable out_inv_row_count: u64 = 0u64;
     mutable out_inv_cands: [|sel|::SelectedCheckedInvocationCandidate; 140];
     mutable out_inv_cand_count: u64 = 0u64;
-    let inv_status: u8 = |ep|::target_providers_selected_checked_invocation_rows_slices(
+    let inv_status: u8 = |tp|::target_providers_selected_checked_invocation_rows_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3058,7 +3057,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
 
     mutable out_installs: [|sel|::ProviderInstallationSelection; 140];
     mutable out_install_count: u64 = 0u64;
-    let inst_status: u8 = |ep|::target_providers_selected_checked_installations_slices(
+    let inst_status: u8 = |tp|::target_providers_selected_checked_installations_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3075,7 +3074,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
 
     mutable out_specs: [|sel|::SelectedRequirementSpecialization; 140];
     mutable out_spec_count: u64 = 0u64;
-    let spec_status: u8 = |ep|::target_providers_close_checked_provider_specializations_slices(
+    let spec_status: u8 = |tp|::target_providers_close_checked_provider_specializations_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3175,7 +3174,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     mutable sync_stk: [u64; 8];
 
     // 1. Composition validation via facade
-    let comp_res: |comp|::CompositionResult = |ep|::target_providers_validate_provider_composition_slices(
+    let comp_res: |comp|::CompositionResult = |tp|::target_providers_validate_provider_composition_slices(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -3237,7 +3236,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     // Derive the expected roster once via facade for roster & selection admission tests.
     mutable roster: [|sel|::ProviderInstallationSelection; 8];
     mutable roster_count: u64 = 0u64;
-    let from_res: |tp|::TargetProviderAdmitResult = |ep|::target_providers_selection_from_plans_slices(
+    let from_res: |tp|::TargetProviderAdmitResult = |tp|::target_providers_selection_from_plans_slices(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -3255,7 +3254,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     require_true(from_res.status == |tp|::TP_OK && roster_count == 1u64);
 
     // 2. admit_checked_roster_slices via facade (positive + target mismatch negative twin)
-    let roster_ok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_checked_roster_slices(
+    let roster_ok: |tp|::TargetProviderAdmitResult = |tp|::target_providers_admit_checked_roster_slices(
         TGT_MACOS_ARM64,
         @plans_ok[..],
         @rows[..],
@@ -3313,7 +3312,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     // 3. admit_selection_slices via facade
     mutable expected_roster: [|sel|::ProviderInstallationSelection; 8];
     mutable sorted_supplied: [|sel|::ProviderInstallationSelection; 8];
-    let sel_ok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_selection_slices(
+    let sel_ok: |tp|::TargetProviderAdmitResult = |tp|::target_providers_admit_selection_slices(
         TGT_MACOS_ARM64,
         @plans_ok[..],
         @rows[..],
@@ -3371,7 +3370,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     require_true(sel_ok.status == |tp|::TP_OK && sel_ok.admitted_installations == 1u64 && sel_ok.folded_dependency_count == 1u64);
 
     // 4. admit_selected_checked_providers_slices via facade (positive + target mismatch negative twin)
-    let prov_ok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_selected_checked_providers_slices(
+    let prov_ok: |tp|::TargetProviderAdmitResult = |tp|::target_providers_admit_selected_checked_providers_slices(
         TGT_MACOS_ARM64,
         @plans_ok[..],
         @rows[..],
@@ -3425,7 +3424,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     );
     require_true(prov_ok.status == |tp|::TP_OK && prov_ok.admitted_installations == 1u64 && prov_ok.folded_dependency_count == 1u64);
 
-    let prov_bad_target: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_selected_checked_providers_slices(
+    let prov_bad_target: |tp|::TargetProviderAdmitResult = |tp|::target_providers_admit_selected_checked_providers_slices(
         TGT_LINUX_X86_64,
         @plans_ok[..],
         @rows[..],
